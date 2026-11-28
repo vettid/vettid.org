@@ -1,6 +1,6 @@
 {
   "channel": "staging",
-  "signed_serial": 36,
+  "signed_serial": 37,
   "releases": [
     {
       "release": 1,
@@ -1032,7 +1032,7 @@
         ],
         "security": "none"
       },
-      "ends_at": "2026-11-29T00:00:00Z"
+      "ends_at": "2026-11-28T23:40:03Z"
     },
     {
       "release": 32,
@@ -1216,7 +1216,7 @@
           33
         ]
       },
-      "published_at": "2026-11-29T00:00:00Z"
+      "published_at": "2026-11-28T23:40:03Z"
     }
   ]
 }
