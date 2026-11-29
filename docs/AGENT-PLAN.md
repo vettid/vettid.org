@@ -1,9 +1,25 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.23
-date: 2026-11-25
+version: 0.1.24
+date: 2026-11-29
 changelog:
+  - 0.1.24: erratum, 2026-11-29 (VAULT-MESSAGING §12.1; lead's choice
+    a, GC #20648, card GC #17613, found in R33 AC7 on all three
+    platforms). **A locked vault, the same answer everywhere.** §4.4
+    and AG9: one answer deadline, the tool's 20 s wait (it was 30 s for
+    `leash.check_status`). A request with no sign from the vault by
+    then (no answer, no `approval.waiting`, and nothing else from the
+    vault since it was sent) answers `vault_unreachable` with its
+    `request_id`, still in flight, on the first call as in
+    `leash.check_status`; a request the vault holds for approval, or
+    one sent while the vault sends anything else, stays `pending`.
+    Such a silence also makes the access session unknown, as after a
+    resume: `leash.connection_info` shows `unknown`, and the next tool
+    call checks it with `vault.status` first, which asks nothing of the
+    phone. Neither the vault nor the relay can say "locked" (§12.1), so
+    the code and the §11 text "Vault locked or unreachable" are
+    unchanged. No new text.
   - 0.1.23: erratum, 2026-11-25 (VAULT-MESSAGING 0.94.1 §6.7.2). A2.5's tests gain the look-alike input cases: a tab, CR or LF, a Zs space, a Pd dash, U+2212 and each of U+00AD, U+200B, U+200E, U+200F, U+2060 and U+FEFF are removed; a non-removed non-ASCII character is refused when 8 code points remain and read as a link otherwise.
   - 0.1.22: 2026-11-24 (VAULT-MESSAGING 0.94.0 §6.7.2, RELAY-PROTOCOL
     0.14.0 §6.9.1; owner-approved card GC #17710). **The short pairing
@@ -811,7 +827,7 @@ the implementing agent does not reopen them.
 | AG6 | **Vault changes** | **Accepted (owner, 2026-10-17).** **Small enclave changes for v1**: the bound on access-session prompts (AV6, VAULT-MESSAGING 0.40.0, §7.3 Q3); (2026-10-18) grant-set sequence numbers (AV7, VAULT-MESSAGING 0.41.0) and the device's own session in `vault.status` (AV8); in a staging release. Otherwise small changes in vettid-vault's **reference client** (`client/`) and **dev stack** docs (§7.1), which need no vault release | Forking the client into vettid-agent | A2 |
 | AG7 | **Testing** | **Accepted (owner, 2026-10-17).** Three layers: **unit** tests with fakes (MCP, the session runtime, state store, protectors, no network); **dev-stack integration** tests behind a build tag, against vettid-vault's `cmd/devstack` with `vaultctl` playing the member's app (§4.8); **staging** tests with **staging test accounts only**, the Android staging app on a test phone, and a written checklist (A6). Never real member data, never a production vault | Integration tests only through the vault's in-process e2e helpers (they are under `internal/`, not importable); staging only (slow, needs the Android work first) | A2 |
 | AG8 | **When the connector asks for an access session** | **Accepted (owner, 2026-10-17).** **On the first tool call that needs one**, the connector sends `device.session.request{seconds}` (the operator's configured default, 1 h if unset) and answers the tool "Access requested on your phone". At most one request outstanding; after a denial or a request that expired unanswered, no new automatic request for 10 minutes; (owner decision, 2026-10-18) likewise after a session the member ended in the app (`device.session.ended{reason: "ended"}`), which also clears an outstanding request, while a session that simply expires starts no quiet period; during a quiet period after an ended session a tool call is answered `access_denied` with the text of §11 ("Access ended"); at most 6 automatic requests an hour. The vault answers a request within 10 minutes of the last accepted one `too_soon` (VAULT-MESSAGING 0.40.0, AV6); the connector keeps its own bound as well and waits for `allowed_after` | Only on the operator's explicit command (safer for the member's attention, but an agent then fails until a human runs a command) | A2.3 |
-| AG9 | **Long approvals and MCP timeouts** | **Accepted (owner, 2026-10-17).** A tool call waits up to 20 s for its response. A request the vault holds (`approval.waiting`, up to 5 minutes) or that is still in flight returns `{status: "pending", request_id}`; `leash.check_status{request_id}` returns `pending`, the result, `denied`, `approval_timeout`, `expired` or `superseded`. (Owner decision, 2026-10-18.) Once a held request's approval window (`exp`) has passed, `leash.check_status` still answers `pending`, with `waiting_for_approval` false and the text "Approval window passed" of §11; the vault's own answer is still collected and returned, normally `approval_timeout`. A request ends with `superseded` when the vault connection reports that another copy under the same request id took its place; it is not sent again. The process keeps waiting for the response in the background while it runs and keeps results for 10 minutes (memory only; a secret's value is dropped once returned) | Blocking the tool call for up to 5 minutes (many MCP clients time out tool calls well before that) | A3.2 |
+| AG9 | **Long approvals and MCP timeouts** | **Accepted (owner, 2026-10-17).** A tool call waits up to 20 s for its response. A request the vault holds (`approval.waiting`, up to 5 minutes) or that is still in flight returns `{status: "pending", request_id}`, or (0.1.24) `vault_unreachable` with its `request_id`, still in flight, when the vault has sent nothing at all since the request (§4.4 "Locked vault"); `leash.check_status{request_id}` returns `pending`, the result, `denied`, `approval_timeout`, `expired` or `superseded`. (Owner decision, 2026-10-18.) Once a held request's approval window (`exp`) has passed, `leash.check_status` still answers `pending`, with `waiting_for_approval` false and the text "Approval window passed" of §11; the vault's own answer is still collected and returned, normally `approval_timeout`. A request ends with `superseded` when the vault connection reports that another copy under the same request id took its place; it is not sent again. The process keeps waiting for the response in the background while it runs and keeps results for 10 minutes (memory only; a secret's value is dropped once returned) | Blocking the tool call for up to 5 minutes (many MCP clients time out tool calls well before that) | A3.2 |
 | AG10 | **Daemon lifetime and service files** | **Withdrawn (owner, 2026-10-17)** with AG1a: there is no daemon and no service file. **(0.1.16) Stays withdrawn.** The separate-account mode is a different decision, AG14, which has a service per pairing; it does not reopen AG10 | — | — |
 | AG14 | **The separate-account mode** | **Decided (owner, 2026-11-05, option c; build directed 2026-11-21, GC #15754).** The connector runs in an account of its own, as **a service per pairing** (`NT SERVICE\vettid-agent-<n>` on Windows, a system user on Linux, a hidden user on macOS), with **two runner accounts** (one per run slot) that run a run's program and can read none of the connector's state, profile or process, and **a stub in the agent's account** (`vettid-agent mcp --name <n>`: no keys, no state, no values) that passes MCP messages over a checked local channel. **Runs and proxies ship only in this mode** (`leash.run_with_secret` and `leash.open_proxy` answer `separate_account_required` otherwise; macOS: after signed builds, Q4 c, A5.4). **The same-account connector stays for `use`, the catalog and reveal** (Q2 a). The owner's answers of 2026-11-05 (AGENT-SEPARATE-ACCOUNT §9): 1 a folders per item through an administrator-only `share`; 2 a; 3 a three accounts and a service per pairing; 4 c; 5 b on demand; 6 a two slots, one reused only once every process of the last run is gone; 7 a `pair`, `forget` and `share` need an administrator; 8 a hardened profiles and pinned control files; 9 a files handed in and out. The vault cannot tell which mode a pairing runs in (AG11 is self-asserted), so "only in this mode" is the connector's own policy (note §2). Built by A3.10a to A3.10c and A5.5 (Windows), then A5.6 (Linux); A3.8b and A3.9 start after A5.5, and A5.6 gates Linux runs only (§6). (0.1.17) Q1, Q8 and Q9 are now carded: `folders` and `cwd_not_allowed`, and Q9's `inputs` and `output`, are in VAULT-MESSAGING 0.93.0 (card #15810; not built); the vault card is #15811 (AV12), the apps' #15812 (Android, AA9) and #15813 (iOS), `share` on Windows #15814 (A5.5a), hardened profiles and pinned control files (Q8) #15815 (A3.10e), files handed in and out #15816 (A3.10d), and the macOS runtime pieces (the run helper's macOS variant, a launchd job per run, killing every process of the runner uid, `getpeereid`, the Unix socket end, and a `--run-path` check that also reads macOS ACLs (`chmod +a`), not only the mode bits) #15817. `share` on Linux is not carded. Until these ship, runs use `work/` only. This is a separate decision from AG10, which stays withdrawn | Rejected (note §9): one service and runner per member user (the pairings would share them); the service only, no same-account connector; always running; one runner per run or per pairing; no elevation for `pair`, `forget` and `share` | A3.10 |
 | AG11 | **What the connector reports about itself** | **Accepted (owner, 2026-10-17).** Its self-asserted name only (the operator chooses it; default "Agent on <host name>", editable before pairing). No machine attributes and no binary hash are sent: the vault does not accept them (§10.11 "out of the vault's scope") | Sending a binary hash in the `hs.init` profile (the vault would ignore or refuse unknown members) | A2.1 |
@@ -1162,8 +1178,20 @@ connector.
   the hold can arrive after it. While held, the connector sends
   `vault.status` again at most once a minute, from tool calls.
 - **Locked vault** (§12.1): requests wait in the vault's mailbox and get
-  no answer; after 30 s the tool answers `vault_unreachable` with the
-  request kept in flight (AG9), and statements lapse.
+  no answer, and statements lapse. (0.1.24) A locked vault sends nothing
+  at all, and neither it nor the relay says that it is locked, so the
+  connector goes by silence. A request with no sign from the vault by
+  the tool's 20 s wait (no answer, no `approval.waiting`, and nothing
+  else from the vault since it was sent) answers `vault_unreachable`
+  with the §11 text "Vault locked or unreachable" and its `request_id`,
+  still in flight (AG9): the first call and `leash.check_status` answer
+  alike, and a late answer is still collected. A request the vault
+  holds for approval, or one sent while the vault sends anything else,
+  stays `pending`. Such a silence also makes the access session unknown
+  until a `vault.status` answers, as after a resume:
+  `leash.connection_info` shows `unknown`, with no expiry and
+  `grants_confirmed` false, and the next tool call sends `vault.status`
+  first, which asks nothing of the phone.
 
 ### 4.5 Grants and status statements (§10.11)
 
