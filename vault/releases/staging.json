@@ -1,6 +1,6 @@
 {
   "channel": "staging",
-  "signed_serial": 35,
+  "signed_serial": 37,
   "releases": [
     {
       "release": 1,
@@ -986,7 +986,7 @@
     },
     {
       "release": 31,
-      "status": "deprecated",
+      "status": "removed",
       "published_at": "2026-11-17T15:31:40Z",
       "pcr0": "d820a8f3d3887ae300d42e396b2aa550e70a91ad4180cbb2b30d5120c575786a1a251b56c8e4092938736ab6e3633219",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
@@ -1016,17 +1016,6 @@
         "6d7a86b534ec5ec2c15b401abd216dc8a432bf5c6f512175d1f0490d288fca39fe99b2123b4d73faba06736feaea4ff2"
       ],
       "notes": "https://staging.vettid.org/security/releases/31/",
-      "host": {
-        "tag": "release/staging/31",
-        "source_commit": "8056b695c3529aca15a8d8d616e31fed5431cfa4",
-        "measurements_sha256": "d050d88535e99afab09c064e2092507a70f3d6ffee309c5575e3423473fec101",
-        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
-        "nitro_cli_version": "1.5.0",
-        "base_ami": "ami-04048e843b318bc37",
-        "ami_revision": 0,
-        "min_instances": 0,
-        "max_instances": 2
-      },
       "log": {
         "summary": "Release 31 lets calls connect on networks that block direct connections, prepares for approval documents, and opens release 30 vaults as they are.",
         "changes": [
@@ -1042,7 +1031,8 @@
           "Built from vettid-vault commit 8056b69 (tag release/staging/31) and independently rebuilt on 2026-11-17 with a matching PCR0."
         ],
         "security": "none"
-      }
+      },
+      "ends_at": "2026-11-28T23:40:03Z"
     },
     {
       "release": 32,
@@ -1102,7 +1092,7 @@
     },
     {
       "release": 33,
-      "status": "active",
+      "status": "deprecated",
       "published_at": "2026-11-23T16:09:03Z",
       "pcr0": "7d9c299db485f6addb44087b30d7c50195d27749278fbc2b65241c1532c0ee7392780db0b11d5ba81c09a59247b19168",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
@@ -1173,7 +1163,7 @@
     },
     {
       "release": 35,
-      "status": "candidate",
+      "status": "active",
       "pcr0": "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
       "pcr2": "655df6bd0d26c1b37237ca9cec8b72c1424e0c64a0368af092ad7be8963d79ed447a3c399ef32e23fb412d72cceeba35",
@@ -1225,7 +1215,8 @@
           32,
           33
         ]
-      }
+      },
+      "published_at": "2026-11-28T23:40:03Z"
     }
   ]
 }

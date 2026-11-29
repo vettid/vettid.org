@@ -1,9 +1,50 @@
 {
-  "serial": 35,
+  "serial": 37,
   "releases": [
     {
-      "release": 33,
+      "release": 35,
       "status": "active",
+      "published_at": "2026-11-28T23:40:03Z",
+      "pcr0": "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b",
+      "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
+      "pcr2": "655df6bd0d26c1b37237ca9cec8b72c1424e0c64a0368af092ad7be8963d79ed447a3c399ef32e23fb412d72cceeba35",
+      "seal_key": "arn:aws:kms:us-east-1:347272280361:key/549bc778-91a9-4cfa-b628-45d7305b7cef",
+      "notes": "https://staging.vettid.org/security/releases/35/",
+      "tag": "release/staging/35",
+      "source_commit": "a533ed587f70ffe0d20b3a16039d134faaad050e",
+      "summary": "Release 35 fixes a crash after unlock, readies short pairing codes, sends agents' secret answers from memory only, clears more memory, opens release 33 vaults.",
+      "changes": [
+        "Release 35 opens a vault made by release 33 as it is: nothing is erased and nothing needs to be set up again.",
+        "Fixed a crash after unlocking. If your vault refused a paired agent's request soon after an unlock, such as one the agent sent while it was locked, the vault could shut itself down seconds later. Your app kept showing it unlocked. This no longer happens.",
+        "A fault in any part of your vault now ends it cleanly. VettID's servers record it as a fault, never as a lock, with where it happened and none of your data. After a fault your vault stores and sends nothing more. Your app is not told of a fault yet.",
+        "Short pairing codes: when the relay supports them, a desktop or an agent can be paired with a code of 8 letters and digits, shown as XXXX-XXXX, instead of a link. A code works for 10 minutes. Spaces, dashes and upper or lower case don't matter when it is typed.",
+        "Your vault allows 5 new pairing codes an hour and 20 a day, and 10 code requests an hour in all. A new code cancels your unused one. It never stores a code. If an answer is lost, your app asks again and gets a new code. Making a code never delays an unlock.",
+        "You can now reject a desktop or agent pairing that no device has opened yet, so a code can be rejected before anyone uses it.",
+        "Your VettID apps, desktop and connector don't offer pairing codes yet. Until they do, pairing works with a link as before.",
+        "Agents' answers that carry a secret value are no longer kept in your vault's stored outbox. They are sent once, from memory. A repeat of the request gets only a note that it was handled, and the agent asks again.",
+        "Call messages that carry the short-lived password for VettID's call relay server are also sent from memory only and never stored. If one cannot be sent while its call lasts or rings, it is dropped. Nothing is sent ahead of it out of order.",
+        "Your vault now clears more decrypted data from memory: copies of its relay key, handshake secrets, messages once handled, and held requests, answers and outbox entries once they are dropped. This includes a lock and an unlock your vault refuses.",
+        "Only your phone can decline a connection request or withdraw your own. A desktop or an agent that tries is refused at once, and nothing is held for you to approve.",
+        "Your vault now lets your app withdraw your own waiting connection request by removing it or by blocking the person. Before, both answered that nothing was found. A withdrawn request no longer sends its handshake later.",
+        "A desktop's block of a connection now needs your confirmation on your phone, as removing a connection does. Before, it ran at once.",
+        "When your vault refuses an agent setting, it now says which rule was broken, without repeating what you typed.",
+        "Folder names that differ only by a dotless i (the Turkish letter) are now treated as the same folder as I and i. A capital I with a dot above stays a different letter.",
+        "A call start or answer from your own device that your vault refuses because its signature does not check out is now recorded in your vault's log. Before, a refused start recorded nothing.",
+        "Time scale: 1 day = 1 hour (staging)",
+        "Built from vettid-vault commit a533ed5 (tag release/staging/35) and independently rebuilt on 2026-11-28 with a matching PCR0."
+      ],
+      "security": "recommended",
+      "security_text": "Release 35 fixes a vault shutting itself down seconds after an unlock when it refused a paired agent's request, while your app kept showing it unlocked. This happened to a staging vault in normal use. A fault in any part of the vault now ends it cleanly and is recorded as a fault. It also stops keeping agents' secret-value answers in the vault's stored outbox: they are sent once, from memory. It clears more decrypted data from memory. We know of no use of any of these against any vault. Your PIN and credential password were not exposed. Vaults on releases 31 to 33 are affected.",
+      "affects": [
+        31,
+        32,
+        33
+      ],
+      "listed": true
+    },
+    {
+      "release": 33,
+      "status": "deprecated",
       "published_at": "2026-11-23T16:09:03Z",
       "pcr0": "7d9c299db485f6addb44087b30d7c50195d27749278fbc2b65241c1532c0ee7392780db0b11d5ba81c09a59247b19168",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
@@ -61,8 +102,9 @@
     },
     {
       "release": 31,
-      "status": "deprecated",
+      "status": "removed",
       "published_at": "2026-11-17T15:31:40Z",
+      "ends_at": "2026-11-28T23:40:03Z",
       "pcr0": "d820a8f3d3887ae300d42e396b2aa550e70a91ad4180cbb2b30d5120c575786a1a251b56c8e4092938736ab6e3633219",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
       "pcr2": "0a122cb32e4e95ade595afdc3047b133ab9f160828af11afddba082c171a15d71c22ba523e9515172eae94eb4722d16b",
