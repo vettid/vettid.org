@@ -39,6 +39,20 @@ export const callsServerLogGroupName = (config: Pick<AppConfig, 'stage'>): strin
  */
 export const callsIssuerRoleName = (config: AppConfig): string => callsName(config, 'issuer');
 export const callsServerRoleName = (config: AppConfig): string => callsName(config, 'server');
+/** (0.3.0, §8.5) The certificate renewer's role: a fixed name, for the TLS key's policy. */
+export const callsRenewerRoleName = (config: AppConfig): string => callsName(config, 'renewer');
+
+/** (0.3.0, §8.5) The TLS certificate's key: apart from the TURN secret's, which only the operator may encrypt under (§8.3). */
+export const CALLS_TLS_KEY_ALIAS = 'alias/vettid-org-calls-tls';
+/**
+ * (0.3.0, §8.5) The two secrets under the TLS key, `{ key, chain }` and the
+ * ACME account. As the TURN secret, no stack creates them: the operator
+ * creates both empty (`{}`), and the renewer only puts values.
+ */
+export const callsTlsCertSecretName = (config: Pick<AppConfig, 'stage'>): string => `vettid-org/${config.stage}/calls/tls-cert`;
+export const callsAcmeAccountSecretName = (config: Pick<AppConfig, 'stage'>): string => `vettid-org/${config.stage}/calls/acme-account`;
+/** (0.3.0, §8.5, §10) The renewer's log, 14 days: one line per run, never a key, a token or a record value. */
+export const callsRenewerLogGroupName = (config: Pick<AppConfig, 'stage'>): string => `/vettid-org/${config.stage}/calls-renewer`;
 /** The metrics namespace of the issuer and of `turn-agent` (§10). */
 export const callsMetricsNamespace = (config: Pick<AppConfig, 'stage'>): string => `vettid-org/${config.stage}/calls`;
 
@@ -55,8 +69,18 @@ export const callsMetricsNamespace = (config: Pick<AppConfig, 'stage'>): string 
  *    can read it; the administrator statement carries no cryptographic
  *    action and no `kms:CreateGrant`.
  *  - **Not the secret.** Created by the operator under the key.
- *  - **The log groups** `/vettid-org/<stage>/calls-issuer` and
- *    `/vettid-org/<stage>/calls-server`, 14 days: here, not with the
+ *  - (0.3.0, §8.5) **The TLS key** `alias/vettid-org-calls-tls`, for the
+ *    two secrets `vettid-org/<stage>/calls/tls-cert` and
+ *    `.../acme-account` (created empty by the operator, not here). The
+ *    renewer's role may encrypt and decrypt for both; the server's role
+ *    may decrypt the certificate secret only; the owner's role may create
+ *    the secrets and put values (`GenerateDataKey`) but not read them: its
+ *    `Decrypt` is only Secrets Manager's key-access check at creation
+ *    (encryption context `SecretVersionId` = `RequestToValidateKeyAccess`).
+ *    The issuer has nothing under it. No `kms:CreateGrant`.
+ *  - **The log groups** `/vettid-org/<stage>/calls-issuer`,
+ *    `/vettid-org/<stage>/calls-server` and (0.3.0)
+ *    `/vettid-org/<stage>/calls-renewer`, 14 days: here, not with the
  *    services, because a service stack whose first deployment fails is
  *    rolled back and deleted and its log must survive that.
  *  - **The alarm topic** `vettid-org-calls-alerts`, emailed to the admin
@@ -85,7 +109,23 @@ export class VettidOrgCallsDataStack extends cdk.Stack {
     // rolls back (see VettidOrgPushDataStack).
     const retainOnceCreated = cdk.RemovalPolicy.RETAIN_ON_UPDATE_OR_DELETE;
     const viaSecretsManager = { StringEquals: { 'kms:ViaService': `secretsmanager.${this.region}.amazonaws.com` } };
-    const secretArn = `arn:${this.partition}:secretsmanager:${this.region}:${this.account}:secret:${callsSecretName(config)}-??????`;
+    const secretArnOf = (name: string) => `arn:${this.partition}:secretsmanager:${this.region}:${this.account}:secret:${name}-??????`;
+    const secretArn = secretArnOf(callsSecretName(config));
+    const roleArn = (role: string) => `arn:${this.partition}:iam::${this.account}:role/${role}`;
+    // Administration, and no cryptographic action, no kms:CreateGrant.
+    const administer = () => new iam.PolicyStatement({
+      sid: 'AdministerButNotDecrypt',
+      principals: [new iam.AccountRootPrincipal()],
+      actions: [
+        'kms:Describe*', 'kms:Get*', 'kms:List*',
+        'kms:CreateAlias', 'kms:UpdateAlias', 'kms:DeleteAlias',
+        'kms:PutKeyPolicy', 'kms:UpdateKeyDescription',
+        'kms:EnableKey', 'kms:DisableKey', 'kms:EnableKeyRotation', 'kms:DisableKeyRotation',
+        'kms:TagResource', 'kms:UntagResource', 'kms:RevokeGrant', 'kms:RetireGrant',
+        'kms:ScheduleKeyDeletion', 'kms:CancelKeyDeletion',
+      ],
+      resources: ['*'],
+    });
 
     const key = new kms.Key(this, 'Key', {
       alias: CALLS_KEY_ALIAS,
@@ -94,19 +134,7 @@ export class VettidOrgCallsDataStack extends cdk.Stack {
       removalPolicy: retain,
       policy: new iam.PolicyDocument({
         statements: [
-          new iam.PolicyStatement({
-            sid: 'AdministerButNotDecrypt',
-            principals: [new iam.AccountRootPrincipal()],
-            actions: [
-              'kms:Describe*', 'kms:Get*', 'kms:List*',
-              'kms:CreateAlias', 'kms:UpdateAlias', 'kms:DeleteAlias',
-              'kms:PutKeyPolicy', 'kms:UpdateKeyDescription',
-              'kms:EnableKey', 'kms:DisableKey', 'kms:EnableKeyRotation', 'kms:DisableKeyRotation',
-              'kms:TagResource', 'kms:UntagResource', 'kms:RevokeGrant', 'kms:RetireGrant',
-              'kms:ScheduleKeyDeletion', 'kms:CancelKeyDeletion',
-            ],
-            resources: ['*'],
-          }),
+          administer(),
           new iam.PolicyStatement({
             // The operator of §8.3: the owner's Identity Center role creates,
             // fills and rotates the secret (Secrets Manager needs both
@@ -125,7 +153,7 @@ export class VettidOrgCallsDataStack extends cdk.Stack {
                 actions: ['kms:Decrypt'],
                 resources: ['*'],
                 conditions: {
-                  ArnEquals: { 'aws:PrincipalArn': `arn:${this.partition}:iam::${this.account}:role/${role}` },
+                  ArnEquals: { 'aws:PrincipalArn': roleArn(role) },
                   ...viaSecretsManager,
                   StringLike: { 'kms:EncryptionContext:SecretARN': secretArn },
                 },
@@ -136,7 +164,77 @@ export class VettidOrgCallsDataStack extends cdk.Stack {
     });
     publishRef(this, config, 'calls/key-arn', key.keyArn);
 
-    for (const [cid, name] of [['IssuerLogs', callsIssuerLogGroupName(config)], ['ServerLogs', callsServerLogGroupName(config)]]) {
+    // (0.3.0, §8.5) The TLS key: the certificate secret and the ACME account
+    // secret. Every statement but the administrator's is through Secrets
+    // Manager and for these secrets only (their encryption context).
+    const viaSm = `secretsmanager.${this.region}.amazonaws.com`;
+    const certArn = secretArnOf(callsTlsCertSecretName(config));
+    const accountArn = secretArnOf(callsAcmeAccountSecretName(config));
+    const tlsKey = new kms.Key(this, 'TlsKey', {
+      alias: CALLS_TLS_KEY_ALIAS,
+      description: 'VettID calling service TLS certificate and ACME account (CALLING-SERVICE 8.5)',
+      enableKeyRotation: true,
+      removalPolicy: retain,
+      policy: new iam.PolicyDocument({
+        statements: [
+          administer(),
+          // The operator creates both secrets empty (`{}`) and may put `{}`
+          // later (runbooks 11, 12): GenerateDataKey. It does not read them.
+          new iam.PolicyStatement({
+            sid: 'OwnerCreatesSecrets',
+            principals: [ownerTrust(this.account)],
+            actions: ['kms:GenerateDataKey'],
+            resources: ['*'],
+            conditions: {
+              StringEquals: { 'kms:ViaService': viaSm },
+              StringLike: { 'kms:EncryptionContext:SecretARN': [certArn, accountArn] },
+            },
+          }),
+          // CreateSecret under a customer key also has Secrets Manager call
+          // Decrypt once to check the caller's access, with the version id
+          // `RequestToValidateKeyAccess`, and discard the result. That call
+          // only: no version the renewer wrote has that id, so the owner's
+          // role cannot read the TLS key or the account key through it.
+          new iam.PolicyStatement({
+            sid: 'OwnerKeyAccessCheck',
+            principals: [ownerTrust(this.account)],
+            actions: ['kms:Decrypt'],
+            resources: ['*'],
+            conditions: {
+              StringEquals: { 'kms:ViaService': viaSm, 'kms:EncryptionContext:SecretVersionId': 'RequestToValidateKeyAccess' },
+              StringLike: { 'kms:EncryptionContext:SecretARN': [certArn, accountArn] },
+            },
+          }),
+          new iam.PolicyStatement({
+            sid: 'RenewerReadsAndPuts',
+            principals: [new iam.AccountRootPrincipal()],
+            actions: ['kms:GenerateDataKey', 'kms:Decrypt'],
+            resources: ['*'],
+            conditions: {
+              ArnEquals: { 'aws:PrincipalArn': roleArn(callsRenewerRoleName(config)) },
+              StringEquals: { 'kms:ViaService': viaSm },
+              StringLike: { 'kms:EncryptionContext:SecretARN': [certArn, accountArn] },
+            },
+          }),
+          new iam.PolicyStatement({
+            sid: 'ServerReadsCertificate',
+            principals: [new iam.AccountRootPrincipal()],
+            actions: ['kms:Decrypt'],
+            resources: ['*'],
+            conditions: {
+              ArnEquals: { 'aws:PrincipalArn': roleArn(callsServerRoleName(config)) },
+              StringEquals: { 'kms:ViaService': viaSm },
+              StringLike: { 'kms:EncryptionContext:SecretARN': certArn },
+            },
+          }),
+        ],
+      }),
+    });
+    publishRef(this, config, 'calls/tls-key-arn', tlsKey.keyArn);
+
+    for (const [cid, name] of [
+      ['IssuerLogs', callsIssuerLogGroupName(config)], ['ServerLogs', callsServerLogGroupName(config)], ['RenewerLogs', callsRenewerLogGroupName(config)],
+    ]) {
       new logs.LogGroup(this, cid, { logGroupName: name, retention: logs.RetentionDays.TWO_WEEKS, removalPolicy: retainOnceCreated });
     }
 
@@ -157,5 +255,6 @@ export class VettidOrgCallsDataStack extends cdk.Stack {
     }
 
     new cdk.CfnOutput(this, 'KeyArn', { value: key.keyArn });
+    new cdk.CfnOutput(this, 'TlsKeyArn', { value: tlsKey.keyArn, description: 'Create the two TLS secrets empty ({}) under this key (RUNBOOK "Calling service", TLS on 443 step 1)' });
   }
 }
