@@ -1,8 +1,8 @@
 ---
 title: CALLING-SERVICE
 status: approved by the owner 2026-10-12 (D12–D26 of CALLS-PLAN §13.5; D23 as (c))
-version: 0.3.0
-date: 2026-11-27
+version: 0.3.1
+date: 2026-11-29
 owner: Al Liebl (Mesmer)
 component: calling-service (optional, media plane only): a STUN/TURN server and a credential issuer
 related:
@@ -77,6 +77,27 @@ changelog:
     pool (§5.2, §8.5); the compromise rows, with the
     window a stolen key stays usable (§7.6); metrics and alarms (§10);
     runbook items (§11); what C5 still has to find out (§13)
+  - 0.3.1 (2026-11-29): erratum, for the owner's approval. §8.5, §10
+    and §11 are brought in line with what was built and reviewed in
+    vettid-calls #9 and #10 and vettid.org #681 and #682:
+    - the renewer's invoke policy is an `AWS::Lambda::ResourcePolicy`,
+      not a custom resource. It also denies `InvokeAsync` and
+      `InvokeFunctionUrl`, and is proven live on a scratch function
+      before the first deployment (runbook 10 step 2);
+    - asynchronous invocations older than 5 minutes are dropped, and
+      the input is strict;
+    - `rollover` stores its new key as pending first, and nothing else
+      runs while one is pending;
+    - a certificate secret that cannot be read fails the run at
+      `cert_read` before anything is issued or revoked, and
+      `tls_life_left` is not put then;
+    - only certificates of the renewer's own kind are listed;
+    - `CALLS_ACME_PROFILE`;
+    - the operator's `Decrypt` for Secrets Manager's key-access check
+      at creation only;
+    - `tls-certificate` as built, and expected to fire from runbook 10
+      step 4 until a day after step 5;
+    - `{}` is put with the CLI or the API, not the console
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -654,18 +675,33 @@ arm64, built reproducibly and pinned like the issuer):
   `lambda:InvokeFunction` to every other principal**, in **one** `Deny`
   statement whose conditions are combined: `aws:PrincipalArn` is not the
   operator's role **and** `aws:SourceArn` is not the rule. (As two
-  statements, each would deny one of the two callers.) The policy is
-  set whole through the function's `PutResourcePolicy` (a custom
-  resource in CDK: `AWS::Lambda::Permission` can only allow). That a
-  function's resource policy accepts this `Deny` is to be confirmed
-  against the AWS API when the stack is built; if it does not, the
-  stack's pull request says so and this section is corrected before any
-  deployment. Its result and its log carry no key material. Reserved concurrency 1; a
+  statements, each would deny one of the two callers.) (0.3.1) The
+  policy is set whole as an `AWS::Lambda::ResourcePolicy`,
+  CloudFormation's form of `PutResourcePolicy` (vettid.org #682). The
+  `Deny` names `lambda:InvokeFunction`, `lambda:InvokeAsync` and
+  `lambda:InvokeFunctionUrl`, on the function's ARN and `ARN:*`. The
+  rule's `Allow` (with `aws:SourceArn` the rule and `aws:SourceAccount`
+  the account) is in the same document and names the function's ARN.
+  No `AWS::Lambda::Permission` is made for the function, since AWS warns
+  that the two overwrite each other; no version or alias is published,
+  since each would have a policy of its own. **Before the renewer is
+  first deployed** (runbook 10 step 2), the same policy is proven on a
+  scratch function: a role whose own policy allows `lambda:*` is refused
+  unqualified, on `:$LATEST`, through `InvokeAsync` and through a
+  function URL; the owner's role and a rule with the named ARN get
+  through. The results are recorded in the runbook. That run also
+  settles whether `PutResourcePolicy` accepts and evaluates
+  `lambda:InvokeAsync`, which AWS's list of resource-policy actions
+  does not name; if it does not, it comes out of the `Deny`. Its result and its log carry no key material. Reserved concurrency 1; a
   timeout of 5 minutes with an internal deadline of 4, after which it
   stops, deletes its TXT record and fails; **no retries** (asynchronous
   `MaximumRetryAttempts` 0, and none on the schedule's target), so a bug
-  after an issuance cannot spend the weekly limit; `renewer-errors`
-  alarms on any error (§10).
+  after an issuance cannot spend the weekly limit; (0.3.1) an
+  asynchronous invocation older than 5 minutes is dropped
+  (`MaximumEventAgeInSeconds` 300), so a run held back behind another
+  does not start hours late; `renewer-errors` alarms on any error
+  (§10). (0.3.1) The input is strict: a field it does not know fails the
+  invocation, so a misspelt `serials` is never read as "none given".
 - **Its actions** (the input's `action`):
   - `register`: when the account secret holds no account, makes an
     account key, registers (agreeing to the terms) and stores the key
@@ -694,13 +730,42 @@ arm64, built reproducibly and pinned like the issuer):
     key. Each outcome is logged by serial; nothing to revoke is said so
     and is not a failure;
   - `rollover`: a new account key (RFC 8555 §7.3.5); the account URL,
-    and so the CAA record, stay;
+    and so the CAA record, stay. (0.3.1) The new key is stored in the
+    account secret as `pending` before the CA is asked, so a failure
+    between the CA's switch and the put cannot lose the account. While a
+    key is pending, every other action fails at step `account`, so the
+    daily renew stops and `renewer-errors` and `tls-certificate` fire,
+    until `rollover` is run again. That run asks the CA which account
+    the pending key has (RFC 8555 §7.3.1, `onlyReturnExisting`). If it
+    is ours, the CA switched, and the key is promoted. If it has none,
+    the rollover is tried again with the same key. If it is another
+    account's, the run fails and nothing changes;
   - `register` again, for an account an attacker has rolled over or
     deactivated: only once the operator has put `{}` in the account
     secret (runbook 12).
 - **The account:** with `stagingCallsAcmeAccount` set, every action but
   `register` first checks that the stored account URL is that one, and
   fails at step `account` if not.
+- (0.3.1) **What is held, read first.** What the certificate secret
+  holds decides what `renew` issues and what `revoke` may revoke. A read
+  of it that fails (Secrets Manager, a right taken away) therefore fails
+  `renew`, `force`, `rekey` and `revoke` at step `cert_read`, before
+  anything is issued or revoked; it never counts as "nothing held".
+  - A held leaf that parses but does not verify for the renewer is
+    still the current certificate for `revoke`, because the server's
+    roots are not the renewer's and it may be serving it. `renew`
+    replaces it.
+  - `rekey` passes the leaf it just issued as the current one; it does
+    not read it back.
+  - A held leaf missing from the list (an account put that failed after
+    the certificate put) is listed by the next run, but only if it
+    verifies for the server's name alone, as the renewer's own
+    issuances do. A certificate put in the secret by hand is not this
+    account's to revoke.
+- (0.3.1) **The profile:** `CALLS_ACME_PROFILE`, `classic` by default
+  and set to it by the stack. `none` asks for the CA's default, for a
+  CA without profiles. A profile the CA's directory does not list fails
+  the order before it is sent.
 - **Issuing:** DNS-01 on Route 53 through the ACME client of
   `golang.org/x/crypto/acme`: it writes the TXT record, waits until
   Route 53 reports the change `INSYNC`, answers the challenge, waits
@@ -735,7 +800,13 @@ only the operator may encrypt under it (§8.3). Its policy, written as
 §8.3's is:
 
 - the operator's administrator role administers the key and may
-  `GenerateDataKey` under it, to create the two secrets;
+  `GenerateDataKey` under it, to create the two secrets. (0.3.1) Also
+  `kms:Decrypt`, but only with `kms:EncryptionContext:SecretVersionId`
+  equal to `RequestToValidateKeyAccess`. That is the one call Secrets
+  Manager makes, and discards, to check the caller's access when a
+  secret is created under a customer-managed key. A real version's id
+  is never that value, so the operator still cannot read either secret
+  (vettid.org #681);
 - the renewer's role: as above;
 - the instance's role: `kms:Decrypt` only, through Secrets Manager, with
   `kms:EncryptionContext:SecretARN` the certificate secret; no put
@@ -899,7 +970,8 @@ address, a username or a single request is kept anywhere.
 - (0.3.0) **The renewer.** On every run, success or not: `renew{outcome}`
   (`kept`, `issued`, `registered`, `revoked`, `failed`), and `tls_life_left` (the
   held certificate's remaining validity as a percentage of its lifetime,
-  0 when there is none). Log: one line per run with the action, the
+  0 when there is none; (0.3.1) not put at all when the certificate
+  secret could not be read, rather than a false 0). Log: one line per run with the action, the
   outcome, the account URL (not a secret) and, on failure, the step;
   never a key, a token or a record value. 14 days.
 - **No VPC flow logs** on this network: they would be a record of which
@@ -928,7 +1000,7 @@ address, a username or a single request is kept anywhere.
 | `issuer-errors` | any `internal`; more than 25 refused attestations in an hour |
 | `issuer-invocations` | more than 1,000 invocations of the issuer's function in 5 minutes (a flood costs money; also on the stub) |
 | `issuer-manifest` | manifest refresh failing for an hour |
-| (0.3.0) `tls-certificate` | `tls_life_left` under 20 (a renewal is due at 33), or any `failed`, or no `renew` metric for 2 days (missing data breaches) |
+| (0.3.0) `tls-certificate` | `tls_life_left` under 20 (a renewal is due at 33), or any `failed`, or no `renew` metric for 2 days (missing data breaches). (0.3.1) As built (vettid.org #682), a composite that mails, on OK too, of two that do not: `-life` (the day's minimum under 20, or a `failed`) and `-runs` (no `renew` datum of any outcome for 2 days) |
 | (0.3.0) `renewer-errors` | any error of the renewer's function (it is never retried, §8.5) |
 | (0.3.0) `turn-no-tls` | only while TLS is switched on: `tls` under 1 for 30 minutes. Missing data does not breach: a server that is not running is `no-turn-heartbeat`'s, and the daily stop's |
 | (0.3.0) `turn-tls-served` | only while TLS is switched on: `tls_served_life_left` under 20 for 30 minutes (coturn serves an old certificate: a reload that did not take) |
@@ -969,13 +1041,20 @@ stacks' pull request (not in this one). Its parts:
 10. (0.3.0) **TLS on 443, first deployment:**
     1. the data stack (the second key); the operator creates the two
        empty secrets (§8.5);
-    2. the service stack with the renewer, TLS switched off; the
-       renewer has no schedule yet, so no renewer alarm fires before
-       step 5;
+    2. (0.3.1) **first, the live check of the invoke `Deny`** on a
+       scratch function with the same resource policy (§8.5): a role
+       whose own policy allows `lambda:*` gets AccessDenied, unqualified,
+       on `:$LATEST`, through `InvokeAsync` and through a function URL;
+       the owner's role and a rule with the named ARN get through. The
+       results go here. Then the service stack with the renewer
+       (`stagingCallsRenewer`), TLS switched off; the renewer has no
+       schedule and no alarms yet;
     3. the operator invokes the renewer with `register`: it registers
        the account and logs its URL;
     4. commit the URL to `stagingCallsAcmeAccount` and deploy (the CAA
-       record and the renewer's schedule);
+       record, the renewer's schedule and its alarms). (0.3.1)
+       `tls-certificate` is expected to fire from here until about a
+       day after step 5, because `register`'s run put `tls_life_left` 0;
     5. invoke the renewer with `renew`: it issues;
     6. set `stagingCallsTurnTls` and deploy: within 10 minutes the
        server listens on 443, `tls` is 1, and the issuer lists
@@ -998,14 +1077,21 @@ stacks' pull request (not in this one). Its parts:
     their certificates' end (§7.6). A compromised key is handled with
     `rekey`, never with `{}`: putting `{}` in the certificate secret
     takes TLS off (`turn-agent` restarts coturn without it) but
-    revokes nothing.
+    revokes nothing. (0.3.1) Whenever `{}` is put in either TLS secret,
+    it is put with the CLI or the API (`put-secret-value`), never in the
+    console: the console's edit flow decrypts the current value first,
+    which the operator's role may not do (§8.5), and it would show the
+    key if it could.
 12. (0.3.0) **A compromised ACME account key:** invoke the renewer with
     `rollover` (RFC 8555 §7.3.5): a new account key, the same account
     URL, so the CAA record stays; then `rekey`. If the attacker rolled
     the account over or deactivated it first: put `{}` in the account
     secret, `register`, commit the new URL to `stagingCallsAcmeAccount`
     and deploy (the CAA record now names only the new account), then
-    `rekey`.
+    `rekey`. (0.3.1) `{}` goes in with the CLI or the API, as in 11. A
+    `rollover` that fails leaves its new key pending, and every other
+    action, the daily renew included, fails at step `account` until
+    `rollover` is run again and settles which key the CA holds (§8.5).
 
 ## 12. Not in C2
 
