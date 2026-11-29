@@ -375,7 +375,28 @@ export interface CallsConfig {
    * server (VPC, instance, addresses, its alarms) is not built.
    */
   readonly turnImage: string | undefined;
+  /**
+   * (CALLING-SERVICE 0.3.0 §8.5) The certificate renewer's function
+   * archive, pinned by SHA-256 as the issuer's (context
+   * `stagingCallsRenewer`, `<release URL>@sha256:<64 hex>`, and
+   * `stagingCallsRenewerFile`). Unset: no renewer.
+   */
+  readonly renewer: { readonly url: string; readonly sha256: string; readonly file: string } | undefined;
+  /**
+   * (§8.5) The ACME account's URL, which `register` logs (context
+   * `stagingCallsAcmeAccount`). Set: the renewer's schedule, the CAA
+   * record naming the account, and the renewer's alarms; every action
+   * but `register` checks the stored account is this one. Unset until
+   * runbook 10 step 4.
+   */
+  readonly acmeAccount: string | undefined;
 }
+
+/**
+ * (§8.5) A Let's Encrypt production account's URL, the only CA the
+ * renewer is for and the value the CAA record's `accounturi` names.
+ */
+export const LETS_ENCRYPT_ACCOUNT_URL = /^https:\/\/acme-v02\.api\.letsencrypt\.org\/acme\/acct\/[0-9]{1,20}$/;
 
 /**
  * The calling service from context (the staging app only; the prod app
@@ -384,6 +405,8 @@ export interface CallsConfig {
  *   -c callsStages=staging -c callsIssuerStub=true          (the handshake test)
  *   -c callsStages=staging -c stagingCallsIssuer=<url>@sha256:<hex> -c stagingCallsIssuerFile=<path>
  *   -c stagingCallsTurnImage=ghcr.io/vettid/vettid-calls/turn@sha256:<hex>   (builds the TURN server)
+ *   -c stagingCallsRenewer=<url>@sha256:<hex> -c stagingCallsRenewerFile=<path>   (the certificate renewer, §8.5)
+ *   -c stagingCallsAcmeAccount=https://acme-v02.api.letsencrypt.org/acme/acct/<n>   (its schedule, CAA, alarms)
  *
  * There is no production calling service (CALLS-PLAN D25: production's DNS
  * Firewall does not admit its name, and production has no `calls_url`), so
@@ -406,8 +429,12 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
   const archive = String(node.tryGetContext('stagingCallsIssuer') ?? '');
   const file = String(node.tryGetContext('stagingCallsIssuerFile') ?? '');
   const turnImage = String(node.tryGetContext('stagingCallsTurnImage') ?? '');
+  const renewerArchive = String(node.tryGetContext('stagingCallsRenewer') ?? '');
+  const renewerFile = String(node.tryGetContext('stagingCallsRenewerFile') ?? '');
+  const acmeAccount = String(node.tryGetContext('stagingCallsAcmeAccount') ?? '');
   if (!listed.includes(stage)) {
-    for (const [k, v] of [['callsIssuerStub', stubOn ? 'true' : ''], ['stagingCallsIssuer', archive], ['stagingCallsIssuerFile', file], ['stagingCallsTurnImage', turnImage]]) {
+    for (const [k, v] of [['callsIssuerStub', stubOn ? 'true' : ''], ['stagingCallsIssuer', archive], ['stagingCallsIssuerFile', file], ['stagingCallsTurnImage', turnImage],
+      ['stagingCallsRenewer', renewerArchive], ['stagingCallsRenewerFile', renewerFile], ['stagingCallsAcmeAccount', acmeAccount]]) {
       if (v) throw new Error(`context ${k} is set but callsStages does not name "${stage}"`);
     }
     return undefined;
@@ -426,7 +453,28 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
   if (turnImage && !/^[a-z0-9][a-z0-9._\/-]*@sha256:[0-9a-f]{64}$/.test(turnImage)) {
     throw new Error(`context stagingCallsTurnImage: expected an image pinned by digest (…@sha256:<64 hex>), got ${JSON.stringify(turnImage)}`);
   }
-  return { host: `calls.${zoneName}`, turnHost: `turn.${zoneName}`, issuer, turnImage: turnImage || undefined };
+  let renewer: CallsConfig['renewer'];
+  if (renewerArchive || renewerFile) {
+    const m = /^(https:\/\/[^\s@#]+)@sha256:([0-9a-f]{64})$/.exec(renewerArchive);
+    if (!m) throw new Error(`context stagingCallsRenewer: expected <https URL>@sha256:<64 hex>, got ${JSON.stringify(renewerArchive)}`);
+    if (!renewerFile) throw new Error('context stagingCallsRenewerFile: the downloaded archive is needed with stagingCallsRenewer');
+    renewer = { url: m[1], sha256: m[2], file: renewerFile };
+    // The renewer is built in the service stack, which needs an issuer:
+    // without one it would be skipped silently.
+    if (issuer.kind === 'none') throw new Error('context stagingCallsRenewer: needs an issuer (callsIssuerStub or stagingCallsIssuer); the service stack is not built without one');
+  }
+  if (acmeAccount) {
+    if (!LETS_ENCRYPT_ACCOUNT_URL.test(acmeAccount)) {
+      throw new Error(`context stagingCallsAcmeAccount: expected a Let's Encrypt account URL (https://acme-v02.api.letsencrypt.org/acme/acct/<n>), got ${JSON.stringify(acmeAccount)}`);
+    }
+    // The account names the renewer's schedule and the CAA record: without
+    // the renewer there is nothing to schedule (runbook 10 steps 2 and 4).
+    if (!renewer) throw new Error('context stagingCallsAcmeAccount: needs the renewer (stagingCallsRenewer)');
+  }
+  return {
+    host: `calls.${zoneName}`, turnHost: `turn.${zoneName}`, issuer, turnImage: turnImage || undefined,
+    renewer, acmeAccount: acmeAccount || undefined,
+  };
 }
 
 /**
