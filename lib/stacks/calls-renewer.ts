@@ -1,0 +1,277 @@
+import * as cdk from 'aws-cdk-lib';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import * as route53 from 'aws-cdk-lib/aws-route53';
+import { Construct } from 'constructs';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { AppConfig } from '../config';
+import { OWNER_PERMISSION_SET } from '../constructs/owner-trust';
+import { readRef } from '../constructs/ssm-refs';
+import {
+  callsAcmeAccountSecretName, callsName, callsRenewerLogGroupName, callsRenewerRoleName, callsTlsCertSecretName,
+} from './calls-data-stack';
+
+/** §8.5: the function's limit; the renewer stops itself at 4 minutes. */
+export const CALLS_RENEWER_TIMEOUT = cdk.Duration.minutes(5);
+/** §8.5: once a day, at a fixed minute off the hour. */
+export const CALLS_RENEW_SCHEDULE = 'cron(17 4 * * ? *)';
+/** §10 `tls-certificate`: under 20 % of the lifetime left (a renewal is due at 33). */
+export const CALLS_TLS_LIFE_ALARM = 20;
+/** The renewer's own metric namespace (§8.5 "its own metric namespace"). */
+export const callsRenewerNamespace = (config: Pick<AppConfig, 'stage'>): string => `vettid-org/${config.stage}/calls-renewer`;
+/** The schedule's rule, by name: the function's resource policy names it before it exists. */
+export const callsRenewerRuleName = (config: AppConfig): string => callsName(config, 'renewer-daily');
+/** renew{outcome} (§10). */
+export const CALLS_RENEW_OUTCOMES = ['kept', 'issued', 'registered', 'revoked', 'failed'] as const;
+
+export interface CallsRenewerProps {
+  readonly config: AppConfig;
+  readonly zone: route53.IHostedZone;
+  /** The data stack's alarm topic ARN. */
+  readonly topicArn: string;
+}
+
+/**
+ * The certificate renewer (CALLING-SERVICE 0.3.0 §8.5): the vettid-calls
+ * `calls-renewer` archive as a function, its role, its resource policy and,
+ * once `stagingCallsAcmeAccount` is set, its daily schedule, the server
+ * name's CAA record and its alarms (runbook 10 steps 2 and 4).
+ *
+ *  - **Who may invoke it:** the schedule's rule and the owner's Identity
+ *    Center role. The function's whole resource policy is set with
+ *    `AWS::Lambda::ResourcePolicy` (PutResourcePolicy), which, unlike
+ *    `AWS::Lambda::Permission`, can deny: one `Deny` of
+ *    `lambda:InvokeFunction` to every principal whose ARN is not the
+ *    owner's role **and** whose source is not the rule. Its statements
+ *    name the function's ARN and `ARN:*`. No `AWS::Lambda::Permission`
+ *    is made for this function (the two must not be mixed), and no
+ *    version or alias is published.
+ *  - **Never retried:** asynchronous `MaximumRetryAttempts` 0, and 0 on
+ *    the schedule's target; reserved concurrency 1, so two runs cannot
+ *    overlap (the code itself does not prevent it).
+ *  - **Its rights**, and nothing else: the one TXT record
+ *    `_acme-challenge.<server name>` (UPSERT and DELETE) in the stage's
+ *    zone and `GetChange`; `GetSecretValue` and `PutSecretValue` on the
+ *    two TLS secrets; `GenerateDataKey` and `Decrypt` under the TLS key
+ *    for those secrets (the key's own policy says the same); its metrics
+ *    and its log.
+ */
+export class CallsRenewer extends Construct {
+  readonly fn: lambda.Function;
+
+  constructor(scope: Construct, id: string, props: CallsRenewerProps) {
+    super(scope, id);
+    const stack = cdk.Stack.of(this);
+    const { config, zone } = props;
+    const calls = config.calls!;
+    const archive = calls.renewer!;
+    const namespace = callsRenewerNamespace(config);
+    const name = callsName(config, 'renewer');
+    const secretArn = (n: string) => `arn:${stack.partition}:secretsmanager:${stack.region}:${stack.account}:secret:${n}-??????`;
+    const secrets = [secretArn(callsTlsCertSecretName(config)), secretArn(callsAcmeAccountSecretName(config))];
+    const record = `_acme-challenge.${calls.turnHost}`;
+
+    // ---- Its role ------------------------------------------------------------
+    const role = new iam.Role(this, 'Role', {
+      roleName: callsRenewerRoleName(config),
+      description: 'VettID calling service certificate renewer: the one DNS-01 TXT record, the two TLS secrets, its metrics and log',
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+    });
+    role.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'RenewerLog',
+      actions: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+      resources: [`arn:${stack.partition}:logs:${stack.region}:${stack.account}:log-group:${callsRenewerLogGroupName(config)}:*`],
+    }));
+    role.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'ChallengeRecord',
+      actions: ['route53:ChangeResourceRecordSets'],
+      resources: [zone.hostedZoneArn],
+      conditions: {
+        'ForAllValues:StringEquals': {
+          'route53:ChangeResourceRecordSetsNormalizedRecordNames': [record],
+          'route53:ChangeResourceRecordSetsRecordTypes': ['TXT'],
+          'route53:ChangeResourceRecordSetsActions': ['UPSERT', 'DELETE'],
+        },
+      },
+    }));
+    role.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'ChallengeRecordInSync',
+      actions: ['route53:GetChange'],
+      resources: [`arn:${stack.partition}:route53:::change/*`],
+    }));
+    role.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'TlsSecrets',
+      actions: ['secretsmanager:GetSecretValue', 'secretsmanager:PutSecretValue'],
+      resources: secrets,
+    }));
+    role.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'TlsKey',
+      actions: ['kms:GenerateDataKey', 'kms:Decrypt'],
+      resources: [readRef(this, config, 'calls/tls-key-arn')],
+      conditions: {
+        StringEquals: { 'kms:ViaService': `secretsmanager.${stack.region}.amazonaws.com` },
+        StringLike: { 'kms:EncryptionContext:SecretARN': secrets },
+      },
+    }));
+    role.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'OwnMetrics',
+      actions: ['cloudwatch:PutMetricData'],
+      resources: ['*'], // PutMetricData has no resource-level permissions
+      conditions: { StringEquals: { 'cloudwatch:namespace': namespace } },
+    }));
+
+    // ---- The function: the archive pinned by SHA-256 (§8.5, as the issuer's) ----
+    const got = createHash('sha256').update(readFileSync(archive.file)).digest('hex');
+    if (got !== archive.sha256) {
+      throw new Error(`context stagingCallsRenewerFile: SHA-256 is ${got}, the pinned one (stagingCallsRenewer) is ${archive.sha256}`);
+    }
+    const environment: Record<string, string> = {
+      CALLS_TURN_HOST: calls.turnHost,
+      CALLS_TLS_SECRET_ID: callsTlsCertSecretName(config),
+      CALLS_ACME_ACCOUNT_SECRET_ID: callsAcmeAccountSecretName(config),
+      CALLS_ZONE_ID: zone.hostedZoneId,
+      CALLS_METRICS_NAMESPACE: namespace,
+    };
+    if (calls.acmeAccount) environment.CALLS_ACME_ACCOUNT = calls.acmeAccount;
+    this.fn = new lambda.Function(this, 'Function', {
+      functionName: name,
+      description: 'VettID calling service certificate renewer (CALLING-SERVICE 8.5): Let\'s Encrypt, DNS-01',
+      runtime: lambda.Runtime.PROVIDED_AL2023,
+      architecture: lambda.Architecture.ARM_64,
+      handler: 'bootstrap',
+      code: lambda.Code.fromAsset(archive.file),
+      role,
+      memorySize: 128,
+      timeout: CALLS_RENEWER_TIMEOUT,
+      reservedConcurrentExecutions: 1,
+      retryAttempts: 0,
+      environment,
+      loggingFormat: lambda.LoggingFormat.JSON,
+      systemLogLevelV2: lambda.SystemLogLevel.WARN,
+      logGroup: logs.LogGroup.fromLogGroupName(this, 'Logs', callsRenewerLogGroupName(config)),
+    });
+    const fn = this.fn;
+
+    // ---- Who may invoke it: the whole resource policy (§8.5) ----------------------
+    const ruleArn = `arn:${stack.partition}:events:${stack.region}:${stack.account}:rule/${callsRenewerRuleName(config)}`;
+    const ownerRole = `arn:${stack.partition}:iam::${stack.account}:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_${OWNER_PERMISSION_SET}_*`;
+    const fnResources = [fn.functionArn, `${fn.functionArn}:*`];
+    const statements: Record<string, unknown>[] = [];
+    if (calls.acmeAccount) {
+      statements.push({
+        Sid: 'ScheduleInvokes',
+        Effect: 'Allow',
+        Principal: { Service: 'events.amazonaws.com' },
+        Action: 'lambda:InvokeFunction',
+        Resource: fnResources,
+        Condition: { ArnEquals: { 'aws:SourceArn': ruleArn }, StringEquals: { 'aws:SourceAccount': stack.account } },
+      });
+    }
+    // One statement: its conditions are ANDed, so it denies a caller that is
+    // neither the owner's role nor the rule. (A caller with no principal ARN,
+    // a service, meets the first; the rule's invocations fail the second.)
+    statements.push({
+      Sid: 'NobodyElseInvokes',
+      Effect: 'Deny',
+      Principal: '*',
+      Action: ['lambda:InvokeFunction', 'lambda:InvokeAsync'],
+      Resource: fnResources,
+      Condition: { ArnNotLike: { 'aws:PrincipalArn': ownerRole }, ArnNotEquals: { 'aws:SourceArn': ruleArn } },
+    });
+    new lambda.CfnResourcePolicy(this, 'InvokePolicy', {
+      resourceArn: fn.functionArn,
+      policyDocument: { Version: '2012-10-17', Statement: statements },
+    });
+
+    // ---- With the account: the schedule, the CAA record, the alarms (runbook 10 step 4) ----
+    if (!calls.acmeAccount) return;
+
+    new events.CfnRule(this, 'Daily', {
+      name: callsRenewerRuleName(config),
+      description: 'VettID calling service: renew the TURN server\'s certificate (CALLING-SERVICE 8.5)',
+      scheduleExpression: CALLS_RENEW_SCHEDULE,
+      state: 'ENABLED',
+      targets: [{
+        id: 'renewer',
+        arn: fn.functionArn,
+        input: JSON.stringify({ action: 'renew' }),
+        retryPolicy: { maximumRetryAttempts: 0 },
+      }],
+    });
+
+    // The server's name only; it takes precedence over the zone's
+    // Amazon-only record for that name (RFC 8659). Only this account, only
+    // by DNS-01 (RFC 8657).
+    new route53.CaaRecord(this, 'Caa', {
+      zone,
+      recordName: calls.turnHost,
+      values: [
+        { flag: 0, tag: route53.CaaTag.ISSUE, value: `letsencrypt.org; accounturi=${calls.acmeAccount}; validationmethods=dns-01` },
+        { flag: 0, tag: route53.CaaTag.ISSUEWILD, value: ';' },
+        { flag: 0, tag: route53.CaaTag.IODEF, value: 'mailto:security@vettid.org' },
+      ],
+    });
+
+    const topic = { bind: () => ({ alarmActionArn: props.topicArn }) };
+    const says = (text: string) => `Calling service certificate renewer: ${text} (RUNBOOK "Calling service" → Alarms).`;
+    const day = cdk.Duration.days(1);
+    const own = (metricName: string, statistic: string, dimensionsMap?: Record<string, string>) =>
+      new cloudwatch.Metric({ namespace, metricName, dimensionsMap, statistic, period: day });
+
+    // tls-certificate (§10): under 20 % left, or any failed run (a day), or
+    // no renew metric at all for 2 days (the schedule did not run). Two
+    // alarms with no action of their own, one composite that mails.
+    const short = new cloudwatch.Alarm(this, 'TlsLife', {
+      alarmName: `${callsName(config)}-tls-certificate-life`,
+      alarmDescription: says(`the held certificate has under ${CALLS_TLS_LIFE_ALARM} % of its lifetime left, or a run failed (part of tls-certificate)`),
+      metric: new cloudwatch.MathExpression({
+        label: 'short or failing',
+        expression: `IF(FILL(life, 100) < ${CALLS_TLS_LIFE_ALARM} OR FILL(failed, 0) > 0, 1, 0)`,
+        usingMetrics: { life: own('tls_life_left', 'Minimum'), failed: own('renew', 'Sum', { outcome: 'failed' }) },
+        period: day,
+      }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    const silent = new cloudwatch.Alarm(this, 'TlsRuns', {
+      alarmName: `${callsName(config)}-tls-certificate-runs`,
+      alarmDescription: says('no renew metric for 2 days: the schedule did not run, or the function could not put its metrics (part of tls-certificate)'),
+      metric: new cloudwatch.MathExpression({
+        label: 'runs',
+        expression: CALLS_RENEW_OUTCOMES.map((o) => `FILL(${o}, 0)`).join(' + '),
+        usingMetrics: Object.fromEntries(CALLS_RENEW_OUTCOMES.map((o) => [o, own('renew', 'Sum', { outcome: o })])),
+        period: day,
+      }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
+      evaluationPeriods: 2,
+      datapointsToAlarm: 2,
+      treatMissingData: cloudwatch.TreatMissingData.BREACHING, // missing data breaches (§10)
+    });
+    const certificate = new cloudwatch.CompositeAlarm(this, 'TlsCertificate', {
+      compositeAlarmName: `${callsName(config)}-tls-certificate`,
+      alarmDescription: says('the TURN server\'s certificate is short of life, a renewal failed, or the renewer has not run for 2 days. Invoke the renewer with renew and read its log'),
+      alarmRule: cloudwatch.AlarmRule.anyOf(short, silent),
+    });
+    certificate.addAlarmAction(topic);
+    certificate.addOkAction(topic);
+
+    // renewer-errors (§10): any error of the function; it is never retried.
+    const errors = new cloudwatch.Alarm(this, 'Errors', {
+      alarmName: `${callsName(config)}-renewer-errors`,
+      alarmDescription: says('the renewer\'s function failed (it is never retried); its log names the step'),
+      metric: fn.metricErrors({ period: cdk.Duration.minutes(5), statistic: 'Sum' }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    errors.addAlarmAction(topic);
+  }
+}
