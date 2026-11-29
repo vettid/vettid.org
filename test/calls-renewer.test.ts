@@ -7,7 +7,13 @@ import { join } from 'node:path';
 import { buildApp } from '../lib/app';
 import { loadConfig } from '../lib/config';
 
-/** The certificate renewer (CALLING-SERVICE 0.3.0 §8.5; runbook 10 steps 2 and 4). */
+/**
+ * The certificate renewer (CALLING-SERVICE 0.3.0 §8.5; runbook 10 steps 2
+ * and 4). Every control is compared whole, with CloudFormation's joins
+ * resolved to strings: `ref:<logical id>` and `arn:<logical id>` stand
+ * for a Ref and a GetAtt Arn.
+ */
+const STAGING = '347272280361';
 const cfg = (context: Record<string, unknown>) => loadConfig(new cdk.App({ context }).node);
 const of = (json: any, type: string): any[] => Object.values<any>(json.Resources ?? {}).filter((r) => r.Type === type);
 
@@ -18,6 +24,21 @@ function synth(context: Record<string, unknown>) {
   for (const c of app.node.children) if (c instanceof cdk.Stack) out.set(c.stackName, Template.fromStack(c).toJSON());
   return out;
 }
+
+/** Fn::Join and Ref AWS::Partition resolved; other Refs and GetAtt Arn named. */
+const resolve = (x: any): any => {
+  if (Array.isArray(x)) return x.map(resolve);
+  if (x && typeof x === 'object') {
+    if ('Fn::Join' in x) return x['Fn::Join'][1].map(resolve).join(x['Fn::Join'][0]);
+    if ('Ref' in x) return x.Ref === 'AWS::Partition' ? 'aws' : `ref:${x.Ref}`;
+    if ('Fn::GetAtt' in x) {
+      expect(x['Fn::GetAtt'][1]).toBe('Arn');
+      return `arn:${x['Fn::GetAtt'][0]}`;
+    }
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, resolve(v)]));
+  }
+  return x;
+};
 
 const dir = mkdtempSync(join(tmpdir(), 'calls-renewer-'));
 const file = (name: string, body: string) => {
@@ -32,15 +53,39 @@ const RENEWER = { stagingCallsRenewer: `https://example.org/renewer.zip@sha256:$
 const ACCOUNT = 'https://acme-v02.api.letsencrypt.org/acme/acct/123456789';
 const BASE = { stage: 'staging', callsStages: 'staging', ...ARCHIVE };
 
-const renewerFn = (svc: any) => of(svc, 'AWS::Lambda::Function').find((f) => f.Properties.FunctionName === 'vettid-org-staging-calls-renewer');
-const isRenewers = (x: any) => JSON.stringify(x).includes('Renewer');
-/** The statements of the policies attached to the role named roleName. */
-function policyOf(svc: any, roleName: string): any[] {
-  const roles = Object.entries<any>(svc.Resources).filter(([, r]) => r.Type === 'AWS::IAM::Role' && r.Properties.RoleName === roleName);
-  expect(roles).toHaveLength(1);
-  const [id] = roles[0];
-  return of(svc, 'AWS::IAM::Policy').filter((p) => JSON.stringify(p.Properties.Roles).includes(`"${id}"`)).flatMap((p) => p.Properties.PolicyDocument.Statement);
+const RULE = `arn:aws:events:us-east-1:${STAGING}:rule/vettid-org-staging-calls-renewer-daily`;
+const OWNER = `arn:aws:iam::${STAGING}:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_VettIDAdmin_*`;
+const TOPIC = `arn:aws:sns:us-east-1:${STAGING}:vettid-org-calls-alerts`;
+const SECRET = (n: string) => `arn:aws:secretsmanager:us-east-1:${STAGING}:secret:vettid-org/staging/calls/${n}-??????`;
+const NS = 'vettid-org/staging/calls-renewer';
+
+/** The ids the expectations name. */
+function ids(svc: any) {
+  const by = (type: string, pred: (p: any) => boolean) => {
+    const e = Object.entries<any>(svc.Resources).filter(([, r]) => r.Type === type && pred(r.Properties ?? {}));
+    expect(e).toHaveLength(1);
+    return e[0][0];
+  };
+  const param = (name: string) => {
+    const e = Object.entries<any>(svc.Parameters ?? {}).filter(([, p]) => p.Default === name);
+    expect(e).toHaveLength(1);
+    return e[0][0];
+  };
+  return {
+    fn: by('AWS::Lambda::Function', (p) => p.FunctionName === 'vettid-org-staging-calls-renewer'),
+    role: by('AWS::IAM::Role', (p) => p.RoleName === 'vettid-org-staging-calls-renewer'),
+    zone: param('/vettid-org/staging/dns/zone-id'),
+    tlsKey: param('/vettid-org/staging/calls/tls-key-arn'),
+  };
 }
+
+/** The renewer's resources, by type (its construct id is Renewer). */
+const renewers = (svc: any, type: string) => Object.entries<any>(svc.Resources).filter(([id, r]) => r.Type === type && id.startsWith('Renewer')).map(([, r]) => r);
+/** A resource's properties without its free texts. */
+const bare = (p: any) => {
+  const { AlarmDescription: _d, Tags: _t, ...rest } = p;
+  return rest;
+};
 
 describe('context', () => {
   test('the archive and the account', () => {
@@ -50,17 +95,29 @@ describe('context', () => {
     expect([none.renewer, none.acmeAccount]).toEqual([undefined, undefined]);
   });
   test('refusals', () => {
-    expect(() => cfg({ stage: 'staging', ...RENEWER })).toThrow(/stagingCallsRenewer is set but callsStages/);
-    expect(() => cfg({ stage: 'staging', stagingCallsAcmeAccount: ACCOUNT })).toThrow(/stagingCallsAcmeAccount is set but callsStages/);
+    for (const [k, v] of Object.entries({ ...RENEWER, stagingCallsAcmeAccount: ACCOUNT })) {
+      expect(() => cfg({ stage: 'staging', [k]: v })).toThrow(new RegExp(`${k} is set but callsStages`));
+    }
     expect(() => cfg({ ...BASE, stagingCallsRenewer: 'ghcr.io/x:latest', stagingCallsRenewerFile: renewer.p })).toThrow(/expected <https URL>/);
     expect(() => cfg({ ...BASE, stagingCallsRenewer: RENEWER.stagingCallsRenewer })).toThrow(/archive is needed/);
+    expect(() => cfg({ ...BASE, stagingCallsRenewerFile: renewer.p })).toThrow(/expected <https URL>/);
     expect(() => cfg({ ...BASE, stagingCallsAcmeAccount: ACCOUNT })).toThrow(/needs the renewer/);
+    // The service stack needs an issuer; the renewer is not dropped silently.
+    expect(() => cfg({ stage: 'staging', callsStages: 'staging', ...RENEWER })).toThrow(/needs an issuer/);
+    // The URL's form, anchored at both ends.
     for (const bad of [
       'http://acme-v02.api.letsencrypt.org/acme/acct/1',
       'https://acme-staging-v02.api.letsencrypt.org/acme/acct/1',
+      'https://acme-v02.api.letsencrypt.org/acme/acct/',
       'https://acme-v02.api.letsencrypt.org/acme/acct/1/x',
+      'https://acme-v02.api.letsencrypt.org/acme/acct/1a',
+      `x${ACCOUNT}`,
+      ` ${ACCOUNT}`,
+      `${ACCOUNT} `,
+      `${ACCOUNT}\n`,
       `${ACCOUNT}; validationmethods=http-01`,
       `${ACCOUNT}"`,
+      'https://acme-v02.api.letsencrypt.org/acme/acct/123456789012345678901',
     ]) {
       expect(() => cfg({ ...BASE, ...RENEWER, stagingCallsAcmeAccount: bad })).toThrow(/Let's Encrypt account URL/);
     }
@@ -71,154 +128,217 @@ describe('context', () => {
   });
   test('nothing of the renewer without its archive', () => {
     const svc = synth({ callsStages: 'staging', ...ARCHIVE }).get('VettidOrgCallsStack');
-    expect(renewerFn(svc)).toBeUndefined();
+    expect(Object.keys(svc.Resources).filter((id) => id.startsWith('Renewer'))).toEqual([]);
     expect(of(svc, 'AWS::Lambda::ResourcePolicy')).toEqual([]);
   });
 });
 
 describe('without the account (runbook 10 step 2)', () => {
   const svc = synth({ callsStages: 'staging', ...ARCHIVE, ...RENEWER }).get('VettidOrgCallsStack');
-  const f = renewerFn(svc);
+  const id = ids(svc);
 
-  test("the function: arm64, 5 minutes, one at a time, never retried, logs to the data stack's group", () => {
-    expect(f.Properties).toMatchObject({
-      Runtime: 'provided.al2023', Handler: 'bootstrap', Architectures: ['arm64'], Timeout: 300, ReservedConcurrentExecutions: 1,
+  test('the function, whole: arm64, 128 MB, 5 minutes, one at a time, never retried, no URL, version, alias or Permission', () => {
+    const { Code: _code, ...p } = resolve(svc.Resources[id.fn].Properties);
+    expect(p).toEqual({
+      FunctionName: 'vettid-org-staging-calls-renewer',
+      Description: "VettID calling service certificate renewer (CALLING-SERVICE 8.5): Let's Encrypt, DNS-01",
+      Runtime: 'provided.al2023', Handler: 'bootstrap', Architectures: ['arm64'], MemorySize: 128, Timeout: 300,
+      ReservedConcurrentExecutions: 1,
+      Role: `arn:${id.role}`,
+      Environment: { Variables: {
+        CALLS_TURN_HOST: 'turn.staging.vettid.org',
+        CALLS_TLS_SECRET_ID: 'vettid-org/staging/calls/tls-cert',
+        CALLS_ACME_ACCOUNT_SECRET_ID: 'vettid-org/staging/calls/acme-account',
+        CALLS_ZONE_ID: `ref:${id.zone}`,
+        CALLS_METRICS_NAMESPACE: NS,
+        CALLS_ACME_PROFILE: 'classic',
+      } },
       LoggingConfig: { LogFormat: 'JSON', SystemLogLevel: 'WARN', LogGroup: '/vettid-org/staging/calls-renewer' },
+      Tags: [{ Key: 'vettid-service', Value: 'calls' }],
     });
-    expect(f.Properties.Environment.Variables).toEqual({
-      CALLS_TURN_HOST: 'turn.staging.vettid.org',
-      CALLS_TLS_SECRET_ID: 'vettid-org/staging/calls/tls-cert',
-      CALLS_ACME_ACCOUNT_SECRET_ID: 'vettid-org/staging/calls/acme-account',
-      CALLS_ZONE_ID: expect.anything(),
-      CALLS_METRICS_NAMESPACE: 'vettid-org/staging/calls-renewer',
-    });
-    const invokeConfigs = of(svc, 'AWS::Lambda::EventInvokeConfig').filter(isRenewers);
-    expect(invokeConfigs).toHaveLength(1);
-    expect(invokeConfigs[0].Properties.MaximumRetryAttempts).toBe(0);
-    // No version, no alias: the resource policy below is the function's own.
-    expect(of(svc, 'AWS::Lambda::Version')).toEqual([]);
-    expect(of(svc, 'AWS::Lambda::Alias')).toEqual([]);
+    expect(renewers(svc, 'AWS::Lambda::EventInvokeConfig').map((c) => resolve(c.Properties))).toEqual([
+      { FunctionName: `ref:${id.fn}`, Qualifier: '$LATEST', MaximumRetryAttempts: 0, MaximumEventAgeInSeconds: 300 },
+    ]);
+    for (const t of ['AWS::Lambda::Url', 'AWS::Lambda::Version', 'AWS::Lambda::Alias', 'AWS::Lambda::Permission']) {
+      expect(of(svc, t).filter((r) => JSON.stringify(r).includes(id.fn))).toEqual([]);
+    }
+    // (The issuer has its function URL; the renewer has none.)
   });
 
   test('no schedule, no CAA record, no renewer alarm yet', () => {
     expect(of(svc, 'AWS::Events::Rule')).toEqual([]);
     expect(of(svc, 'AWS::Route53::RecordSet').filter((r) => r.Properties.Type === 'CAA')).toEqual([]);
-    expect(of(svc, 'AWS::CloudWatch::Alarm').map((a) => a.Properties.AlarmName).filter((n) => /renewer|tls/.test(n))).toEqual([]);
+    expect(renewers(svc, 'AWS::CloudWatch::Alarm')).toEqual([]);
     expect(of(svc, 'AWS::CloudWatch::CompositeAlarm')).toEqual([]);
   });
 
-  test("the resource policy: one Deny for all but the owner's role and the rule; no Permission", () => {
-    expect(of(svc, 'AWS::Lambda::Permission').filter(isRenewers)).toEqual([]);
+  test("the resource policy, whole: one Deny for all but the owner's role and the rule, on the function", () => {
     const rps = of(svc, 'AWS::Lambda::ResourcePolicy');
     expect(rps).toHaveLength(1);
-    expect(JSON.stringify(rps[0].Properties.ResourceArn)).toContain('Renewer');
-    const st: any[] = rps[0].Properties.PolicyDocument.Statement;
-    expect(st.map((s) => [s.Sid, s.Effect])).toEqual([['NobodyElseInvokes', 'Deny']]);
-    const [deny] = st;
-    expect(deny.Principal).toBe('*');
-    expect(deny.Action).toEqual(['lambda:InvokeFunction', 'lambda:InvokeAsync']);
-    // The function's ARN and ARN:* (a qualified invocation).
-    expect(deny.Resource).toHaveLength(2);
-    expect(JSON.stringify(deny.Resource[1])).toContain(':*');
-    // Both conditions in the one statement, so they are ANDed.
-    expect(Object.keys(deny.Condition).sort()).toEqual(['ArnNotEquals', 'ArnNotLike']);
-    expect(Object.keys(deny.Condition.ArnNotLike)).toEqual(['aws:PrincipalArn']);
-    expect(JSON.stringify(deny.Condition.ArnNotLike)).toContain('aws-reserved/sso.amazonaws.com/AWSReservedSSO_VettIDAdmin_*');
-    expect(Object.keys(deny.Condition.ArnNotEquals)).toEqual(['aws:SourceArn']);
-    expect(JSON.stringify(deny.Condition.ArnNotEquals)).toContain(':rule/vettid-org-staging-calls-renewer-daily');
-  });
-
-  test('its rights: the one TXT record, the two TLS secrets, its key, its metrics and log; nothing else', () => {
-    const st = policyOf(svc, 'vettid-org-staging-calls-renewer');
-    expect(st.map((s) => s.Sid).sort()).toEqual(['ChallengeRecord', 'ChallengeRecordInSync', 'OwnMetrics', 'RenewerLog', 'TlsKey', 'TlsSecrets']);
-    for (const s of st) expect(s.Effect).toBe('Allow');
-    const sid = (s: string) => st.find((x) => x.Sid === s);
-    expect(sid('ChallengeRecord').Action).toBe('route53:ChangeResourceRecordSets');
-    expect(sid('ChallengeRecord').Condition).toEqual({
-      'ForAllValues:StringEquals': {
-        'route53:ChangeResourceRecordSetsNormalizedRecordNames': ['_acme-challenge.turn.staging.vettid.org'],
-        'route53:ChangeResourceRecordSetsRecordTypes': ['TXT'],
-        'route53:ChangeResourceRecordSetsActions': ['UPSERT', 'DELETE'],
+    expect(resolve(rps[0].Properties)).toEqual({
+      ResourceArn: `arn:${id.fn}`,
+      PolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [{
+          Sid: 'NobodyElseInvokes',
+          Effect: 'Deny',
+          Principal: '*',
+          Action: ['lambda:InvokeFunction', 'lambda:InvokeAsync', 'lambda:InvokeFunctionUrl'],
+          Resource: [`arn:${id.fn}`, `arn:${id.fn}:*`],
+          Condition: { ArnNotLike: { 'aws:PrincipalArn': OWNER }, ArnNotEquals: { 'aws:SourceArn': RULE } },
+        }],
       },
     });
-    expect(JSON.stringify(sid('ChallengeRecord').Resource)).toContain('hostedzone/');
-    expect(sid('ChallengeRecordInSync').Action).toBe('route53:GetChange');
-    expect(JSON.stringify(sid('ChallengeRecordInSync').Resource)).toContain('":route53:::change/*"');
-    expect(sid('TlsSecrets').Action).toEqual(['secretsmanager:GetSecretValue', 'secretsmanager:PutSecretValue']);
-    expect(sid('TlsSecrets').Resource.map((r: any) => JSON.stringify(r)).map((r: string) => (r.includes('tls-cert-??????') ? 'cert' : r.includes('acme-account-??????') ? 'account' : r)))
-      .toEqual(['cert', 'account']);
-    expect(sid('TlsKey').Action).toEqual(['kms:GenerateDataKey', 'kms:Decrypt']);
-    expect(sid('TlsKey').Condition.StringEquals).toEqual({ 'kms:ViaService': 'secretsmanager.us-east-1.amazonaws.com' });
-    expect(sid('TlsKey').Condition.StringLike['kms:EncryptionContext:SecretARN']).toHaveLength(2);
-    // The data stack's TLS key, by its SSM ref (not the TURN key's).
-    expect(svc.Parameters[sid('TlsKey').Resource.Ref].Default).toBe('/vettid-org/staging/calls/tls-key-arn');
-    expect(sid('OwnMetrics').Condition.StringEquals['cloudwatch:namespace']).toBe('vettid-org/staging/calls-renewer');
-    expect(JSON.stringify(sid('RenewerLog').Resource)).toContain(':log-group:/vettid-org/staging/calls-renewer:*');
-    const all = JSON.stringify(st);
-    expect(all).not.toMatch(/turn-secret|calls\/key-arn"|CreateSecret|DeleteSecret|CreateGrant|"kms:\*"|"secretsmanager:\*"|"route53:\*"/);
+  });
+
+  test('its role, whole: the lambda trust, one inline policy of six statements, nothing managed, no boundary', () => {
+    expect(resolve(svc.Resources[id.role].Properties)).toEqual({
+      RoleName: 'vettid-org-staging-calls-renewer',
+      Description: 'VettID calling service certificate renewer: the one DNS-01 TXT record, the two TLS secrets, its metrics and log',
+      AssumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [{ Action: 'sts:AssumeRole', Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' } }],
+      },
+      Tags: [{ Key: 'vettid-service', Value: 'calls' }],
+    });
+    const attached = of(svc, 'AWS::IAM::Policy').filter((p) => JSON.stringify(p.Properties.Roles).includes(`"${id.role}"`));
+    expect(attached).toHaveLength(1);
+    expect(resolve(attached[0].Properties.Roles)).toEqual([`ref:${id.role}`]);
+    for (const t of ['AWS::IAM::ManagedPolicy', 'AWS::IAM::RolePolicy']) {
+      expect(of(svc, t).filter((r) => JSON.stringify(r).includes(id.role))).toEqual([]);
+    }
+    expect(resolve(attached[0].Properties.PolicyDocument)).toEqual({
+      Version: '2012-10-17',
+      Statement: [
+        { Sid: 'RenewerLog', Effect: 'Allow', Action: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+          Resource: `arn:aws:logs:us-east-1:${STAGING}:log-group:/vettid-org/staging/calls-renewer:*` },
+        { Sid: 'ChallengeRecord', Effect: 'Allow', Action: 'route53:ChangeResourceRecordSets',
+          Resource: `arn:aws:route53:::hostedzone/ref:${id.zone}`,
+          Condition: { 'ForAllValues:StringEquals': {
+            'route53:ChangeResourceRecordSetsNormalizedRecordNames': ['_acme-challenge.turn.staging.vettid.org'],
+            'route53:ChangeResourceRecordSetsRecordTypes': ['TXT'],
+            'route53:ChangeResourceRecordSetsActions': ['UPSERT', 'DELETE'],
+          } } },
+        { Sid: 'ChallengeRecordInSync', Effect: 'Allow', Action: 'route53:GetChange', Resource: 'arn:aws:route53:::change/*' },
+        { Sid: 'TlsSecrets', Effect: 'Allow', Action: ['secretsmanager:GetSecretValue', 'secretsmanager:PutSecretValue'],
+          Resource: [SECRET('tls-cert'), SECRET('acme-account')] },
+        { Sid: 'TlsKey', Effect: 'Allow', Action: ['kms:GenerateDataKey', 'kms:Decrypt'], Resource: `ref:${id.tlsKey}`,
+          Condition: {
+            StringEquals: { 'kms:ViaService': 'secretsmanager.us-east-1.amazonaws.com' },
+            StringLike: { 'kms:EncryptionContext:SecretARN': [SECRET('tls-cert'), SECRET('acme-account')] },
+          } },
+        { Sid: 'OwnMetrics', Effect: 'Allow', Action: 'cloudwatch:PutMetricData', Resource: '*',
+          Condition: { StringEquals: { 'cloudwatch:namespace': NS } } },
+      ],
+    });
   });
 });
 
 describe('with the account (runbook 10 step 4)', () => {
   const svc = synth({ callsStages: 'staging', ...ARCHIVE, ...RENEWER, stagingCallsAcmeAccount: ACCOUNT }).get('VettidOrgCallsStack');
-  const alarm = (n: string) => of(svc, 'AWS::CloudWatch::Alarm').find((a) => a.Properties.AlarmName === `vettid-org-staging-calls-${n}`)?.Properties;
+  const id = ids(svc);
+  const alarmId = (n: string) => {
+    const a = Object.entries<any>(svc.Resources).filter(([, r]) => r.Type === 'AWS::CloudWatch::Alarm' && r.Properties.AlarmName === `vettid-org-staging-calls-${n}`);
+    expect(a).toHaveLength(1);
+    return a[0][0];
+  };
+  const alarm = (n: string) => bare(resolve(svc.Resources[alarmId(n)].Properties));
+  const stat = (metricName: string, s: string, outcome?: string) => ({
+    Metric: { MetricName: metricName, Namespace: NS, ...(outcome ? { Dimensions: [{ Name: 'outcome', Value: outcome }] } : {}) },
+    Period: 86400,
+    Stat: s,
+  });
 
   test('the pinned account reaches the function', () => {
-    expect(renewerFn(svc).Properties.Environment.Variables.CALLS_ACME_ACCOUNT).toBe(ACCOUNT);
+    expect(svc.Resources[id.fn].Properties.Environment.Variables.CALLS_ACME_ACCOUNT).toBe(ACCOUNT);
   });
 
-  test('the daily schedule: renew, never retried; the rule may invoke, and no Permission is added', () => {
+  test('the daily rule, whole: renew, never retried, targeting the function', () => {
     const rules = of(svc, 'AWS::Events::Rule');
     expect(rules).toHaveLength(1);
-    expect(rules[0].Properties).toMatchObject({ Name: 'vettid-org-staging-calls-renewer-daily', ScheduleExpression: 'cron(17 4 * * ? *)', State: 'ENABLED' });
-    expect(rules[0].Properties.Targets).toHaveLength(1);
-    expect(rules[0].Properties.Targets[0]).toMatchObject({ Input: '{"action":"renew"}', RetryPolicy: { MaximumRetryAttempts: 0 } });
-    const st: any[] = of(svc, 'AWS::Lambda::ResourcePolicy')[0].Properties.PolicyDocument.Statement;
-    expect(st.map((s) => [s.Sid, s.Effect])).toEqual([['ScheduleInvokes', 'Allow'], ['NobodyElseInvokes', 'Deny']]);
-    expect(st[0]).toMatchObject({ Principal: { Service: 'events.amazonaws.com' }, Action: 'lambda:InvokeFunction' });
-    expect(JSON.stringify(st[0].Condition.ArnEquals['aws:SourceArn'])).toContain(':rule/vettid-org-staging-calls-renewer-daily');
-    expect(JSON.stringify(st[0].Condition.StringEquals)).toContain('aws:SourceAccount');
-    expect(of(svc, 'AWS::Lambda::Permission').filter(isRenewers)).toEqual([]);
+    expect(resolve(rules[0].Properties)).toEqual({
+      Name: 'vettid-org-staging-calls-renewer-daily',
+      Description: "VettID calling service: renew the TURN server's certificate (CALLING-SERVICE 8.5)",
+      ScheduleExpression: 'cron(17 4 * * ? *)',
+      State: 'ENABLED',
+      Targets: [{ Id: 'renewer', Arn: `arn:${id.fn}`, Input: '{"action":"renew"}', RetryPolicy: { MaximumRetryAttempts: 0 } }],
+      Tags: [{ Key: 'vettid-service', Value: 'calls' }],
+    });
   });
 
-  test("the CAA record: the server's name, this account only, DNS-01 only, no wildcard", () => {
+  test("the resource policy, whole: the rule's Allow on the function, then the Deny; no Permission", () => {
+    const rps = of(svc, 'AWS::Lambda::ResourcePolicy');
+    expect(rps).toHaveLength(1);
+    expect(resolve(rps[0].Properties)).toEqual({
+      ResourceArn: `arn:${id.fn}`,
+      PolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          { Sid: 'ScheduleInvokes', Effect: 'Allow', Principal: { Service: 'events.amazonaws.com' }, Action: 'lambda:InvokeFunction',
+            Resource: `arn:${id.fn}`,
+            Condition: { ArnEquals: { 'aws:SourceArn': RULE }, StringEquals: { 'aws:SourceAccount': STAGING } } },
+          { Sid: 'NobodyElseInvokes', Effect: 'Deny', Principal: '*',
+            Action: ['lambda:InvokeFunction', 'lambda:InvokeAsync', 'lambda:InvokeFunctionUrl'],
+            Resource: [`arn:${id.fn}`, `arn:${id.fn}:*`],
+            Condition: { ArnNotLike: { 'aws:PrincipalArn': OWNER }, ArnNotEquals: { 'aws:SourceArn': RULE } } },
+        ],
+      },
+    });
+    expect(of(svc, 'AWS::Lambda::Permission').filter((r) => JSON.stringify(r).includes(id.fn))).toEqual([]);
+  });
+
+  test("the CAA record, whole: the server's name, this account only, DNS-01 only, no wildcard", () => {
     const caa = of(svc, 'AWS::Route53::RecordSet').filter((r) => r.Properties.Type === 'CAA');
     expect(caa).toHaveLength(1);
-    expect(caa[0].Properties.Name).toBe('turn.staging.vettid.org.');
-    expect(caa[0].Properties.ResourceRecords).toEqual([
-      `0 issue "letsencrypt.org; accounturi=${ACCOUNT}; validationmethods=dns-01"`,
-      '0 issuewild ";"',
-      '0 iodef "mailto:security@vettid.org"',
-    ]);
+    expect(resolve(caa[0].Properties)).toEqual({
+      HostedZoneId: `ref:${id.zone}`,
+      Name: 'turn.staging.vettid.org.',
+      Type: 'CAA',
+      TTL: '1800',
+      ResourceRecords: [
+        `0 issue "letsencrypt.org; accounturi=${ACCOUNT}; validationmethods=dns-01"`,
+        '0 issuewild ";"',
+        '0 iodef "mailto:security@vettid.org"',
+      ],
+    });
   });
 
-  test('the alarms: tls-certificate (composite of two) and renewer-errors; only those two mail', () => {
-    const names = of(svc, 'AWS::CloudWatch::Alarm').map((a) => a.Properties.AlarmName).filter((n) => /renewer|tls/.test(n)).sort();
-    expect(names).toEqual(['vettid-org-staging-calls-renewer-errors', 'vettid-org-staging-calls-tls-certificate-life', 'vettid-org-staging-calls-tls-certificate-runs']);
-    expect(alarm('tls-certificate-life').AlarmActions).toBeUndefined();
-    expect(alarm('tls-certificate-runs').AlarmActions).toBeUndefined();
-    expect(alarm('renewer-errors').AlarmActions).toHaveLength(1);
-    expect(alarm('renewer-errors')).toMatchObject({ MetricName: 'Errors', Namespace: 'AWS/Lambda', Threshold: 1, TreatMissingData: 'notBreaching' });
-
-    const life = alarm('tls-certificate-life');
-    expect(life.Metrics.find((m: any) => m.Expression).Expression).toBe('IF(FILL(life, 100) < 20 OR FILL(failed, 0) > 0, 1, 0)');
-    expect(life).toMatchObject({ EvaluationPeriods: 1, Threshold: 1, TreatMissingData: 'notBreaching' });
-    const runs = alarm('tls-certificate-runs');
-    expect(runs).toMatchObject({ EvaluationPeriods: 2, DatapointsToAlarm: 2, TreatMissingData: 'breaching', ComparisonOperator: 'LessThanThreshold', Threshold: 1 });
-    expect(runs.Metrics.filter((m: any) => m.MetricStat).map((m: any) => m.MetricStat.Metric.Dimensions[0].Value).sort())
-      .toEqual(['failed', 'issued', 'kept', 'registered', 'revoked']);
-    for (const a of [life, runs]) {
-      for (const m of a.Metrics.filter((x: any) => x.MetricStat)) {
-        expect([m.MetricStat.Period, m.MetricStat.Metric.Namespace]).toEqual([86400, 'vettid-org/staging/calls-renewer']);
-      }
-    }
-
+  test('the alarms, whole: tls-certificate (a composite of two) and renewer-errors mail the topic', () => {
+    expect(renewers(svc, 'AWS::CloudWatch::Alarm').map((a) => a.Properties.AlarmName).sort()).toEqual([
+      'vettid-org-staging-calls-renewer-errors', 'vettid-org-staging-calls-tls-certificate-life', 'vettid-org-staging-calls-tls-certificate-runs',
+    ]);
+    expect(alarm('tls-certificate-life')).toEqual({
+      AlarmName: 'vettid-org-staging-calls-tls-certificate-life',
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold', Threshold: 1, EvaluationPeriods: 1, TreatMissingData: 'notBreaching',
+      Metrics: [
+        { Id: 'expr_1', Label: 'short or failing', Expression: 'IF(FILL(life, 100) < 20 OR FILL(failed, 0) > 0, 1, 0)', ReturnData: true },
+        { Id: 'life', MetricStat: stat('tls_life_left', 'Minimum'), ReturnData: false },
+        { Id: 'failed', MetricStat: stat('renew', 'Sum', 'failed'), ReturnData: false },
+      ],
+    });
+    const outcomes = ['kept', 'issued', 'registered', 'revoked', 'failed'];
+    expect(alarm('tls-certificate-runs')).toEqual({
+      AlarmName: 'vettid-org-staging-calls-tls-certificate-runs',
+      ComparisonOperator: 'LessThanThreshold', Threshold: 1, EvaluationPeriods: 2, DatapointsToAlarm: 2, TreatMissingData: 'breaching',
+      Metrics: [
+        { Id: 'expr_1', Label: 'runs', Expression: outcomes.map((o) => `FILL(${o}, 0)`).join(' + '), ReturnData: true },
+        ...outcomes.map((o) => ({ Id: o, MetricStat: stat('renew', 'Sum', o), ReturnData: false })),
+      ],
+    });
+    expect(alarm('renewer-errors')).toEqual({
+      AlarmName: 'vettid-org-staging-calls-renewer-errors',
+      Namespace: 'AWS/Lambda', MetricName: 'Errors', Dimensions: [{ Name: 'FunctionName', Value: `ref:${id.fn}` }],
+      Statistic: 'Sum', Period: 300,
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold', Threshold: 1, EvaluationPeriods: 1, TreatMissingData: 'notBreaching',
+      AlarmActions: [TOPIC],
+    });
     const comps = of(svc, 'AWS::CloudWatch::CompositeAlarm');
     expect(comps).toHaveLength(1);
-    const comp = comps[0].Properties;
-    expect(comp.AlarmName).toBe('vettid-org-staging-calls-tls-certificate');
-    const rule = JSON.stringify(comp.AlarmRule);
-    expect([rule.includes('OR'), rule.includes('TlsLife'), rule.includes('TlsRuns')]).toEqual([true, true, true]);
-    expect([comp.AlarmActions, comp.OKActions].map((a) => a.length)).toEqual([1, 1]);
+    expect(bare(resolve(comps[0].Properties))).toEqual({
+      AlarmName: 'vettid-org-staging-calls-tls-certificate',
+      AlarmRule: `(ALARM("arn:${alarmId('tls-certificate-life')}") OR ALARM("arn:${alarmId('tls-certificate-runs')}"))`,
+      AlarmActions: [TOPIC],
+      OKActions: [TOPIC],
+    });
   });
 });

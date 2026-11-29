@@ -17,6 +17,12 @@ import {
 
 /** §8.5: the function's limit; the renewer stops itself at 4 minutes. */
 export const CALLS_RENEWER_TIMEOUT = cdk.Duration.minutes(5);
+/**
+ * How long an asynchronous invocation may wait (throttled behind a run
+ * already going, with concurrency 1) before Lambda drops it: a daily
+ * renew does not run hours late.
+ */
+export const CALLS_RENEWER_MAX_EVENT_AGE = cdk.Duration.minutes(5);
 /** §8.5: once a day, at a fixed minute off the hour. */
 export const CALLS_RENEW_SCHEDULE = 'cron(17 4 * * ? *)';
 /** §10 `tls-certificate`: under 20 % of the lifetime left (a renewal is due at 33). */
@@ -135,6 +141,8 @@ export class CallsRenewer extends Construct {
       CALLS_ACME_ACCOUNT_SECRET_ID: callsAcmeAccountSecretName(config),
       CALLS_ZONE_ID: zone.hostedZoneId,
       CALLS_METRICS_NAMESPACE: namespace,
+      // §8.5: the classic (90-day) profile; the renewer's default, stated.
+      CALLS_ACME_PROFILE: 'classic',
     };
     if (calls.acmeAccount) environment.CALLS_ACME_ACCOUNT = calls.acmeAccount;
     this.fn = new lambda.Function(this, 'Function', {
@@ -149,6 +157,7 @@ export class CallsRenewer extends Construct {
       timeout: CALLS_RENEWER_TIMEOUT,
       reservedConcurrentExecutions: 1,
       retryAttempts: 0,
+      maxEventAge: CALLS_RENEWER_MAX_EVENT_AGE,
       environment,
       loggingFormat: lambda.LoggingFormat.JSON,
       systemLogLevelV2: lambda.SystemLogLevel.WARN,
@@ -167,7 +176,7 @@ export class CallsRenewer extends Construct {
         Effect: 'Allow',
         Principal: { Service: 'events.amazonaws.com' },
         Action: 'lambda:InvokeFunction',
-        Resource: fnResources,
+        Resource: fn.functionArn, // the rule invokes the function itself, unqualified
         Condition: { ArnEquals: { 'aws:SourceArn': ruleArn }, StringEquals: { 'aws:SourceAccount': stack.account } },
       });
     }
@@ -178,7 +187,7 @@ export class CallsRenewer extends Construct {
       Sid: 'NobodyElseInvokes',
       Effect: 'Deny',
       Principal: '*',
-      Action: ['lambda:InvokeFunction', 'lambda:InvokeAsync'],
+      Action: ['lambda:InvokeFunction', 'lambda:InvokeAsync', 'lambda:InvokeFunctionUrl'],
       Resource: fnResources,
       Condition: { ArnNotLike: { 'aws:PrincipalArn': ownerRole }, ArnNotEquals: { 'aws:SourceArn': ruleArn } },
     });

@@ -459,6 +459,9 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
     if (!m) throw new Error(`context stagingCallsRenewer: expected <https URL>@sha256:<64 hex>, got ${JSON.stringify(renewerArchive)}`);
     if (!renewerFile) throw new Error('context stagingCallsRenewerFile: the downloaded archive is needed with stagingCallsRenewer');
     renewer = { url: m[1], sha256: m[2], file: renewerFile };
+    // The renewer is built in the service stack, which needs an issuer:
+    // without one it would be skipped silently.
+    if (issuer.kind === 'none') throw new Error('context stagingCallsRenewer: needs an issuer (callsIssuerStub or stagingCallsIssuer); the service stack is not built without one');
   }
   if (acmeAccount) {
     if (!LETS_ENCRYPT_ACCOUNT_URL.test(acmeAccount)) {
