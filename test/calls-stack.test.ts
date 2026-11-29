@@ -100,20 +100,61 @@ describe('the stub (handshake test)', () => {
 
 describe('the data stack', () => {
   const data = synth({ callsStages: 'staging', callsIssuerStub: true }).get('VettidOrgCallsDataStack');
-  test('key, two 14-day retained log groups, alarm topic; terminationProtection', () => {
-    expect(of(data, 'AWS::KMS::Alias')[0].Properties.AliasName).toBe('alias/vettid-org-calls');
+  test('two keys, three 14-day retained log groups, alarm topic; terminationProtection', () => {
+    expect(of(data, 'AWS::KMS::Alias').map((a) => a.Properties.AliasName)).toEqual(['alias/vettid-org-calls', 'alias/vettid-org-calls-tls']);
     const g = of(data, 'AWS::Logs::LogGroup');
-    expect(g.map((x) => x.Properties.LogGroupName).sort()).toEqual(['/vettid-org/staging/calls-issuer', '/vettid-org/staging/calls-server']);
+    expect(g.map((x) => x.Properties.LogGroupName).sort()).toEqual(['/vettid-org/staging/calls-issuer', '/vettid-org/staging/calls-renewer', '/vettid-org/staging/calls-server']);
     for (const x of g) expect([x.Properties.RetentionInDays, x.DeletionPolicy]).toEqual([14, 'RetainExceptOnCreate']);
     expect(of(data, 'AWS::SNS::Topic')[0].Properties.TopicName).toBe('vettid-org-calls-alerts');
     // everything in the data stack is retained
-    for (const type of ['AWS::SNS::Topic', 'AWS::KMS::Key']) expect(of(data, type)[0].DeletionPolicy).toBe('Retain');
-    expect(of(data, 'AWS::SSM::Parameter').map((p) => p.Properties.Name)).toEqual(['/vettid-org/staging/calls/key-arn']);
+    expect(of(data, 'AWS::SNS::Topic')[0].DeletionPolicy).toBe('Retain');
+    for (const k of of(data, 'AWS::KMS::Key')) expect([k.DeletionPolicy, k.Properties.EnableKeyRotation]).toEqual(['Retain', true]);
+    expect(of(data, 'AWS::SSM::Parameter').map((p) => p.Properties.Name)).toEqual(['/vettid-org/staging/calls/key-arn', '/vettid-org/staging/calls/tls-key-arn']);
+    // No stack creates a secret (§8.3, §8.5): the operator does.
+    expect(of(data, 'AWS::SecretsManager::Secret')).toEqual([]);
   });
   test('only the issuer, the server and the owner may decrypt; no CreateGrant', () => {
     const st: any[] = of(data, 'AWS::KMS::Key')[0].Properties.KeyPolicy.Statement;
     expect(st.map((s) => s.Sid)).toEqual(['AdministerButNotDecrypt', 'OwnerWritesAndReadsSecret', 'IssuerDecrypts', 'ServerDecrypts']);
     expect(JSON.stringify(st[0].Action)).not.toMatch(/Decrypt|GenerateDataKey|CreateGrant/);
+    // The renewer has nothing under the TURN secret's key (§8.5).
+    expect(JSON.stringify(st)).not.toMatch(/renewer|tls-cert|acme-account/);
+  });
+
+  describe('(0.3.0, §8.5) the TLS key', () => {
+    const tls = of(data, 'AWS::KMS::Key')[1];
+    const st: any[] = tls.Properties.KeyPolicy.Statement;
+    const sid = (s: string) => st.find((x) => x.Sid === s);
+    const cert = 'secret:vettid-org/staging/calls/tls-cert-??????';
+    const account = 'secret:vettid-org/staging/calls/acme-account-??????';
+    const secretsOf = (s: any): string[] => [s.Condition.StringLike['kms:EncryptionContext:SecretARN']].flat().map((a: any) => JSON.stringify(a));
+    const names = (s: any) => secretsOf(s).map((a) => (a.includes(cert) ? 'cert' : a.includes(account) ? 'account' : a)).sort();
+
+    test('the statements, nothing else; no CreateGrant anywhere; the issuer has none', () => {
+      expect(st.map((s) => s.Sid)).toEqual(['AdministerButNotDecrypt', 'OwnerCreatesSecrets', 'OwnerKeyAccessCheck', 'RenewerReadsAndPuts', 'ServerReadsCertificate']);
+      expect(JSON.stringify(st)).not.toMatch(/CreateGrant|kms:Encrypt"|ReEncrypt|kms:\*/);
+      expect(JSON.stringify(st[0].Action)).not.toMatch(/Decrypt|GenerateDataKey/);
+      expect(JSON.stringify(st)).not.toMatch(/calls-issuer|turn-secret/);
+      for (const s of st.slice(1)) {
+        expect(s.Effect).toBe('Allow');
+        expect(s.Condition.StringEquals['kms:ViaService']).toBe('secretsmanager.us-east-1.amazonaws.com');
+      }
+    });
+    test('the owner creates and puts, and decrypts only for the key-access check at creation', () => {
+      expect([sid('OwnerCreatesSecrets').Action, names(sid('OwnerCreatesSecrets'))]).toEqual(['kms:GenerateDataKey', ['account', 'cert']]);
+      const check = sid('OwnerKeyAccessCheck');
+      expect([check.Action, names(check)]).toEqual(['kms:Decrypt', ['account', 'cert']]);
+      expect(check.Condition.StringEquals['kms:EncryptionContext:SecretVersionId']).toBe('RequestToValidateKeyAccess');
+      for (const s of [sid('OwnerCreatesSecrets'), check]) expect(JSON.stringify(s.Condition)).toContain('AWSReservedSSO_VettIDAdmin_*');
+    });
+    test('the renewer: both secrets; the server: decrypt, the certificate only', () => {
+      const r = sid('RenewerReadsAndPuts');
+      expect([r.Action, names(r)]).toEqual([['kms:GenerateDataKey', 'kms:Decrypt'], ['account', 'cert']]);
+      expect(JSON.stringify(r.Condition.ArnEquals)).toContain(':role/vettid-org-staging-calls-renewer');
+      const s = sid('ServerReadsCertificate');
+      expect([s.Action, names(s)]).toEqual(['kms:Decrypt', ['cert']]);
+      expect(JSON.stringify(s.Condition.ArnEquals)).toContain(':role/vettid-org-staging-calls-server');
+    });
   });
   test('stub: no EIP, no VPC (those are step 4)', () => {
     expect(of(data, 'AWS::EC2::EIP')).toEqual([]);

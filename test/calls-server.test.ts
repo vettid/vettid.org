@@ -63,6 +63,7 @@ describe('the data stack owns the address', () => {
     expect([eip.Properties.Domain, eip.DeletionPolicy]).toEqual(['vpc', 'RetainExceptOnCreate']);
     expect(of(data, 'AWS::SSM::Parameter').map((p) => p.Properties.Name).sort()).toEqual([
       '/vettid-org/staging/calls/eip-address', '/vettid-org/staging/calls/eip-allocation-id', '/vettid-org/staging/calls/key-arn',
+      '/vettid-org/staging/calls/tls-key-arn',
     ]);
   });
   test('the data stack\'s resources carry the cost tag', () => {
