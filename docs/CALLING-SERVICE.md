@@ -104,7 +104,8 @@ changelog:
     `min(total-quota, bps-capacity / max-bps)`, not `total-quota`
     alone: coturn reserves `max-bps` for every allocation, so the total
     of 100 cannot be reached at 3 Mbit/s: 32 of 40 at today's
-    settings, §7.2 (the lead's ruling, Ground Control #20992)
+    settings, §7.2 (the lead's ruling, Ground Control #20992). §7.2's
+    `max-bps` row says 3 Mbit/s is set (vettid.org #675)
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -420,7 +421,7 @@ version when the image is built (§13).
 | Credentials | `use-auth-secret`; realm = the server's name; no static users | §5 |
 | No TCP relaying | `no-tcp-relay` | Calls are UDP; a TCP relay is a general proxy |
 | Where a relay may send | `denied-peer-ip` for loopback, link-local, private (RFC 1918), shared (100.64.0.0/10), multicast, reserved and documentation ranges, the instance metadata address, IPv6 loopback, unique-local, link-local and IPv4-mapped ranges, and the service's own network range; `no-multicast-peers` | A TURN server is otherwise a door into its own network. **The server's own public addresses stay allowed**: a call in which both sides are relayed is one allocation sending to another on the same server (CALLS-PLAN §10 risk 6) |
-| Bandwidth per allocation | `max-bps`: **256 kbit/s** in each direction while calls are voice only; 3 Mbit/s when video arrives in C4 (D15; (0.3.2) set to 3 Mbit/s by vettid.org #675) | A voice call with frame encryption uses about 60–90 kbit/s each way. A low cap makes the relay useless for anything else |
+| Bandwidth per allocation | `max-bps`: 256 kbit/s in each direction while calls are voice only; **3 Mbit/s** when video arrives in C4 (D15; (0.3.2) set to 3 Mbit/s by vettid.org #675) | A voice call with frame encryption uses about 60–90 kbit/s each way. A low cap makes the relay useless for anything else |
 | Allocations per credential | `user-quota`: **12** (0.3.0; 10 until then) | One device may allocate once per TURN URL, network and address family: with `turns:` that is 3 × 2 × 2 = 12 for a dual-stack phone on two networks. 12 covers that and stops one credential serving a crowd |
 | Allocations in total | `total-quota`: **100** on staging (D16) | |
 | Bandwidth in total | `bps-capacity`: **120 Mbit/s** on staging (0.2.1; 4 Mbit/s until then, D16) | coturn reserves `max-bps` out of it for **every allocation, used or not**, and a phone keeps every relay allocation it made for the life of a call: one per TURN URL per network and address family. (0.3.0, three URLs with `turns:`) The counts used here are for one address family: up to 6 per phone and 12 per call, relayed or direct (8 per call before). 120 Mbit/s is **40 allocations at C4's 3 Mbit/s**: **three video calls at that count** (five before `turns:`), six when each phone is on one network. A call between two dual-stack phones each on two networks holds 24, so fewer than 2 video calls at that strictest count. That is fewer than staging's testers (at most 10) could hold at once; it is kept because the instance's baseline bandwidth is the limit, and a call over it does not connect through the relay (§7.3). While calls are voice only it admits 469, so `total-quota` binds first. It stays under a `t4g.small`'s baseline network bandwidth (128 Mbit/s). Cost is bounded by the daily stop (§7.3) |
