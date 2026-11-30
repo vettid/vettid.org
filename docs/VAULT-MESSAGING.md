@@ -18514,9 +18514,9 @@ new one on the other device.
 | `call.answer` (V→D) | — | `{call_id, sdp, enc, device_ik, device_sig, vault_sig, peer_ik}`; (C2) in form 2 also `suite, offered, confirm` |
 | `call.ice` (D→V, V↔V, V→D; ephemeral) | — | `{call_id, candidates: [{candidate, sdp_mid?, sdp_mline_index?}]}` |
 | `call.keepalive` (C2; D→V; ephemeral) | — | `{call_id}` |
-| `call.update` (C4; D→V) | `{call_id, seq, role: "offer" \| "answer", media: "audio" \| "video", sdp, update_sig}` | `{}`; `not_found`, `bad_request`, `busy`, `limit` ("Changing a call") |
-| `call.update` (C4; V↔V) | — | `{call_id, seq, role, media, sdp, exp?, device_ik, device_sig, vault_sig}` (`exp` in an offer) |
-| `call.update` (C4; V→D) | — | `{call_id, seq, role, media, sdp, exp?, device_ik, device_sig, vault_sig, peer_ik}` |
+| `call.update` (C4; D→V) | `{call_id, seq, role: "offer" \| "answer", media: "audio" \| "video", sdp, update_sig}` | `{exp, now}` for an offer, `{}` for an answer; `not_found`, `bad_request` (with `{highest}` for a stale `seq`), `busy`, `limit` ("Changing a call") |
+| `call.update` (C4; V↔V) | — | `{call_id, seq, role, media, sdp, exp?, device_ik, device_sig, vault_sig}` (`exp` in an offer; no `now`: the peer vault forwards with its own) |
+| `call.update` (C4; V→D) | — | `{call_id, seq, role, media, sdp, exp?, now?, device_ik, device_sig, vault_sig, peer_ik}` (`exp` and `now`, the vault's clock, in an offer) |
 | `call.end` (D→V, V↔V, V→D) | — | `{call_id, reason}`; (C2) V→D also `superseded_by?` |
 | `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?` |
 | `call.permission.set` (C2; D→V) | `{connection_id, allowed}` (`allowed` boolean) | `{}`; `not_found` |
@@ -19148,8 +19148,10 @@ never sent while the call rings.
   spec); "highest" is the maximum ever accepted, from either side. A
   device uses one more than the highest it has seen. The first is 1. A
   vault records the `seq` it accepts, and also the `seq` of a
-  signature-valid peer offer that it drops after check 4 (the cap, a
-  glare, an expired offer), so that a lagging side catches up. A stale
+  signature-valid peer offer that it drops after check 4 (the **rate** cap, a
+  glare, an expired offer), so that a lagging side catches up. An
+  offer whose `seq` is not within 1 to 16 above the highest is dropped
+  and **not** recorded. A stale
   `seq` is answered `bad_request` with `{highest}` (chosen; not in the
   spec), so that the device catches up. An answer has the `seq` of the
   offer it answers. One offer is **open** at a time: from its
@@ -19161,7 +19163,8 @@ never sent while the call rings.
   be replayed after a vault restart (the lead's ruling; chosen; not in
   the spec): the highest `seq`; `prior_highest`, the highest accepted
   before the vault's own open offer (for glare); and the open offer's
-  `seq`, side and `exp`, **never its SDP**. It clears an open offer from
+  `seq`, side and `exp`, and the `seq` of its own device's last offer
+  (which the late-answer forward below needs), **never its SDP**. It clears an open offer from
   its device at `exp` + 5 s and any other open offer at `exp`, at the
   first housekeeping at or after it (as the ring timer does). **A very
   late answer:** after that, the offerer's vault still forwards an answer
@@ -19246,8 +19249,8 @@ never sent while the call rings.
 
   The callee's device, on an offer while its own is open, rolls its own
   back and answers the caller's with the normal prompt for video, but
-  **if its own lost offer was video it answers with video without asking
-  again**; it then re-sends the rest of the change its lost offer
+  **if its own lost offer was video and the caller's offer is itself
+  `media: "video"` it answers with video without asking again**; it then re-sends the rest of the change its lost offer
   carried, in a new offer with a higher `seq`. If the callee's offer reached the caller's
   vault first, it is no glare: the vault accepts it and refuses the
   caller's own with `busy`, and the caller's device answers the callee's
@@ -19304,7 +19307,10 @@ never sent while the call rings.
   - an answer with video to an audio offer is refused.
 
   An offer that fails is not answered, and the offerer ends it at
-  `exp` + 5 s (the call goes on). **Timers: the vault's clock.** Every
+  `exp` + 5 s (the call goes on). **A peer offer during the grace:** accepting a peer's offer ends the own
+  offer's grace, and a device that receives a peer offer while its own
+  is pending past `exp` rolls its own back first, then answers.
+  **Timers: the vault's clock.** Every
   update timer counts against the vault's clock, as ringing does: a
   device counts `exp` − `now` from the moment it receives `{exp, now}`
   or the V→D offer, never against its own wall clock. This covers the
@@ -19314,8 +19320,10 @@ never sent while the call rings.
   the answerer's vault is strict at `exp`. **The answerer sets its local
   description (the answer) only after its vault's `{}`**; on a refusal
   it rolls back and stays as it was; if there is **no response from its
-  vault by `exp`** it rolls back too, and a retransmission of the same
-  request (the same inner `id`, §8.6) gets the same answer. An offerer
+  vault by `exp`** it rolls back too, then retransmits the request once
+  with the same inner `id` (§8.6), which gets the same answer; if that
+  reply is `{}` (its answer was accepted after all) it sends a restoring
+  offer, as the offerer does. An offerer
   that receives an answer for an offer it already rolled back sends a
   fresh offer that restores its current state. The video cryptors exist
   before a video section's SDP is applied (rule 2), so a video answer is
