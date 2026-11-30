@@ -18,6 +18,7 @@ import { stageZone } from '../constructs/stage-zone';
 import {
   CALLS_ALERTS_TOPIC_NAME, callsIssuerLogGroupName, callsIssuerRoleName, callsMetricsNamespace, callsName, callsSecretName,
 } from './calls-data-stack';
+import { CallsRenewer } from './calls-renewer';
 import { CallsServer } from './calls-server';
 
 export interface VettidOrgCallsStackProps extends cdk.StackProps {
@@ -96,6 +97,8 @@ export const CALLS_STUB_CODE = `exports.handler = async (event) => {
  *    address at boot and runs the image with no log driver, its A and AAAA
  *    records, its alarms and the daily stop (30 GB a day: the group is set
  *    to zero).
+ *  - (0.3.0) **The certificate renewer** (CALLING-SERVICE §8.5), only
+ *    with context `stagingCallsRenewer`; see {@link CallsRenewer}.
  *  - **The cost budget**: $30 a month on the tag `vettid-service=calls`,
  *    mailed to the admin address (the owner activates the tag as a cost
  *    allocation tag; it shows in Billing 24 h later).
@@ -306,6 +309,11 @@ export class VettidOrgCallsStack extends cdk.Stack {
 
     if (calls.turnImage) {
       new CallsServer(this, 'Server', { config, image: calls.turnImage, zone, topicArn });
+    }
+    // (0.3.0, §8.5) The certificate renewer: with its archive. Its
+    // schedule, CAA record and alarms only once the account is set.
+    if (calls.renewer) {
+      new CallsRenewer(this, 'Renewer', { config, zone, topicArn });
     }
 
     // §8.4, §10: the ceiling is $30 a month (D8), on this service's cost tag.

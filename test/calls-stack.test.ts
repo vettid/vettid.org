@@ -100,20 +100,101 @@ describe('the stub (handshake test)', () => {
 
 describe('the data stack', () => {
   const data = synth({ callsStages: 'staging', callsIssuerStub: true }).get('VettidOrgCallsDataStack');
-  test('key, two 14-day retained log groups, alarm topic; terminationProtection', () => {
-    expect(of(data, 'AWS::KMS::Alias')[0].Properties.AliasName).toBe('alias/vettid-org-calls');
+  test('two keys, three 14-day retained log groups, alarm topic; terminationProtection', () => {
+    expect(of(data, 'AWS::KMS::Alias').map((a) => a.Properties.AliasName)).toEqual(['alias/vettid-org-calls', 'alias/vettid-org-calls-tls']);
     const g = of(data, 'AWS::Logs::LogGroup');
-    expect(g.map((x) => x.Properties.LogGroupName).sort()).toEqual(['/vettid-org/staging/calls-issuer', '/vettid-org/staging/calls-server']);
+    expect(g.map((x) => x.Properties.LogGroupName).sort()).toEqual(['/vettid-org/staging/calls-issuer', '/vettid-org/staging/calls-renewer', '/vettid-org/staging/calls-server']);
     for (const x of g) expect([x.Properties.RetentionInDays, x.DeletionPolicy]).toEqual([14, 'RetainExceptOnCreate']);
     expect(of(data, 'AWS::SNS::Topic')[0].Properties.TopicName).toBe('vettid-org-calls-alerts');
     // everything in the data stack is retained
-    for (const type of ['AWS::SNS::Topic', 'AWS::KMS::Key']) expect(of(data, type)[0].DeletionPolicy).toBe('Retain');
-    expect(of(data, 'AWS::SSM::Parameter').map((p) => p.Properties.Name)).toEqual(['/vettid-org/staging/calls/key-arn']);
+    expect(of(data, 'AWS::SNS::Topic')[0].DeletionPolicy).toBe('Retain');
+    for (const k of of(data, 'AWS::KMS::Key')) expect([k.DeletionPolicy, k.Properties.EnableKeyRotation]).toEqual(['Retain', true]);
+    expect(of(data, 'AWS::SSM::Parameter').map((p) => p.Properties.Name)).toEqual(['/vettid-org/staging/calls/key-arn', '/vettid-org/staging/calls/tls-key-arn']);
+    // No stack creates a secret (§8.3, §8.5): the operator does.
+    expect(of(data, 'AWS::SecretsManager::Secret')).toEqual([]);
   });
-  test('only the issuer, the server and the owner may decrypt; no CreateGrant', () => {
-    const st: any[] = of(data, 'AWS::KMS::Key')[0].Properties.KeyPolicy.Statement;
-    expect(st.map((s) => s.Sid)).toEqual(['AdministerButNotDecrypt', 'OwnerWritesAndReadsSecret', 'IssuerDecrypts', 'ServerDecrypts']);
-    expect(JSON.stringify(st[0].Action)).not.toMatch(/Decrypt|GenerateDataKey|CreateGrant/);
+  // The key policies, whole: every statement's principal, actions,
+  // resources and conditions, with each ARN resolved to its full string
+  // (the account and region pinned; no trailing wildcard but Secrets
+  // Manager's six-character suffix).
+  describe('the key policies, exactly', () => {
+    const resolve = (x: any): any => {
+      if (Array.isArray(x)) return x.map(resolve);
+      if (x && typeof x === 'object') {
+        if ('Fn::Join' in x) return x['Fn::Join'][1].map(resolve).join(x['Fn::Join'][0]);
+        if ('Ref' in x && x.Ref === 'AWS::Partition') return 'aws';
+        if ('Ref' in x || 'Fn::GetAtt' in x) throw new Error(`unresolved ${JSON.stringify(x)}`);
+        return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, resolve(v)]));
+      }
+      return x;
+    };
+    const keyId = (alias: string) => {
+      const a = of(data, 'AWS::KMS::Alias').filter((x) => x.Properties.AliasName === alias);
+      expect(a).toHaveLength(1);
+      return a[0].Properties.TargetKeyId['Fn::GetAtt'][0] as string;
+    };
+    const policy = (alias: string) => {
+      const k = data.Resources[keyId(alias)];
+      expect(k.Type).toBe('AWS::KMS::Key');
+      expect(k.Properties.KeyPolicy.Version).toBe('2012-10-17');
+      return resolve(k.Properties.KeyPolicy.Statement);
+    };
+    const root = { AWS: `arn:aws:iam::${STAGING}:root` };
+    const owner = `arn:aws:iam::${STAGING}:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_VettIDAdmin_*`;
+    const role = (r: string) => `arn:aws:iam::${STAGING}:role/vettid-org-staging-calls-${r}`;
+    const secret = (n: string) => `arn:aws:secretsmanager:us-east-1:${STAGING}:secret:vettid-org/staging/calls/${n}-??????`;
+    const viaSm = 'secretsmanager.us-east-1.amazonaws.com';
+    const ADMIN = [
+      'kms:Describe*', 'kms:Get*', 'kms:List*',
+      'kms:CreateAlias', 'kms:UpdateAlias', 'kms:DeleteAlias',
+      'kms:PutKeyPolicy', 'kms:UpdateKeyDescription',
+      'kms:EnableKey', 'kms:DisableKey', 'kms:EnableKeyRotation', 'kms:DisableKeyRotation',
+      'kms:TagResource', 'kms:UntagResource', 'kms:RevokeGrant', 'kms:RetireGrant',
+      'kms:ScheduleKeyDeletion', 'kms:CancelKeyDeletion',
+    ];
+    const admin = { Sid: 'AdministerButNotDecrypt', Effect: 'Allow', Principal: root, Action: ADMIN, Resource: '*' };
+
+    test('the TURN key: the issuer, the server and the owner decrypt; nothing of the renewer or the TLS secrets', () => {
+      expect(policy('alias/vettid-org-calls')).toEqual([
+        admin,
+        { Sid: 'OwnerWritesAndReadsSecret', Effect: 'Allow', Principal: root, Action: ['kms:GenerateDataKey', 'kms:Decrypt'], Resource: '*',
+          Condition: { ArnLike: { 'aws:PrincipalArn': owner }, StringEquals: { 'kms:ViaService': viaSm } } },
+        ...['issuer', 'server'].map((r) => ({
+          Sid: `${r[0].toUpperCase()}${r.slice(1)}Decrypts`, Effect: 'Allow', Principal: root, Action: 'kms:Decrypt', Resource: '*',
+          Condition: { ArnEquals: { 'aws:PrincipalArn': role(r) }, StringEquals: { 'kms:ViaService': viaSm }, StringLike: { 'kms:EncryptionContext:SecretARN': secret('turn-secret') } },
+        })),
+      ]);
+    });
+
+    test('(0.3.0, §8.5) the TLS key: the renewer both secrets, the server the certificate, the owner creates and only passes the key-access check', () => {
+      const both = { 'kms:EncryptionContext:SecretARN': [secret('tls-cert'), secret('acme-account')] };
+      expect(policy('alias/vettid-org-calls-tls')).toEqual([
+        admin,
+        { Sid: 'OwnerCreatesSecrets', Effect: 'Allow', Principal: root, Action: 'kms:GenerateDataKey', Resource: '*',
+          Condition: { ArnLike: { 'aws:PrincipalArn': owner }, StringEquals: { 'kms:ViaService': viaSm }, StringLike: both } },
+        { Sid: 'OwnerKeyAccessCheck', Effect: 'Allow', Principal: root, Action: 'kms:Decrypt', Resource: '*',
+          Condition: {
+            ArnLike: { 'aws:PrincipalArn': owner },
+            StringEquals: { 'kms:ViaService': viaSm, 'kms:EncryptionContext:SecretVersionId': 'RequestToValidateKeyAccess' },
+            StringLike: both,
+          } },
+        { Sid: 'RenewerReadsAndPuts', Effect: 'Allow', Principal: root, Action: ['kms:GenerateDataKey', 'kms:Decrypt'], Resource: '*',
+          Condition: { ArnEquals: { 'aws:PrincipalArn': role('renewer') }, StringEquals: { 'kms:ViaService': viaSm }, StringLike: both } },
+        { Sid: 'ServerReadsCertificate', Effect: 'Allow', Principal: root, Action: 'kms:Decrypt', Resource: '*',
+          Condition: { ArnEquals: { 'aws:PrincipalArn': role('server') }, StringEquals: { 'kms:ViaService': viaSm }, StringLike: { 'kms:EncryptionContext:SecretARN': secret('tls-cert') } } },
+      ]);
+    });
+
+    test('the SSM refs name each key by its own ARN', () => {
+      const ref = (name: string) => {
+        const p = of(data, 'AWS::SSM::Parameter').filter((x) => x.Properties.Name === name);
+        expect(p).toHaveLength(1);
+        return p[0].Properties.Value;
+      };
+      expect(ref('/vettid-org/staging/calls/key-arn')).toEqual({ 'Fn::GetAtt': [keyId('alias/vettid-org-calls'), 'Arn'] });
+      expect(ref('/vettid-org/staging/calls/tls-key-arn')).toEqual({ 'Fn::GetAtt': [keyId('alias/vettid-org-calls-tls'), 'Arn'] });
+      expect(keyId('alias/vettid-org-calls')).not.toBe(keyId('alias/vettid-org-calls-tls'));
+    });
   });
   test('stub: no EIP, no VPC (those are step 4)', () => {
     expect(of(data, 'AWS::EC2::EIP')).toEqual([]);

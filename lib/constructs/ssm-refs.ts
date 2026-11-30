@@ -47,6 +47,8 @@ export type SsmRefKey =
   | 'push/staging-zone-id'
   // Calling service (VettidOrgCallsDataStack, staging account), read by VettidOrgCallsStack.
   | 'calls/key-arn'
+  // (CALLING-SERVICE 0.3.0 §8.5) The TLS certificate's key, read by the renewer's and the server's grants.
+  | 'calls/tls-key-arn'
   // The TURN server's fixed Elastic IP (VettidOrgCallsDataStack, only with the TURN image).
   | 'calls/eip-allocation-id'
   | 'calls/eip-address'
