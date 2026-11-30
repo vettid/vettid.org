@@ -30,7 +30,7 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.8, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
-  - 0.97.1: erratum, 2026-11-30, for the owner's approval. The lead's rulings made while relay-key rotation was built (vettid-vault #337 to #340, Ground Control thread #9441), written into the text; no rule beyond them. §3.4.1 S1: toward a device, a rekey's messages are on S1's list (#20412), its `hs.init` announcing the vault's key for that device (#20438); `relay.token.refresh` waits in S1, a blob upload and a deposit with no recipient are not held, and S1 holds nothing during a deletion (#20438, #20500); a recipient suspended when its 30 days end keeps its suspension and loses its record (#20719), and a resolve that keeps it marks it `stale` with the member told (#20787 item 3, #20889). S2: an own rekey held by S1 starts again with the new key, and a device rekey's `hs.fin` held by S1 goes with the new key (#20500). §3.4.1 "The gate": the desktops' feed item is `relay.waiting`, shown to every device (#20657 E 3). §3.4.2 RK3: an open-subject token never names "a key P does not hold" (#20811 item 1); a token naming a key P does not hold is not deposited on (#20787 item 2, #20811 item 2). RK6: each restart spends a deposit of the reconnect token (#20678). RK7: a kept fork answer is recorded before any pin check (#20657 E 18). RK8: a carried or update token naming Q's key for P is kept (#20678). RK9: no rotation before RK9 (#20438, #20678). RK10: `timestamp_stale` and `replay_detected` are not covered (#20889 item 3); its waits hold with or without a token (#20889 item 4). RK13: the clock pauses and resumes (#20660); what does not count as hearing the peer, and a locked interval (#20787); back-to-back rotations keep the first clock (#20657 D). New RK16, readings confirmed as built (#20657 E). §7.2: the hourly bound limits an update's answer, for a connection or a device (#20657 E 13). §10.9: `relay.waiting` and `drop.undelivered_key_gone`.
+  - 0.97.1: erratum, 2026-11-30, for the owner's approval. The lead's rulings made while relay-key rotation was built (vettid-vault #337 to #340, Ground Control thread #9441), written into the text; no rule beyond them. §3.4.1 S1: toward a device, a rekey's messages are on S1's list (#20412), its `hs.init` announcing the vault's key for that device (#20438); `relay.token.refresh` waits in S1, a blob upload and a notice with no peer id are not held (#20438, #20500); a recipient suspended when its S1 ends keeps its suspension and loses its record (#20719), and a resolve that keeps it marks it `stale` with the member told (#20787 item 3, #20889). S2: an own rekey held by S1 starts again with the new key, and a device rekey straddling S2 sends its later messages with the new key (#20500). §3.4.1 "The gate": the desktops' feed item is `relay.waiting`, shown to every device (#20657 E 3). §3.4.2 RK3: an open-subject token never names "a key P does not hold" (#20811 item 1); a token naming a key P does not hold is not deposited on (#20787 item 2, #20811 item 2). RK6: each restart spends a deposit of the reconnect token (#20678). RK7: a kept fork answer is recorded before any pin check (#20657 E 18). RK8: a carried or update token naming Q's key for P is kept (#20678). RK9: no rotation before RK9 (#20438, #20678). RK10: `timestamp_stale` and `replay_detected` are not covered (#20889 item 3); its waits hold with or without a token (#20889 item 4). RK13: the clock pauses and resumes (#20660); what does not count as hearing the peer, and a locked interval (#20787); back-to-back rotations keep the first clock (#20657 D). New RK16, readings confirmed as built (#20657 E). §7.2: the hourly bound limits an update's answer, for a connection or a device (#20657 E 13). §10.9: `relay.waiting` (#20657 E 3) and `drop.undelivered_key_gone` (#20787 item 2; as built in vettid-vault #339).
   - 0.97.0: normative, 2026-11-27; from the recheck of vettid-vault#304 (#18101, card GC #18129) and vettid-vault#322. **§8.2: an agent's `item.get`, `item.run` and `item.proxy` answers carrying the secret value are sent once from memory, never written to the stored outbox**, like the pairing-code answer (0.94.1). A lost deposit means the agent asks again (a new request, counted, decided and referred as usual; AGENT-PLAN §4.4). Before, the answer waited in the stored outbox, sealed under a session key the saved state holds, until the relay took it. (Owner decision b, GC #19349) **§10.10: a `call.start` answer and a V→D `call.offer` carrying a TURN credential are sent from memory too**, so a credential never reaches the vault's state; staging vaults have had an issuer since release 31, so before, the credential waited sealed in the stored outbox for up to its 6 h life. The vault keeps a call's ICE configuration in memory while the call lasts: a retransmitted `call.start` gets the live answer again from memory, with the TURN entry, and a failed deposit of either message is tried again from memory with the same inner `id` while the call lasts (an offer: while it rings), ending at once on a terminal answer. Later deposits to the same mailbox wait behind such a message (never `vault.locking`), and a device keeps a `call.answer` or `call.ice` that comes before its `call.start` answer, as a backstop. Only once the vault no longer holds the configuration (the call ended, its offer expired unanswered, or the vault stopped or locked) does a retransmission get the cached copy, which now carries `withheld: true`; a device keeps the call with it, without a TURN server on its side, and does not place it again. Devices retransmit `call.start` 10 s and 20 s after sending it, and ignore a `call.offer` for a call they have ended, got a `call.end` for, or already hold. These rules are chosen; not in the owner's text. Needs an app change too (ANDROID-PLAN, IOS-PLAN and the desktop's calls: the retransmission timing, the `withheld` copy, the ignored offer). **§12.5 step 2 (describing what vettid-vault#322 built):** after a rotation the vault also deletes the pending key's mailbox and each old mailbox it holds a key for, within 10 s, each with its own key (defense in depth: a relay following RELAY-PROTOCOL §6.10 deletes the predecessors already); entries count as dropped only once every mailbox they route to is deleted (a pending mailbox that never registered counts as deleted). Needs a vault release (§8.2, §10.10). Sections: §8.2, §8.3, §8.5, §10, §10.10, §12.5.
   - 0.96.0: normative, 2026-11-26; owner decision #18926 a (2026-11-26). **`block.add{connection_id}` on a connection is a step-up type for desktops, like `connection.remove`.** From a desktop it is held until the member confirms on a phone (§6.8). Both are held by type, a `stale` connection and an unknown id included, unless the id names an outgoing request that is not yet a connection (app-only, 0.95.0). Before, a desktop's block ran at once, and blocking a connection ends it. What an agent may send is unchanged (§6.8). The app is unchanged. `block.add{pending_id}` and a block naming an outgoing request that is not yet a connection stay app-only (0.95.0). Also, describing what vettid-vault#321 built: §10.4 "Block list" says what a block of the app's own outgoing request does: it first withdraws the request as `connection.decline` of it does, then blocks the inviter's `ik` and relay key, taken from the invitation, under the name the request holds of the inviter; the block has no connection id; `exists` and the block-list limit are checked first, and a refusal changes nothing. §10.9: such a block is audited `connection.blocked` only, and `connection.remove` of an outgoing request is audited `connection.request.declined`. §6.4: an outgoing handshake that ends before its `hs.init` was deposited at the relay never sends it, so a waiting request's open token may be unspent. Also, describing what vettid-vault#320 built: §6.7.2 and §3.4.1 S7: after a relay-key rotation a claim's `DELETE` (a pairing code's or a link invite's) is signed by the key of the mailbox that created the claim, while that mailbox is in its grace period. Needs a vault release, a desktop change (the desktop shows the held `block.add` as waiting for the phone), and an approval row on the phone (ANDROID-PLAN, IOS-PLAN): until then the phone can only deny a desktop's held block, as it can every desktop step-up request today. Sections: §3.4.1 (S7), §6.4, §6.7.2, §6.8, §10.4 (role rule and Block list), §10.9, §13.5 (Desktop row).
   - 0.95.0: normative, 2026-11-25; owner decisions #18396 b, #18413 a and #18422 a (2026-11-25). **`connection.decline` and `intro.decline` are app-only.** A desktop or an agent is answered `forbidden` at once, never held and never delegated, as for `connection.invite.create`, `connection.invite.accept`, `connection.approve`, `intro.create` and `intro.accept`. A block of a pending request (`block.add{pending_id}`) is a decline and is app-only too, and so is a `block.add{connection_id}` or `connection.remove` naming an outgoing request that is not yet a connection, which withdraws it; both stay as they were on an active connection. Before, a desktop could decline a connection request or an introduction. Neither type, nor a block of a pending request, was a step-up type, so no such request can be held. The reason (the owner): "Desktops don't accept new connections. Only phones do." Needs a vault release. Unchanged: a desktop or an agent may still deny a connection's pending invocation (`action.respond`, §10.14); cancelling an invitation (`connection.invite.cancel`) or an introduction it made (`intro.cancel`) stays open to desktops (owner decision #18422 a: withdrawing never answers anyone); and a desktop may still list connection requests and introductions. A desktop shows requests and introductions read-only and points to the phone with the approved text "This is done on your phone." Sections: §3.1, §6.4 "Who approves", §6.8, §10.4 (role rule and Block list), §10.15, §13.5 (Desktop row).
@@ -6523,14 +6523,10 @@ each recipient Q).
   deposit, not P's current key (#20438). Everything else for Q waits
   in P's outbox: (0.97.1) `relay.token.refresh` too, near a token's end
   or for a quota, so a token that ends or is spent during S1 is
-  refreshed only after S2 (#20438). (0.97.1) S1 holds only what goes to
-  a recipient: a deposit that names no recipient (a reconnect's
-  `hs.init`, which carries no peer id, and any notice with no peer id)
-  is not held, and neither is an attachment's blob upload, although its
-  `message.attachment.deliver` waits (#20438, #20500). While the vault's
-  deletion runs, S1 holds nothing: no S2 can come, and the last notices
-  (`connection.removed`, `device.unlinked`) go with the key each
-  recipient holds for P (as built in vettid-vault #337). An update is
+  refreshed only after S2 (#20438). (0.97.1) Not held, as built: a
+  notice deposited with no peer id, and an attachment's blob upload,
+  although its `message.attachment.deliver` waits (#20438, #20500). An
+  update is
   deposited only after every earlier deposit to Q with P's key for Q has
   had a definite answer; one without is held and deposited again with
   the new key after Q's token (S2). P keeps every key that is some
@@ -6541,10 +6537,11 @@ each recipient Q).
   run while P has accepted an authenticated message from Q within the
   last 16 days, and end in any case 60 days after the second write
   (§3.4.2 RK13; owner decision 2026-11-12). (0.97.1) A connection
-  suspended (§6.6) when its 30 days end does not become `stale`: its
-  record ends (nothing is held for it, and it keeps no key of P's), and
-  the suspension stands until the member's
-  `connection.rotation.resolve` (#20719). If the resolve keeps the
+  suspended (§6.6) when its S1 ends (30 days, or RK13's cap) does not
+  become `stale`: its record ends (nothing is held for it, and it keeps
+  no key of P's), and the suspension stands until the member's
+  `connection.rotation.resolve`; a new invitation does not replace it
+  (#20719). If the resolve keeps the
   connection, it is marked `stale` there, and the member is told as for
   any stale connection, with `connection.stale`'s feed item, not S9's
   (#20787 item 3, #20889). A stale device has `device.list` `state`
@@ -6562,12 +6559,12 @@ each recipient Q).
   key. Nothing P sends is lost to the cut-off. (0.90.0) The same bytes
   only for entries on held tokens: an entry on a carried token keeps
   its token's key (§3.4.2 RK3), and an update is sealed afresh (RK5).
-  (0.97.1) P's own rekey with Q whose `hs.init` announced the earlier
-  key and was not deposited (S1 held it) is abandoned and started again
-  with the new key; one already deposited went with the key it announced
-  and stays (#20500). A device rekey that straddles S2 goes on: its
-  `hs.resp` or `hs.fin` held by S1 is deposited with the new key, as
-  any held deposit is (#20500).
+  (0.97.1) Toward a connection, P's own rekey whose `hs.init`
+  announced the earlier key and was not deposited (S1 held it) is
+  abandoned and started again with the new key; one already deposited
+  went with the key it announced and stays (#20500). A device rekey
+  that straddles S2 goes on: a message of it deposited after S2 goes
+  with the new key (#20500).
 - **S3, tokens bound when sent.** Every token P puts in a message to Q
   names as `sub` Q's relay key as P knows it when the message is
   deposited; a held token minted for an earlier key of Q is minted again
@@ -7362,8 +7359,8 @@ then does not follow.
   app PRs). When the app waited for is the holder's own app, which cannot
   show this about itself, the vault sends the member's desktops a `high`
   feed item with the same text; with no desktop, the member is not told
-  (accepted). (0.97.1) That feed item's kind is `relay.waiting`
-  (§10.9). The feed has no audience, so every device that reads it sees
+  (accepted). (0.97.1) That feed item's feed kind is
+  `relay.waiting` (§10.9). The feed has no audience, so every device that reads it sees
   the item, not only the desktops (#20657 E 3).
 - **The deadline.** Thirty days after the mark was set (divided by
   `time_scale`, §11.10.8: the vault's own wait, not a timer between
@@ -7498,8 +7495,9 @@ it".
   whose `sub` is the open subject, or that is not bound to a sender by
   its scope (an invitation's, a new app's), names no key of P's, so it
   is never "a key P does not hold", and deposits on it go on (#20811
-  item 1). A token whose `sub` names a key that is neither P's current
-  key nor one P still holds is not deposited on, with any key: the entry
+  item 1). A token, held or carried, whose `sub` names a key that is
+  neither P's current key nor one P still holds is not deposited on,
+  with any key: the entry
   ends, audited `drop.undelivered_key_gone`, and a member's message to a
   connection is told `message.not_delivered` (§8.3) (#20787 item 2,
   #20811 item 2).
@@ -7595,8 +7593,8 @@ messages (§6.3.1).
   issuer").
 - **Order:** in a write that also establishes a handshake, RK6 runs after
   the establishment.
-- (0.97.1) **The cost.** Each restart (S2, RK6, RK8's second write)
-  spends one more deposit of the peer's reconnect token, against its
+- (0.97.1) **The cost.** Each restart (S2's, RK6's and the second
+  write's, RK8) spends one more deposit of the peer's reconnect token, against its
   quota (#20678).
 
 **RK7. Two messages pass the cut-off** (between two vaults). In Table A's
@@ -7610,9 +7608,8 @@ refusing them:
   Q keeps only as fork evidence (H5 "Exempt") passes too, whatever `ik`
   it pinned, so that its `hs.fin` is judged as fork evidence (§3.4.1
   "Fork by ctx") and suspends; it never establishes an epoch (evidence
-  first, as rule C; a reading of this release, to be confirmed).
-  (0.97.1) Confirmed: such an answer is recorded as fork evidence
-  before any pin check (#20657 E 18).
+  first, as rule C). (0.97.1) Confirmed: such an answer is recorded
+  as fork evidence before any pin check (#20657 E 18).
 
 **When the pass closes.** Each pass closes per epoch: once Q has accepted,
 under that epoch or a later one, a message from a relay key of P's later
@@ -7683,9 +7680,9 @@ device's relay key.
     links, then the message's tokens by rule T, against the announced
     key's mailbox.
   - (0.97.1) **Which tokens Q keeps.** At that follow, a carried
-    standing or reconnect token is adopted when its `sub` names Q's key
-    for P (the key of Q's that P has on record, which Q still holds),
-    never an older one: rule T's "an earlier one Q still keeps for
+    standing or reconnect token is adopted when its `sub` names Q's
+    current key, as before, or Q's key for P (the key of Q's that P has
+    on record, which Q still holds), never an older one: rule T's "an earlier one Q still keeps for
     deposits" covers it. An update's tokens under rule U are kept the
     same way. So two sides that rotate at once each follow the other's
     update, and when both updates are lost the reconnect leaves both out
@@ -7764,9 +7761,9 @@ device's relay key.
   first such refusal. If it reaches that limit, the connection becomes
   `stale` as S1 does.
 - (0.97.1) **With or without a token.** RK10's waits hold whether or not
-  the refusal left the side a reconnect token: while one runs, neither
-  "no reconnect token" nor a demoted epoch's retry makes the connection
-  `stale`. RK10's own ends still apply: the try's expiry, a new
+  the refusal left the side a reconnect token: while one runs, no other
+  trigger, such as "no reconnect token" or a demoted epoch's retry,
+  makes the connection `stale`. RK10's own ends still apply: the try's expiry, a new
   reconnect token, and the cap (#20889 item 4).
 - **Other refusals.** Any other refusal of a reconnect `hs.init` stays
   silent, as "The reconnect bound" says, and the next try comes at the
@@ -7847,9 +7844,10 @@ S1's clock.
   within its 16 days, the clock stands still. When the last one falls
   out of the window, the clock runs on from where it stopped, not from
   zero. The cap is not paused (#20660).
-- (0.97.1) **Not counted:** an `hs.confirm`, and a rekey `hs.init`
-  under an epoch; this errs safe. A locked interval counts as running,
-  since nothing is accepted while the vault is locked (#20787).
+- (0.97.1) **Not counted,** although under an epoch: a rekey
+  `hs.init`; nor an `hs.confirm`. This errs safe. A locked interval does
+  not pause the clock by itself: only accepted messages pause it, and
+  none are accepted while the vault is locked (#20787).
 - (0.97.1) **Back-to-back rotations.** A recipient still in S1 from an
   earlier rotation keeps its key for P and its clock at a later second
   write, so its 30 days and its cap run from the first rotation's second
@@ -13280,8 +13278,8 @@ denylisted when the request or pairing ends without one (§7.4).
   `{allowed_after}`), and the peer asks again after `allowed_after`.
   (0.97.1) The hourly bound also limits the vault's answer to an update
   (§3.4.1 rule U), which carries fresh tokens, from a connection or a
-  device. The 24-hour bound does not, since an update's answer is never
-  a quota refresh (#20657 E 13). A
+  device, as built. The 24-hour bound does not, since an update's
+  answer is never a quota refresh (#20657 E 13). A
   standing token lasts up to 30 days and is refreshed in its last 3, so
   neither bound stops an ordinary refresh for long. The old token's
   `jti` is denylisted when the fresh one is issued (§7.4), so a refresh

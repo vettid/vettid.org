@@ -6136,14 +6136,16 @@ code first.** The app sends `device.pair.create{role: "agent", form:
   shown is kept.** A member who chose **Show a link instead** usually
   did so because the device can't take a code. **New code** makes a new
   code on the code screen and a new link on the link screen (a
-  `device.pair.create` with `form: "code"`, or without `form`), and
+  `device.pair.create` with `form: "code"`, or without `form` as Show a
+  link instead sends it, which the vault takes as `form: "link"`,
+  VAULT-MESSAGING §6.7.2), and
   **Try again** retries the form that failed. The form becomes the link
   only once the link pairing has been asked for, not at the tap (#20833
   item 1). It goes back to a code only when the member leaves Pair an
   agent or Pair a desktop and opens it again. A vault that answers with
   a `link` still gets the link screen at once, as above. Test: a New
-  code from the link screen sends no `form`, and one from the code
-  screen sends `form: "code"`.
+  code from the link screen asks for a link (no `form`, the vault's
+  `form: "link"`), and one from the code screen sends `form: "code"`.
 - (0.1.144) **Asking again** (VAULT-MESSAGING 0.94.1 §6.7.2 "Making a
   code pairing" step 6; no new text). A `form: "code"` create is
   retransmitted only after 15 s without an answer. An answer without

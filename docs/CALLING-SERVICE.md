@@ -103,8 +103,8 @@ changelog:
     `relay-capacity` alarm counts against what the relay admits,
     `min(total-quota, bps-capacity / max-bps)`, not `total-quota`
     alone: coturn reserves `max-bps` for every allocation, so the total
-    of 100 cannot be reached at 3 Mbit/s (the lead's reading, Ground
-    Control #20992)
+    of 100 cannot be reached at 3 Mbit/s: 32 of 40 at today's
+    settings, §7.2 (the lead's ruling, Ground Control #20992)
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -1009,7 +1009,7 @@ address, a username or a single request is kept anywhere.
 | `no-turn-heartbeat` | no heartbeat from the server for 5 minutes (and on recovery) |
 | `relay-volume-day` | more than 5 GB sent in a day |
 | `relay-stopped` | the daily stop of §7.3 acted |
-| `relay-capacity` | allocations at 80 % of what the relay admits, `min(total-quota, bps-capacity / max-bps)` (0.3.2, #20992), or any refusal for `quota_total` or `capacity`, for 10 minutes |
+| `relay-capacity` | allocations at 80 % of what the relay admits, `min(total-quota, bps-capacity / max-bps)`, 32 of 40 at today's settings (0.3.2, #20992), or any refusal for `quota_total` or `capacity`, for 10 minutes |
 | `turn-auth-failures` | more than a baseline in an hour; a public TURN server is probed constantly, so the baseline is set from the first week's numbers (0.3.0: HTTPS scanners on 443 will raise it; it is set again after TLS is switched on) |
 | `issuer-errors` | any `internal`; more than 25 refused attestations in an hour |
 | `issuer-invocations` | more than 1,000 invocations of the issuer's function in 5 minutes (a flood costs money; also on the stub) |
