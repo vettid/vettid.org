@@ -1,9 +1,10 @@
 ---
 title: ANDROID-PLAN
 status: draft
-version: 0.1.146
-date: 2026-11-26
+version: 0.1.147
+date: 2026-11-30
 changelog:
+  - 0.1.147: erratum, 2026-11-30 (the lead's ruling, Ground Control #20823 item 2, with #20833 item 1; IOS-PLAN 0.1.89). §4 "Pair an agent (AA2)": **New code** and **Try again** keep the form shown. On the code screen New code makes a new code, and on the link screen a new link; Try again retries the form that failed. A vault that answers with a `link` still lands on the link screen at once. The form goes back to a code only when the member leaves Pair an agent or Pair a desktop and opens it again. The form becomes the link only once the link pairing has been asked for. §4 "The approvals indicator", 9, *Navigation*: the 1 s decision guard, as built in vettid/vettid-android #466 and #469 (owner decision a, Ground Control #20668 and #20672; narrowed by owner decision a, #20745), only for a request a held tap swaps in. No new text.
   - 0.1.146: 2026-11-26 (owner decision a, Ground Control #19250; IOS-PLAN 0.1.88; VAULT-MESSAGING §10.8). §4 "Requests held for approval", the desktop block row: the desktop's note sits under the label "Note from <name>:" (NEW text, owner-approved), as §10.8 asks for received text that could be taken for the app's; no label without a note. Both desktop rows: when another connection has the same First Last, "(connected <date>)" follows the name (NEW text, owner-approved), the connection's `created_at`. Aliases stay unshown (0.1.13), so the alias half of #19250 a does not apply. Names are compared as shown (First, one space, Last), after cleaning, NFC and case folding, across people and services; two namesakes connected the same day, or an unreadable `created_at`, give the deny-only row. Every connection has a name; one without it (a broken record, or before its first `profile.update`) gives the deny-only rows. Tests added. Not built; cards GC #19096 and #19097, before release 35.
   - 0.1.145: 2026-11-26 (VAULT-MESSAGING 0.96.0 §6.8; owner decisions a on Ground Control #18926 and #19089; card GC #19094; IOS-PLAN 0.1.87). §4 "Requests held for approval": two new rows, for a desktop's held `block.add{connection_id}` (a step-up type since VAULT-MESSAGING 0.96.0) and `connection.remove{connection_id}`, naming a connection in `connection.list`. The connection is shown as its First Last, `<name>` is the desktop's name from the request, and a block shows the desktop's `note` when there is one. Approve sends `approval.decide{approve: true}` and Deny `approve: false`; the answers are those of "Answers to `approval.decide`". A `connection_id` the app cannot resolve, or a malformed request, keeps the deny-only row; the rows fail closed (a paragraph after the table), the note is shown as cleaned plain text apart from the body, a service connection shows its service name, and "Answers to `approval.decide`" says a held request's own `not_found`, `exists`, `limit` or `bad_request` is not the error `not_found`. Decision 9 now names the two exceptions. Tests added. The texts were approved by the owner (#19089): "<name> wants to block <First Last>", "Blocking ends your connection with <First Last>. They can't connect with you again until you unblock them.", "<name> wants to remove <First Last>" and "Removing ends your connection with <First Last>." Release: the vault's hold on a desktop's block (card GC #19095) ships in the same staging release as these rows (cards GC #19096, #19097). Not built.
   - 0.1.144: erratum, 2026-11-25 (the blind pair on vettid/vettid-android#446, card GC #17839). §4 "A different code while the transfer waits": 0.1.142 said Android's scan replaces and drops the waiting transfer between minute 10 and 11; it does not. `transferPinned` (settlement active, or `deadlineDue`, which covers every waiting transfer whose comparison code is known) already refuses a new code there, since #187. The rule is unchanged. The 0.1.142 changelog line's "this closes Android's gap" is withdrawn. VAULT-MESSAGING 0.94.1 §6.7.2 "Making a code pairing" step 6: an app that gets a cached `form: "code"` answer without `code` asks again once, only if it holds no coded answer for that request; it ignores a later code-less duplicate, rejects each code-less pairing before falling back to the link, sends a `limit` from the re-ask to the link screen, and retransmits a code create only after 15 s (AA2, a new bullet). IOS-PLAN 0.1.86 follows. No new text.
@@ -2877,6 +2878,20 @@ gets its own indicator, apart from the bell.
      request, the **Approvals list**, then the screen the member was on
      (app warm) or the start destination (cold start), through #202's
      `leaveApprovalDetail`, so that back never leaves a blank NavHost.
+   - *The 1 s guard* (0.1.147; owner decision a, Ground Control #20668
+     and #20672, narrowed by owner decision a, #20745; as built in
+     vettid/vettid-android #466 and #469). A request screen that a held
+     tap swaps in place of another request's screen (the answer it
+     waited for settled, or that screen left the front) takes no
+     decision for 1 s in front: its decisions, through a button, the
+     keyboard or TalkBack, are shown disabled and do nothing. The second
+     counts only while the screen is in front (resumed, not under the
+     daily check's cover, no call screen over the shell), and starts
+     again whenever it comes back. A request opened any other way (the
+     list, the feed, a notification tap with nothing held, a wait for
+     the gate alone) is live at once. The mark is a navigation argument,
+     saved with the back stack, so a swapped-in screen restored or
+     reached by Back settles again.
    - *Locked.* A tap while the app lock, the unlock, the gate or the
      daily check stands goes through them first (app lock, unlock,
      gate, daily check), then to that request if it is still open,
@@ -6131,6 +6146,20 @@ code first.** The app sends `device.pair.create{role: "agent", form:
   failed the vault's checks) gets the link screen at once, with no
   message. `busy` and `limit` are "A pairing
   code could not be made. Try again." as any other error.
+- (0.1.147; the lead's ruling, Ground Control #20823 item 2) **The form
+  shown is kept.** A member who chose **Show a link instead** usually
+  did so because the device can't take a code. **New code** makes a new
+  code on the code screen and a new link on the link screen (a
+  `device.pair.create` with `form: "code"`, or without `form` as Show a
+  link instead sends it, which the vault takes as `form: "link"`,
+  VAULT-MESSAGING §6.7.2), and
+  **Try again** retries the form that failed. The form becomes the link
+  only once the link pairing has been asked for, not at the tap (#20833
+  item 1). It goes back to a code only when the member leaves Pair an
+  agent or Pair a desktop and opens it again. A vault that answers with
+  a `link` still gets the link screen at once, as above. Test: a New
+  code from the link screen asks for a link (no `form`, the vault's
+  `form: "link"`), and one from the code screen sends `form: "code"`.
 - (0.1.144) **Asking again** (VAULT-MESSAGING 0.94.1 §6.7.2 "Making a
   code pairing" step 6; no new text). A `form: "code"` create is
   retransmitted only after 15 s without an answer. An answer without

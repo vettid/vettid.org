@@ -1,8 +1,8 @@
 ---
 title: CALLING-SERVICE
 status: approved by the owner 2026-10-12 (D12–D26 of CALLS-PLAN §13.5; D23 as (c))
-version: 0.3.1
-date: 2026-11-29
+version: 0.3.2
+date: 2026-11-30
 owner: Al Liebl (Mesmer)
 component: calling-service (optional, media plane only): a STUN/TURN server and a credential issuer
 related:
@@ -99,6 +99,13 @@ changelog:
     - `tls-certificate` as built, and expected to fire from runbook 10
       step 4 until about a day after step 3;
     - `{}` is put with the CLI or the API, not the console
+  - 0.3.2 (2026-11-30): erratum, for the owner's approval. §10's
+    `relay-capacity` alarm counts against what the relay admits,
+    `min(total-quota, bps-capacity / max-bps)`, not `total-quota`
+    alone: coturn reserves `max-bps` for every allocation, so the total
+    of 100 cannot be reached at 3 Mbit/s: 32 of 40 at today's
+    settings, §7.2 (the lead's ruling, Ground Control #20992). §7.2's
+    `max-bps` row says 3 Mbit/s is set (vettid.org #675)
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -414,7 +421,7 @@ version when the image is built (§13).
 | Credentials | `use-auth-secret`; realm = the server's name; no static users | §5 |
 | No TCP relaying | `no-tcp-relay` | Calls are UDP; a TCP relay is a general proxy |
 | Where a relay may send | `denied-peer-ip` for loopback, link-local, private (RFC 1918), shared (100.64.0.0/10), multicast, reserved and documentation ranges, the instance metadata address, IPv6 loopback, unique-local, link-local and IPv4-mapped ranges, and the service's own network range; `no-multicast-peers` | A TURN server is otherwise a door into its own network. **The server's own public addresses stay allowed**: a call in which both sides are relayed is one allocation sending to another on the same server (CALLS-PLAN §10 risk 6) |
-| Bandwidth per allocation | `max-bps`: **256 kbit/s** in each direction while calls are voice only; 3 Mbit/s when video arrives in C4 (D15) | A voice call with frame encryption uses about 60–90 kbit/s each way. A low cap makes the relay useless for anything else |
+| Bandwidth per allocation | `max-bps`: 256 kbit/s in each direction while calls are voice only; **3 Mbit/s** when video arrives in C4 (D15; (0.3.2) set to 3 Mbit/s by vettid.org #675) | A voice call with frame encryption uses about 60–90 kbit/s each way. A low cap makes the relay useless for anything else |
 | Allocations per credential | `user-quota`: **12** (0.3.0; 10 until then) | One device may allocate once per TURN URL, network and address family: with `turns:` that is 3 × 2 × 2 = 12 for a dual-stack phone on two networks. 12 covers that and stops one credential serving a crowd |
 | Allocations in total | `total-quota`: **100** on staging (D16) | |
 | Bandwidth in total | `bps-capacity`: **120 Mbit/s** on staging (0.2.1; 4 Mbit/s until then, D16) | coturn reserves `max-bps` out of it for **every allocation, used or not**, and a phone keeps every relay allocation it made for the life of a call: one per TURN URL per network and address family. (0.3.0, three URLs with `turns:`) The counts used here are for one address family: up to 6 per phone and 12 per call, relayed or direct (8 per call before). 120 Mbit/s is **40 allocations at C4's 3 Mbit/s**: **three video calls at that count** (five before `turns:`), six when each phone is on one network. A call between two dual-stack phones each on two networks holds 24, so fewer than 2 video calls at that strictest count. That is fewer than staging's testers (at most 10) could hold at once; it is kept because the instance's baseline bandwidth is the limit, and a call over it does not connect through the relay (§7.3). While calls are voice only it admits 469, so `total-quota` binds first. It stays under a `t4g.small`'s baseline network bandwidth (128 Mbit/s). Cost is bounded by the daily stop (§7.3) |
@@ -1003,7 +1010,7 @@ address, a username or a single request is kept anywhere.
 | `no-turn-heartbeat` | no heartbeat from the server for 5 minutes (and on recovery) |
 | `relay-volume-day` | more than 5 GB sent in a day |
 | `relay-stopped` | the daily stop of §7.3 acted |
-| `relay-capacity` | allocations at 80 % of the total, or any refusal for `quota_total` or `capacity`, for 10 minutes |
+| `relay-capacity` | allocations at 80 % of what the relay admits, `min(total-quota, bps-capacity / max-bps)`, 32 of 40 at today's settings (0.3.2, #20992), or any refusal for `quota_total` or `capacity`, for 10 minutes |
 | `turn-auth-failures` | more than a baseline in an hour; a public TURN server is probed constantly, so the baseline is set from the first week's numbers (0.3.0: HTTPS scanners on 443 will raise it; it is set again after TLS is switched on) |
 | `issuer-errors` | any `internal`; more than 25 refused attestations in an hour |
 | `issuer-invocations` | more than 1,000 invocations of the issuer's function in 5 minutes (a flood costs money; also on the stub) |
