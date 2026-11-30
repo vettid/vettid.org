@@ -5479,7 +5479,9 @@ On top of voice calls, C4 adds:
   has video. The other phone shows "{First} wants to turn on video."
   with **Turn on video** and **Not now**, never turning its camera on
   without that tap. The prompt counts down to the offer's `exp` minus
-  5 s (the permission dialog counted in), and on time-out the app
+  5 s on **the vault's clock** (`exp` − `now` from the moment the offer
+  arrives, never the phone's wall clock; the permission dialog counted
+  in), and on time-out the app
   **answers `media: "audio"`**, not nothing (VAULT-MESSAGING "What a
   device does"). **Not now**, a refused camera permission and the
   time-out all answer with `media: "audio"`; the app sets its answer
@@ -5531,9 +5533,12 @@ On top of voice calls, C4 adds:
   goes on and ends by the rules it already has (ICE failing, the
   keep-alive); VAULT-MESSAGING's cap of 10 offers from each side in 10
   minutes is not worked around by the app. After a glare lost to the
-  caller's offer (the app is the callee and its offer has the same
-  `seq`), the app answers the caller's offer and sends its own restart
-  again.
+  caller's offer (the app is the callee and its own offer is open: the
+  caller's `seq` may equal or be below its own, VAULT-MESSAGING "Glare
+  inside a call"), the app answers the caller's offer and sends its own
+  restart again. Every timer of an update (the rollback at `exp` + 5 s,
+  the wait for its vault's answer) is counted on the vault's clock the
+  same way.
 - **What the member sees.** The remote video fills the in-call screen
   (CALLS-PLAN §6.4 "In call"); the phone's own camera is a small
   self-view in a corner, shown only while the camera is on. The buttons
