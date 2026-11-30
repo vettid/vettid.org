@@ -138,7 +138,11 @@ changelog:
     frames under the call's two direction keys, and a 2 Mbit/s video
     sender under the relay's 3 Mbit/s are there too. §2's network-change
     row, §6.1 V7 and §7's C4 row say so. No decision (D1–D26) changes;
-    D5 and D15 stand. Not built
+    D5 and D15 stand. Owner decisions of Ground Control #21162: video
+    frames are encrypted under video direction keys of their own (a
+    distinct HKDF label, with test vectors), one-way video is not in
+    C4, no signal tells that a camera is off, and CallKit's "video" on
+    the lock screen is accepted. Not built
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
