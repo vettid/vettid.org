@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.97.1
+version: 0.98.0
 date: 2026-11-30
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -10,14 +10,14 @@ related:
   - VAULT-SERVICE-CONTRACT.md (1.0.0), VAULT-SERVICE-INDEPENDENCE.md (0.2.1)
   - RELAY-PLAN.md
   - PQC-MIGRATION.md
-  - CALLING-SERVICE.md (0.2.3)
-  - CALLS-PLAN.md (0.1.5) §6.1 V4, §13 (phase C2; decisions D12–D26, decided 2026-10-12)
+  - CALLING-SERVICE.md (0.3.2) §7.2
+  - CALLS-PLAN.md (0.1.14) §6.1 V4 and V7, §13 (phase C2; decisions D12–D26, decided 2026-10-12), §7 (phase C4)
   - PUSH-GATEWAY.md (0.5.1)
   - ACCOUNT-ADMIN-PLAN.md (0.3.0)
   - MEMBER-API.md (2.14.0)
-  - ANDROID-PLAN.md (0.1.144)
-  - IOS-PLAN.md (0.1.86; §9.1 VA1–VA4)
-  - AGENT-PLAN.md (0.1.23; §7.3 Q3–Q5; §4.5, AV7, AV8; AG13, AG14, §4.9, AV9–AV11)
+  - ANDROID-PLAN.md (0.1.148)
+  - IOS-PLAN.md (0.1.90; §9.1 VA1–VA4)
+  - AGENT-PLAN.md (0.1.24; §7.3 Q3–Q5; §4.5, AV7, AV8; AG13, AG14, §4.9, AV9–AV11)
   - ENROLLMENT-CODES.md (0.2.3, design note for 0.15.0)
   - PROTEAN-CREDENTIAL.md (0.1.2)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.5; §6, §9 Q1 a and Q9 a)
@@ -30,6 +30,7 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.8, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.98.0: normative, 2026-11-30, for the owner's approval (owner-approved card GC #21125; the owner's four decisions of Ground Control #21162: a separate video key per direction; no one-way video in C4; no camera-off signal, black frames are enough; CallKit's "video" on the lock screen is accepted). **§10.10: video in calls, phase C4 (CALLS-PLAN §7, V7), and a new message `call.update`.** (1) `call.update`: a new SDP offer or answer inside an `active` call, for an ICE restart after a network change and for adding or dropping video. Fields `call_id`, `seq`, `role`, `media`, `sdp`; signed under the call's own device and vault keys with the transcript of form 2, a new role label (`"update-offer"`, `"update-answer"`) and `seq` bound in: no new key and no new signature scheme. Only the call's device and its peer may send it; one offer open at a time; on a glare the caller's offer wins; at most 10 offers from each side in 10 minutes; each vault checks the call, the device, the signature and `seq` before it relays, and refuses with `not_found`, `bad_request`, `busy` or `limit`. It changes no key, peer or `call_id`. (2) The media table: an audio call becomes a video call only by an update offer with video that the other side answers with video; either side may drop video; the camera never turns on by itself. (3) The "one audio section" rule becomes "Sections": one audio section and at most one video section. (4) Frame encryption: a video track is encrypted by the same cryptor and suites as audio, under **video direction keys of its own**, `k_dir_video`, one per direction, derived from `k_call` with the same HKDF and a distinct salt, so audio and video never share a GCM key (owner decision a, Ground Control #21162); rules 2, 3 and 5 of "Rules for a device" cover the video section; test vectors for `k_dir_video` and for `call.update`'s `mu` in §16. (5) Video is sized under the relay's 3 Mbit/s per allocation (CALLING-SERVICE §7.2). Also: `call.update` is a durable type that does not wake the app, passes the owner-check hold and a desktop's expired session like `call.ice`, and the audit kind `drop.call_update`. Choices the spec did not force are marked "(chosen; not in the spec)" in §10.10 "Changing a call"; ANDROID-PLAN 0.1.148 and IOS-PLAN 0.1.90 carry the app side and its NEW texts; CALLS-PLAN 0.1.14 marks V7 specified. Not built; vault, apps and the exit test are carded. Revised after the blind pair (vettid/vettid.org#686): video keys in the provider under their own participant ids; a vault accepts an offer whose `seq` is greater than the highest accepted, with `{highest}` on a stale one; the timers and late answers (`{exp}`, a rollback at `exp` + 5 s, an answer only after the vault's `{}`); one video section for the whole call; a MUST to end a call that has carried video after 12 h and an SSRC check; `call.update` named in the §8.3 lists and the video label in the suite registry; negative vectors. Second round: every update timer on the vault's clock (`now` beside `exp`); the glare `seq` rule with `prior_highest`; a `seq` jump of at most 16; `call.update` is upkeep for §8.3; late answers and the grace.
   - 0.97.1: erratum, 2026-11-30, for the owner's approval. The lead's rulings made while relay-key rotation was built (vettid-vault #337 to #340, Ground Control thread #9441), written into the text; no rule beyond them. §3.4.1 S1: toward a device, a rekey's messages are on S1's list (#20412), its `hs.init` announcing the vault's key for that device (#20438); `relay.token.refresh` waits in S1, a blob upload and a notice with no peer id are not held (#20438, #20500); a recipient suspended when its S1 ends keeps its suspension and loses its record (#20719), and a resolve that keeps it marks it `stale` with the member told (#20787 item 3, #20889). S2: an own rekey held by S1 starts again with the new key, and a device rekey straddling S2 sends its later messages with the new key (#20500). §3.4.1 "The gate": the desktops' feed item is `relay.waiting`, shown to every device (#20657 E 3). §3.4.2 RK3: an open token never names "a key P does not hold" (#20811 item 1); a token naming a key P does not hold is not deposited on (#20787 item 2, #20811 item 2). RK6: each reconnect restart spends a deposit of the reconnect token (#20678). RK7: a kept fork answer is recorded before any pin check (#20657 E 18). RK8: a carried or update token naming Q's key for P is kept (#20678). RK9: no rotation before RK9 (#20438, #20678). RK10: `timestamp_stale` and `replay_detected` are not covered (#20889 item 3); its waits hold with or without a token (#20889 item 4). RK13: the clock pauses and resumes (#20660); what does not count as hearing the peer, and a locked interval (#20787); back-to-back rotations keep the first clock (#20657 D). New RK16, readings confirmed as built (#20657 E). §7.2: the hourly bound limits an update's answer, for a connection or a device (#20657 E 13). §8.3: case 9, `drop.undelivered_key_gone` (#20787 item 2). §10.9: the feed kind `relay.waiting` (#20657 E 3) and the audit kind `drop.undelivered_key_gone`. Rule U and rule T: the readings RK16 settles are no longer "to be confirmed". The suspension at S1's end is scoped by the lead's correction #21020: a fork suspension keeps its exit, a new invitation. Sections: §3.4.1, §3.4.2, §7.2, §8.3, §10.9.
   - 0.97.0: normative, 2026-11-27; from the recheck of vettid-vault#304 (#18101, card GC #18129) and vettid-vault#322. **§8.2: an agent's `item.get`, `item.run` and `item.proxy` answers carrying the secret value are sent once from memory, never written to the stored outbox**, like the pairing-code answer (0.94.1). A lost deposit means the agent asks again (a new request, counted, decided and referred as usual; AGENT-PLAN §4.4). Before, the answer waited in the stored outbox, sealed under a session key the saved state holds, until the relay took it. (Owner decision b, GC #19349) **§10.10: a `call.start` answer and a V→D `call.offer` carrying a TURN credential are sent from memory too**, so a credential never reaches the vault's state; staging vaults have had an issuer since release 31, so before, the credential waited sealed in the stored outbox for up to its 6 h life. The vault keeps a call's ICE configuration in memory while the call lasts: a retransmitted `call.start` gets the live answer again from memory, with the TURN entry, and a failed deposit of either message is tried again from memory with the same inner `id` while the call lasts (an offer: while it rings), ending at once on a terminal answer. Later deposits to the same mailbox wait behind such a message (never `vault.locking`), and a device keeps a `call.answer` or `call.ice` that comes before its `call.start` answer, as a backstop. Only once the vault no longer holds the configuration (the call ended, its offer expired unanswered, or the vault stopped or locked) does a retransmission get the cached copy, which now carries `withheld: true`; a device keeps the call with it, without a TURN server on its side, and does not place it again. Devices retransmit `call.start` 10 s and 20 s after sending it, and ignore a `call.offer` for a call they have ended, got a `call.end` for, or already hold. These rules are chosen; not in the owner's text. Needs an app change too (ANDROID-PLAN, IOS-PLAN and the desktop's calls: the retransmission timing, the `withheld` copy, the ignored offer). **§12.5 step 2 (describing what vettid-vault#322 built):** after a rotation the vault also deletes the pending key's mailbox and each old mailbox it holds a key for, within 10 s, each with its own key (defense in depth: a relay following RELAY-PROTOCOL §6.10 deletes the predecessors already); entries count as dropped only once every mailbox they route to is deleted (a pending mailbox that never registered counts as deleted). Needs a vault release (§8.2, §10.10). Sections: §8.2, §8.3, §8.5, §10, §10.10, §12.5.
   - 0.96.0: normative, 2026-11-26; owner decision #18926 a (2026-11-26). **`block.add{connection_id}` on a connection is a step-up type for desktops, like `connection.remove`.** From a desktop it is held until the member confirms on a phone (§6.8). Both are held by type, a `stale` connection and an unknown id included, unless the id names an outgoing request that is not yet a connection (app-only, 0.95.0). Before, a desktop's block ran at once, and blocking a connection ends it. What an agent may send is unchanged (§6.8). The app is unchanged. `block.add{pending_id}` and a block naming an outgoing request that is not yet a connection stay app-only (0.95.0). Also, describing what vettid-vault#321 built: §10.4 "Block list" says what a block of the app's own outgoing request does: it first withdraws the request as `connection.decline` of it does, then blocks the inviter's `ik` and relay key, taken from the invitation, under the name the request holds of the inviter; the block has no connection id; `exists` and the block-list limit are checked first, and a refusal changes nothing. §10.9: such a block is audited `connection.blocked` only, and `connection.remove` of an outgoing request is audited `connection.request.declined`. §6.4: an outgoing handshake that ends before its `hs.init` was deposited at the relay never sends it, so a waiting request's open token may be unspent. Also, describing what vettid-vault#320 built: §6.7.2 and §3.4.1 S7: after a relay-key rotation a claim's `DELETE` (a pairing code's or a link invite's) is signed by the key of the mailbox that created the claim, while that mailbox is in its grace period. Needs a vault release, a desktop change (the desktop shows the held `block.add` as waiting for the phone), and an approval row on the phone (ANDROID-PLAN, IOS-PLAN): until then the phone can only deny a desktop's held block, as it can every desktop step-up request today. Sections: §3.4.1 (S7), §6.4, §6.7.2, §6.8, §10.4 (role rule and Block list), §10.9, §13.5 (Desktop row).
@@ -8146,6 +8147,9 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      - of those, `message.receipt` and `message.attachment.status` are
        kept for re-deposit but audited only: never told, never counted,
        never the `ref`, and the first dropped at the cap;
+     - (0.98.0) `call.update` is upkeep (§8.3), not a member message: it
+       is kept for re-deposit like the call types above, audited and
+       never told, so its undelivered case raises no §8.3 notice;
      - the upkeep that has no retry of its own: `profile.update`, and
        `relay.mailbox.closed`, the telling itself. Like all upkeep, it
        is audited, not told (§8.3).
@@ -9432,7 +9436,8 @@ the hold off, `"held"` with it on.
   the middle of answering or ring for nothing, and an answer from a phone
   in someone else's hands would let them speak as the member. A call
   answered before the deadline continues: its device's `call.ice` and
-  `call.end` are forwarded, and (0.88.13) its `call.keepalive` is taken
+  `call.end` are forwarded, (0.98.0) so is its `call.update` with the
+  peer's answer to it, and (0.88.13) its `call.keepalive` is taken
   (§10.10 "Liveness"), until it ends (the check is never forced
   mid-action, §3.6.5). (0.88.13, owner decision 2026-11-11) A call
   answered at or after the deadline (a desktop may answer while the
@@ -9471,9 +9476,9 @@ every `drop.*` entry, §10.9). Allowed while held:
 
 | Sender | Types |
 |---|---|
-| The holder | `vault.owner-check`; `vault.status` (reports the hold) and `vault.lock`; `credential.utk.get` (UTKs for the check); `credential.get` and `credential.ack` (the latest blob after a lost check response, §3.5.3, and its confirmation); `credential.version`; `credential.lock`; during a clone alarm, `credential.alarm.confirm` and, in `rotation_required`, `credential.rotate` (the check is refused until the alarm closes, so the alarm's own path stays open); `push.register`, `push.confirm` (0.30.0) and `push.unregister` (0.24.0: the wakes for `vault.held` and the alarm depend on a current token, §14.2); for a transfer opened before the hold, `device.transfer.approve` (itself a check, §3.6.1) and `device.transfer.reject`; `call.end`, and `call.ice` and (0.88.13) `call.keepalive` of a call answered before the deadline; (0.37.0) `location.share.stop` (§10.16): ending a disclosure is always possible, as locking is |
+| The holder | `vault.owner-check`; `vault.status` (reports the hold) and `vault.lock`; `credential.utk.get` (UTKs for the check); `credential.get` and `credential.ack` (the latest blob after a lost check response, §3.5.3, and its confirmation); `credential.version`; `credential.lock`; during a clone alarm, `credential.alarm.confirm` and, in `rotation_required`, `credential.rotate` (the check is refused until the alarm closes, so the alarm's own path stays open); `push.register`, `push.confirm` (0.30.0) and `push.unregister` (0.24.0: the wakes for `vault.held` and the alarm depend on a current token, §14.2); for a transfer opened before the hold, `device.transfer.approve` (itself a check, §3.6.1) and `device.transfer.reject`; `call.end`, and `call.ice`, (0.98.0) `call.update` and (0.88.13) `call.keepalive` of a call answered before the deadline; (0.37.0) `location.share.stop` (§10.16): ending a disclosure is always possible, as locking is |
 | A recovering app (§11.11.5) | Its own set, unchanged by the hold: `credential.utk.get`, `credential.recover`, `vault.status` (reduced) and the token and address types (0.16.0 removed `credential.reset` and `vault.delete` from it). A recovery completes while held and starts the clock (§3.6.1). (0.33.0, release R) No such app exists: a recovery completes in the open, and the phone is the holder from its first message (§11.14.6) |
-| A desktop | `vault.status`, `vault.lock`, `device.session.end{}` (its own session; `session_id` optional, 0.82.5), `call.end`, `call.ice` and (0.88.13) `call.keepalive` of a call it answered before the deadline, (0.37.0) `location.share.stop` |
+| A desktop | `vault.status`, `vault.lock`, `device.session.end{}` (its own session; `session_id` optional, 0.82.5), `call.end`, `call.ice`, (0.98.0) `call.update` and (0.88.13) `call.keepalive` of a call it answered before the deadline, (0.37.0) `location.share.stop` |
 | An agent | `vault.status`, `device.session.end{}` (its own session; `session_id` optional, 0.82.5) |
 | Any device | The handshake (`hs.init`, `hs.resp`, `hs.fin`: rekeys and reconnects), `relay.token.issued`, `relay.token.refresh`, `relay.address.update`, (0.85.4) `device.features` |
 
@@ -9488,7 +9493,8 @@ deletion or a PIN change waits for the check, which takes seconds.
 allowed requests; `vault.held`; `vault.locking`; `credential.alarm`
 with its feed item and `sync.event`; `device.transfer.pending` for an
 open transfer; `device.unlinked`; `push.token-needed` (0.24.0);
-(0.88.13) a continuing call's `call.ice` and every `call.end` (§10.10);
+(0.88.13) a continuing call's `call.ice` and every `call.end`,
+(0.98.0) and its `call.update` (§10.10);
 and the token, address, rotation and handshake messages. Of these, `vault.held`,
 `vault.locking` and the alarm wake the app (§14.2).
 
@@ -12928,17 +12934,19 @@ While the vault is held, a session is suspended but still returned.
   `vault.status`, `device.session.request`, `device.session.end`,
   `relay.token.issued`, `relay.token.refresh`, `relay.address.update`,
   (0.85.4) `device.features` and the handshake. Feature messages the vault addresses to one device (such
-  as a call's answer) also reach a desktop or agent only within its
+  as a call's answer or (0.98.0) update) also reach a desktop or agent only within its
   session, except (0.88.13) a call's `call.ice` and `call.end` to its
   call device (below); responses and the messages of this section
   always do.
 - (0.88.13, owner decisions 2026-11-11) **A desktop's call outlives an
   expired session.** While a desktop is the call device of a live
-  `active` call (§10.10), its own `call.keepalive`, `call.ice` and
-  `call.end` naming that call (`call_id`) pass a session that has
+  `active` call (§10.10), its own `call.keepalive`, `call.ice`,
+  (0.98.0) `call.update` and `call.end` naming that call (`call_id`)
+  pass a session that has
   expired, and (owner decision 2026-11-11) so does its `call.end` for its
   own outgoing call while it still rings (only `call.end`, only that
-  `call_id`); and the vault's `call.ice` and `call.end` for a live call
+  `call_id`); and the vault's `call.ice`, (0.98.0) `call.update` and
+  `call.end` for a live call
   of the desktop's, ringing or `active` (the peer's candidates and
   hang-up, an end the vault decides), reach it, and so does the ring
   timer's `call.end{timeout}` for its outgoing call, though sent at or
@@ -13159,8 +13167,9 @@ apps re-read `pending.list` after the check (§10.4.2).
 **While the vault is held** (§3.6.3), access sessions are suspended: a
 desktop or agent may send only `vault.status`, `device.session.end{}`
 (with or without `session_id`, 0.82.5) and the transport types (a
-desktop also `vault.lock`, and `call.end`, `call.ice` and (0.88.13)
-`call.keepalive` of a call it answered before the deadline); everything
+desktop also `vault.lock`, and `call.end`, `call.ice`, (0.98.0)
+`call.update` and (0.88.13) `call.keepalive` of a call it answered
+before the deadline); everything
 else is answered
 `owner_check_required`. Held requests were answered
 `owner_check_required` when the hold began, and no app may grant a
@@ -13840,8 +13849,8 @@ the owner's devices only, never to the relay or the peer). Items are
 batched, one per kind and connection per hour (§10.4.1 "Batching"; two
 kinds, so a connection can have one item of each in an hour), with
 `count`. The member's own messages are all but the vault's upkeep:
-types `profile.update`, `identity.rotate` and `vault.held`, types
-beginning `relay.` (token refreshes and issues, and the answers to the
+types `profile.update`, `identity.rotate` and `vault.held`, (0.98.0)
+`call.update`, types beginning `relay.` (token refreshes and issues, and the answers to the
 peer's), and quota refreshes ((0.90.2) the `att.` prefix listed here
 until 0.90.2 named no type). An entry whose type cannot be
 read (an entry queued before 0.88.10 records none; the vault reads it
@@ -14156,6 +14165,7 @@ an answer to an unknown or expired id is dropped.
 | | `call.answer` | D→V, V↔V, V→D | | SDP and the answering device's KEM `enc` |
 | | `call.ice`, `call.ringing` | any | | Trickle ICE; the callee rings (ephemeral) |
 | | `call.keepalive` | D→V | | The call's device is alive (ephemeral; 0.28.0, release C2) |
+| | `call.update` | D→V (req), V↔V, V→D | | A new SDP offer or answer inside an active call: an ICE restart, or video added or dropped (§10.10 "Changing a call"; 0.98.0, C4) |
 | | `call.permission.set`, `.list` | D→V | req | Calls allowed or off per connection (0.28.0, release C2) |
 | | `call.end` | any | | Hang up, decline, busy, timeout, answered elsewhere |
 | Devices & agents | `device.pair.create`, `.approve`, `.reject`, `device.list`, `device.unlink` | D→V | req | Pairing and management (§6.7) |
@@ -14223,7 +14233,8 @@ an answer to an unknown or expired id is dropped.
   direction keys from it, bound to the negotiated media suite, and from
   those the frame keys (§10.10 "Media suites and keys").
 - Offers carry `exp`, 45 s by default.
-- `call.offer`, `call.answer` and `call.end` are durable. `call.ice`,
+- `call.offer`, `call.answer` and `call.end` are durable, and (0.98.0)
+  so is `call.update`. `call.ice`,
   `call.ringing` and (0.28.0) `call.keepalive` are ephemeral. (0.97.0)
   A vault sends a V→D `call.offer` and a `call.start` answer that carry
   a TURN entry from memory instead of from its outbox (§10.10
@@ -18009,7 +18020,8 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   SDP or keys), `drop.call_share` (§10.10); (0.28.0, release C2)
   `drop.call_glare`, `drop.call_off`, `drop.call_rate` (`connection_id`,
   `ref` = `call_id`), `call.permission_off`, `call.permission_on`
-  (`connection_id`) (§10.10); (0.88.17) `feature.load_failed` (`ref` =
+  (`connection_id`) (§10.10); (0.98.0) `drop.call_update` (`ref` =
+  `call_id`; §10.10 "Changing a call"); (0.88.17) `feature.load_failed` (`ref` =
   the feature's name; §3.3); `leash.grant.issued`, `leash.grant.updated`,
   `leash.grant.revoked`, `leash.rate_limited` (`device_id` = the agent,
   `ref` = `grant_id`), (0.88.5) `leash.grant.dropped` (`device_id` = the
@@ -18502,6 +18514,9 @@ new one on the other device.
 | `call.answer` (V→D) | — | `{call_id, sdp, enc, device_ik, device_sig, vault_sig, peer_ik}`; (C2) in form 2 also `suite, offered, confirm` |
 | `call.ice` (D→V, V↔V, V→D; ephemeral) | — | `{call_id, candidates: [{candidate, sdp_mid?, sdp_mline_index?}]}` |
 | `call.keepalive` (C2; D→V; ephemeral) | — | `{call_id}` |
+| `call.update` (C4; D→V) | `{call_id, seq, role: "offer" \| "answer", media: "audio" \| "video", sdp, update_sig}` | `{exp, now}` for an offer, `{}` for an answer; `not_found`, `bad_request` (with `{highest}` for a stale `seq`), `busy`, `limit` ("Changing a call") |
+| `call.update` (C4; V↔V) | — | `{call_id, seq, role, media, sdp, exp?, device_ik, device_sig, vault_sig}` (`exp` in an offer; no `now`: the peer vault forwards with its own) |
+| `call.update` (C4; V→D) | — | `{call_id, seq, role, media, sdp, exp?, now?, device_ik, device_sig, vault_sig, peer_ik}` (`exp` and `now`, the vault's clock, in an offer) |
 | `call.end` (D→V, V↔V, V→D) | — | `{call_id, reason}`; (C2) V→D also `superseded_by?` |
 | `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?` |
 | `call.permission.set` (C2; D→V) | `{connection_id, allowed}` (`allowed` boolean) | `{}`; `not_found` |
@@ -18551,7 +18566,8 @@ new one on the other device.
   when the hold begins stops ringing on the devices
   (`call.end{unavailable}` to them only); a call answered before the
   deadline continues until it ends, its `call.keepalive` passing the hold
-  too, and (0.88.13) one answered at or after the deadline is ended
+  too ((0.98.0) and its `call.update`, "Changing a call"), and
+  (0.88.13) one answered at or after the deadline is ended
   `unavailable` when the hold begins, the peer vault and the devices told
   (§3.6.3). A held caller's `call.start` is answered
   `owner_check_required`. Otherwise, if a call is ringing or active the
@@ -18587,7 +18603,8 @@ new one on the other device.
   call (feed `call.missed`). Removing or blocking the connection ends its
   live calls (`unavailable`). A ringing call stops counting as busy at its
   `exp`, an active call 12 h after it was answered. **A device SHOULD
-  end a call 12 hours after it was answered** (`call.end{hangup}`): the
+  end a call 12 hours after it was answered** ((0.98.0) a MUST for a call
+  that has carried video, "Nonce uniqueness of video") (`call.end{hangup}`): the
   vault stops counting it as live then, and it keeps every call inside
   the frame cipher's limit ("The encrypted frame").
 - **Authority.** A vault acts on a call message from a connection only
@@ -18719,8 +18736,8 @@ other at once, one call connects.
   | video | video | video |
 
   The device that placed *Y* accepts an answer without video and shows
-  the call as audio. Turning video on later needs `call.update`
-  (CALLS-PLAN V7, not yet in this section). Any other
+  the call as audio. Turning video on later is a `call.update`
+  ("Changing a call"). Any other
   device rings as usual and is told `answered_elsewhere`. A device
   that does not know `superseded_by` shows "busy" and then rings for
   *Y*; the member answers by hand.
@@ -19079,6 +19096,246 @@ connection's `ik` from its vault, keeps no pin of its own, and has no
 device") is therefore not a defence against the member's own vault, by
 design.
 
+**Changing a call (0.98.0, C4; CALLS-PLAN V7).** `call.update` carries a
+new SDP offer or answer inside a call that is `active`, for two things:
+
+- **an ICE restart** after the device's network changed (Wi-Fi to mobile
+  data, or back), so that the media finds a new path without the call
+  ending; and
+- **adding or dropping video** ("Media in an update" below).
+
+It changes nothing else. **The `call_id`, the two members, the two call
+devices, `k_call`, the direction keys and the chosen suite stay those of
+the call**: an update carries no share, no `suites`, no `suite` and no
+`confirm`, and a device that finds any of them in one ignores them and
+does not use the update's SDP. It is an SDP exchange in a call whose keys
+are already set and confirmed ("Key confirmation"), nothing more. It is
+never sent while the call rings.
+
+- **Fields.** `call_id`; `seq`, an integer 1–65,535 (chosen; not in the
+  spec); `role`, `"offer"` or `"answer"`; `media`, `"audio"` or
+  `"video"`: in an offer the media the call has if the offer is
+  accepted, in an answer the media it accepts; `sdp`, 1 byte to 32 KiB
+  (chosen; not in the spec; the size of `call.start`'s), which
+  "Sections" limits; for a device's message `update_sig`, 64 bytes in
+  standard base64 ("Signature" below); between vaults and toward a
+  device `device_ik`, `device_sig`, `vault_sig` (and `peer_ik` toward a
+  device) as in `call.answer`, and in an offer `exp` (the accepting
+  vault's clock plus 30 s, chosen; not in the spec). A vault answers a
+  device's offer with `{exp, now}` once it has accepted it, and a
+  device's answer with `{}`; a V→D offer carries `now` beside `exp`
+  (`now` is the vault's clock). It is a durable type (§8.5); it wakes nothing
+  (§14.2). An undelivered one raises no §8.3 notice: it is not a member
+  message.
+- **Who may send it.** Only the call's own device, to its own vault:
+  the device that placed or answered the call, the one `call.keepalive`
+  names. An update from another device of the member is answered
+  `not_found`, as is one for a call that does not exist or is not
+  `active`, so that the answer does not tell the cases apart. Between
+  vaults only the call's connection may send it, and only for a
+  `device_ik` that is the one that signed the call's offer or answer,
+  which the vault keeps with the call from then on (chosen; not in the
+  spec: today a vault passes `device_ik` on and keeps nothing; to be
+  confirmed by the vault card against the code, and the spec follows by
+  erratum). A vault forwards it to its call's device only, never to
+  another device. An agent never sends or receives one (§10.10
+  "Devices"). A call set up in **form 1** has no `caller_ik` and
+  `callee_ik` to sign under, so it cannot be updated: while form 1
+  exists, a `call.update` for a form 1 call is answered `bad_request`
+  (a peer vault drops it).
+- **Sequence.** An offer's `seq` is **greater than the highest** `seq`
+  its vault has accepted, and at most 16 above it (chosen; not in the
+  spec); "highest" is the maximum ever accepted, from either side. A
+  device uses one more than the highest it has seen. The first is 1. A
+  vault records the `seq` it accepts, and also the `seq` of a
+  signature-valid peer offer that it drops after check 4 (the **rate** cap, a
+  glare, an expired offer), so that a lagging side catches up. An
+  offer whose `seq` is not within 1 to 16 above the highest is dropped
+  and **not** recorded. A stale
+  `seq` is answered `bad_request` with `{highest}` (chosen; not in the
+  spec), so that the device catches up. An answer has the `seq` of the
+  offer it answers. One offer is **open** at a time: from its
+  acceptance until its answer is accepted or its `exp` passes; it is
+  open for `busy` and for glare until its `exp`, and between `exp` and
+  `exp` + 5 s (the grace, chosen; not in the spec) an offer from the
+  vault's own device stays only so that its answer can be accepted.
+  The vault keeps in **the call's record**, so that an old update cannot
+  be replayed after a vault restart (the lead's ruling; chosen; not in
+  the spec): the highest `seq`; `prior_highest`, the highest accepted
+  before the vault's own open offer (for glare); and the open offer's
+  `seq`, side and `exp`, and the `seq` of its own device's last offer
+  (which the late-answer forward below needs), **never its SDP**. It clears an open offer from
+  its device at `exp` + 5 s and any other open offer at `exp`, at the
+  first housekeeping at or after it (as the ring timer does). **A very
+  late answer:** after that, the offerer's vault still forwards an answer
+  to its device's last offer if no newer offer has been accepted since
+  (chosen; not in the spec), and the device then sends the restoring
+  offer ("What a device does"). An offer that a vault accepted counts
+  even if it is later dropped or abandoned. An update never changes the
+  call's `media` in `call.list`, which stays that of `call.start`
+  (chosen; not in the spec).
+- **Signature.** The call's own keys sign it and the call's own scheme
+  ("Signed key-exchange shares"): the device's `ik` signs, its vault
+  vouches, the peer vault and the peer device check. Only the transcript
+  is new, with a new role and `seq` bound in:
+
+  ```
+  mu          = role || 0x00 || call_id || 0x00 || seq || 0x00 || media || 0x00 || caller_ik (32) || callee_ik (32)
+                role "update-offer" | "update-answer"
+                seq: decimal ASCII without leading zeros, e.g. "3"
+                media: the message's `media`, "audio" | "video"
+                caller_ik, callee_ik: the two vault identity keys, each party from its own records
+                              (the table of "Signed key-exchange shares")
+  update_sig  = Ed25519(device ik, "vettid/vms/2/call-share" || mu)      # `update_sig` from a device, `device_sig` after its vault vouched
+  vault_sig   = Ed25519(vault ik,  "vettid/vms/2/call-vouch" || device_ik (32) || mu)
+  ```
+
+  The labels are those of the shares. A role is followed by 0x00 and no
+  role of the shares starts with `update-`, so a signature over `mu`
+  never verifies as `m` or `m2` or the reverse, and an offer's never as
+  an answer's. `seq` is in `mu`, so a relay cannot replay an old offer
+  as a new one or move an answer to another offer. The SDP is **not
+  signed**, as in the call's offer and answer ("Residual": what is not
+  signed is protected by the frame encryption); "Sections" ties it to
+  the signed `media`. **`exp` is not in `mu`**: the accepting vault sets
+  it from its own clock, which a device cannot sign, and replay
+  protection rests on `seq` and the persisted highest `seq`, not on
+  `exp`. A party checks as for `call.answer`: the device's vault
+  `device_sig` under the sending device's paired record; the peer vault
+  `vault_sig` under the connection's pinned `ik` and `device_sig` under
+  `device_ik`; the peer's device `vault_sig` under `peer_ik` (rule 6)
+  and `device_sig` under `device_ik`, which MUST equal the `device_ik`
+  that signed the call's offer or answer.
+- **What a vault checks before it relays.** In this order; the first
+  failure refuses and nothing is forwarded or recorded.
+
+  | # | Check | A device's own vault refuses with | The peer vault |
+  |---|---|---|---|
+  | 1 | The call exists, is `active`, is with that connection, and the sender is its call device (peer vault: its `device_ik`) | `not_found` | drops, audits `drop.call_update` |
+  | 2 | The call is form 2 | `bad_request` | drops, `drop.call_update` |
+  | 3 | The body is well formed ("Fields"); a **peer's** offer has `exp`, not more than 90 s ahead (chosen; not in the spec); a device's has none | `bad_request` | drops, `drop.call_update` |
+  | 4 | The signatures verify | `bad_request`, audits `drop.call_share` | drops, `drop.call_share` |
+  | 5 | An offer: `seq` is greater than the highest accepted and at most 16 above it, and no offer is open. An answer: an open offer of the other side has that `seq`; its `exp` has not passed (the answerer's vault) or has not passed by more than 5 s (the offerer's vault) | `bad_request` (`{highest}` for a stale `seq`) for a wrong `seq` or no such offer; **`busy`** while an offer is open | drops, `drop.call_update` (a glare: below) |
+  | 6 | The rate cap | `limit` with `{limit: "call_updates", max: 10}` | drops, `drop.call_update` |
+
+  A peer's offer whose `exp` has already passed when its vault handles it
+  is **recorded** (its `seq` counts) and not forwarded. A vault that
+  accepts an offer sets its `exp` (or keeps the peer's), vouches,
+  forwards it and records it as open; one that accepts an answer closes
+  the offer and forwards the answer. **A refused, dropped or unanswered
+  update changes no media and no key**: the call goes on as it was, and
+  ends by its other rules (the keep-alive, ICE failing, a decrypt
+  failure); a vault that accepted an offer keeps its `seq`. A peer
+  vault's drops are audited with coalescing, **one audit per call per
+  minute**, so that a flood cannot fill the log; `drop.call_update` is
+  chosen; not in the spec.
+- **Rate cap** (chosen; not in the spec). At most **10 offers from each
+  side** of a call in any 10 minutes, counted in memory by each vault
+  from the offers it accepts, both its own device's and the peer's; the
+  counts are gone at lock and unlock. An answer is not counted: it
+  answers an open offer. A network that comes and goes ten times in ten
+  minutes sends the last restarts nowhere; the call then ends by ICE
+  failing, as it does today.
+- **Glare inside a call.** Both sides have an open offer: each device
+  sent one before it saw the other's. **The caller's offer wins.**
+  (Chosen; not in the spec: the side that placed the call, the same side
+  for both vaults, since the two offers have the same `call_id`.) The
+  `seq` of the two may be equal or not.
+
+  | At | Own offer open, the peer's offer arrives | What happens |
+  |---|---|---|
+  | The caller's vault | yes | It drops the peer's offer, audits `drop.call_update`, and the caller's offer stands |
+  | The called vault | yes | It accepts the peer's offer (its `seq` must exceed `prior_highest`), forwards it to its device, and its own offer is no longer open |
+
+  The callee's device, on an offer while its own is open, rolls its own
+  back and answers the caller's with the normal prompt for video, but
+  **if its own lost offer was video and the caller's offer is itself
+  `media: "video"` it answers with video without asking again**; it then re-sends the rest of the change its lost offer
+  carried, in a new offer with a higher `seq`. If the callee's offer reached the caller's
+  vault first, it is no glare: the vault accepts it and refuses the
+  caller's own with `busy`, and the caller's device answers the callee's
+  offer first and **retries its own after 30 s** (chosen; not in the
+  spec). A device never sends an offer while it holds an unanswered
+  offer of the peer, or its own open one.
+- **Media in an update.** An audio call becomes a video call **only** by
+  a `call.update` offer with `media: "video"` that the other side answers
+  with `media: "video"`. **Either side may drop video** by an offer with
+  `media: "audio"` (the video section rejected, `port 0`), which the
+  other side answers with `media: "audio"`: dropping needs no consent,
+  and a video answer to it is refused. **The camera never turns on by
+  itself**: a device starts its camera only for its member's own action,
+  and a video offer does not start the answering device's camera until
+  its member accepts it.
+
+  | The call is | The offer | The answer | The call becomes |
+  |---|---|---|---|
+  | audio | update, `media: "audio"` (an ICE restart) | `audio` | audio |
+  | audio | update, `media: "video"` | `video` | video both ways |
+  | audio | update, `media: "video"` | `audio` (the video section `port 0`): the member said no, or the camera is not allowed | audio; nothing was turned on |
+  | video | update, `media: "video"` (an ICE restart) | `video` | video |
+  | video | update, `media: "audio"` | `audio` (an answer cannot add video to an audio offer) | audio; both video senders stop and the cameras turn off |
+  | video | update, `media: "video"` | `audio` | audio |
+
+  The rows of a `call.start` are those of "Glare"'s table: a video call
+  answered with video is video, answered without it is audio, and an
+  audio offer is never answered with video. **One-way video: not in C4**
+  (owner decision a, #21162): a camera that is denied, or an answer
+  without video, gives a voice call. An offering device that gets a video
+  answer to an audio offer does not use it: it rolls back, keeps the
+  call as it was and tells the member that the call could not be
+  changed.
+- **ICE and TURN.** An ICE restart's new candidates travel as `call.ice`
+  (all of "ICE" above applies), and **an accepted offer starts the 256
+  count of a call again** (chosen; not in the spec): the restart gathers
+  anew, and the rate cap above bounds the total. An update **reuses the
+  call's ICE configuration and its TURN credential**; the vault gives no
+  new one, so **a relayed restart late in a long call can fail to
+  allocate** once the credential's 6 h are over (D14): a known limit.
+  Each restart can add relay allocations on the TURN server, which
+  CALLING-SERVICE §7.2's counts do not assume (a pointer; nothing there
+  changes). The keep-alive is unchanged and is not an update.
+- **What a device does.** It sends an offer when its network changed
+  (ICE restart) or its member asks for video or to drop it, and only when
+  it holds no unanswered offer, with a `seq` one more than the highest
+  it has seen. It checks a received update before it applies it, as
+  "Rules for a device" and "Sections" say, and in addition:
+  - an offer's `seq` is above every `seq` of **the peer's** offers it
+    has seen (while its own offer is open, the caller's may equal or be
+    below its own: the glare case, answered as "Glare inside a call"
+    says); an answer's `seq` equals its own open offer's;
+  - `device_ik` equals the call's peer `device_ik`;
+  - an answer with video to an audio offer is refused.
+
+  An offer that fails is not answered, and the offerer ends it at
+  `exp` + 5 s (the call goes on). **A peer offer during the grace:** accepting a peer's offer ends the own
+  offer's grace, and a device that receives a peer offer while its own
+  is pending past `exp` rolls its own back first, then answers.
+  **Timers: the vault's clock.** Every
+  update timer counts against the vault's clock, as ringing does: a
+  device counts `exp` − `now` from the moment it receives `{exp, now}`
+  or the V→D offer, never against its own wall clock. This covers the
+  offerer's rollback, the member prompt and the answerer's wait. **The
+  offerer rolls back only `exp` − `now` + 5 s after receipt**, so that a
+  late answer is still usable; its vault accepts an answer that late,
+  the answerer's vault is strict at `exp`. **The answerer sets its local
+  description (the answer) only after its vault's `{}`**; on a refusal
+  it rolls back and stays as it was; if there is **no response from its
+  vault by `exp`** it rolls back too, then retransmits the request once
+  with the same inner `id` (§8.6), which gets the same answer; if that
+  reply is `{}` (its answer was accepted after all) it sends a restoring
+  offer, as the offerer does. An offerer
+  that receives an answer for an offer it already rolled back sends a
+  fresh offer that restores its current state. The video cryptors exist
+  before a video section's SDP is applied (rule 2), so a video answer is
+  sent only once they do. A device whose offer is unanswered after that
+  time, refused, or answered in a way it cannot use, rolls its
+  description back, keeps the call as it was and tells the member that
+  the call could not be changed; it does not end the call. A device that
+  gets `unsupported_type` for `call.update` does the same ("Mixed
+  releases"). An answerer's member prompt (video) counts down to `exp`
+  minus 5 s on the vault's clock, the permission dialog included, and on
+  time-out the device **answers `media: "audio"`**.
+
 **Vault-signed ICE configuration** (CALLING-SERVICE §5). Each vault gives
 only its own devices an ICE configuration, for each call, signed by its
 `ik`:
@@ -19259,10 +19516,10 @@ call's media frames. The registry is closed and versioned: a number is
 never reused or redefined, and a device uses only suites it finds in
 its own copy.
 
-| id | Frame cipher | Frame key | KDF | Label of the direction keys | Label of the frame key | Transport | State |
-|---|---|---|---|---|---|---|---|
-| 1 | AES-GCM, the media stack's frame-cryptor format ("The encrypted frame") | 128 bits | HKDF-SHA-256 | `vettid/vms/2/call-media` | `vettid/vms/2/call-frame` | DTLS-SRTP as the stack negotiates it; no post-quantum DTLS required | **in use** |
-| 2 | the same format | 256 bits | HKDF-SHA-256 | `vettid/vms/2/call-media` | `vettid/vms/2/call-frame` | the same | **the stack can do it** since 150.7871.04 (upstream PR #302); the derivation (L = 32) and the frame format were confirmed against that release on two phones (2026-10-23) **[D]**. Not offered or chosen in form 1 ("Call forms", rules 1 and 3); offered only once form 1 is retired ("Mixed releases"), so only in form 2 calls |
+| id | Frame cipher | Frame key | KDF | Label of the direction keys | Label of the frame key | Labels for video (direction keys; frame key) | Transport | State |
+|---|---|---|---|---|---|---|---|---|
+| 1 | AES-GCM, the media stack's frame-cryptor format ("The encrypted frame") | 128 bits | HKDF-SHA-256 | `vettid/vms/2/call-media` | `vettid/vms/2/call-frame` | `vettid/vms/2/call-media-video`; `vettid/vms/2/call-frame` | DTLS-SRTP as the stack negotiates it; no post-quantum DTLS required | **in use** |
+| 2 | the same format | 256 bits | HKDF-SHA-256 | `vettid/vms/2/call-media` | `vettid/vms/2/call-frame` | the same as suite 1 | the same | **the stack can do it** since 150.7871.04 (upstream PR #302); the derivation (L = 32) and the frame format were confirmed against that release on two phones (2026-10-23) **[D]**. Not offered or chosen in form 1 ("Call forms", rules 1 and 3); offered only once form 1 is retired ("Mixed releases"), so only in form 2 calls |
 
 What a device **offers** is the registry cut down to what its media
 engine can do, in the registry's order of preference (2 before 1), and
@@ -19305,13 +19562,26 @@ order, that the answerer can do.
 
 *In both forms:*
 
-- **One audio section.** An offer or an answer has exactly one `m=`
-  line; it is `m=audio`, and every payload type on it has an `a=rtpmap`
-  whose codec is `opus`. A device MUST refuse any other SDP before it
-  reaches its media stack: a second audio section, video or a data
-  channel would be media that the frame encryption prepared for the one
-  audio section does not cover. (Video is phase C4 and will change this
-  rule with its own text.)
+- **Sections** (0.98.0, C4; before, "One audio section"). An offer or
+  an answer has an `m=audio` section first, and every payload type on
+  it has an `a=rtpmap` whose codec is `opus`. **A call has exactly one
+  video section**, second, once video has existed in it: it is in every
+  later offer and answer, with `port 0` (rejected) while the call has no
+  video, and it is **reused** when video is added again, never a second
+  one. Every payload type on it has an `a=rtpmap` whose codec is `VP8`
+  or `H264` (the codecs of CALLS-PLAN §4; VP9 and AV1 stay off) or one of
+  the stack's repair and redundancy formats `rtx`, `red` and `ulpfec`.
+  **With `media: "audio"`, any video section MUST be `port 0`**, which
+  ties the unsigned SDP to the signed `media`; with `media: "video"` it
+  is open. Simulcast is off: no `a=simulcast` or `a=rid` line. The list
+  of formats, and whether H.264 frames take the cryptor's format as VP8
+  do, are, with **whether re-adding video reuses the rejected video
+  section**, **to be confirmed by the app cards against what the stack
+  offers, and the spec follows by erratum**. A device MUST refuse any
+  other SDP before it reaches its media stack: a second audio or video
+  section, any other section and a data channel would be media that the
+  frame encryption prepared for these two does not cover. The SDP of a
+  `call.start` with `media` `"audio"` has no video section.
 - **What a callee's device does with an offer it cannot use**
   (the suites missing, repeated, misplaced or malformed; more or other
   than one Opus audio section; no suite in common): it does not ring
@@ -19433,7 +19703,7 @@ length **[S]**, **[D]**.
 *The encrypted frame* **[S]** **[D]**.
 
 ```
-header   = frame[0 .. u)                    u = clear bytes (audio: 1, for Opus the TOC byte)
+header   = frame[0 .. u)                    u = clear bytes (audio: 1, for Opus the TOC byte; video: the stack's count for the codec, below)
 iv       = BE32(ssrc) || BE32(rtp_timestamp) || BE32(rtp_timestamp - (n mod 65535))      n = per-SSRC frame counter, from 0
 sealed   = AES-GCM(frame_key, iv, aad = header, plaintext = frame[u ..))                 ciphertext || 16-byte tag
 out      = header || sealed || iv || 0x0C || key_index                                   key_index = 0x00
@@ -19472,6 +19742,76 @@ out      = header || sealed || iv || 0x0C || key_index                          
   not a key or content exposure. To be reported upstream before
   production.
 
+*Video frames (0.98.0, owner decision a, Ground Control #21162).* A
+video track's frames are encrypted by the same frame cryptor and under
+the same suite as audio, but **under keys of their own, one for each
+direction**: the video direction keys derive from `k_call` exactly as
+audio's `k_dir` does, with the same HKDF-SHA-256 and the same suites,
+and only a distinct label:
+
+```
+k_dir_video = HKDF-SHA-256(ikm  = k_call,
+                           salt = the chosen suite's video direction-key label  ("vettid/vms/2/call-media-video"),
+                           info = chosen || 0x00 || offered || 0x00 || direction || 0x00 || call_id,
+                           L    = 32)
+frame_key   = HKDF-SHA-256(ikm = k_dir_video, salt = the suite's video frame-key label ("vettid/vms/2/call-frame"), info = 128 bytes of 0x00, L = 16 (suite 1) | 32 (suite 2))
+```
+
+`chosen`, `offered`, `direction` and `call_id` are those of the audio
+`k_dir` ("The direction keys"), and the frame key's derivation, the key
+provider's options, the key length per suite, the frame format and its
+30 bytes of overhead are unchanged. Because the video keys differ from
+the audio keys, **audio and video never share a GCM key, whatever their
+SSRCs**, so the IV's uniqueness ("The IV is deterministic") does not
+depend on the two streams' SSRCs differing. The calling device encrypts
+its video under `k_dir_video("caller")` and decrypts the other's under
+`k_dir_video("callee")`, the answering device the reverse; each device
+derives all four direction keys before it wipes `k_call`, and wipes the
+video keys when the call ends. Nothing is negotiated for video: an update
+("Changing a call") changes none of the inputs. The video cryptors use
+**distinct participant ids in the same key provider**, `send-video` and
+`receive-video`; audio keeps `send` and `receive`, so a video key never
+overwrites an audio key: `setKey("send-video", 0, k_dir_video(mine))`
+and `setKey("receive-video", 0, k_dir_video(theirs))`, with audio's
+keys unchanged. A device MUST test that **an audio frame opens only
+under `k_dir` and a video frame only under `k_dir_video`**.
+What differs in the frame is the clear header: the media stack leaves the
+first bytes of a video frame unencrypted, their count depending on the
+codec and the frame type, and (as for Opus's one byte) they are
+authenticated as `aad`. **Those counts, and whether they are `aad`, are
+to be confirmed by the app cards against the stack's code, as is
+whether H.264 frames take this format; the spec follows by erratum.** A frame that fails authentication is dropped and the receiver
+reports `DECRYPTIONFAILED`; rule 5 applies to it as to audio. A **camera
+that is turned off keeps the track enabled** and sends the stack's black
+frames, encrypted, so a cryptor is never disabled (rule 2; no signal
+tells the other side that the camera is off, owner decision a, #21162;
+the black frames are still to be shown on two phones). At 30 frames a
+second the overhead is about 7 kbit/s.
+
+**Nonce uniqueness of video.** The IV is the one of "The encrypted
+frame", under a key of the direction. Video's RTP timestamp has a 90 kHz
+clock and wraps after 2³² ticks, **about 13.25 hours**, against Opus's
+24.8 hours, so the 12 hours of "Ending" is **a MUST** for a call that
+has carried video: the device ends it (`call.end{hangup}`) 12 hours
+after it was answered. And a device MUST check that **a newly created video sender's SSRC
+differs from every SSRC video was earlier sent under in this call**, and
+ends the call (`call.end{failed}`, not encrypted) if it does not **[I]**:
+a video section dropped and added again must not send under an old SSRC
+with a fresh counter. The same sender continuing on the reused section,
+with its cryptor and its counter kept, is fine. The key stays one for each
+direction (owner decision a, #21162).
+
+**Bandwidth (0.98.0).** Video is sized under the relay's cap of
+3 Mbit/s per allocation in each direction (CALLING-SERVICE §7.2): a
+device limits its video sender's bitrate to 2 Mbit/s (chosen; not in
+the spec), which leaves room under 3 Mbit/s for the audio (60 to
+90 kbit/s, §7.2 there), the frame encryption's overhead and the
+packet headers. The device sets the same limit on a direct call
+(chosen; not in the spec), so a call does not change its bitrate when
+it moves between a direct path and the relay. Above the cap a relayed
+call loses packets as on a poor network (CALLING-SERVICE §7.2, §7.3);
+the encoder lowers its rate by itself.
+
 *Rules for a device.*
 
 1. **Never enable the media stack's logging.** Up to 150.7871.01 both
@@ -19481,11 +19821,15 @@ out      = header || sealed || iv || 0x0C || key_index                          
 2. **Both cryptors are created and enabled before any SDP is applied**,
    and never disabled during a call: a disabled cryptor passes clear
    audio in both directions **[S]**. **No media exists outside them:**
-   the SDP is checked to be one Opus audio section before it is
-   applied, and after the other side's SDP has been applied the device
-   checks that its peer connection has exactly one transceiver and that
-   it is the one carrying the cryptors; anything else ends the call as
-   not encrypted.
+   the SDP is checked against "Sections" before it is applied, and
+   after the other side's SDP has been applied the device checks that
+   its peer connection has one transceiver for the audio section and,
+   once there is a video section, one for it, each carrying its
+   cryptors (a transceiver that is stopped is not counted); anything else ends the call as not encrypted. (0.98.0) The
+   video transceiver's cryptors are created and enabled before the
+   first SDP with a video section is applied, by the device that
+   offers it and by the device that answers it, with the video keys
+   ("Video frames"), and stay enabled while the section exists.
 3. **Remote `a=ssrc:` and `a=ssrc-group:` lines are removed** before
    the other side's SDP is handed to the stack. Why: with an SSRC
    announced, the stack attaches the receiver's frame decryption to
@@ -19500,7 +19844,10 @@ out      = header || sealed || iv || 0x0C || key_index                          
    any SSRC is decrypted under the call's key or dropped. Second lock:
    a device that ever sees more than one received audio stream in its
    statistics ends the call as not encrypted. (Still to be shown on two
-   phones.)
+   phones.) (0.98.0) The same holds for the video section: its `a=ssrc:`
+   and `a=ssrc-group:` lines are removed, and a device that sees more
+   than one received video stream **at the same time** ends the call as
+   not encrypted (a stream that has ended does not count).
 4. **A sender without a key sends nothing** **[S]**: the calling
    device, which has no key before the answer, sends no audio until it
    has set its key.
@@ -19549,6 +19896,12 @@ learns a peer vault's level and does not need to.
 | C2 app | C2, peer side S10 or older app | The offer carries both forms; the S10 side uses form 1; the answer comes back in form 1 and is accepted under the fail-closed rules. Glare and timeouts as stated under each rule |
 | C2 app | C2, peer side C2 | Form 2 with key confirmation |
 
+- (0.98.0) A vault from before `call.update` answers it
+  `unsupported_type`, and drops one from its peer vault as an unknown
+  type. The device then tells the member that the call could not be
+  changed and goes on as it was ("Changing a call"). A video offer
+  reaches a device from before 0.98.0 as an SDP it refuses, so it does
+  not ring ("Sections").
 - An app MUST keep working against an S10 vault for as long as a
   staging release without C2 is not `removed` (VAULT-RELEASES §3.2).
 - **Retiring form 1.** A later staging release (decision D20: the
@@ -25727,7 +26080,7 @@ are **eight**:
 | Feature | Its types | Section | A connection can send it |
 |---|---|---|---|
 | `actions` | `action.*` | §10.14 | `action.offered`, `.invocation`, `.result` |
-| `calls` | `call.*` | §10.10 | `call.offer`, `.answer`, `.end`, `.ice`, `.ringing` (0.28.0: `call.keepalive` and `call.permission.*` are device types only) |
+| `calls` | `call.*` | §10.10 | `call.offer`, `.answer`, `.end`, `.ice`, `.ringing`, (0.98.0) `.update` (0.28.0: `call.keepalive` and `call.permission.*` are device types only) |
 | `intro` | `intro.*` | §10.15 | `intro.offer`, `.answer`, `.connect`, `.invite`, `.link`, `.closed` |
 | `leash` | `leash.*`, `agent.request` | §10.11 | nothing (apps, desktops and agents only) |
 | `location` | `location.*` | §10.16 | `location.update`, `.shared`, `.stopped`, `.requested`, `.snapshot` |
@@ -31631,7 +31984,7 @@ rings no device). Nothing else wakes: not `message.new` (its feed item
 does), `sync.event`, responses, receipts, the token, address, rotation and
 handshake messages, items of priority `low`, guides, or call signalling
 other than trigger 5: not `call.answer`, `call.ice`, `call.ringing`,
-`call.keepalive` or `call.end` (a missed call wakes through its feed item,
+`call.keepalive`, (0.98.0) `call.update` or `call.end` (a missed call wakes through its feed item,
 trigger 1). Desktops and agents are never woken.
 
 **Debounce and limits** (per registration, in memory, reset at unlock):
@@ -35080,6 +35433,80 @@ offered "1",   chosen "1": k_dir("callee") = 91912e5c6fbdda2784745c28b07102a55c5
 offered "2 1", chosen "2": k_dir("caller") = 4ac64a47eeb6199469d98039e28131e86927ae28adf6c5a302cffc295d27b542
                            frame key (suite 2, 32 bytes) = 576b179f1a55bbb44af932f3b613a258229eee91098b046dc35f8ea8fa6d9447
 offered "2 1", chosen "1": k_dir("caller") = 157c0c53b1c46a9f90b8497b119546119000c34847440c537ae28cc556d46659
+```
+
+(0.98.0, owner decision a, Ground Control #21162) The **video** direction
+keys and frame keys (§10.10 "Video frames"), from the form 2 `k_call`
+above and the same `call_id`; the audio `k_dir` of the same rows are the
+ones above, and none of these equals one of them. **How they were
+computed:** an independent Python script (HKDF-SHA-256 written with
+`hmac` and `hashlib`), not vettid-android's `CallVectorsTest` nor
+vettid-vault's generator; it reproduces the audio `k_dir("caller")`
+`f503…4c51f` above first. `calls.json` and the apps' vectors do not
+carry these yet: the vault and app cards add them from this text and
+must reproduce them.
+
+```
+salt "vettid/vms/2/call-media-video"
+offered "1",   chosen "1": k_dir_video("caller") = 58ebe47acaf91ab3221a0bb0f8b3a11a93965015d18d061733210dc7c3173ad0
+                           frame key (suite 1, 16 bytes)  = 16a200a892d61f3462150688f4dfc6db
+offered "1",   chosen "1": k_dir_video("callee") = 0a1d01f9bdbf0b1aedd1b4b052f23662244b16fea5b1ea9b3c9692fae942fc9e
+                           frame key (suite 1, 16 bytes)  = 096d8d41165d153be6e4cd5011f8ab21
+offered "2 1", chosen "2": k_dir_video("caller") = c3fd343f5dcaf9590ea57150015f658e6efbde12e4dad698902e74d13f28f572
+                           frame key (suite 2, 32 bytes)  = 31d85acf0965608614a065dc931b04f27b2a9a80756ca1b0f2f1869c5901bd66
+offered "2 1", chosen "2": k_dir_video("callee") = 27b5902cbd0ec7f59ec29ae7a57e3a1e9dd532388c677c3db36d6e02a3990dff
+                           frame key (suite 2, 32 bytes)  = 07b35d960d4932cafe103c366c58ebb10984b47829b006a96195c2f0821ae83c
+offered "2 1", chosen "1": k_dir_video("caller") = c1fab1d6be18302437291d492dc21644faa17383e518150cc13004aaf5360d4c
+```
+
+(0.98.0) **`call.update` signatures** (§10.10 "Changing a call"), with
+`calls.json`'s `call_id`, the vault identity keys `caller_ik` and
+`callee_ik` above and the device and vault seeds of its `caller` and
+`callee` (TEST ONLY); `seq` 1, `media` "video". Ed25519 is
+deterministic. Computed by an independent Python script with the
+`cryptography` package (not the vault's generator; the call's existing
+signatures were not re-derived by it). The device keys are `calls.json`'s
+`device_ik_b64`: the caller's `PvCJWQMwKMj8b8bUkaElSOeN9q77LXwsGQw/eM7z9Qs=`
+and the callee's `IBLLkMpg6OXY2vZuInLSIz4EhtVX6MZhQe2JIBd9frc=`.
+
+```
+update-offer, signed by the caller's device, vouched by the caller's vault
+mu          = 7570646174652d6f666665720030314a42325a3656394b334d344e355036513752385339543530003100766964656f00c050c5637a44fa8629fff3cccce2300cb362a63d99d95fc54145266f4332445af80cccdce4ae1c07ae208a2adf99a310ae4207e0306fa0236110b06827bbb8d0
+update_sig  = 98da08e87b394f47cb7306551652c1f3bd929e3088f4c3e7eb83c28b1e7de26a7e857ed79d04c269c650ff992b384fa01480f46f9eba90f35dc24fcc15a6400b
+vault_sig   = 98d5bdebd3cf4c11b2d1a1b73579a525eddcef84b973c642868d91273080a8afe7356c1b99b27db890957b359f500b4ff4665b809172d82bc65f0a1a223efc08
+update-answer, signed by the callee's device, vouched by the callee's vault
+mu          = 7570646174652d616e737765720030314a42325a3656394b334d344e355036513752385339543530003100766964656f00c050c5637a44fa8629fff3cccce2300cb362a63d99d95fc54145266f4332445af80cccdce4ae1c07ae208a2adf99a310ae4207e0306fa0236110b06827bbb8d0
+update_sig  = ba8774bf9eb48b9ae6654d9d49e01c6a31bb719cfacaab2d5a3710eb411cf7fadcc4bf843956516cb8e7527e42f08269962308898b3f604272e446241d72ab06
+vault_sig   = c51d6f14aa294d05253aae5c6bf8d9054cbfb0eddf2644b460ffec8be4e821e58828effb938396bb9ae4184922ec4cd0b46243d67eaa7ea538a657edd6d73706
+```
+
+The signed bytes are `"vettid/vms/2/call-share" || mu` and
+`"vettid/vms/2/call-vouch" || device_ik (32) || mu`.
+
+**Negative cases** (the caller's device and vault seeds as above):
+
+- **An offer's signature as an answer's.** The `update_sig` and
+  `vault_sig` of the update-offer above MUST NOT verify over the
+  update-answer's `mu` (role `update-answer`), nor the answer's over the
+  offer's.
+- **A wrong `seq`.** The signatures over `seq` 2 MUST NOT verify for
+  `seq` 1, nor the reverse:
+
+```
+update-offer, seq "2", media "video" (caller's device and vault)
+mu          = 7570646174652d6f666665720030314a42325a3656394b334d344e355036513752385339543530003200766964656f00c050c5637a44fa8629fff3cccce2300cb362a63d99d95fc54145266f4332445af80cccdce4ae1c07ae208a2adf99a310ae4207e0306fa0236110b06827bbb8d0
+update_sig  = 7660f0d5b4ff5c8b9628929352a4637f75209e6c7ee6269c449265bc4a583287db599e9dece9e575a9c4658667f24299ab8d83ecb81f78e8d9b71f1dd3dcda00
+vault_sig   = fddc2b26cf2bace41b755b70dbf1f1cc53c6d9b5499a965a669cd9fd02e45f5865d0ac21c9e539d87e041911f2bdd236d483b261e4814d11e66ad1afe4c80403
+```
+
+- **A multi-digit `seq` and `media` "audio".** `seq` is decimal ASCII
+  without leading zeros, so "12" is two bytes `0x31 0x32`:
+
+```
+update-offer, seq "12", media "audio" (caller's device and vault)
+mu          = 7570646174652d6f666665720030314a42325a3656394b334d344e35503651375238533954353000313200617564696f00c050c5637a44fa8629fff3cccce2300cb362a63d99d95fc54145266f4332445af80cccdce4ae1c07ae208a2adf99a310ae4207e0306fa0236110b06827bbb8d0
+update_sig  = bddb3aa06e35f08a4e722dd9f19d0223ca1fd8537641eb834bf3e4d33e1404fe23bb8ee37ecf50035739a681820c501c9b1728214ece4f2a3c70d4f13157020d
+vault_sig   = df733c7153dbc8d526ce901c638874b8d74d833741aeb984c6957c9a69e487a22afb0df956081b5a825f72a0559e9aec63ca1a965b3e210d5fe9b91d3b396a04
 ```
 
 A call passed on by a third vault C (`calls.json` `relay_vault_ik_b64`,
