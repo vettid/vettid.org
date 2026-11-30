@@ -7,10 +7,11 @@ owner: Al Liebl (Mesmer)
 related:
   - STAGING-DEVELOPMENT-PLAN.md (0.1.2) §2 rules, §2.4 promotion, §5 phase 2
   - CALLING-SERVICE.md (0.2.0 approved 2026-10-12; 0.2.2 current; 0.1.1 is what §5.1 describes)
-  - VAULT-MESSAGING.md (0.28.0) §10.10 calls, §7.3, §8.5, §10.4.1, §11.10.8; (0.38.0) §14.2 trigger 5, the call wake (V4)
+  - VAULT-MESSAGING.md (0.98.0 §10.10 "Changing a call", V7; 0.28.0) §10.10 calls, §7.3, §8.5, §10.4.1, §11.10.8; (0.38.0) §14.2 trigger 5, the call wake (V4)
   - RELAY-PROTOCOL.md (0.7.1) §6.2–§6.4, §7.2 (rewritten in 0.7.0: limits per key)
   - PUSH-GATEWAY.md (0.4.4) §6, §14.2 item 13; (0.5.1) §8
-  - ANDROID-PLAN.md (0.1.37; 0.1.71 "Sounds") §4 Notification modes, §5, §6
+  - ANDROID-PLAN.md (0.1.148 §4 "Video in calls (C4)"; 0.1.37; 0.1.71 "Sounds") §4 Notification modes, §5, §6
+  - IOS-PLAN.md (0.1.90) §4 "Calls", C4
   - VAULT-RELEASES.md (0.1.19) §5.2 `calls_url`, §8.4 egress
   - vettid-android #123 (the C0 spike, not for merge) and its docs/calls/C0-FRAME-FORMAT.md
 changelog:
@@ -135,7 +136,7 @@ changelog:
     offer open at a time, the caller's offer winning a glare, 10 offers
     from each side in 10 minutes, and what a vault checks before it
     relays. The upgrade path from an audio call to a video call, video
-    frames under the call's two direction keys, and a 2 Mbit/s video
+    frames under video direction keys of their own, and a 2 Mbit/s video
     sender under the relay's 3 Mbit/s are there too. §2's network-change
     row, §6.1 V7 and §7's C4 row say so. No decision (D1–D26) changes;
     D5 and D15 stand. Owner decisions of Ground Control #21162: video
@@ -444,7 +445,7 @@ $30 a month, with a billing alarm.
 | V4 | A push wake for `call.offer` to the app, exempt from the 5 s debounce and counted separately from the hourly cap. *0.1.4:* specified in VAULT-MESSAGING 0.38.0 §14.2 (trigger 5, the call wake), wording approved 2026-10-17 | `wakeClass` wakes only for feed items, `vault.held` and the alarm |
 | V5 | Per-connection call permission, a limit on unanswered calls, missed calls merged per connection (§3) | No call-specific limit exists |
 | V6 | Glare: when an offer arrives from the connection the vault is itself calling, the call with the lower `call_id` wins and the other ends quietly | Both end `busy` today |
-| V7 | `call.update` (a new offer/answer inside an active call) for network changes and for adding or dropping video. *0.1.14:* **specified in VAULT-MESSAGING 0.98.0 §10.10** ("Changing a call"; not built) | Not in §10.10 |
+| V7 | `call.update` (a new offer/answer inside an active call) for network changes and for adding or dropping video. *0.1.14:* **specified in VAULT-MESSAGING 0.98.0 §10.10** ("Changing a call"; not built) | Was not in §10.10 |
 | V8 | TURN usernames carry a random part, not the `call_id` | §5.1 |
 | V9 | **Deferred (0.1.1, §3.1).** "Always relay" as a vault setting, carried in the signed ICE configuration as a policy the devices obey | So one switch covers every device; not needed while direct media is accepted |
 

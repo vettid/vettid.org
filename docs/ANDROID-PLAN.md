@@ -5478,10 +5478,12 @@ On top of voice calls, C4 adds:
   "Asking {First} to turn on video…"; the camera starts when the answer
   has video. The other phone shows "{First} wants to turn on video."
   with **Turn on video** and **Not now**, never turning its camera on
-  without that tap; the prompt closes after 25 s with nothing sent
-  (chosen; not in the spec: the offerer gives up at 30 s). **Not now**,
-  a refused camera permission and no answer in time all answer with
-  `media: "audio"`; the offerer then shows "{First} kept the call voice
+  without that tap. The prompt counts down to the offer's `exp` minus
+  5 s (the permission dialog counted in), and on time-out the app
+  **answers `media: "audio"`**, not nothing (VAULT-MESSAGING "What a
+  device does"). **Not now**, a refused camera permission and the
+  time-out all answer with `media: "audio"`; the app sets its answer
+  only after its vault has accepted it; the offerer then shows "{First} kept the call voice
   only." and turns its camera off. In a video call **Voice only**
   sends an offer with `media: "audio"`; the other side answers at once
   and shows "{First} switched to a voice call.", with no question (VAULT-MESSAGING:
@@ -5509,8 +5511,16 @@ On top of voice calls, C4 adds:
   out voice only, and a video offer is answered `media: "audio"`; the
   member sees "The camera isn't allowed. This is a voice call." The
   next use asks again, as the system allows, and the app never asks
-  anywhere else. The camera runs in the call's foreground service
-  (type `camera`) and stops when the call ends or video is dropped.
+  anywhere else. The call's foreground service declares the type
+  `camera` (with the microphone) so that Android lets the app open the
+  camera from the foreground; it does not keep the camera in the
+  background (the last bullet below). The camera stops when the call ends
+  or video is dropped.
+- **Encryption.** Video frames are encrypted under `k_dir_video`, the
+  video direction keys of VAULT-MESSAGING "Video frames", with the
+  participant ids `send-video` and `receive-video`; audio's keys and ids
+  are unchanged, and the app tests that an audio frame opens only under
+  `k_dir` and a video frame only under `k_dir_video`.
 - **A change of network.** When the phone's default network changes
   (Wi-Fi to mobile data, or back; `ConnectivityManager`'s default
   network callback), the app sends a `call.update` offer with an ICE
@@ -5533,7 +5543,8 @@ On top of voice calls, C4 adds:
   The app limits its video sender to 2 Mbit/s (VAULT-MESSAGING
   "Bandwidth"; chosen; not in the spec), under the relay's 3 Mbit/s.
   When the app is not in the foreground the camera stops and sends
-  nothing that the member could see (chosen; not in the spec) and starts
+  nothing that the member could see (chosen; not in the spec; the service
+  of type `camera` stays for the call's audio) and starts
   again on return if it was on.
 
 **NEW text, for the owner's approval** (each button's accessibility
@@ -5552,6 +5563,7 @@ label is its text and its state, such as "Camera, on"):
 | The other side dropped video | "{First} switched to a voice call." |
 | An update failed | "Couldn't change the call. It's still going." |
 | The camera is refused | "The camera isn't allowed. This is a voice call." |
+| Accessibility labels, button and state | "Camera, on", "Camera, off", "Video, off", "Switch camera", "Voice only" |
 
 Not new: "To show your face in a call, VettID needs the camera. It's used
 only while you're in a video call." (0.1.42) and "Reconnecting…" (CALLS-PLAN §6.4).
