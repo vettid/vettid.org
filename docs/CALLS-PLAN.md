@@ -1,8 +1,8 @@
 ---
 title: CALLS-PLAN
 status: approved by the owner 2026-10-11 (D1–D11 as recommended; D1 with the owner's position of §3.1) and 2026-10-12 (§13, D12–D26 as recommended; D23 as (c))
-version: 0.1.13
-date: 2026-11-18
+version: 0.1.14
+date: 2026-11-30
 owner: Al Liebl (Mesmer)
 related:
   - STAGING-DEVELOPMENT-PLAN.md (0.1.2) §2 rules, §2.4 promotion, §5 phase 2
@@ -127,6 +127,18 @@ changelog:
     only; production's is added in the release that first gives
     production a `calls_url`. The owner kept the narrower list. The
     full promotion list is VAULT-RELEASES §8.4 Control 1
+  - 0.1.14 (2026-11-30): C4 specified (owner-approved card GC #21125;
+    for the owner's approval with VAULT-MESSAGING 0.98.0, ANDROID-PLAN
+    0.1.148 and IOS-PLAN 0.1.90). V7, `call.update`, is written into
+    VAULT-MESSAGING §10.10 "Changing a call": the fields, the signature
+    (the call's own keys, a new role and `seq`), who may send it, one
+    offer open at a time, the caller's offer winning a glare, 10 offers
+    from each side in 10 minutes, and what a vault checks before it
+    relays. The upgrade path from an audio call to a video call, video
+    frames under the call's two direction keys, and a 2 Mbit/s video
+    sender under the relay's 3 Mbit/s are there too. §2's network-change
+    row, §6.1 V7 and §7's C4 row say so. No decision (D1–D26) changes;
+    D5 and D15 stand. Not built
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -184,7 +196,7 @@ A = caller, B = callee. "Exists" means in vettid-vault `origin/main`.
 | Callee held (daily check overdue) | No ring, no answer; A times out; B gets a missed call | Yes |
 | Callee locked, or calls off in B's release | Nothing; A times out. B learns of it only if the offer is still meaningful after unlock (it is expired: no missed call today) | Yes (by absence) |
 | Both call at once (glare) | Each vault is busy with its own outgoing call when the other's offer arrives, so **both calls end `busy`** and both get a missed call | That is what the code does; a tie-break is proposed (V6) |
-| Network change mid-call (Wi-Fi to mobile) | ICE restart: a new offer/answer inside the same call | **Not specified**: `call.offer`/`call.answer` are once per call. Proposed: `call.update` (V7) |
+| Network change mid-call (Wi-Fi to mobile) | ICE restart: a new offer/answer inside the same call | (0.1.14) **Specified**: `call.update` (V7), VAULT-MESSAGING 0.98.0 §10.10 "Changing a call". Before: `call.offer`/`call.answer` are once per call. Not built |
 | App killed mid-call | The peer's media stops; its app ends the call after ICE fails (about 30 s). The dead side's vault keeps the call `active`, and so **busy, for up to 12 h** unless the peer's `call.end` arrives | Gap (V3) |
 | Connection removed or blocked during a call | Both sides' calls end `unavailable` | Yes |
 
@@ -428,7 +440,7 @@ $30 a month, with a billing alarm.
 | V4 | A push wake for `call.offer` to the app, exempt from the 5 s debounce and counted separately from the hourly cap. *0.1.4:* specified in VAULT-MESSAGING 0.38.0 §14.2 (trigger 5, the call wake), wording approved 2026-10-17 | `wakeClass` wakes only for feed items, `vault.held` and the alarm |
 | V5 | Per-connection call permission, a limit on unanswered calls, missed calls merged per connection (§3) | No call-specific limit exists |
 | V6 | Glare: when an offer arrives from the connection the vault is itself calling, the call with the lower `call_id` wins and the other ends quietly | Both end `busy` today |
-| V7 | `call.update` (a new offer/answer inside an active call) for network changes and for adding or dropping video | Not in §10.10 |
+| V7 | `call.update` (a new offer/answer inside an active call) for network changes and for adding or dropping video. *0.1.14:* **specified in VAULT-MESSAGING 0.98.0 §10.10** ("Changing a call"; not built) | Not in §10.10 |
 | V8 | TURN usernames carry a random part, not the `call_id` | §5.1 |
 | V9 | **Deferred (0.1.1, §3.1).** "Always relay" as a vault setting, carried in the signed ICE configuration as a policy the devices obey | So one switch covers every device; not needed while direct media is accepted |
 
@@ -549,7 +561,7 @@ days of implementation and review, as ranges; owner testing is extra.
 | C1 | Voice calls through two staging vaults, app open, same network (the vault gives no servers yet) | Pixel 10 Pro ↔ Pixel 7 on S10: call, ring-back, answer, hang up, decline, busy, no answer; time from tap to ring measured 20 times | **No vault release** (S10 as it is) | 12–18 | Partly: #124 to #126 (signalling, engine, state machine, audio, controller), #175 (media stack 150.7871.04, suite 2 in the engine) and #178 (a refused `setKeys` ends the call) are merged. #128 (the call screens) has been open since 2026-10-12 and has 6 conflicts with master. (0.1.13) The two-phone exit test ran on 2026-11-18 on the Pixel 7 and the Pixel 10 Pro Fold, against staging vaults newer than S10 (§12.10) |
 | C2 | The calling service on staging; vault fixes V1–V3, V5, V6, V8; 0.1.3: also the media suites as signed members and key confirmation (§12.3), detailed in §13 | The same calls with one phone on mobile data and one on Wi-Fi; app killed mid-call frees both vaults within 2 minutes; glare connects one call (0.1.3: in measurable steps, §13.4) | New service and stack; **a vault release**; host stack deploy (egress) | 12–20 (0.1.3: 14–22, for the added scope, §13.6) | The service only: vettid-calls `main` (the issuer, the coturn image with `turn-agent`, `callsctl`; committed 2026-10-17, follow-ups #1 to #3 to 2026-10-20). No stack deployed; no vault work (V1 to V8, signed suites, release C2) and no app work (§13.2) |
 | C3 | Ringing with the app closed; 0.1.2: Telecom (`core-telecom`, the `phoneCall` service, `CallStyle`, answering from a notification) and its proof on GrapheneOS and stock, moved here from C0 and C1 (§12.6) | On-phone service: rings within 2 s on both kinds of phone, screen off, including after a reboot; behaviour in Doze recorded. Google push on the Pixel 7 once Firebase exists (does not block the phase); *0.1.4:* including a call that rings within 2 s of another wake of the same phone (the gateway answers that wake without a second push, PUSH-GATEWAY §5.2 step 4; the app woken by the first push must still find the offer) | **A vault release** for V4 (can ride with C2's) | 6–10 | Not started |
-| C4 | Video: camera, switching cameras, adding video to a voice call, network change (V7) | Video both ways for 10 minutes; walk from Wi-Fi to mobile data without the call dropping | A vault release (V7) | 8–14 | Not started |
+| C4 | Video: camera, switching cameras, adding video to a voice call, network change (V7) | Video both ways for 10 minutes; walk from Wi-Fi to mobile data without the call dropping | A vault release (V7) | 8–14 | Spec 0.98.0; vault, apps and the exit test carded |
 | C5 | The TURN fallback and hostile networks | A call from a network allowing only TCP 443; a call with relay forced on one side and on both (debug option; both on one TURN server: the old backend ran two servers because this case failed there); **the share of calls that needed TURN, counted over at least 50 real calls on mobile data and home networks** (the app records direct or relayed per call, locally) and written into this plan | App only (0.1.3: and a stack deploy for TURN over TLS on 443, which D18 puts here) | 4–7 | Not started |
 | C6 | Hardening: call limits and spam, battery over 24 h idle and an hour's call, Bluetooth and wired headsets, a mobile call arriving during a VettID call, accessibility, texts | A written test sheet passed on all three phones | App only | 8–12 | Not started |
 | Promotion | STAGING-DEVELOPMENT-PLAN §2.4: specs merged, a published staging release, both kinds of phone, a move to the next release with call history intact, seven quiet days, the production calling service deployed, the owner's approval | — | A production vault release with `calls` listed; a production calling service (what changes in the parent, the enclave, `prod.json` and the DNS Firewall: VAULT-RELEASES §8.4 Control 1) | 3–5 plus the seven days | Not started |

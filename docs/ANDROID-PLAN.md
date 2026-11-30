@@ -1,9 +1,10 @@
 ---
 title: ANDROID-PLAN
 status: draft
-version: 0.1.147
+version: 0.1.148
 date: 2026-11-30
 changelog:
+  - 0.1.148: 2026-11-30, for the owner's approval (owner-approved card GC #21125; VAULT-MESSAGING 0.98.0 §10.10 "Changing a call"; CALLS-PLAN 0.1.14; IOS-PLAN 0.1.90). §4 "Video in calls (C4)": the app side of C4 and V7, written out. A video call starts with video, and the callee answers with or without video. Video is turned on or off in a call by `call.update`, and the other member is asked before video is turned on. The camera is switched between front and back. The camera permission is asked only when video is first used, never at install, and a refusal leaves a voice call. On a Wi-Fi to mobile data change, or back, the app sends an ICE-restart `call.update` with no action by the member. The in-call screen: the remote video, a small self-view and the buttons. NEW texts, for the owner's approval, are listed in the section; each choice the spec did not force is marked "(chosen; not in the spec)". Not built; the vault, the apps and the exit test are carded.
   - 0.1.147: erratum, 2026-11-30 (the lead's ruling, Ground Control #20823 item 2, with #20833 item 1; IOS-PLAN 0.1.89). §4 "Pair an agent (AA2)": **New code** and **Try again** keep the form shown. On the code screen New code makes a new code, and on the link screen a new link; Try again retries the form that failed. A vault that answers with a `link` still lands on the link screen at once. The form goes back to a code only when the member leaves Pair an agent or Pair a desktop and opens it again. The form becomes the link only once the link pairing has been asked for. §4 "The approvals indicator", 9, *Navigation*: the 1 s decision guard, as built in vettid/vettid-android #466 and #469 (owner decision a, Ground Control #20668 and #20672; narrowed by owner decision a, #20745), only for a request a held tap swaps in. No new text.
   - 0.1.146: 2026-11-26 (owner decision a, Ground Control #19250; IOS-PLAN 0.1.88; VAULT-MESSAGING §10.8). §4 "Requests held for approval", the desktop block row: the desktop's note sits under the label "Note from <name>:" (NEW text, owner-approved), as §10.8 asks for received text that could be taken for the app's; no label without a note. Both desktop rows: when another connection has the same First Last, "(connected <date>)" follows the name (NEW text, owner-approved), the connection's `created_at`. Aliases stay unshown (0.1.13), so the alias half of #19250 a does not apply. Names are compared as shown (First, one space, Last), after cleaning, NFC and case folding, across people and services; two namesakes connected the same day, or an unreadable `created_at`, give the deny-only row. Every connection has a name; one without it (a broken record, or before its first `profile.update`) gives the deny-only rows. Tests added. Not built; cards GC #19096 and #19097, before release 35.
   - 0.1.145: 2026-11-26 (VAULT-MESSAGING 0.96.0 §6.8; owner decisions a on Ground Control #18926 and #19089; card GC #19094; IOS-PLAN 0.1.87). §4 "Requests held for approval": two new rows, for a desktop's held `block.add{connection_id}` (a step-up type since VAULT-MESSAGING 0.96.0) and `connection.remove{connection_id}`, naming a connection in `connection.list`. The connection is shown as its First Last, `<name>` is the desktop's name from the request, and a block shows the desktop's `note` when there is one. Approve sends `approval.decide{approve: true}` and Deny `approve: false`; the answers are those of "Answers to `approval.decide`". A `connection_id` the app cannot resolve, or a malformed request, keeps the deny-only row; the rows fail closed (a paragraph after the table), the note is shown as cleaned plain text apart from the body, a service connection shows its service name, and "Answers to `approval.decide`" says a held request's own `not_found`, `exists`, `limit` or `bad_request` is not the error `not_found`. Decision 9 now names the two exceptions. Tests added. The texts were approved by the owner (#19089): "<name> wants to block <First Last>", "Blocking ends your connection with <First Last>. They can't connect with you again until you unblock them.", "<name> wants to remove <First Last>" and "Removing ends your connection with <First Last>." Release: the vault's hold on a desktop's block (card GC #19095) ships in the same staging release as these rows (cards GC #19096, #19097). Not built.
@@ -5441,10 +5442,11 @@ only after question 26.
 
 #### Video in calls (C4)
 
-*Short by design: the detail belongs to the calls sections of this
-plan that CALLS-PLAN §6.6 still asks for. C4 depends on the calling
-service (C2) and ringing with the app closed (C3), and needs the vault
-release with `call.update` (V7, not yet in VAULT-MESSAGING §10.10).*
+*(0.1.148, VAULT-MESSAGING 0.98.0 §10.10 "Changing a call" and
+"Sections", CALLS-PLAN 0.1.14; for the owner's approval.) C4 depends on
+the calling service (C2) and ringing with the app closed (C3). Its
+exit test is CALLS-PLAN §7's: video both ways for 10 minutes, and a
+walk from Wi-Fi to mobile data without the call dropping.*
 
 On top of voice calls, C4 adds:
 
@@ -5457,23 +5459,102 @@ On top of voice calls, C4 adds:
   section rejected (`port 0`, inactive), so no video is sent or received,
   and shows the call as audio. As the caller of a video *Y*, it accepts an
   answer without video and shows the call as audio. Turning video on
-  later is `call.update` (V7, below).
-- **The camera**: `call.start{media: "video"}`, the front camera first,
-  VP8 always and H.264 through the phone's hardware codec only, VP9 and
-  AV1 off (CALLS-PLAN §4); frame encryption covers the video track as
-  it does audio; the "one audio section" rule of VAULT-MESSAGING §10.10
-  is replaced by C4's own text before any video SDP is accepted.
-- **Switching** between the front and rear camera, camera off and on,
-  and a small self-view.
-- **Adding or dropping video** in a voice call, and **a network change**
-  (Wi-Fi to mobile data) without dropping the call: both are a new
-  offer and answer inside the call, `call.update` (V7).
-- The `CAMERA` permission at the first video call ("To show your face
-  in a call, VettID needs the camera. It's used only while you're in a
-  video call."), the camera in the call's foreground service, and the
-  in-call screen's video states of CALLS-PLAN §6.4.
-- The exit test of CALLS-PLAN §7: video both ways for 10 minutes, and a
-  walk from Wi-Fi to mobile data without the call dropping.
+  later is a `call.update` (below).
+- **Video at the start.** The connection page and the conversation have
+  a **Video call** button beside Call (shown on the same terms, §6.4 of
+  CALLS-PLAN). It sends `call.start{media: "video"}` with the front
+  camera first, VP8 always and H.264 through the phone's hardware codec
+  only, VP9 and AV1 off (CALLS-PLAN §4). The callee's incoming screen
+  says it is a video call and offers **Answer with video** and
+  **Voice only**, with Decline as before: the answer is `call.answer`
+  with a video section, or with the video section rejected (`port 0`).
+  A caller whose offer is answered without video shows the call as a
+  voice call. Answering from the call notification, which has no room
+  for the choice, answers **voice only** (chosen; not in the spec): the
+  camera never starts from a notification.
+- **Turning video on and off in a call** is a `call.update` each time.
+  In a voice call the **Video** button asks for the camera permission
+  if it is needed, then sends an offer with `media: "video"` and shows
+  "Asking {First} to turn on video…"; the camera starts when the answer
+  has video. The other phone shows "{First} wants to turn on video."
+  with **Turn on video** and **Not now**, never turning its camera on
+  without that tap; the prompt closes after 25 s with nothing sent
+  (chosen; not in the spec: the offerer gives up at 30 s). **Not now**,
+  a refused camera permission and no answer in time all answer with
+  `media: "audio"`; the offerer then shows "{First} kept the call voice
+  only." and turns its camera off. In a video call **Voice only**
+  sends an offer with `media: "audio"`; the other side answers at once
+  and shows "{First} switched to a voice call.", with no question (VAULT-MESSAGING:
+  dropping needs no consent). The **Camera** button turns the phone's
+  own camera off and on **without** an update: the track stays enabled
+  and sends black frames, because a cryptor is never disabled (VAULT-MESSAGING
+  rule 2); the other side sees a black picture (chosen; not in the
+  spec: nothing tells it the camera is off). An update that fails,
+  is not answered in time or is answered in a way the app cannot use
+  leaves the call as it was and shows "Couldn't change the call. It's
+  still going." A vault from before `call.update` answers
+  `unsupported_type`, which is shown the same way.
+- **The cameras.** **Switch camera** changes between the front and the
+  rear camera without an update (the sender's source changes, not the
+  call's media). The front camera is the first and is shown mirrored in
+  the self-view (chosen; not in the spec); the rear one is not.
+- **The camera permission** (`CAMERA`) is asked **only when video is
+  first used**: at **Video call**, **Video**, **Answer with video** or
+  **Turn on video**, never at install, at the first voice call or when
+  answering a voice call (the owner's rule of asking only for what is
+  used). The rationale text before the system's prompt is the draft of
+  0.1.42: "To show your face in a call, VettID needs the camera. It's
+  used only while you're in a video call." **A refusal leaves a voice
+  call**: a call being placed goes out as a voice call, an answer goes
+  out voice only, and a video offer is answered `media: "audio"`; the
+  member sees "The camera isn't allowed. This is a voice call." The
+  next use asks again, as the system allows, and the app never asks
+  anywhere else. The camera runs in the call's foreground service
+  (type `camera`) and stops when the call ends or video is dropped.
+- **A change of network.** When the phone's default network changes
+  (Wi-Fi to mobile data, or back; `ConnectivityManager`'s default
+  network callback), the app sends a `call.update` offer with an ICE
+  restart after 2 s with no further change (chosen; not in the spec),
+  **without the member doing anything**, in a voice call as in a video
+  call. While the media is down the call shows "Reconnecting…" (CALLS-PLAN
+  §6.4). If the vault refuses the offer or it goes unanswered the call
+  goes on and ends by the rules it already has (ICE failing, the
+  keep-alive); VAULT-MESSAGING's cap of 10 offers from each side in 10
+  minutes is not worked around by the app. After a glare lost to the
+  caller's offer (the app is the callee and its offer has the same
+  `seq`), the app answers the caller's offer and sends its own restart
+  again.
+- **What the member sees.** The remote video fills the in-call screen
+  (CALLS-PLAN §6.4 "In call"); the phone's own camera is a small
+  self-view in a corner, shown only while the camera is on. The buttons
+  of a voice call are the existing ones and **Video**. In a video call
+  they are Mute, Speaker, **Camera**, **Switch camera**, **Voice only**
+  and End. The encryption line and the relayed or direct indicator stay.
+  The app limits its video sender to 2 Mbit/s (VAULT-MESSAGING
+  "Bandwidth"; chosen; not in the spec), under the relay's 3 Mbit/s.
+  When the app is not in the foreground the camera stops and sends
+  nothing that the member could see (chosen; not in the spec) and starts
+  again on return if it was on.
+
+**NEW text, for the owner's approval** (each button's accessibility
+label is its text and its state, such as "Camera, on"):
+
+| Where | Text |
+|---|---|
+| Connection page, conversation: the video call button | "Video call" |
+| Incoming video call, the line | "{First Last} is video calling" |
+| Incoming video call, buttons | "Answer with video", "Voice only" |
+| In a voice call, the button | "Video" |
+| In a video call, the buttons | "Camera", "Switch camera", "Voice only" |
+| After asking for video | "Asking {First} to turn on video…" |
+| The question to the other member | "{First} wants to turn on video." / "Turn on video", "Not now" |
+| The answer was no | "{First} kept the call voice only." |
+| The other side dropped video | "{First} switched to a voice call." |
+| An update failed | "Couldn't change the call. It's still going." |
+| The camera is refused | "The camera isn't allowed. This is a voice call." |
+
+Not new: "To show your face in a call, VettID needs the camera. It's used
+only while you're in a video call." (0.1.42) and "Reconnecting…" (CALLS-PLAN §6.4).
 
 #### Questions and vault follow-ups (0.1.42)
 
