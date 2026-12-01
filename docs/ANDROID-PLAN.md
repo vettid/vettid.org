@@ -1,9 +1,10 @@
 ---
 title: ANDROID-PLAN
 status: draft
-version: 0.1.148
-date: 2026-11-30
+version: 0.1.149
+date: 2026-12-01
 changelog:
+  - 0.1.149: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21443; VAULT-MESSAGING 0.98.1; IOS-PLAN 0.1.91). §4 "Video in calls (C4)": **Voice only** takes effect at once and stays pending until an update carries it, and the call is not ended (the lead's ruling #21315); "Couldn't change the call. It's still going." is shown only for a change the member asked for, once per failed change (#21380 item 8); the app feeds black frames into the enabled track when the camera is off (#21242); the camera stops when the app goes to the background, not when a system dialog covers it (#21334); while video is on the call window has `FLAG_SECURE` (owner decision a, #21358); the SDP rules of VAULT-MESSAGING 0.98.1 "Sections" (codec preferences, so no `flexfec`; the reused video section; `port 0`; no direction attribute). No new text.
   - 0.1.148: 2026-11-30, for the owner's approval (owner-approved card GC #21125; the owner's decisions of Ground Control #21162: video frames under video keys of their own, no one-way video in C4, no camera-off signal, CallKit's "video" accepted; VAULT-MESSAGING 0.98.0 §10.10 "Changing a call"; CALLS-PLAN 0.1.14; IOS-PLAN 0.1.90). Video frames are encrypted under the video direction keys of VAULT-MESSAGING "Video frames", not audio's; the app derives them against the vectors of §16. §4 "Video in calls (C4)": the app side of C4 and V7, written out. A video call starts with video, and the callee answers with or without video. Video is turned on or off in a call by `call.update`, and the other member is asked before video is turned on. The camera is switched between front and back. The camera permission is asked only when video is first used, never at install, and a refusal leaves a voice call. On a Wi-Fi to mobile data change, or back, the app sends an ICE-restart `call.update` with no action by the member. The in-call screen: the remote video, a small self-view and the buttons. NEW texts, for the owner's approval, are listed in the section; each choice the spec did not force is marked "(chosen; not in the spec)". Not built; the vault, the apps and the exit test are carded.
   - 0.1.147: erratum, 2026-11-30 (the lead's ruling, Ground Control #20823 item 2, with #20833 item 1; IOS-PLAN 0.1.89). §4 "Pair an agent (AA2)": **New code** and **Try again** keep the form shown. On the code screen New code makes a new code, and on the link screen a new link; Try again retries the form that failed. A vault that answers with a `link` still lands on the link screen at once. The form goes back to a code only when the member leaves Pair an agent or Pair a desktop and opens it again. The form becomes the link only once the link pairing has been asked for. §4 "The approvals indicator", 9, *Navigation*: the 1 s decision guard, as built in vettid/vettid-android #466 and #469 (owner decision a, Ground Control #20668 and #20672; narrowed by owner decision a, #20745), only for a request a held tap swaps in. No new text.
   - 0.1.146: 2026-11-26 (owner decision a, Ground Control #19250; IOS-PLAN 0.1.88; VAULT-MESSAGING §10.8). §4 "Requests held for approval", the desktop block row: the desktop's note sits under the label "Note from <name>:" (NEW text, owner-approved), as §10.8 asks for received text that could be taken for the app's; no label without a note. Both desktop rows: when another connection has the same First Last, "(connected <date>)" follows the name (NEW text, owner-approved), the connection's `created_at`. Aliases stay unshown (0.1.13), so the alias half of #19250 a does not apply. Names are compared as shown (First, one space, Last), after cleaning, NFC and case folding, across people and services; two namesakes connected the same day, or an unreadable `created_at`, give the deny-only row. Every connection has a name; one without it (a broken record, or before its first `profile.update`) gives the deny-only rows. Tests added. Not built; cards GC #19096 and #19097, before release 35.
@@ -5492,11 +5493,22 @@ On top of voice calls, C4 adds:
   dropping needs no consent). The **Camera** button turns the phone's
   own camera off and on **without** an update: the track stays enabled
   and sends black frames, because a cryptor is never disabled (VAULT-MESSAGING
-  rule 2); the other side sees a black picture (owner decision a, #21162: no
+  rule 2); the app feeds the black frames into the enabled track itself,
+  since a stopped camera sends nothing (0.1.149, the lead's ruling
+  #21242); the other side sees a black picture (owner decision a, #21162: no
   signal tells it the camera is off; black frames are enough). An update that fails,
   is not answered in time or is answered in a way the app cannot use
   leaves the call as it was and shows "Couldn't change the call. It's
-  still going." A vault from before `call.update` answers
+  still going." (0.1.149, the lead's ruling #21380 item 8) only for a
+  change the member asked for (**Video**, **Voice only**, **Turn on
+  video**), once per failed change, never for a restart after a change
+  of network. (0.1.149, the lead's ruling #21315) **Voice only is the
+  exception: it takes effect at once.** The camera turns off and the
+  video section stops whatever happens to the offer; the drop stays
+  pending, every later restart or update carries `media: "audio"` until
+  one is accepted, a video offer from the other side meanwhile is
+  answered `media: "audio"` without asking, and the call is not ended
+  (VAULT-MESSAGING 0.98.1 "Media in an update"). A vault from before `call.update` answers
   `unsupported_type`, which is shown the same way.
 - **The cameras.** **Switch camera** changes between the front and the
   rear camera without an update (the sender's source changes, not the
@@ -5547,10 +5559,24 @@ On top of voice calls, C4 adds:
   and End. The encryption line and the relayed or direct indicator stay.
   The app limits its video sender to 2 Mbit/s (VAULT-MESSAGING
   "Bandwidth"; chosen; not in the spec), under the relay's 3 Mbit/s.
-  When the app is not in the foreground the camera stops and sends
+  When the app goes to the background the camera stops and sends
   nothing that the member could see (chosen; not in the spec; the service
   of type `camera` stays for the call's audio) and starts
-  again on return if it was on.
+  again on return if it was on. (0.1.149, the lead's ruling #21334) Only
+  the background stops it: a system dialog over the app (the camera
+  permission prompt among them) or the notification shade does not.
+- (0.1.149, owner decision a, #21358) **Screenshots.** While video is on,
+  the call window has `FLAG_SECURE`, the protection of the app's other
+  private screens: it is set when video starts and cleared when video is
+  dropped, and a test checks both. A voice call is unchanged.
+- (0.1.149, VAULT-MESSAGING 0.98.1 "Sections") **The SDP.** The app sets
+  codec preferences on the video transceiver (VP8, H.264, `rtx`, `red`,
+  `ulpfec`) before every offer and answer, so `flexfec` is never offered;
+  a re-added video section takes the old section's position with a new
+  `mid` and SSRC; a `port 0` video section may list payload types
+  without `a=rtpmap`; and `a=sendonly`, `a=recvonly` and `a=inactive`
+  are refused at session level and in an open video section, matched as
+  libwebrtc matches them.
 
 **NEW text, for the owner's approval** (each button's accessibility
 label is its text and its state, such as "Camera, on"):
