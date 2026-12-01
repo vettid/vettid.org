@@ -1695,7 +1695,9 @@ allowed ways, so the agent can choose again.
     owned by a Windows service SID (`S-1-5-80-…`) other than the
     connector's own, since some of System32's files are, as long as no
     entry gives anyone but Administrators, SYSTEM or TrustedInstaller a
-    change; the program, its folder and the folders above stay strict.
+    change, except entries for that same owning service (the owner's a,
+    GC #21715; its ownership lets it grant itself those rights anyway);
+    the program, its folder and the folders above stay strict.
     Plain subfolders are neither checked nor walked: System32's
     `AppLocker` folder, beside every System32 program, grants LOCAL
     SERVICE changes. A folder of more than 20,000 entries is refused
