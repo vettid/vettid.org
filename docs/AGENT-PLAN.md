@@ -12,7 +12,8 @@ changelog:
     TrustedInstaller, with **no OWNER RIGHTS exception** (a member could
     own a folder locked by an OWNER RIGHTS entry and still plant a file
     in it). **Every file directly in the program's folder** passes the
-    same check as the program, and a link or junction there is refused;
+    same check as the program (an owner may also be another Windows
+    service, GC #21680), and a link or junction there is refused;
     plain subfolders are neither checked nor
     walked, and a folder of more than 20,000 entries is refused (chosen;
     not in the spec).
@@ -1690,6 +1691,11 @@ allowed ways, so the agent can choose again.
     same way as its folder. (0.1.25, the owner's a, GC #21653) So is
     **every file directly in the program's folder**, since a program
     loads what sits beside it, and a link or junction there is refused.
+    (The owner's a, GC #21680) A file beside the program may also be
+    owned by a Windows service SID (`S-1-5-80-…`) other than the
+    connector's own, since some of System32's files are, as long as no
+    entry gives anyone but Administrators, SYSTEM or TrustedInstaller a
+    change; the program, its folder and the folders above stay strict.
     Plain subfolders are neither checked nor walked: System32's
     `AppLocker` folder, beside every System32 program, grants LOCAL
     SERVICE changes. A folder of more than 20,000 entries is refused
