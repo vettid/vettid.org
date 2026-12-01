@@ -1,9 +1,19 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.24
-date: 2026-11-29
+version: 0.1.25
+date: 2026-12-01
 changelog:
+  - 0.1.25: erratum, 2026-12-01 (the owner's a, GC #21653; card GC
+    #15758, A3.10c; vettid/vettid-agent#76). §4.9, the separate-account
+    mode's rule on Windows: the owner of a run's folder, of each folder
+    above it and of the program file must be Administrators, SYSTEM or
+    TrustedInstaller, with **no OWNER RIGHTS exception** (a member could
+    own a folder locked by an OWNER RIGHTS entry and still plant a file
+    in it). **Every file directly in the program's folder** passes the
+    same check as the program; subfolders are neither checked nor
+    walked, and a folder of more than 20,000 entries is refused (chosen;
+    not in the spec).
   - 0.1.24: erratum, 2026-11-29 (VAULT-MESSAGING §12.1; lead's choice
     a, GC #20648, card GC #17613, found in R33 AC7 on all three
     platforms). **A locked vault, the same answer everywhere.** §4.4
@@ -1663,8 +1673,9 @@ allowed ways, so the agent can choose again.
     account, the runner accounts and any non-administrator. **On Windows
     the rule is the owner as well as the ACL:** the owner of the folder
     and of each folder above it must be Administrators, SYSTEM or
-    TrustedInstaller, or else an effective (not inherit-only) OWNER
-    RIGHTS ACE must grant neither `WRITE_DAC` nor `WRITE_OWNER`; and no ACE may grant any SID other than
+    TrustedInstaller ((0.1.25, the owner's a, GC #21653) with no OWNER
+    RIGHTS exception: a member could own a folder locked by an OWNER
+    RIGHTS entry and still plant a file in it); and no ACE may grant any SID other than
     Administrators, SYSTEM and TrustedInstaller (the service's own SID
     is not exempt) the rights of the 0.1.15 check: for the folder
     itself, any change; for each folder above it, only what replaces it
@@ -1674,7 +1685,13 @@ allowed ways, so the agent can choose again.
     folder it sits on. The walk runs on the fully resolved path (links
     and junctions resolved first, for a `--run-path` folder as for a
     program), and the program file's own owner and ACL are checked the
-    same way as its folder. **Every program, pinned or not** (owner a, GC
+    same way as its folder. (0.1.25, the owner's a, GC #21653) So is
+    **every file directly in the program's folder**, since a program
+    loads what sits beside it. Subfolders are neither checked nor
+    walked: System32's `AppLocker` folder, beside every System32
+    program, grants LOCAL SERVICE changes. A folder of more than 20,000
+    entries is refused rather than checked in part (chosen; not in the
+    spec). **Every program, pinned or not** (owner a, GC
     #15787), must sit where only an administrator can change it, each
     folder up its path checked the same way: in this mode a pin fixes
     which file runs but no longer stands in for the folder check, since
