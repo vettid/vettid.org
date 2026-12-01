@@ -13,12 +13,17 @@ changelog:
     own a folder locked by an OWNER RIGHTS entry and still plant a file
     in it). **Every file directly in the program's folder** passes the
     same check as the program, except that LOCAL SERVICE, NETWORK
-    SERVICE and a Windows service other than the connector's own may
-    own it or change it (GC #21737), and a link or junction there is
+    SERVICE and a single Windows service other than the connector's own
+    may own it or change it (GC #21737); ALL SERVICES (`S-1-5-80-0`) and
+    every pairing's connector service (`vettid-agent-*`) are refused (the
+    lead's ruling, Ground Control #21816, the stricter side of #21737),
+    and a link or junction there is
     refused;
     plain subfolders are neither checked nor
-    walked, and a folder of more than 20,000 entries is refused (chosen;
-    not in the spec).
+    walked, and a folder of more than 20,000 entries is refused (a limit
+    chosen in A3.10c). For a program in the system directory itself the
+    other files beside it are not checked one by one (the owner's a,
+    GC #21760).
   - 0.1.24: erratum, 2026-11-29 (VAULT-MESSAGING §12.1; lead's choice
     a, GC #20648, card GC #17613, found in R33 AC7 on all three
     platforms). **A locked vault, the same answer everywhere.** §4.4
@@ -1682,7 +1687,9 @@ allowed ways, so the agent can choose again.
     RIGHTS exception, since a member could own a folder locked by an
     OWNER RIGHTS entry and still plant a file in it; and no ACE may grant any SID other than
     Administrators, SYSTEM and TrustedInstaller (the service's own SID
-    is not exempt) the rights of the 0.1.15 check: for the folder
+    is not exempt) the rights of the 0.1.15 check (deny entries are
+    skipped, since they only take rights away; an entry of a type the
+    check doesn't know, or a missing access list, is refused): for the folder
     itself, any change; for each folder above it, only what replaces it
     (`DELETE`, `FILE_DELETE_CHILD` on its parent, `WRITE_DAC`,
     `WRITE_OWNER`), not adding a folder, since every user may add
@@ -1699,18 +1706,22 @@ allowed ways, so the agent can choose again.
     other than the connector's own, since some of System32's files
     belong to them; any user or group (Users, Authenticated Users,
     Everyone, INTERACTIVE, the member, a runner), the connector's own
-    service and any SID not recognized refuse. The program, its folder
+    service and any SID not recognized refuse. (The lead's ruling,
+    Ground Control #21816, the stricter side of #21737) Only a single
+    service's SID is accepted (`S-1-5-80-` and five more numbers); ALL
+    SERVICES (`S-1-5-80-0`) and the service of every pairing's connector
+    (`vettid-agent-*`, its SID computed from each installed service's
+    name) are refused, and if the installed services can't be listed,
+    every service SID is. The program, its folder
     and the folders above stay strict: Administrators, SYSTEM or
     TrustedInstaller only, for owners and change entries alike. (The
     owner's a, GC #21760) For a program in the system directory itself
-    (`GetSystemDirectory`, matched by the directory's identity, never a
+    (`GetSystemDirectory`, matched by the directory's identity and final path, never a
     typed path), the other files beside it are not checked one by one:
     they are Windows', and some can't even be read by a standard user or
     the connector's service. The program, the system directory and the
     folders above are still checked strictly.
-    Plain subfolders are neither checked nor walked: System32's
-    `AppLocker` folder, beside every System32 program, grants LOCAL
-    SERVICE changes. A folder of more than 20,000 entries is refused
+    Plain subfolders are neither checked nor walked. A folder of more than 20,000 entries is refused
     rather than checked in part (a limit chosen in A3.10c). **Every program, pinned or not** (owner a, GC
     #15787), must sit where only an administrator can change it, each
     folder up its path checked the same way: in this mode a pin fixes
