@@ -1701,7 +1701,13 @@ allowed ways, so the agent can choose again.
     Everyone, INTERACTIVE, the member, a runner), the connector's own
     service and any SID not recognized refuse. The program, its folder
     and the folders above stay strict: Administrators, SYSTEM or
-    TrustedInstaller only, for owners and change entries alike.
+    TrustedInstaller only, for owners and change entries alike. (The
+    owner's a, GC #21760) For a program in the system directory itself
+    (`GetSystemDirectory`, matched by the directory's identity, never a
+    typed path), the other files beside it are not checked one by one:
+    they are Windows', and some can't even be read by a standard user or
+    the connector's service. The program, the system directory and the
+    folders above are still checked strictly.
     Plain subfolders are neither checked nor walked: System32's
     `AppLocker` folder, beside every System32 program, grants LOCAL
     SERVICE changes. A folder of more than 20,000 entries is refused
