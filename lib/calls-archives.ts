@@ -20,36 +20,70 @@ export const MAX_ARCHIVE_BYTES = 64 << 20;
 
 export type Fetcher = (url: string) => Promise<{ ok: boolean; status: number; bytes(): Promise<Uint8Array> }>;
 
-/** The global fetch, following redirects (GitHub's release downloads redirect). */
-export const httpFetch: Fetcher = async (url) => {
-  const res = await fetch(url, { redirect: 'follow' });
-  return {
-    ok: res.ok,
-    status: res.status,
-    bytes: async () => {
-      const len = Number(res.headers.get('content-length') ?? '0');
-      if (len > MAX_ARCHIVE_BYTES) throw new Error(`${len} bytes, more than ${MAX_ARCHIVE_BYTES}`);
-      // Read in chunks and stop past the limit, whether or not the server
-      // said how long the body is.
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      if (res.body) {
-        const reader = res.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          total += value.length;
-          if (total > MAX_ARCHIVE_BYTES) {
-            await reader.cancel();
-            throw new Error(`more than ${MAX_ARCHIVE_BYTES} bytes`);
+/** At most this many redirects (GitHub's release downloads take one). */
+export const MAX_REDIRECTS = 5;
+/** Each request's time limit, body included. */
+export const FETCH_TIMEOUT_MS = 120_000;
+
+/**
+ * Whether a download may go to `u`: https only, github.com (the pin's host)
+ * or GitHub's asset hosts, *.githubusercontent.com, where a release download
+ * redirects.
+ */
+export function allowedArchiveHost(u: URL): boolean {
+  return u.protocol === 'https:' && (u.hostname === 'github.com' || u.hostname.endsWith('.githubusercontent.com'));
+}
+
+/**
+ * The global fetch, following redirects by hand: each hop must be an
+ * allowed host (allowedArchiveHost), at most MAX_REDIRECTS of them, and
+ * the whole exchange ends after `timeoutMs`.
+ */
+export function makeHttpFetch(timeoutMs = FETCH_TIMEOUT_MS): Fetcher {
+  return async (start) => {
+    const signal = AbortSignal.timeout(timeoutMs);
+    let url = new URL(start);
+    let res: Response;
+    for (let hop = 0; ; hop++) {
+      if (!allowedArchiveHost(url)) throw new Error(`${url.href}: not an https URL on github.com or *.githubusercontent.com`);
+      res = await fetch(url, { redirect: 'manual', signal });
+      if (res.status < 300 || res.status > 399) break;
+      const loc = res.headers.get('location');
+      await res.body?.cancel();
+      if (!loc) throw new Error(`${url.href}: HTTP ${res.status} without a location`);
+      if (hop >= MAX_REDIRECTS) throw new Error(`${start}: more than ${MAX_REDIRECTS} redirects`);
+      url = new URL(loc, url);
+    }
+    return {
+      ok: res.ok,
+      status: res.status,
+      bytes: async () => {
+        const len = Number(res.headers.get('content-length') ?? '0');
+        if (len > MAX_ARCHIVE_BYTES) throw new Error(`${len} bytes, more than ${MAX_ARCHIVE_BYTES}`);
+        // Read in chunks and stop past the limit, whether or not the server
+        // said how long the body is.
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        if (res.body) {
+          const reader = res.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.length;
+            if (total > MAX_ARCHIVE_BYTES) {
+              await reader.cancel();
+              throw new Error(`more than ${MAX_ARCHIVE_BYTES} bytes`);
+            }
+            chunks.push(value);
           }
-          chunks.push(value);
         }
-      }
-      return new Uint8Array(Buffer.concat(chunks));
-    },
+        return new Uint8Array(Buffer.concat(chunks));
+      },
+    };
   };
-};
+}
+
+export const httpFetch: Fetcher = makeHttpFetch();
 
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 
@@ -63,7 +97,7 @@ export type FetchOutcome = { path: string; state: 'kept' | 'downloaded' };
  */
 export async function fetchArchive(pin: string, get: Fetcher = httpFetch): Promise<FetchOutcome> {
   const m = CALLS_ARCHIVE_PIN.exec(pin);
-  if (!m) throw new Error(`expected <https URL>@sha256:<64 hex>, got ${JSON.stringify(pin)}`);
+  if (!m) throw new Error(`expected <https://github.com/… URL>@sha256:<64 hex>, got ${JSON.stringify(pin)}`);
   const [, url, want] = m;
   const path = callsArchivePath(want);
   if (existsSync(path)) {

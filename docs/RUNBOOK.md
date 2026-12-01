@@ -20,6 +20,13 @@ npm run deploy:all                                # everything
   because it creates the `vettid-org-signup/origin-verify` secret that
   VettidOrgStack resolves (by name) into the `/api/*` origin header; until
   VettidOrgStack is redeployed after it, the signup API answers 403.
+- **Staging:** run `npm run calls:fetch` once per clone or worktree, and
+  after every change to a calls pin, before **any** staging CDK command
+  (`-c stage=staging`, whatever the stack). It downloads the calling
+  service's archives that cdk.json pins, checks their SHA-256 and keeps
+  them in `.calls-archives/` (not committed); `VETTID_CALLS_ARCHIVES=<dir>`
+  keeps them elsewhere, for the fetch and the synth alike. Without them a
+  staging synth fails and says so ("Calling service" below).
 - Deploy what you merge, from an up-to-date master with `npm ci`'d
   dependencies and the default `cdk.out`. A daily check alerts when
   production differs from master ("Production drift" below).
@@ -867,7 +874,7 @@ the issuer's name is not trusted as reachable.
 
 ### The TURN server (context `stagingCallsTurnImage`)
 
-With `stagingCallsTurnImage` and `callsStages` committed in cdk.json, the data stack allocates the Elastic IP (retained) and the service stack, **when it has an issuer** (the committed real one, or `-c callsIssuerStub=true` on the command; the commands above and below are right as written, the committed values need not be repeated), adds its own VPC (one public subnet, IPv4 and IPv6, no NAT, **no flow logs**), the security group (inbound UDP 3478, TCP 3478, UDP 49152-65535, IPv4 and IPv6; outbound UDP and TCP 443), an Auto Scaling group `vettid-org-staging-calls-server` of one `t4g.small`, the records `turn.staging.vettid.org` (A, AAAA), the alarms and a $30/month budget on the tag `vettid-service=calls`. Order: data stack, then **the operator creates the secret** (`vettid-org/staging/calls/turn-secret`, tagged `vettid-service=calls` so the budget sees it), then the service stack. Without the secret the instance starts but turn-agent cannot read it (`turn-agent-errors`, `no-turn-heartbeat`). The instance takes the Elastic IP and the fixed IPv6 address at boot and runs the image with `--log-driver none`; it has no key pair, Session Manager only (an inline policy, no `ssm:GetParameter`). If a boot step still fails after its retries (the IPv6 address is retried for about 5 minutes), the instance marks itself unhealthy and the group replaces it.
+With `stagingCallsTurnImage` and `callsStages` committed in cdk.json, the data stack allocates the Elastic IP (retained) and the service stack, **when it has an issuer** (the committed real one, or `-c callsIssuerStub=true -c stagingCallsIssuer=` on the command; the commands above and below are right as written, the committed values need not be repeated), adds its own VPC (one public subnet, IPv4 and IPv6, no NAT, **no flow logs**), the security group (inbound UDP 3478, TCP 3478, UDP 49152-65535, IPv4 and IPv6; outbound UDP and TCP 443), an Auto Scaling group `vettid-org-staging-calls-server` of one `t4g.small`, the records `turn.staging.vettid.org` (A, AAAA), the alarms and a $30/month budget on the tag `vettid-service=calls`. Order: data stack, then **the operator creates the secret** (`vettid-org/staging/calls/turn-secret`, tagged `vettid-service=calls` so the budget sees it), then the service stack. Without the secret the instance starts but turn-agent cannot read it (`turn-agent-errors`, `no-turn-heartbeat`). The instance takes the Elastic IP and the fixed IPv6 address at boot and runs the image with `--log-driver none`; it has no key pair, Session Manager only (an inline policy, no `ssm:GetParameter`). If a boot step still fails after its retries (the IPv6 address is retried for about 5 minutes), the instance marks itself unhealthy and the group replaces it.
 
 Diff and destroy are as for the issuer. Destroying the service stack removes the server (the Elastic IP stays, in the data stack); `diff` with the committed image shows the server resources.
 

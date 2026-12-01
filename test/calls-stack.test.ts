@@ -26,7 +26,7 @@ const dir = mkdtempSync(join(tmpdir(), 'calls-'));
 const zip = join(dir, 'issuer.zip');
 writeFileSync(zip, 'not really a zip');
 const SHA = createHash('sha256').update('not really a zip').digest('hex');
-const ARCHIVE = { stagingCallsIssuer: `https://example.org/issuer.zip@sha256:${SHA}`, stagingCallsIssuerFile: zip };
+const ARCHIVE = { stagingCallsIssuer: `https://github.com/vettid/vettid-calls/releases/download/t/issuer.zip@sha256:${SHA}`, stagingCallsIssuerFile: zip };
 
 describe('context', () => {
   test('nothing without callsStages; the prod app ignores the staging keys', () => {
@@ -48,7 +48,7 @@ describe('context', () => {
     expect(() => cfg({ callsStages: 'prod' })).toThrow(/no production calling service/);
     expect(() => cfg({ stage: 'staging', callsIssuerStub: true })).toThrow(/does not name/);
     expect(() => cfg({ stage: 'staging', callsStages: 'staging', callsIssuerStub: true, ...ARCHIVE })).toThrow(/never runs beside/);
-    expect(() => cfg({ stage: 'staging', callsStages: 'staging', stagingCallsIssuer: 'ghcr.io/x:latest', stagingCallsIssuerFile: zip })).toThrow(/expected <https URL>/);
+    expect(() => cfg({ stage: 'staging', callsStages: 'staging', stagingCallsIssuer: 'ghcr.io/x:latest', stagingCallsIssuerFile: zip })).toThrow(/expected <https:\/\/github\.com\/… URL>/);
     expect(() => cfg({ stage: 'staging', callsStages: 'staging', stagingCallsIssuer: ARCHIVE.stagingCallsIssuer })).toThrow(/stagingCallsIssuer: its archive is not downloaded .*npm run calls:fetch/);
     expect(() => cfg({ stage: 'staging', callsStages: 'staging', callsIssuerStub: 'yes' })).toThrow(/true or false/);
   });
@@ -225,7 +225,7 @@ describe('the real issuer archive', () => {
     expect(svc.Outputs.IssuerKind.Value).toBe('archive');
   });
   test('a file that is not the pinned one fails the synth', () => {
-    expect(() => synth({ callsStages: 'staging', stagingCallsIssuer: `https://example.org/i.zip@sha256:${'0'.repeat(64)}`, stagingCallsIssuerFile: zip })).toThrow(/SHA-256 is/);
+    expect(() => synth({ callsStages: 'staging', stagingCallsIssuer: `https://github.com/vettid/vettid-calls/releases/download/t/i.zip@sha256:${'0'.repeat(64)}`, stagingCallsIssuerFile: zip })).toThrow(/stagingCallsIssuer: the archive .* has SHA-256 [0-9a-f]{64}, the pin is 0{64}; run `npm run calls:fetch` again/);
   });
 });
 

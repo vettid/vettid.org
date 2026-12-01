@@ -396,9 +396,9 @@ export interface CallsConfig {
 
 /**
  * A function archive's pin: `<https URL>@sha256:<64 hex>` (the issuer's and
- * the renewer's, from vettid-calls' releases).
+ * the renewer's, from vettid-calls' releases), the URL on github.com.
  */
-export const CALLS_ARCHIVE_PIN = /^(https:\/\/[^\s@#]+)@sha256:([0-9a-f]{64})$/;
+export const CALLS_ARCHIVE_PIN = /^(https:\/\/github\.com\/[^\s@#]+)@sha256:([0-9a-f]{64})$/;
 
 /**
  * Where `npm run calls:fetch` (scripts/calls/fetch-archives.ts) keeps the
@@ -488,7 +488,7 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
     issuer = { kind: 'stub' };
   } else if (archive || file) {
     const m = CALLS_ARCHIVE_PIN.exec(archive);
-    if (!m) throw new Error(`context stagingCallsIssuer: expected <https URL>@sha256:<64 hex>, got ${JSON.stringify(archive)}`);
+    if (!m) throw new Error(`context stagingCallsIssuer: expected <https://github.com/… URL>@sha256:<64 hex>, got ${JSON.stringify(archive)}`);
     issuer = { kind: 'archive', url: m[1], sha256: m[2], file: archiveFile('stagingCallsIssuer', m[2], file) };
   }
   // A tag can be moved; only a digest names one image (as relayImage).
@@ -498,7 +498,7 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
   let renewer: CallsConfig['renewer'];
   if (renewerArchive || renewerFile) {
     const m = CALLS_ARCHIVE_PIN.exec(renewerArchive);
-    if (!m) throw new Error(`context stagingCallsRenewer: expected <https URL>@sha256:<64 hex>, got ${JSON.stringify(renewerArchive)}`);
+    if (!m) throw new Error(`context stagingCallsRenewer: expected <https://github.com/… URL>@sha256:<64 hex>, got ${JSON.stringify(renewerArchive)}`);
     renewer = { url: m[1], sha256: m[2], file: archiveFile('stagingCallsRenewer', m[2], renewerFile) };
     // The renewer is built in the service stack, which needs an issuer:
     // without one it would be skipped silently.
