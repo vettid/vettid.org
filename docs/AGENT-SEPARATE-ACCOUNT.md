@@ -11,7 +11,7 @@ related:
   - VAULT-MESSAGING.md (0.93.2) §10.11 "Ways to use a secret"
 changelog:
   - 0.1.6: 2026-12-01, erratum from what the CI probe measured on
-    windows-2025 (vettid/vettid-agent#77 at 2a614e3; lead's calls GC
+    windows-2025 (vettid/vettid-agent#77 at d0da25d; lead's calls GC
     #21723, #21631). §2 "A run ends with everything it started", on
     Windows: the connector's service cannot read other accounts'
     tokens, so it cannot find a runner's processes by SID. **The run's
@@ -199,18 +199,29 @@ in this mode.
   process list is confirmed empty. The connector's service cannot find
   a runner's processes by SID: it can list them, but it is refused
   their tokens (measured by vettid/vettid-agent#77). So nothing outside
-  the job may start one:
-  - **Scheduled tasks are prevented:** at install, each runner gets
-    the deny entry `(D;CI;0x40116;;;<runner SID>)` on
-    `C:\Windows\System32\Tasks` and `C:\Windows\Tasks` (add file, add
-    subfolder, write EA, write attributes, WRITE_DAC), removed at
-    uninstall. Measured: with it, every way a runner tried to create a
-    task or task folder was refused (`schtasks /create`, `/xml`,
-    `/ru`, a folder of its own); a runner without it still could, and
-    the folders' descriptors came back exactly after removal.
-    `Register-ScheduledTask` (CIM) and WMI's `Win32_Process.Create`
-    are refused to a runner anyway (measured). The elevated `status`
-    re-checks the entries. If one is missing, it says so and tells
+  the job may start one. Besides tasks, measured: a run could not
+  reach WMI (`IWbemLocator::ConnectServer` refused, access denied)
+  under the program's restricted token or the launcher's unrestricted
+  one, and no process escaped through it. Why COM refuses it (the
+  same error from `CoInitializeSecurity`) is not established.
+  - **Scheduled tasks are prevented:** at install, before a runner
+    first runs, each runner gets the deny entry
+    `(D;CI;0x40116;;;<runner SID>)` on `C:\Windows\System32\Tasks` and
+    `C:\Windows\Tasks` (add file, add subfolder, write EA, write
+    attributes, WRITE_DAC), removed at uninstall. Measured, each route
+    with the runner's own baseline before the deny and a second runner
+    without it as the control: under the deny, `schtasks /create`,
+    `/xml`, `/ru <runner>`, the Task Scheduler's COM interface
+    (`ITaskFolder::RegisterTask`), a new task folder, and a task in a
+    folder the runner made earlier were all refused, and each worked
+    for the control. The entry reached the two folders and the
+    runner's own earlier folder; it did not reach the protected
+    `Tasks\Microsoft`, where a runner can't create anything anyway
+    (refused with or without it); other existing subfolders were not
+    examined. A task the runner made **before** the deny could still be
+    changed (`schtasks /change`), so the entries must be set before a
+    runner's first run. The folders' descriptors came back exactly
+    after removal. The elevated `status` re-checks the entries. If one is missing, it says so and tells
     the service, which refuses runs until `install` or the repair
     restores it. A
     Windows update resetting those folders' descriptors is not
@@ -221,8 +232,9 @@ in this mode.
     sweep stays out of use until it is gone.
   - **What a run can leave, as measured:** a run cannot create a Run
     key (with no profile loaded, `HKCU` is `.DEFAULT`, and the create
-    is refused) or write in `C:\Users\Public` (the restricted token
-    has no INTERACTIVE), so there is nothing to remove there. It can
+    is refused) or write a file in `C:\Users\Public` (refused; the
+    restricted token has no INTERACTIVE), so there is nothing to
+    remove there. It can
     write in `%windir%\Temp`, so at the slot's release the service
     removes the entries there that the runner owns.
 
