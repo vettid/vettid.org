@@ -144,7 +144,7 @@ export class VettidOrgCallsStack extends cdk.Stack {
       const bytes = readFileSync(issuer.file);
       const got = createHash('sha256').update(bytes).digest('hex');
       if (got !== issuer.sha256) {
-        throw new Error(`context stagingCallsIssuerFile: SHA-256 is ${got}, the pinned one (stagingCallsIssuer) is ${issuer.sha256}`);
+        throw new Error(`context stagingCallsIssuer: the archive ${issuer.file} has SHA-256 ${got}, the pin is ${issuer.sha256}; run \`npm run calls:fetch\` again (or check stagingCallsIssuerFile, if given)`);
       }
       code = lambda.Code.fromAsset(issuer.file);
       environment = {

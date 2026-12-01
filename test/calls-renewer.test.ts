@@ -48,8 +48,8 @@ const file = (name: string, body: string) => {
 };
 const issuer = file('issuer.zip', 'not really a zip');
 const renewer = file('renewer.zip', 'not really a renewer');
-const ARCHIVE = { stagingCallsIssuer: `https://example.org/issuer.zip@sha256:${issuer.sha}`, stagingCallsIssuerFile: issuer.p };
-const RENEWER = { stagingCallsRenewer: `https://example.org/renewer.zip@sha256:${renewer.sha}`, stagingCallsRenewerFile: renewer.p };
+const ARCHIVE = { stagingCallsIssuer: `https://github.com/vettid/vettid-calls/releases/download/t/issuer.zip@sha256:${issuer.sha}`, stagingCallsIssuerFile: issuer.p };
+const RENEWER = { stagingCallsRenewer: `https://github.com/vettid/vettid-calls/releases/download/t/renewer.zip@sha256:${renewer.sha}`, stagingCallsRenewerFile: renewer.p };
 const ACCOUNT = 'https://acme-v02.api.letsencrypt.org/acme/acct/123456789';
 const BASE = { stage: 'staging', callsStages: 'staging', ...ARCHIVE };
 
@@ -223,7 +223,7 @@ function expectRole(svc: any, id: ReturnType<typeof ids>) {
 describe('context', () => {
   test('the archive and the account', () => {
     const c = cfg({ ...BASE, ...RENEWER, stagingCallsAcmeAccount: ACCOUNT }).calls!;
-    expect([c.renewer, c.acmeAccount]).toEqual([{ url: 'https://example.org/renewer.zip', sha256: renewer.sha, file: renewer.p }, ACCOUNT]);
+    expect([c.renewer, c.acmeAccount]).toEqual([{ url: 'https://github.com/vettid/vettid-calls/releases/download/t/renewer.zip', sha256: renewer.sha, file: renewer.p }, ACCOUNT]);
     const none = cfg(BASE).calls!;
     expect([none.renewer, none.acmeAccount]).toEqual([undefined, undefined]);
   });
@@ -231,9 +231,9 @@ describe('context', () => {
     for (const [k, v] of Object.entries({ ...RENEWER, stagingCallsAcmeAccount: ACCOUNT })) {
       expect(() => cfg({ stage: 'staging', [k]: v })).toThrow(new RegExp(`${k} is set but callsStages`));
     }
-    expect(() => cfg({ ...BASE, stagingCallsRenewer: 'ghcr.io/x:latest', stagingCallsRenewerFile: renewer.p })).toThrow(/expected <https URL>/);
-    expect(() => cfg({ ...BASE, stagingCallsRenewer: RENEWER.stagingCallsRenewer })).toThrow(/archive is needed/);
-    expect(() => cfg({ ...BASE, stagingCallsRenewerFile: renewer.p })).toThrow(/expected <https URL>/);
+    expect(() => cfg({ ...BASE, stagingCallsRenewer: 'ghcr.io/x:latest', stagingCallsRenewerFile: renewer.p })).toThrow(/expected <https:\/\/github\.com\/… URL>/);
+    expect(() => cfg({ ...BASE, stagingCallsRenewer: RENEWER.stagingCallsRenewer })).toThrow(/stagingCallsRenewer: its archive is not downloaded .*npm run calls:fetch/);
+    expect(() => cfg({ ...BASE, stagingCallsRenewerFile: renewer.p })).toThrow(/expected <https:\/\/github\.com\/… URL>/);
     expect(() => cfg({ ...BASE, stagingCallsAcmeAccount: ACCOUNT })).toThrow(/needs the renewer/);
     // The service stack needs an issuer; the renewer is not dropped silently.
     expect(() => cfg({ stage: 'staging', callsStages: 'staging', ...RENEWER })).toThrow(/needs an issuer/);
@@ -256,8 +256,8 @@ describe('context', () => {
     }
   });
   test('a renewer file that is not the pinned one fails the synth', () => {
-    expect(() => synth({ callsStages: 'staging', ...ARCHIVE, stagingCallsRenewer: `https://example.org/r.zip@sha256:${'0'.repeat(64)}`, stagingCallsRenewerFile: renewer.p }))
-      .toThrow(/stagingCallsRenewerFile: SHA-256 is/);
+    expect(() => synth({ callsStages: 'staging', ...ARCHIVE, stagingCallsRenewer: `https://github.com/vettid/vettid-calls/releases/download/t/r.zip@sha256:${'0'.repeat(64)}`, stagingCallsRenewerFile: renewer.p }))
+      .toThrow(/stagingCallsRenewer: the archive .* has SHA-256 [0-9a-f]{64}, the pin is 0{64}; run `npm run calls:fetch` again/);
   });
   test('nothing of the renewer without its archive', () => {
     const svc = synth({ callsStages: 'staging', ...ARCHIVE }).get('VettidOrgCallsStack');

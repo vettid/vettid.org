@@ -19,7 +19,8 @@
     "vault:manifest": "ts-node --transpile-only --prefer-ts-exts scripts/vault/manifest.ts",
     "staging:seed": "ts-node --transpile-only --prefer-ts-exts scripts/staging/seed.ts",
     "staging:mail": "ts-node --transpile-only --prefer-ts-exts scripts/staging/mail.ts",
-    "drift": "ts-node --transpile-only --prefer-ts-exts scripts/ops/drift-check.ts"
+    "drift": "ts-node --transpile-only --prefer-ts-exts scripts/ops/drift-check.ts",
+    "calls:fetch": "ts-node --transpile-only --prefer-ts-exts scripts/calls/fetch-archives.ts"
   },
   "devDependencies": {
     "@aws-sdk/client-auto-scaling": "^3.1146.0",

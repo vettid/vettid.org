@@ -162,7 +162,7 @@ export class CallsRenewer extends Construct {
     // ---- The function: the archive pinned by SHA-256 (§8.5, as the issuer's) ----
     const got = createHash('sha256').update(readFileSync(archive.file)).digest('hex');
     if (got !== archive.sha256) {
-      throw new Error(`context stagingCallsRenewerFile: SHA-256 is ${got}, the pinned one (stagingCallsRenewer) is ${archive.sha256}`);
+      throw new Error(`context stagingCallsRenewer: the archive ${archive.file} has SHA-256 ${got}, the pin is ${archive.sha256}; run \`npm run calls:fetch\` again (or check stagingCallsRenewerFile, if given)`);
     }
     const environment: Record<string, string> = {
       CALLS_TURN_HOST: calls.turnHost,
