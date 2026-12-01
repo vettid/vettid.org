@@ -105,6 +105,7 @@
     "stagingPushImage": "ghcr.io/vettid/vettid-push@sha256:38663ed27b88aa50c6bc6d4162b66d0f894bdea6d527cc0a75a998a69e5cbb11",
     "callsStages": "staging",
     "stagingCallsTurnImage": "ghcr.io/vettid/vettid-calls/turn@sha256:9d2ad41132e63745a49bd9592529f667e0765848ab1022ce5954c1cb501074d4",
+    "stagingCallsAcmeAccount": "https://acme-v02.api.letsencrypt.org/acme/acct/4066986341",
     "stagingPushZoneNs": "ns-566.awsdns-06.net,ns-1296.awsdns-34.org,ns-1838.awsdns-37.co.uk,ns-21.awsdns-02.com",
     "stagingVaultsStreamArn": "arn:aws:dynamodb:us-east-1:347272280361:table/vettid-org-staging-vaults/stream/2026-10-04T16:23:53.360",
     "stagingTimeScale": 24,
