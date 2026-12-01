@@ -139,7 +139,7 @@ describe('what a pin and a download must be', () => {
   test('63 or 65 hex digits, trailing text, or another host is not a pin', async () => {
     const h = sha('x');
     for (const bad of [`${GH}a.zip@sha256:${h.slice(1)}`, `${GH}a.zip@sha256:${h}0`, `${GH}a.zip@sha256:${h} `,
-      `${GH}a.zip@sha256:${h}#x`, `https://example.org/a.zip@sha256:${h}`, `https://github.com.example.org/a.zip@sha256:${h}`]) {
+      `${GH}a.zip@sha256:${h}#x`, `https://example.org/a.zip@sha256:${h}`, `http://github.com/vettid/vettid-calls/releases/download/t/a.zip@sha256:${h}`, `https://github.com.example.org/a.zip@sha256:${h}`]) {
       expect(CALLS_ARCHIVE_PIN.test(bad)).toBe(false);
       await expect(fetchArchive(bad, serve('x').get)).rejects.toThrow(/expected <https:\/\/github\.com\/… URL>@sha256/);
     }
@@ -201,11 +201,28 @@ describe('the download over HTTP', () => {
     }
   });
 
-  test('more than 5 redirects are refused', async () => {
-    const r: Record<string, Response | (() => Response)> = {};
-    for (let i = 0; i < 7; i++) r[`${GH}${i}.zip`] = () => to(`${GH}${i + 1}.zip`);
-    routes(r);
+  test('exactly 5 redirects are followed, and a sixth is refused', async () => {
+    const chain = (n: number) => {
+      const r: Record<string, Response | (() => Response)> = {};
+      for (let i = 0; i < n; i++) r[`${GH}${i}.zip`] = () => to(`${GH}${i + 1}.zip`);
+      r[`${GH}${n}.zip`] = () => new Response('the end');
+      return r;
+    };
+    let seen = routes(chain(5));
+    expect(Buffer.from(await (await makeHttpFetch()(`${GH}0.zip`)).bytes()).toString()).toBe('the end');
+    expect(seen).toHaveLength(6);
+    seen = routes(chain(6));
     await expect(makeHttpFetch()(`${GH}0.zip`)).rejects.toThrow(/more than 5 redirects/);
+    expect(seen).toHaveLength(6);
+  });
+
+  test('a relative Location is followed on the same host; a scheme-relative one to another host is refused', async () => {
+    let seen = routes({ [`${GH}a.zip`]: to('/x/a.zip'), 'https://github.com/x/a.zip': new Response('relative') });
+    expect(Buffer.from(await (await makeHttpFetch()(`${GH}a.zip`)).bytes()).toString()).toBe('relative');
+    expect(seen).toEqual([`${GH}a.zip`, 'https://github.com/x/a.zip']);
+    seen = routes({ [`${GH}a.zip`]: to('//example.org/a.zip') });
+    await expect(makeHttpFetch()(`${GH}a.zip`)).rejects.toThrow(/not an https URL on github\.com/);
+    expect(seen).toEqual([`${GH}a.zip`]);
   });
 
   test('a request that does not end is aborted at the time limit', async () => {
