@@ -1,9 +1,10 @@
 ---
 title: ANDROID-PLAN
 status: draft
-version: 0.1.149
+version: 0.1.150
 date: 2026-12-01
 changelog:
+  - 0.1.150: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; IOS-PLAN 0.1.92). §4 "The approvals indicator", 9, *The 1 s guard*: a request screen also takes no decision for 1 s when a notification tap had to wait for a screen to go away (the app lock, the daily owner check, the vault's unlock screen, a cold start, the release gate), and when it is already open as the app lock, the daily check or the vault's unlock lifts; everything else stays live. §4 "Access requests" and decision 6: the iPhone's length rule (the preselected length never exceeds the requested one, except a request under a minute, offered as 1 minute; any row may still be chosen; Allow sends the rounded-down length) is noted as a difference until Android matches it (card #21566). No new text.
   - 0.1.149: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21443; VAULT-MESSAGING 0.98.1; IOS-PLAN 0.1.91). §4 "Video in calls (C4)": **Voice only** takes effect at once and stays pending until an update carries it, and the call is not ended (the lead's ruling #21315); "Couldn't change the call. It's still going." is shown only for a change the member asked for, once per failed change (#21380 item 8); the app feeds black frames into the enabled track when the camera is off (#21242); the camera stops when the app goes to the background, not when a system dialog covers it (#21334); while video is on the call screen holds `SecureWindow()` (owner decision a, #21358); the SDP rules of VAULT-MESSAGING 0.98.1 "Sections" (codec preferences, so no `flexfec`; the reused video section; `port 0`; no direction attribute). No new text. #21355's camera text does not apply to Android (the lead's ruling #21467): Android has no app-wide camera usage text, since the system dialog carries none, and the per-use rationale "To show your face in a call…" stays.
   - 0.1.148: 2026-11-30, for the owner's approval (owner-approved card GC #21125; the owner's decisions of Ground Control #21162: video frames under video keys of their own, no one-way video in C4, no camera-off signal, CallKit's "video" accepted; VAULT-MESSAGING 0.98.0 §10.10 "Changing a call"; CALLS-PLAN 0.1.14; IOS-PLAN 0.1.90). Video frames are encrypted under the video direction keys of VAULT-MESSAGING "Video frames", not audio's; the app derives them against the vectors of §16. §4 "Video in calls (C4)": the app side of C4 and V7, written out. A video call starts with video, and the callee answers with or without video. Video is turned on or off in a call by `call.update`, and the other member is asked before video is turned on. The camera is switched between front and back. The camera permission is asked only when video is first used, never at install, and a refusal leaves a voice call. On a Wi-Fi to mobile data change, or back, the app sends an ICE-restart `call.update` with no action by the member. The in-call screen: the remote video, a small self-view and the buttons. NEW texts, for the owner's approval, are listed in the section; each choice the spec did not force is marked "(chosen; not in the spec)". Not built; the vault, the apps and the exit test are carded.
   - 0.1.147: erratum, 2026-11-30 (the lead's ruling, Ground Control #20823 item 2, with #20833 item 1; IOS-PLAN 0.1.89). §4 "Pair an agent (AA2)": **New code** and **Try again** keep the form shown. On the code screen New code makes a new code, and on the link screen a new link; Try again retries the form that failed. A vault that answers with a `link` still lands on the link screen at once. The form goes back to a code only when the member leaves Pair an agent or Pair a desktop and opens it again. The form becomes the link only once the link pairing has been asked for. §4 "The approvals indicator", 9, *Navigation*: the 1 s decision guard, as built in vettid/vettid-android #466 and #469 (owner decision a, Ground Control #20668 and #20672; narrowed by owner decision a, #20745), only for a request a held tap swaps in. No new text.
@@ -2882,18 +2883,29 @@ gets its own indicator, apart from the bell.
      `leaveApprovalDetail`, so that back never leaves a blank NavHost.
    - *The 1 s guard* (0.1.147; owner decision a, Ground Control #20668
      and #20672, narrowed by owner decision a, #20745; as built in
-     vettid/vettid-android #466 and #469). A request screen that a held
-     tap swaps in place of another request's screen (the answer it
-     waited for settled, or that screen left the front) takes no
-     decision for 1 s in front: its decisions, through a button, the
-     keyboard or TalkBack, are shown disabled and do nothing. The second
-     counts only while the screen is in front (resumed, not under the
-     daily check's cover, no call screen over the shell), and starts
-     again whenever it comes back. A request opened any other way (the
-     list, the feed, a notification tap with nothing held, a wait for
-     the gate alone) is live at once. The mark is a navigation argument,
-     saved with the back stack, so a swapped-in screen restored or
-     reached by Back settles again.
+     vettid/vettid-android #466 and #469; (0.1.150) widened by owner
+     decisions b, #21519, and 1a 2a, #21550, being built in
+     vettid/vettid-android #472). A request screen takes no decision for
+     1 s in front, its decisions (through a button, the keyboard or
+     TalkBack) shown disabled and doing nothing, in three cases:
+     1. a held tap swaps it in place of another request's screen (the
+        answer it waited for settled, or that screen left the front);
+     2. (0.1.150) a notification tap opens it after waiting for a screen
+        to go away: the app lock, the daily owner check, the vault's
+        unlock screen, a cold start, or the release gate;
+     3. (0.1.150) it is already open when the app lock, the daily check
+        or the vault's unlock lifts, with no tap involved.
+
+     The second counts only while the screen is in front (resumed, not
+     under the daily check's cover, no call screen over the shell), and
+     starts again whenever it comes back; a rotation may restart the
+     second of a screen still settling (the lead's #21593). A request
+     opened any other way (the list, the feed, a direct open, a
+     notification tap with nothing to wait for) is live at once. The
+     mark is a navigation argument, saved with the back stack, so a
+     swapped-in screen restored or reached by Back settles again; cases
+     2 and 3 survive a restore the same way, through the cover epoch
+     the screen saved when it opened (#21603).
    - *Locked.* A tap while the app lock, the unlock, the gate or the
      daily check stands goes through them first (app lock, unlock,
      gate, daily check), then to that request if it is still open,
@@ -6584,7 +6596,14 @@ role, name, seconds, exp}`):
   and "Waiting for 8 more minutes" (to `exp`).
 - Detail: "Allow <name> to act for you for:" with the choices 15
   minutes, 1 hour, 4 hours, 8 hours, 24 hours and the requested length
-  preselected (added to the list if it is not one of them; decision 6). For an agent: "It can use only the permissions you gave
+  preselected (added to the list if it is not one of them; decision 6).
+  (0.1.150) The iPhone differs (IOS-PLAN 0.1.92, the lead's ruling
+  #21553): there the preselected length never exceeds the requested one,
+  except a request under a minute, offered as 1 minute, the shortest
+  length the app sends; a requested length is its own row only if its
+  label, in whole minutes rounded down and at least 1 minute, differs
+  from every standard row; and Allow sends the rounded-down length. Android still adds any requested length; card #21566
+  makes it match. For an agent: "It can use only the permissions you gave
   it." Buttons **Allow** (`device.session.approve{request_id,
   seconds}`) and **Deny** (`device.session.deny{request_id}`).
 - A newer request from the same device replaces the older (§6.8): the
@@ -7603,7 +7622,7 @@ connector newer than the vault cannot send them) is deny-only.
 | 3 | Owner-type permissions (messages, connections, profile, shared actions) | (a) hidden until the connector's A4 is confirmed (AG5's v1.1); (b) offered now; (c) offered now for the read-only scopes only. And when shown: "All connections" or a required pick | **(a)**: A6 needs only share rules, and an unused permission is only risk. When shown, **require a pick** of connections for `message.send` and `action.invoke` |
 | 4 | The credential password for every permission and agent rule | (a) use an open unlock window; (b) ask before every save, even with the window open; with either, `credential.lock` after the save when the prompt opened the window | **(b)**, with `credential.lock`: a permission gives a program standing access; one password per change is a fair price. Each prompt is a full credential operation (a UTK spent, the CEK rotated, a wrong password counted in the backoff). Other credential uses keep using the window |
 | 5 | First access at pairing | (a) 1 hour preselected, with "No access yet", 15 min, 4 h, 8 h, 24 h; (b) no access by default | **(a)**, matching the connector's first use right after pairing (AGENT-PLAN §11) |
-| 6 | Length of an approved access request | (a) the requested length preselected, any of 15 min to 24 h allowed; (b) never longer than requested | **(a)**: the member may know the task is long; shortening stays one tap |
+| 6 | Length of an approved access request | (a) the requested length preselected, any of 15 min to 24 h allowed; (b) never longer than requested | **(a)**: the member may know the task is long; shortening stays one tap. (0.1.150) The iPhone: the **preselected** length never exceeds the requested one (the lead's ruling #21553); any row may still be chosen. Card #21566 makes Android match |
 | 7 | Default end of an agent's permissions and rules | (a) Never (the specification's default when absent); (b) 1 month; (c) 3 months | **(b)**: access that lapses unless renewed; the member can choose Never |
 | 8 | Status lifetime (`status_ttl`) | (a) 15 min default under More options; (b) shown in the main form; (c) not shown | **(a)**: rarely changed, but the revocation bound depends on it |
 | 9 | Desktops | (a) listed (end access, remove) and their access requests approvable; no "Pair a desktop"; their held step-up requests deny-only; (b) also pair desktops now | **(a)**: no VettID desktop app is released, and each step-up type would need its own approval screen. (0.1.145) **Two step-up types get their own approval** (owner decision a, Ground Control #19089): a desktop's `block.add{connection_id}` and `connection.remove{connection_id}` of a connection the app can resolve, in a well-formed request, show Approve and Deny (§4 "Requests held for approval"); the other step-up types stay deny-only. (0.1.120) **Reversed for pairing** by the owner (decision a, 2026-11-05; vettid-android #291, in review): "Pair a desktop" is offered, for the VettID Desktop staging run (§4 "Devices & agents", the device list); desktops are listed and their access requests approved as before |
