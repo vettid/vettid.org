@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { Node } from 'constructs';
 
 /**
@@ -396,6 +398,41 @@ export interface CallsConfig {
  * (§8.5) A Let's Encrypt production account's URL, the only CA the
  * renewer is for and the value the CAA record's `accounturi` names.
  */
+/**
+ * A function archive's pin: `<https URL>@sha256:<64 hex>` (the issuer's and
+ * the renewer's, from vettid-calls' releases).
+ */
+export const CALLS_ARCHIVE_PIN = /^(https:\/\/[^\s@#]+)@sha256:([0-9a-f]{64})$/;
+
+/**
+ * Where `npm run calls:fetch` (scripts/calls/fetch-archives.ts) keeps the
+ * archives it downloaded and checked: `.calls-archives/` at the repository's
+ * root (not committed), or VETTID_CALLS_ARCHIVES. Each is named by its
+ * SHA-256, so a pin finds its own file and no other.
+ */
+export function callsArchiveDir(): string {
+  return process.env.VETTID_CALLS_ARCHIVES || resolve(__dirname, '..', '.calls-archives');
+}
+
+export function callsArchivePath(sha256: string): string {
+  return join(callsArchiveDir(), `${sha256}.zip`);
+}
+
+/**
+ * The archive file for a pin: the one given (`…File`), or the fetched one
+ * under its SHA-256. The file's SHA-256 is checked against the pin where the
+ * stack reads it (calls-stack.ts, calls-renewer.ts); this only says plainly
+ * when nothing was fetched.
+ */
+function archiveFile(key: string, sha256: string, given: string): string {
+  if (given) return given;
+  const p = callsArchivePath(sha256);
+  if (!existsSync(p)) {
+    throw new Error(`context ${key}: its archive is not downloaded (${p}); run \`npm run calls:fetch\`, or pass ${key}File`);
+  }
+  return p;
+}
+
 export const LETS_ENCRYPT_ACCOUNT_URL = /^https:\/\/acme-v02\.api\.letsencrypt\.org\/acme\/acct\/[0-9]{1,20}$/;
 
 /**
@@ -403,9 +440,14 @@ export const LETS_ENCRYPT_ACCOUNT_URL = /^https:\/\/acme-v02\.api\.letsencrypt\.
  * ignores these keys, which cdk.json will carry for both):
  *
  *   -c callsStages=staging -c callsIssuerStub=true          (the handshake test)
- *   -c callsStages=staging -c stagingCallsIssuer=<url>@sha256:<hex> -c stagingCallsIssuerFile=<path>
+ *   -c callsStages=staging -c stagingCallsIssuer=<url>@sha256:<hex> [-c stagingCallsIssuerFile=<path>]
  *   -c stagingCallsTurnImage=ghcr.io/vettid/vettid-calls/turn@sha256:<hex>   (builds the TURN server)
- *   -c stagingCallsRenewer=<url>@sha256:<hex> -c stagingCallsRenewerFile=<path>   (the certificate renewer, §8.5)
+ *   -c stagingCallsRenewer=<url>@sha256:<hex> [-c stagingCallsRenewerFile=<path>]   (the certificate renewer, §8.5)
+ *
+ * cdk.json carries staging's pins (the issuer, the renewer, the TURN image,
+ * the ACME account), so a staging command needs no -c of its own. Without a
+ * `…File`, an archive is read from callsArchiveDir(), where
+ * `npm run calls:fetch` puts it after checking its SHA-256.
  *   -c stagingCallsAcmeAccount=https://acme-v02.api.letsencrypt.org/acme/acct/<n>   (its schedule, CAA, alarms)
  *
  * There is no production calling service (CALLS-PLAN D25: production's DNS
@@ -444,10 +486,9 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
     if (archive || file) throw new Error('context callsIssuerStub with stagingCallsIssuer: the stub never runs beside the real issuer (CALLS-PLAN §13.3)');
     issuer = { kind: 'stub' };
   } else if (archive || file) {
-    const m = /^(https:\/\/[^\s@#]+)@sha256:([0-9a-f]{64})$/.exec(archive);
+    const m = CALLS_ARCHIVE_PIN.exec(archive);
     if (!m) throw new Error(`context stagingCallsIssuer: expected <https URL>@sha256:<64 hex>, got ${JSON.stringify(archive)}`);
-    if (!file) throw new Error('context stagingCallsIssuerFile: the downloaded archive is needed with stagingCallsIssuer');
-    issuer = { kind: 'archive', url: m[1], sha256: m[2], file };
+    issuer = { kind: 'archive', url: m[1], sha256: m[2], file: archiveFile('stagingCallsIssuer', m[2], file) };
   }
   // A tag can be moved; only a digest names one image (as relayImage).
   if (turnImage && !/^[a-z0-9][a-z0-9._\/-]*@sha256:[0-9a-f]{64}$/.test(turnImage)) {
@@ -455,10 +496,9 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
   }
   let renewer: CallsConfig['renewer'];
   if (renewerArchive || renewerFile) {
-    const m = /^(https:\/\/[^\s@#]+)@sha256:([0-9a-f]{64})$/.exec(renewerArchive);
+    const m = CALLS_ARCHIVE_PIN.exec(renewerArchive);
     if (!m) throw new Error(`context stagingCallsRenewer: expected <https URL>@sha256:<64 hex>, got ${JSON.stringify(renewerArchive)}`);
-    if (!renewerFile) throw new Error('context stagingCallsRenewerFile: the downloaded archive is needed with stagingCallsRenewer');
-    renewer = { url: m[1], sha256: m[2], file: renewerFile };
+    renewer = { url: m[1], sha256: m[2], file: archiveFile('stagingCallsRenewer', m[2], renewerFile) };
     // The renewer is built in the service stack, which needs an issuer:
     // without one it would be skipped silently.
     if (issuer.kind === 'none') throw new Error('context stagingCallsRenewer: needs an issuer (callsIssuerStub or stagingCallsIssuer); the service stack is not built without one');

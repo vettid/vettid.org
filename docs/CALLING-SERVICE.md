@@ -1,8 +1,8 @@
 ---
 title: CALLING-SERVICE
 status: approved by the owner 2026-10-12 (D12–D26 of CALLS-PLAN §13.5; D23 as (c))
-version: 0.3.3
-date: 2026-11-30
+version: 0.3.4
+date: 2026-12-01
 owner: Al Liebl (Mesmer)
 component: calling-service (optional, media plane only): a STUN/TURN server and a credential issuer
 related:
@@ -126,6 +126,12 @@ changelog:
     `ExecutionsTimedOut`) and `renewer-schedule-failed` (the rule's
     `FailedInvocations`). Operator invocations are synchronous with no
     CLI retry (vettid.org#687)
+  - 0.3.4 (2026-12-01): erratum, owner-approved card GC #21489. §8 and
+    §11 item 10: the issuer's and the renewer's archives are pinned in
+    `cdk.json` (`stagingCallsIssuer`, `stagingCallsRenewer`), and
+    `npm run calls:fetch` downloads them, checks each SHA-256 against its
+    pin and keeps them where the synth reads them, so no staging command
+    needs a calls value of its own. Nothing deployed changes
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -592,8 +598,12 @@ registry, Secrets Manager, CloudWatch, Systems Manager).
 coturn image by digest); `stagingCallsIssuer` (the issuer's archive: a
 release URL and its SHA-256); (0.3.0) `stagingCallsRenewer` (the
 renewer's archive, the same way), `stagingCallsAcmeAccount` (the ACME
-account's URL) and `stagingCallsTurnTls` (the switch), §8.5. Until each value is committed it must be
-on every staging deploy command (RUNBOOK "Push gateway" says why).
+account's URL) and `stagingCallsTurnTls` (the switch), §8.5. (0.3.4) The
+issuer's and the renewer's pins are committed, and `npm run calls:fetch`
+downloads both archives, checks each one's SHA-256 against its pin and
+keeps them, not committed, where the synth reads them; the synth checks
+the SHA-256 again. A value not yet committed must be on every staging
+deploy command (RUNBOOK "Push gateway" says why).
 
 **Vault side** (VAULT-RELEASES §5.2, §8.4): the release constant
 `calls_url`; the parent's allowlist; `callsHost` beside `pushHost` in
@@ -1119,8 +1129,9 @@ stacks' pull request (not in this one). Its parts:
        (`AWS_MAX_ATTEMPTS=1`, `--cli-read-timeout 0`, never `Event`).
        The state machine's role already exists at this step and is
        exempt from the `Deny`. Then the
-       service stack with the renewer (`stagingCallsRenewer`), TLS
-       switched off; the renewer has no schedule, no state machine and no
+       service stack with the renewer (`stagingCallsRenewer`; 0.3.4:
+       committed in `cdk.json`, its archive fetched and checked by
+       `npm run calls:fetch`), TLS switched off; the renewer has no schedule, no state machine and no
        alarms yet;
     3. the operator invokes the renewer with `register` (synchronously,
        as in §8.5): it registers the account and logs its URL;

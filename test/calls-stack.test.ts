@@ -49,7 +49,7 @@ describe('context', () => {
     expect(() => cfg({ stage: 'staging', callsIssuerStub: true })).toThrow(/does not name/);
     expect(() => cfg({ stage: 'staging', callsStages: 'staging', callsIssuerStub: true, ...ARCHIVE })).toThrow(/never runs beside/);
     expect(() => cfg({ stage: 'staging', callsStages: 'staging', stagingCallsIssuer: 'ghcr.io/x:latest', stagingCallsIssuerFile: zip })).toThrow(/expected <https URL>/);
-    expect(() => cfg({ stage: 'staging', callsStages: 'staging', stagingCallsIssuer: ARCHIVE.stagingCallsIssuer })).toThrow(/archive is needed/);
+    expect(() => cfg({ stage: 'staging', callsStages: 'staging', stagingCallsIssuer: ARCHIVE.stagingCallsIssuer })).toThrow(/stagingCallsIssuer: its archive is not downloaded .*npm run calls:fetch/);
     expect(() => cfg({ stage: 'staging', callsStages: 'staging', callsIssuerStub: 'yes' })).toThrow(/true or false/);
   });
 });

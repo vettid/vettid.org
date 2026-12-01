@@ -104,6 +104,8 @@
     "pushStages": "staging",
     "stagingPushImage": "ghcr.io/vettid/vettid-push@sha256:38663ed27b88aa50c6bc6d4162b66d0f894bdea6d527cc0a75a998a69e5cbb11",
     "callsStages": "staging",
+    "stagingCallsIssuer": "https://github.com/vettid/vettid-calls/releases/download/issuer-2693249221b8/vettid-calls-issuer-linux-arm64.zip@sha256:82cb1976c2c494f802da8ba0cf6b6fe5512c84741c239a49fc7c6d6352e83d40",
+    "stagingCallsRenewer": "https://github.com/vettid/vettid-calls/releases/download/issuer-f2089a95f3ac/vettid-calls-renewer-linux-arm64.zip@sha256:0358f19a90366324539cde6ad9c8a71eeece16f3b1d51ac9111cba47bcaa04ea",
     "stagingCallsTurnImage": "ghcr.io/vettid/vettid-calls/turn@sha256:9d2ad41132e63745a49bd9592529f667e0765848ab1022ce5954c1cb501074d4",
     "stagingCallsAcmeAccount": "https://acme-v02.api.letsencrypt.org/acme/acct/4066986341",
     "stagingPushZoneNs": "ns-566.awsdns-06.net,ns-1296.awsdns-34.org,ns-1838.awsdns-37.co.uk,ns-21.awsdns-02.com",

@@ -5,6 +5,10 @@
 *.d.ts
 node_modules
 
+# The calling service's function archives, fetched and checked by
+# `npm run calls:fetch` (lib/calls-archives.ts)
+.calls-archives/
+
 # CDK asset staging directory
 .cdk.staging
 cdk.out

@@ -232,7 +232,7 @@ describe('context', () => {
       expect(() => cfg({ stage: 'staging', [k]: v })).toThrow(new RegExp(`${k} is set but callsStages`));
     }
     expect(() => cfg({ ...BASE, stagingCallsRenewer: 'ghcr.io/x:latest', stagingCallsRenewerFile: renewer.p })).toThrow(/expected <https URL>/);
-    expect(() => cfg({ ...BASE, stagingCallsRenewer: RENEWER.stagingCallsRenewer })).toThrow(/archive is needed/);
+    expect(() => cfg({ ...BASE, stagingCallsRenewer: RENEWER.stagingCallsRenewer })).toThrow(/stagingCallsRenewer: its archive is not downloaded .*npm run calls:fetch/);
     expect(() => cfg({ ...BASE, stagingCallsRenewerFile: renewer.p })).toThrow(/expected <https URL>/);
     expect(() => cfg({ ...BASE, stagingCallsAcmeAccount: ACCOUNT })).toThrow(/needs the renewer/);
     // The service stack needs an issuer; the renewer is not dropped silently.

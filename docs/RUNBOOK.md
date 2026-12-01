@@ -679,8 +679,8 @@ will extend it.
 |---|---|
 | `callsStages` | `staging`. **Committed in cdk.json** (with `stagingCallsTurnImage`; a TURN image without `callsStages` fails the synth), so every staging deploy keeps the data stack and its Elastic IP. `prod` fails the synth (D25). |
 | `stagingCallsTurnImage` | The TURN server's image by digest (a tag fails the synth). **Committed in cdk.json.** Never override it with an empty value on a deploy: the Elastic IP would drop out of the data stack and be orphaned (it is retained, so billed, and phones lose the address). |
-| `callsIssuerStub` | `true`: the origin is the **stub**, for the handshake test only. |
-| `stagingCallsIssuer`, `stagingCallsIssuerFile` | The real issuer: `<release URL>@sha256:<hex>` and the downloaded archive's path; the synth fails unless the file has that SHA-256. Never with the stub. |
+| `callsIssuerStub` | `true`: the origin is the **stub**, for the handshake test only. With the real issuer committed, the stub needs the committed issuer emptied on its command (`-c stagingCallsIssuer=`), or the synth refuses the two together; the renewer and its account stay as committed. |
+| `stagingCallsIssuer`, `stagingCallsIssuerFile` | The real issuer: `<release URL>@sha256:<hex>`, **committed in cdk.json**, as is `stagingCallsRenewer`, the renewer's, the same way. Without `…File` the synth reads the archive that **`npm run calls:fetch`** downloaded, checked against the pin and kept in `.calls-archives/` (not committed), and says to run it when the archive is missing: run it once after a clone and after every pin change. `…File` names another copy. Either way the synth fails unless the file has the pin's SHA-256. Never with the stub. |
 
 **The stub** answers `GET /v1/health` with `200 {}` and everything else with
 `403 attestation_invalid`, with header `x-vettid-calls-stub: 1`. It reads
@@ -867,7 +867,7 @@ the issuer's name is not trusted as reachable.
 
 ### The TURN server (context `stagingCallsTurnImage`)
 
-With `stagingCallsTurnImage` and `callsStages` committed in cdk.json, the data stack allocates the Elastic IP (retained) and the service stack, **when it has an issuer on the command** (`-c callsIssuerStub=true` or the real archive; the commands above and below are right as written, the committed values need not be repeated), adds its own VPC (one public subnet, IPv4 and IPv6, no NAT, **no flow logs**), the security group (inbound UDP 3478, TCP 3478, UDP 49152-65535, IPv4 and IPv6; outbound UDP and TCP 443), an Auto Scaling group `vettid-org-staging-calls-server` of one `t4g.small`, the records `turn.staging.vettid.org` (A, AAAA), the alarms and a $30/month budget on the tag `vettid-service=calls`. Order: data stack, then **the operator creates the secret** (`vettid-org/staging/calls/turn-secret`, tagged `vettid-service=calls` so the budget sees it), then the service stack. Without the secret the instance starts but turn-agent cannot read it (`turn-agent-errors`, `no-turn-heartbeat`). The instance takes the Elastic IP and the fixed IPv6 address at boot and runs the image with `--log-driver none`; it has no key pair, Session Manager only (an inline policy, no `ssm:GetParameter`). If a boot step still fails after its retries (the IPv6 address is retried for about 5 minutes), the instance marks itself unhealthy and the group replaces it.
+With `stagingCallsTurnImage` and `callsStages` committed in cdk.json, the data stack allocates the Elastic IP (retained) and the service stack, **when it has an issuer** (the committed real one, or `-c callsIssuerStub=true` on the command; the commands above and below are right as written, the committed values need not be repeated), adds its own VPC (one public subnet, IPv4 and IPv6, no NAT, **no flow logs**), the security group (inbound UDP 3478, TCP 3478, UDP 49152-65535, IPv4 and IPv6; outbound UDP and TCP 443), an Auto Scaling group `vettid-org-staging-calls-server` of one `t4g.small`, the records `turn.staging.vettid.org` (A, AAAA), the alarms and a $30/month budget on the tag `vettid-service=calls`. Order: data stack, then **the operator creates the secret** (`vettid-org/staging/calls/turn-secret`, tagged `vettid-service=calls` so the budget sees it), then the service stack. Without the secret the instance starts but turn-agent cannot read it (`turn-agent-errors`, `no-turn-heartbeat`). The instance takes the Elastic IP and the fixed IPv6 address at boot and runs the image with `--log-driver none`; it has no key pair, Session Manager only (an inline policy, no `ssm:GetParameter`). If a boot step still fails after its retries (the IPv6 address is retried for about 5 minutes), the instance marks itself unhealthy and the group replaces it.
 
 Diff and destroy are as for the issuer. Destroying the service stack removes the server (the Elastic IP stays, in the data stack); `diff` with the committed image shows the server resources.
 
@@ -881,9 +881,10 @@ Alarms (to `vettid-org-calls-alerts`): `no-turn-heartbeat` (also on recovery; **
 # 1. the data stack alone: key, topic, log groups, the Elastic IP
 npx cdk deploy VettidOrgCallsDataStack --exclusively -c stage=staging --profile vault-staging
 # 2. the owner creates the secret vettid-org/staging/calls/turn-secret (callsctl secret new), tagged vettid-service=calls
-# 3. the service stack with the real issuer (archive and its SHA-256 as in "The real issuer")
-npx cdk diff   VettidOrgCallsStack --exclusively -c stage=staging -c stagingCallsIssuer=<url>@sha256:<hex> -c stagingCallsIssuerFile=<path> --profile vault-staging
-npx cdk deploy VettidOrgCallsStack --exclusively -c stage=staging -c stagingCallsIssuer=<url>@sha256:<hex> -c stagingCallsIssuerFile=<path> --profile vault-staging
+# 3. the service stack with the real issuer and the renewer, both pinned in cdk.json
+npm run calls:fetch    # once after a clone or a pin change: downloads the archives and checks their SHA-256
+npx cdk diff   VettidOrgCallsStack --exclusively -c stage=staging --profile vault-staging
+npx cdk deploy VettidOrgCallsStack --exclusively -c stage=staging --profile vault-staging
 ```
 
 **If instances keep cycling** (a boot failure that repeats marks every new instance unhealthy, and nothing it logged survives): stop the replacement, then look.
