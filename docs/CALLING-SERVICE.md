@@ -1146,7 +1146,9 @@ stacks' pull request (not in this one). Its parts:
     ends at); TLS 1.0, TLS 1.1 and a CBC suite are refused; an
     allocation over `turns:` with a `callsctl` credential.
 11. (0.3.0) **A compromised TLS key:** if the server may be where it
-    leaked, replace the instance first. Invoke the renewer with `rekey`;
+    leaked, replace the instance first. Invoke the renewer with `rekey`
+    (0.3.3: synchronously, with the §8.5 command: one attempt, no CLI
+    read timeout, since a repeated `rekey` revokes its own replacement);
     the server takes the new certificate at its next read (at most 10
     minutes); check that the served certificate changed (`tls` at 1, the
     serial of a handshake). `rekey`'s revoke covers every unexpired
@@ -1164,7 +1166,8 @@ stacks' pull request (not in this one). Its parts:
     which the operator's role may not do (§8.5), and it would show the
     key if it could.
 12. (0.3.0) **A compromised ACME account key:** invoke the renewer with
-    `rollover` (RFC 8555 §7.3.5): a new account key, the same account
+    `rollover` (RFC 8555 §7.3.5; 0.3.3: every invocation here with the §8.5
+    command, as in 11): a new account key, the same account
     URL, so the CAA record stays; then `rekey`. If the attacker rolled
     the account over or deactivated it first: put `{}` in the account
     secret, `register`, commit the new URL to `stagingCallsAcmeAccount`
