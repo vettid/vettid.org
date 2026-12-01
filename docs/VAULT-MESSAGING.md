@@ -10,7 +10,7 @@ related:
   - VAULT-SERVICE-CONTRACT.md (1.0.0), VAULT-SERVICE-INDEPENDENCE.md (0.2.1)
   - RELAY-PLAN.md
   - PQC-MIGRATION.md
-  - CALLING-SERVICE.md (0.3.2) §7.2
+  - CALLING-SERVICE.md (0.3.3) §7.2
   - CALLS-PLAN.md (0.1.14) §6.1 V4 and V7, §13 (phase C2; decisions D12–D26, decided 2026-10-12), §7 (phase C4)
   - PUSH-GATEWAY.md (0.5.1)
   - ACCOUNT-ADMIN-PLAN.md (0.3.0)

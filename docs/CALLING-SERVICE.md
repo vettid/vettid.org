@@ -1,7 +1,7 @@
 ---
 title: CALLING-SERVICE
 status: approved by the owner 2026-10-12 (D12–D26 of CALLS-PLAN §13.5; D23 as (c))
-version: 0.3.2
+version: 0.3.3
 date: 2026-11-30
 owner: Al Liebl (Mesmer)
 component: calling-service (optional, media plane only): a STUN/TURN server and a credential issuer
@@ -106,6 +106,26 @@ changelog:
     of 100 cannot be reached at 3 Mbit/s: 32 of 40 at today's
     settings, §7.2 (the lead's ruling, Ground Control #20992). §7.2's
     `max-bps` row says 3 Mbit/s is set (vettid.org #675)
+  - 0.3.3 (2026-11-30): erratum, owner decision #21226 a (Ground Control
+    #21223). §8.5, §10 and §11 item 10: the renewer's schedule no longer
+    invokes the function. A function with the invoke `Deny` (principal
+    `*`) has every asynchronous invocation dropped by Lambda's own
+    delivery, and an EventBridge rule and EventBridge Scheduler both
+    invoke asynchronously. The daily rule now starts a Step Functions
+    STANDARD state machine whose one Task state, `lambda:invoke`
+    (request-response), calls the function synchronously under its own
+    role. The `Deny` exempts the operator's role and that role, and no
+    longer names `aws:SourceArn`; the rule's `Allow` is gone. The live
+    check on 2026-11-30 (a scratch function in staging) showed that the
+    `Deny` drops asynchronous invocations, including the owner's; a role
+    with lambda:* was refused on every route; the owner's role and the
+    state machine passed. The state machine's payload is fixed
+    (`renew`) and its execution input is ignored; the two roles' trust
+    is pinned by `aws:SourceAccount` and `aws:SourceArn`. §10 gains
+    `renewer-run-failed` (the state machine's `ExecutionsFailed` and
+    `ExecutionsTimedOut`) and `renewer-schedule-failed` (the rule's
+    `FailedInvocations`). Operator invocations are synchronous with no
+    CLI retry (vettid.org#687)
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -646,9 +666,12 @@ runbook 10) turns on, together: coturn's TLS lines, the server's status
 for the issuer, the issuer's `turns:` entry, and the alarms
 `turn-no-tls`, `turn-tls-served` and `turns-not-listed` (§10). The
 renewer exists whether it is on or not, so that a certificate is there
-before it is turned on; its schedule, and with it the alarms
-`tls-certificate` and `renewer-errors`, are made only once
-`stagingCallsAcmeAccount` is set (runbook 10).
+before it is turned on; (0.3.3) its schedule, with the state machine
+and the rule's role, and with them the alarms `tls-certificate`,
+`renewer-errors`, `renewer-run-failed` and `renewer-schedule-failed`,
+are made only once `stagingCallsAcmeAccount` is set (runbook 10). The
+state machine's role, which the function's `Deny` exempts, exists
+before that.
 
 **The certificate.** From Let's Encrypt (its production directory), for
 `turn.<stage>.vettid.org` alone; an ECDSA P-256 key, made new at every
@@ -675,41 +698,63 @@ shows as `tls_invalid` on the server while the renewer reports `kept`
 **The renewer** (`cmd/calls-renewer` in vettid-calls; a Go function,
 arm64, built reproducibly and pinned like the issuer):
 
-- **Who runs it:** an EventBridge rule once a day (action `renew`;
-  a rule, so its invocations carry the rule's `aws:SourceArn`) and the
-  operator's administrator role. A resource policy's allow does not by
-  itself keep out a caller in the account whose own policy allows it,
-  so the function's resource policy also **denies
-  `lambda:InvokeFunction` to every other principal**, in **one** `Deny`
-  statement whose conditions are combined: `aws:PrincipalArn` is not the
-  operator's role **and** `aws:SourceArn` is not the rule. (As two
-  statements, each would deny one of the two callers.) (0.3.1) The
+- **Who runs it:** (0.3.3) a **Step Functions STANDARD state machine**
+  that an EventBridge rule starts once a day (action `renew`), and the
+  operator's administrator role, which invokes the function
+  **synchronously** (`RequestResponse`). The function's resource policy
+  **denies `lambda:InvokeFunction`, `lambda:InvokeAsync` and
+  `lambda:InvokeFunctionUrl` to every other principal**, in **one**
+  `Deny` statement on the function's ARN and `ARN:*`: `aws:PrincipalArn`
+  is not the operator's role and is not the state machine's role. The
   policy is set whole as an `AWS::Lambda::ResourcePolicy`,
-  CloudFormation's form of `PutResourcePolicy` (vettid.org #682). The
-  `Deny` names `lambda:InvokeFunction`, `lambda:InvokeAsync` and
-  `lambda:InvokeFunctionUrl`, on the function's ARN and `ARN:*`. The
-  rule's `Allow` (with `aws:SourceArn` the rule and `aws:SourceAccount`
-  the account) is in the same document and names the function's ARN.
-  No `AWS::Lambda::Permission` is made for the function, since AWS warns
-  that the two overwrite each other; no version or alias is published,
-  since each would have a policy of its own. **Before the renewer is
-  first deployed** (runbook 10 step 2), the same policy is proven on a
-  scratch function: a role whose own policy allows `lambda:*` is refused
-  unqualified, on `:$LATEST`, through `InvokeAsync` and through a
-  function URL; the operator's administrator role and a rule with the
-  named ARN get through. The results are recorded in the runbook. That run also
-  settles whether `PutResourcePolicy` accepts and evaluates
-  `lambda:InvokeAsync`, which AWS's list of resource-policy actions
-  does not name; if it does not, it comes out of the `Deny`. Its
-  result and its log carry no key material. Reserved concurrency 1; a
+  CloudFormation's form of `PutResourcePolicy` (vettid.org #682). No
+  `Allow` and no `aws:SourceArn` are in it. No `AWS::Lambda::Permission`
+  is made for the function, since AWS warns that the two overwrite each
+  other; no version or alias is published, since each would have a
+  policy of its own.
+  **Why a state machine (0.3.3):** what was measured is that, with a
+  principal-`*` `Deny` in the function's policy, every asynchronous
+  invocation, the operator's own included, shows as `AsyncEventsReceived`
+  and then `AsyncEventsDropped`, and the function does not run. The
+  likely cause is that Lambda's own internal delivery step is denied by
+  that `Deny`. An EventBridge rule and EventBridge Scheduler both invoke
+  Lambda asynchronously, so neither can start the function directly.
+  The state machine has one Task state, `arn:aws:states:::lambda:invoke`
+  (request-response), with a timeout of 330 seconds (the function's is
+  300) and no retry, under its **own IAM role**, which may
+  `lambda:InvokeFunction` on exactly the renewer's ARN and nothing else.
+  The rule has its own role, which may `states:StartExecution` on that
+  one state machine and nothing else. Both roles' trust is pinned by
+  `aws:SourceAccount` and `aws:SourceArn` (the state machine, the rule).
+  **The state machine can only renew:** its Task's payload is the fixed
+  `{"action":"renew"}` and the execution's input is ignored, since Step
+  Functions has no resource policy and whoever may start an execution
+  would otherwise choose the action (`revoke`, `force`). Operator
+  actions are the owner's direct, synchronous invoke only, run as:
+  `AWS_MAX_ATTEMPTS=1 aws lambda invoke --function-name <name> --payload '{"action":"register"}' --cli-binary-format raw-in-base64-out --cli-read-timeout 0 out.json`
+  (never `--invocation-type Event`; the CLI's default 60 s read timeout
+  with a retry could repeat a `rekey` or a `force`, hence no read
+  timeout and one attempt).
+  **Proven live** on a scratch function before the first deployment
+  (runbook 10 step 2): the live check on 2026-11-30 (a scratch function
+  in staging) showed that the Deny drops asynchronous invocations,
+  including the owner's; a role with lambda:* was refused on every route
+  (unqualified, `:$LATEST`, Event, `InvokeAsync` and the function URL);
+  the owner's role (synchronous and by function URL) and the state
+  machine passed. That run also settled that `PutResourcePolicy`
+  accepts and evaluates `lambda:InvokeAsync`, so it stays in the `Deny`.
+  Its result and its log carry no key material. Reserved concurrency 1; a
   timeout of 5 minutes with an internal deadline of 4, after which it
-  stops, deletes its TXT record and fails; **no retries** (asynchronous
-  `MaximumRetryAttempts` 0, and none on the schedule's target), so a bug
-  after an issuance cannot spend the weekly limit; (0.3.1) an
-  asynchronous invocation older than 5 minutes is dropped
-  (`MaximumEventAgeInSeconds` 300), so a run held back behind another
-  does not start hours late; `renewer-errors` alarms on any error
-  (§10). (0.3.1) The input is strict: a field it does not know fails the
+  stops, deletes its TXT record and fails; **no retries** (none on the
+  Task state, none on the rule's target; asynchronous
+  `MaximumRetryAttempts` 0, unused), so a bug
+  after an issuance cannot spend the weekly limit; (0.3.3) with
+  concurrency 1, a run that collides with another is throttled at once,
+  the execution fails (`renewer-run-failed`) and that day's renew is
+  skipped, not queued (the function's asynchronous settings,
+  `MaximumEventAgeInSeconds` 300 and no retry, are a fallback that never
+  applies, since every asynchronous invocation is dropped);
+  `renewer-errors` alarms on any error (§10). (0.3.1) The input is strict: a field it does not know fails the
   invocation, so a misspelled `serials` is never read as "none given".
 - **Its actions** (the input's `action`):
   - `register`: when the account secret holds no account, makes an
@@ -1017,6 +1062,8 @@ address, a username or a single request is kept anywhere.
 | `issuer-manifest` | manifest refresh failing for an hour |
 | (0.3.0) `tls-certificate` | `tls_life_left` under 20 (a renewal is due at 33), or any `failed`, or no `renew` metric for 2 days (missing data breaches). (0.3.1) As built (vettid.org #682), a composite that mails, on OK too, of two that do not: `-life` (the day's minimum under 20, or a `failed`) and `-runs` (no `renew` datum of any outcome for 2 days) |
 | (0.3.0) `renewer-errors` | any error of the renewer's function (it is never retried, §8.5) |
+| (0.3.3) `renewer-run-failed` | any `ExecutionsFailed` or `ExecutionsTimedOut` of the renewer's state machine (§8.5), within 5 minutes: the invoke was refused or the function failed or was throttled |
+| (0.3.3) `renewer-schedule-failed` | any `FailedInvocations` of the daily rule (`AWS/Events`) within 5 minutes: the rule could not start the state machine (§8.5) |
 | (0.3.0) `turn-no-tls` | only while TLS is switched on: `tls` under 1 for 30 minutes. Missing data does not breach: a server that is not running is `no-turn-heartbeat`'s, and the daily stop's |
 | (0.3.0) `turn-tls-served` | only while TLS is switched on: `tls_served_life_left` under 20 for 30 minutes (coturn serves an old certificate: a reload that did not take) |
 | (0.3.0) `turns-not-listed` | only while TLS is switched on: in the last hour at least one `turns_listed` sample exists, every one is 0, and `tls` was 1 (the status is not reaching the issuer: a failed put, a right taken away). `turns_listed` exists only when a vault fetches, which is rare on staging, so missing data does not breach; the check that needs no request is the next alarm |
@@ -1059,21 +1106,38 @@ stacks' pull request (not in this one). Its parts:
     2. (0.3.1) **first, the live check of the invoke `Deny`** on a
        scratch function with the same resource policy (§8.5): a role
        whose own policy allows `lambda:*` gets AccessDenied, unqualified,
-       on `:$LATEST`, through `InvokeAsync` and through a function URL;
-       the operator's administrator role and a rule with the named ARN
-       get through. The results go here. Then the service stack with the renewer
-       (`stagingCallsRenewer`), TLS switched off; the renewer has no
-       schedule and no alarms yet;
-    3. the operator invokes the renewer with `register`: it registers
-       the account and logs its URL;
+       on `:$LATEST`, as an Event and through `InvokeAsync` and through a
+       function URL; the operator's administrator role (synchronously and
+       by function URL) and the state machine's role get through.
+       (0.3.3) **Results, 2026-11-30:**
+       the live check on 2026-11-30 (a scratch function in staging)
+       showed that the Deny drops asynchronous invocations, including the
+       owner's; a role with lambda:* was refused on every route; the
+       owner's role and the state machine passed. So the schedule starts
+       the state machine, which invokes the function synchronously, and
+       every operator invocation below is synchronous, run as in §8.5
+       (`AWS_MAX_ATTEMPTS=1`, `--cli-read-timeout 0`, never `Event`).
+       The state machine's role already exists at this step and is
+       exempt from the `Deny`. Then the
+       service stack with the renewer (`stagingCallsRenewer`), TLS
+       switched off; the renewer has no schedule, no state machine and no
+       alarms yet;
+    3. the operator invokes the renewer with `register` (synchronously,
+       as in §8.5): it registers the account and logs its URL;
     4. commit the URL to `stagingCallsAcmeAccount` and deploy (the CAA
-       record, the renewer's schedule and its alarms). (0.3.1)
+       record, the renewer's state machine and schedule and its
+       alarms). (0.3.1)
        `tls-certificate` is expected to fire from here until about a
        day after step 3, because `register`'s run put `tls_life_left`
        0. It may not fire at all if this step comes more than a day
        after step 3;
-    5. invoke the renewer with `renew`: it issues;
-    6. set `stagingCallsTurnTls` and deploy: within 10 minutes the
+    5. do the first `renew` by **`states:StartExecution` on the state
+       machine** (not a direct invoke), which proves the scheduled path:
+       it issues;
+    6. confirm that the first scheduled execution (04:17 UTC) succeeded
+       (the state machine's execution history, `renewer-run-failed` and
+       `renewer-schedule-failed` quiet, a `kept` renew metric);
+    7. set `stagingCallsTurnTls` and deploy: within 10 minutes the
        server listens on 443, `tls` is 1, and the issuer lists
        `turns:`.
     Checks, run from the image (a one-off container of it, so with its
@@ -1082,7 +1146,9 @@ stacks' pull request (not in this one). Its parts:
     ends at); TLS 1.0, TLS 1.1 and a CBC suite are refused; an
     allocation over `turns:` with a `callsctl` credential.
 11. (0.3.0) **A compromised TLS key:** if the server may be where it
-    leaked, replace the instance first. Invoke the renewer with `rekey`;
+    leaked, replace the instance first. Invoke the renewer with `rekey`
+    (0.3.3: synchronously, with the §8.5 command: one attempt, no CLI
+    read timeout, since a repeated `rekey` revokes its own replacement);
     the server takes the new certificate at its next read (at most 10
     minutes); check that the served certificate changed (`tls` at 1, the
     serial of a handshake). `rekey`'s revoke covers every unexpired
@@ -1100,7 +1166,8 @@ stacks' pull request (not in this one). Its parts:
     which the operator's role may not do (§8.5), and it would show the
     key if it could.
 12. (0.3.0) **A compromised ACME account key:** invoke the renewer with
-    `rollover` (RFC 8555 §7.3.5): a new account key, the same account
+    `rollover` (RFC 8555 §7.3.5; 0.3.3: every invocation here with the §8.5
+    command, as in 11): a new account key, the same account
     URL, so the CAA record stays; then `rekey`. If the attacker rolled
     the account over or deactivated it first: put `{}` in the account
     secret, `register`, commit the new URL to `stagingCallsAcmeAccount`

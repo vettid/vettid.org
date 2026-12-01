@@ -5,6 +5,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
 import { Construct } from 'constructs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -18,9 +19,9 @@ import {
 /** §8.5: the function's limit; the renewer stops itself at 4 minutes. */
 export const CALLS_RENEWER_TIMEOUT = cdk.Duration.minutes(5);
 /**
- * How long an asynchronous invocation may wait (throttled behind a run
- * already going, with concurrency 1) before Lambda drops it: a daily
- * renew does not run hours late.
+ * The function's asynchronous event age. A fallback that never applies:
+ * every asynchronous invocation of this function is dropped by the invoke
+ * Deny (see the class comment), and the schedule invokes it synchronously.
  */
 export const CALLS_RENEWER_MAX_EVENT_AGE = cdk.Duration.minutes(5);
 /** §8.5: once a day, at a fixed minute off the hour. */
@@ -29,8 +30,12 @@ export const CALLS_RENEW_SCHEDULE = 'cron(17 4 * * ? *)';
 export const CALLS_TLS_LIFE_ALARM = 20;
 /** The renewer's own metric namespace (§8.5 "its own metric namespace"). */
 export const callsRenewerNamespace = (config: Pick<AppConfig, 'stage'>): string => `vettid-org/${config.stage}/calls-renewer`;
-/** The schedule's rule, by name: the function's resource policy names it before it exists. */
+/** The schedule's rule, by name (it starts the state machine below). */
 export const callsRenewerRuleName = (config: AppConfig): string => callsName(config, 'renewer-daily');
+/** The state machine that invokes the function synchronously. */
+export const callsRenewerMachineName = (config: AppConfig): string => callsName(config, 'renewer-run');
+/** The Task state's timeout: a little above the function's own (5 minutes). */
+export const CALLS_RENEWER_TASK_TIMEOUT_SECONDS = 330;
 /** renew{outcome} (§10). */
 export const CALLS_RENEW_OUTCOMES = ['kept', 'issued', 'registered', 'revoked', 'failed'] as const;
 
@@ -47,18 +52,42 @@ export interface CallsRenewerProps {
  * once `stagingCallsAcmeAccount` is set, its daily schedule, the server
  * name's CAA record and its alarms (runbook 10 steps 2 and 4).
  *
- *  - **Who may invoke it:** the schedule's rule and the owner's Identity
- *    Center role. The function's whole resource policy is set with
+ *  - **Who may invoke it, and why the schedule goes through Step
+ *    Functions:** the owner's Identity Center role and the state machine's
+ *    role, nobody else. The function's whole resource policy is set with
  *    `AWS::Lambda::ResourcePolicy` (PutResourcePolicy), which, unlike
  *    `AWS::Lambda::Permission`, can deny: one `Deny` of
- *    `lambda:InvokeFunction` to every principal whose ARN is not the
- *    owner's role **and** whose source is not the rule. Its statements
- *    name the function's ARN and `ARN:*`. No `AWS::Lambda::Permission`
- *    is made for this function (the two must not be mixed), and no
- *    version or alias is published.
- *  - **Never retried:** asynchronous `MaximumRetryAttempts` 0, and 0 on
- *    the schedule's target; reserved concurrency 1, so two runs cannot
- *    overlap (the code itself does not prevent it).
+ *    `lambda:InvokeFunction`, `InvokeAsync` and `InvokeFunctionUrl` to
+ *    every principal (`*`) whose ARN is neither of the two. Its
+ *    statement names the function's ARN and `ARN:*`. No
+ *    `AWS::Lambda::Permission` is made for this function (the two must
+ *    not be mixed), and no version or alias is published.
+ *    **An asynchronous invocation of a function with a principal-`*`
+ *    Deny is dropped by Lambda's own delivery:** Lambda accepts the event
+ *    and then its internal delivery step, which is not one of the
+ *    allowed principals, is denied (AsyncEventsReceived, then
+ *    AsyncEventsDropped). The owner's own asynchronous invoke is dropped
+ *    too. An EventBridge rule and EventBridge Scheduler both invoke
+ *    Lambda asynchronously, so neither can start the function directly:
+ *    it would never run on schedule (live check of 2026-11-30 on a
+ *    scratch function in staging). So the daily rule starts a Step
+ *    Functions STANDARD state machine (`states:StartExecution`, on that
+ *    one state machine, under the rule's own role), whose one Task state,
+ *    `arn:aws:states:::lambda:invoke`, calls the function
+ *    **synchronously** (request-response) under the state machine's own
+ *    role, which may `lambda:InvokeFunction` on exactly this function's
+ *    ARN. A synchronous invocation is evaluated against the caller only,
+ *    and the state machine's role is exempt from the Deny. The owner
+ *    invokes it the same way (RequestResponse, never Event).
+ *    Alarms: the function's `Errors`, the state machine's
+ *    `ExecutionsFailed` and `ExecutionsTimedOut`, and the rule's
+ *    `FailedInvocations`.
+ *  - **Never retried:** no retry on the Task state, 0 on the rule's
+ *    target (and asynchronous `MaximumRetryAttempts` 0, unused); reserved
+ *    concurrency 1, so two runs cannot overlap (the code itself does not
+ *    prevent it): a run that collides is throttled at once and fails the
+ *    execution (`renewer-run-failed`). The state machine's payload is
+ *    fixed (`renew`): its input is ignored.
  *  - **Its rights**, and nothing else: the one TXT record
  *    `_acme-challenge.<server name>` (UPSERT and DELETE) in the stage's
  *    zone and `GetChange`; `GetSecretValue` and `PutSecretValue` on the
@@ -156,6 +185,8 @@ export class CallsRenewer extends Construct {
       memorySize: 128,
       timeout: CALLS_RENEWER_TIMEOUT,
       reservedConcurrentExecutions: 1,
+      // Fallback settings that never apply: every asynchronous invocation is
+      // dropped by the invoke Deny; the schedule invokes synchronously.
       retryAttempts: 0,
       maxEventAge: CALLS_RENEWER_MAX_EVENT_AGE,
       environment,
@@ -166,51 +197,98 @@ export class CallsRenewer extends Construct {
     const fn = this.fn;
 
     // ---- Who may invoke it: the whole resource policy (§8.5) ----------------------
-    const ruleArn = `arn:${stack.partition}:events:${stack.region}:${stack.account}:rule/${callsRenewerRuleName(config)}`;
     const ownerRole = `arn:${stack.partition}:iam::${stack.account}:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_${OWNER_PERMISSION_SET}_*`;
     const fnResources = [fn.functionArn, `${fn.functionArn}:*`];
-    const statements: Record<string, unknown>[] = [];
-    if (calls.acmeAccount) {
-      statements.push({
-        Sid: 'ScheduleInvokes',
-        Effect: 'Allow',
-        Principal: { Service: 'events.amazonaws.com' },
-        Action: 'lambda:InvokeFunction',
-        Resource: fn.functionArn, // the rule invokes the function itself, unqualified
-        Condition: { ArnEquals: { 'aws:SourceArn': ruleArn }, StringEquals: { 'aws:SourceAccount': stack.account } },
-      });
-    }
-    // One statement: its conditions are ANDed, so it denies a caller that is
-    // neither the owner's role nor the rule. (A caller with no principal ARN,
-    // a service, meets the first; the rule's invocations fail the second.)
-    statements.push({
-      Sid: 'NobodyElseInvokes',
-      Effect: 'Deny',
-      Principal: '*',
-      Action: ['lambda:InvokeFunction', 'lambda:InvokeAsync', 'lambda:InvokeFunctionUrl'],
-      Resource: fnResources,
-      Condition: { ArnNotLike: { 'aws:PrincipalArn': ownerRole }, ArnNotEquals: { 'aws:SourceArn': ruleArn } },
+
+    // The state machine's own role: may invoke this function and nothing else.
+    // ARNs built from the names (no reference, so no cycle with the roles).
+    const machineName = callsRenewerMachineName(config);
+    const machineArn = `arn:${stack.partition}:states:${stack.region}:${stack.account}:stateMachine:${machineName}`;
+    const ruleArn = `arn:${stack.partition}:events:${stack.region}:${stack.account}:rule/${callsRenewerRuleName(config)}`;
+    const machineRole = new iam.Role(this, 'MachineRole', {
+      roleName: `${callsRenewerRoleName(config)}-run`,
+      description: 'VettID calling service certificate renewer: the state machine that invokes the function synchronously',
+      assumedBy: new iam.ServicePrincipal('states.amazonaws.com', {
+        conditions: { StringEquals: { 'aws:SourceAccount': stack.account }, ArnEquals: { 'aws:SourceArn': machineArn } },
+      }),
     });
+    machineRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'InvokeRenewer',
+      actions: ['lambda:InvokeFunction'],
+      resources: [fn.functionArn],
+    }));
+
+    // One statement, conditions ANDed: denies every caller that is neither
+    // the owner's role nor the state machine's role (no SourceArn: an
+    // asynchronous invocation is dropped by this Deny whoever sends it).
     new lambda.CfnResourcePolicy(this, 'InvokePolicy', {
       resourceArn: fn.functionArn,
-      policyDocument: { Version: '2012-10-17', Statement: statements },
+      policyDocument: {
+        Version: '2012-10-17',
+        Statement: [{
+          Sid: 'NobodyElseInvokes',
+          Effect: 'Deny',
+          Principal: '*',
+          Action: ['lambda:InvokeFunction', 'lambda:InvokeAsync', 'lambda:InvokeFunctionUrl'],
+          Resource: fnResources,
+          Condition: { ArnNotLike: { 'aws:PrincipalArn': [ownerRole, machineRole.roleArn] } },
+        }],
+      },
     });
 
     // ---- With the account: the schedule, the CAA record, the alarms (runbook 10 step 4) ----
     if (!calls.acmeAccount) return;
 
-    new events.CfnRule(this, 'Daily', {
+    // The state machine: one Task, a synchronous invoke, a timeout a little
+    // above the function's, no Retry.
+    const machine = new sfn.CfnStateMachine(this, 'Machine', {
+      stateMachineName: machineName,
+      stateMachineType: 'STANDARD',
+      roleArn: machineRole.roleArn,
+      definitionString: JSON.stringify({
+        Comment: 'VettID calling service: invoke the certificate renewer synchronously (CALLING-SERVICE 8.5)',
+        StartAt: 'Renew',
+        States: {
+          Renew: {
+            Type: 'Task',
+            Resource: `arn:${stack.partition}:states:::lambda:invoke`,
+            // A fixed payload: the execution's input is ignored, so whoever may
+            // start an execution can only renew (operator actions are the
+            // owner's direct synchronous invoke).
+            Parameters: { FunctionName: fn.functionArn, Payload: { action: 'renew' } },
+            TimeoutSeconds: CALLS_RENEWER_TASK_TIMEOUT_SECONDS,
+            End: true,
+          },
+        },
+      }),
+    });
+    machine.node.addDependency(machineRole);
+
+    const ruleRole = new iam.Role(this, 'RuleRole', {
+      roleName: `${callsRenewerRoleName(config)}-schedule`,
+      description: 'VettID calling service certificate renewer: the daily rule starts the one state machine',
+      assumedBy: new iam.ServicePrincipal('events.amazonaws.com', {
+        conditions: { StringEquals: { 'aws:SourceAccount': stack.account }, ArnEquals: { 'aws:SourceArn': ruleArn } },
+      }),
+    });
+    ruleRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      sid: 'StartRenewerMachine',
+      actions: ['states:StartExecution'],
+      resources: [machine.attrArn],
+    }));
+    const rule = new events.CfnRule(this, 'Daily', {
       name: callsRenewerRuleName(config),
       description: 'VettID calling service: renew the TURN server\'s certificate (CALLING-SERVICE 8.5)',
       scheduleExpression: CALLS_RENEW_SCHEDULE,
       state: 'ENABLED',
       targets: [{
         id: 'renewer',
-        arn: fn.functionArn,
-        input: JSON.stringify({ action: 'renew' }),
+        arn: machine.attrArn,
+        roleArn: ruleRole.roleArn,
         retryPolicy: { maximumRetryAttempts: 0 },
       }],
     });
+    rule.node.addDependency(ruleRole);
 
     // The server's name only; it takes precedence over the zone's
     // Amazon-only record for that name (RFC 8659). Only this account, only
@@ -282,5 +360,42 @@ export class CallsRenewer extends Construct {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
     errors.addAlarmAction(topic);
+
+    // renewer-run-failed: the state machine's execution failed or timed out
+    // (the Task's own failure, such as a refused invoke; the function's
+    // errors above are the function's).
+    const states = (metricName: string) => new cloudwatch.Metric({
+      namespace: 'AWS/States', metricName, dimensionsMap: { StateMachineArn: machine.attrArn }, statistic: 'Sum', period: cdk.Duration.minutes(5),
+    });
+    const runFailed = new cloudwatch.Alarm(this, 'RunFailed', {
+      alarmName: `${callsName(config)}-renewer-run-failed`,
+      alarmDescription: says('the daily state machine\'s execution failed or timed out (the invoke was refused or the function failed); see its execution history'),
+      metric: new cloudwatch.MathExpression({
+        label: 'failed or timed out',
+        expression: 'FILL(failed, 0) + FILL(timedOut, 0)',
+        usingMetrics: { failed: states('ExecutionsFailed'), timedOut: states('ExecutionsTimedOut') },
+        period: cdk.Duration.minutes(5),
+      }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    runFailed.addAlarmAction(topic);
+
+    // renewer-schedule-failed: the rule could not start the state machine.
+    const scheduleFailed = new cloudwatch.Alarm(this, 'ScheduleFailed', {
+      alarmName: `${callsName(config)}-renewer-schedule-failed`,
+      alarmDescription: says('the daily rule could not start the state machine (FailedInvocations); check the rule\'s role and target'),
+      metric: new cloudwatch.Metric({
+        namespace: 'AWS/Events', metricName: 'FailedInvocations', dimensionsMap: { RuleName: callsRenewerRuleName(config) },
+        statistic: 'Sum', period: cdk.Duration.minutes(5),
+      }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    scheduleFailed.addAlarmAction(topic);
   }
 }
