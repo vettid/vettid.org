@@ -89,6 +89,34 @@ function inlinePolicy(svc: any, role: string) {
   return resolve(attached[0].Properties.PolicyDocument);
 }
 
+/** The state machine's role, whole, and that nothing else may invoke the function (both synths). */
+function expectMachineRole(svc: any, id: ReturnType<typeof ids>) {
+  expect(resolve(svc.Resources[id.machineRole].Properties)).toEqual({
+    RoleName: 'vettid-org-staging-calls-renewer-run',
+    Description: 'VettID calling service certificate renewer: the state machine that invokes the function synchronously',
+    AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{
+      Action: 'sts:AssumeRole', Effect: 'Allow', Principal: { Service: 'states.amazonaws.com' },
+      Condition: {
+        StringEquals: { 'aws:SourceAccount': STAGING },
+        ArnEquals: { 'aws:SourceArn': `arn:aws:states:us-east-1:${STAGING}:stateMachine:vettid-org-staging-calls-renewer-run` },
+      },
+    }] },
+    Tags: [{ Key: 'vettid-service', Value: 'calls' }],
+  });
+  expect(inlinePolicy(svc, id.machineRole)).toEqual({
+    Version: '2012-10-17',
+    Statement: [{ Sid: 'InvokeRenewer', Effect: 'Allow', Action: 'lambda:InvokeFunction', Resource: `arn:${id.fn}` }],
+  });
+  // No other role (or policy) may invoke the function or start the machine.
+  for (const pol of of(svc, 'AWS::IAM::Policy')) {
+    const roles = JSON.stringify(resolve(pol.Properties.Roles));
+    const doc = JSON.stringify(resolve(pol.Properties.PolicyDocument));
+    if (!roles.includes(id.machineRole)) expect(doc).not.toMatch(/lambda:Invoke|lambda:\*/);
+    if (!id.ruleRole || !roles.includes(id.ruleRole)) expect(doc).not.toMatch(/states:StartExecution|states:\*/);
+  }
+  expect(of(svc, 'AWS::IAM::ManagedPolicy').filter((r) => /lambda:Invoke|states:StartExecution/.test(JSON.stringify(r)))).toEqual([]);
+}
+
 /** The function's resource policy, whole (both synths). */
 function expectPolicy(svc: any, id: ReturnType<typeof ids>) {
   const rps = of(svc, 'AWS::Lambda::ResourcePolicy');
@@ -250,6 +278,7 @@ describe('without the account (runbook 10 step 2)', () => {
     expect(of(svc, 'AWS::Events::Rule')).toEqual([]);
     expect(of(svc, 'AWS::StepFunctions::StateMachine')).toEqual([]);
     expect(id.ruleRole).toBeUndefined();
+    expect(of(svc, 'AWS::IAM::Policy').filter((p) => /states:StartExecution/.test(JSON.stringify(p)))).toEqual([]);
     expect(of(svc, 'AWS::Route53::RecordSet').filter((r) => r.Properties.Type === 'CAA')).toEqual([]);
     expect(renewers(svc, 'AWS::CloudWatch::Alarm')).toEqual([]);
     expect(of(svc, 'AWS::CloudWatch::CompositeAlarm')).toEqual([]);
@@ -257,6 +286,10 @@ describe('without the account (runbook 10 step 2)', () => {
 
   test("the resource policy, whole: one Deny for all but the owner's role and the state machine's role; no SourceArn, no Allow", () => {
     expectPolicy(svc, id);
+  });
+
+  test("the state machine's role, whole: trust pinned to the one machine; the policy invokes only the function; no one else may", () => {
+    expectMachineRole(svc, id);
   });
 
   test('its role, whole: the lambda trust, one inline policy of six statements, nothing managed, no boundary', () => {
@@ -282,6 +315,7 @@ describe('with the account (runbook 10 step 4)', () => {
   test('the function and its role, whole, as without the account; the pinned account reaches the function', () => {
     expectFunction(svc, id, ACCOUNT);
     expectRole(svc, id);
+    expectMachineRole(svc, id);
   });
 
   test('the daily rule, whole: renew, never retried, starting the state machine under its own role', () => {
@@ -292,7 +326,7 @@ describe('with the account (runbook 10 step 4)', () => {
       Description: "VettID calling service: renew the TURN server's certificate (CALLING-SERVICE 8.5)",
       ScheduleExpression: 'cron(17 4 * * ? *)',
       State: 'ENABLED',
-      Targets: [{ Id: 'renewer', Arn: `arn:${id.machine}`, RoleArn: `arn:${id.ruleRole}`, Input: '{"action":"renew"}', RetryPolicy: { MaximumRetryAttempts: 0 } }],
+      Targets: [{ Id: 'renewer', Arn: `arn:${id.machine}`, RoleArn: `arn:${id.ruleRole}`, RetryPolicy: { MaximumRetryAttempts: 0 } }],
       Tags: [{ Key: 'vettid-service', Value: 'calls' }],
     });
   });
@@ -316,31 +350,29 @@ describe('with the account (runbook 10 step 4)', () => {
       StartAt: 'Renew',
       States: { Renew: {
         Type: 'Task', Resource: 'arn:aws:states:::lambda:invoke',
-        Parameters: { FunctionName: `arn:${id.fn}`, 'Payload.$': '$' },
+        Parameters: { FunctionName: `arn:${id.fn}`, Payload: { action: 'renew' } },
         TimeoutSeconds: 330, End: true,
       } },
     });
-    expect(330).toBeGreaterThan(300);
-  });
-
-  test('the state machine\'s role, whole: states trust, lambda:InvokeFunction on the one function and nothing else', () => {
-    expect(resolve(svc.Resources[id.machineRole].Properties)).toEqual({
-      RoleName: 'vettid-org-staging-calls-renewer-run',
-      Description: 'VettID calling service certificate renewer: the state machine that invokes the function synchronously',
-      AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Action: 'sts:AssumeRole', Effect: 'Allow', Principal: { Service: 'states.amazonaws.com' } }] },
-      Tags: [{ Key: 'vettid-service', Value: 'calls' }],
-    });
-    expect(inlinePolicy(svc, id.machineRole)).toEqual({
-      Version: '2012-10-17',
-      Statement: [{ Sid: 'InvokeRenewer', Effect: 'Allow', Action: 'lambda:InvokeFunction', Resource: `arn:${id.fn}` }],
-    });
+    // The Task waits a little longer than the function runs; the payload is a literal.
+    const task = JSON.parse(DefinitionString).States.Renew;
+    const fnTimeout = svc.Resources[id.fn].Properties.Timeout;
+    expect(task.TimeoutSeconds).toBeGreaterThan(fnTimeout);
+    expect(task.TimeoutSeconds - fnTimeout).toBeLessThanOrEqual(60);
+    expect(JSON.stringify(task)).not.toMatch(/\.\$"|"Retry"|"Catch"/);
   });
 
   test('the schedule\'s role, whole: events trust, states:StartExecution on the one state machine and nothing else', () => {
     expect(resolve(svc.Resources[id.ruleRole].Properties)).toEqual({
       RoleName: 'vettid-org-staging-calls-renewer-schedule',
       Description: 'VettID calling service certificate renewer: the daily rule starts the one state machine',
-      AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Action: 'sts:AssumeRole', Effect: 'Allow', Principal: { Service: 'events.amazonaws.com' } }] },
+      AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{
+        Action: 'sts:AssumeRole', Effect: 'Allow', Principal: { Service: 'events.amazonaws.com' },
+        Condition: {
+          StringEquals: { 'aws:SourceAccount': STAGING },
+          ArnEquals: { 'aws:SourceArn': `arn:aws:events:us-east-1:${STAGING}:rule/vettid-org-staging-calls-renewer-daily` },
+        },
+      }] },
       Tags: [{ Key: 'vettid-service', Value: 'calls' }],
     });
     expect(inlinePolicy(svc, id.ruleRole)).toEqual({
@@ -367,7 +399,7 @@ describe('with the account (runbook 10 step 4)', () => {
 
   test('the alarms, whole: tls-certificate (a composite of two), renewer-errors and renewer-run-failed mail the topic', () => {
     expect(renewers(svc, 'AWS::CloudWatch::Alarm').map((a) => a.Properties.AlarmName).sort()).toEqual([
-      'vettid-org-staging-calls-renewer-errors', 'vettid-org-staging-calls-renewer-run-failed', 'vettid-org-staging-calls-tls-certificate-life', 'vettid-org-staging-calls-tls-certificate-runs',
+      'vettid-org-staging-calls-renewer-errors', 'vettid-org-staging-calls-renewer-run-failed', 'vettid-org-staging-calls-renewer-schedule-failed', 'vettid-org-staging-calls-tls-certificate-life', 'vettid-org-staging-calls-tls-certificate-runs',
     ]);
     expect(alarm('tls-certificate-life')).toEqual({
       AlarmName: 'vettid-org-staging-calls-tls-certificate-life',
@@ -404,6 +436,13 @@ describe('with the account (runbook 10 step 4)', () => {
           MetricStat: { Metric: { MetricName: m, Namespace: 'AWS/States', Dimensions: [{ Name: 'StateMachineArn', Value: `arn:${id.machine}` }] }, Period: 300, Stat: 'Sum' },
         })),
       ],
+      AlarmActions: [TOPIC],
+    });
+    expect(alarm('renewer-schedule-failed')).toEqual({
+      AlarmName: 'vettid-org-staging-calls-renewer-schedule-failed',
+      Namespace: 'AWS/Events', MetricName: 'FailedInvocations', Dimensions: [{ Name: 'RuleName', Value: 'vettid-org-staging-calls-renewer-daily' }],
+      Statistic: 'Sum', Period: 300,
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold', Threshold: 1, EvaluationPeriods: 1, TreatMissingData: 'notBreaching',
       AlarmActions: [TOPIC],
     });
     const comps = of(svc, 'AWS::CloudWatch::CompositeAlarm');
