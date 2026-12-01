@@ -679,8 +679,8 @@ will extend it.
 |---|---|
 | `callsStages` | `staging`. **Committed in cdk.json** (with `stagingCallsTurnImage`; a TURN image without `callsStages` fails the synth), so every staging deploy keeps the data stack and its Elastic IP. `prod` fails the synth (D25). |
 | `stagingCallsTurnImage` | The TURN server's image by digest (a tag fails the synth). **Committed in cdk.json.** Never override it with an empty value on a deploy: the Elastic IP would drop out of the data stack and be orphaned (it is retained, so billed, and phones lose the address). |
-| `callsIssuerStub` | `true`: the origin is the **stub**, for the handshake test only. With the real issuer committed, the stub needs the committed issuer emptied on its command (`-c stagingCallsIssuer=`), or the synth refuses the two together; the renewer and its account stay as committed. |
-| `stagingCallsIssuer`, `stagingCallsIssuerFile` | The real issuer: `<release URL>@sha256:<hex>`, **committed in cdk.json**, as is `stagingCallsRenewer`, the renewer's, the same way. Without `…File` the synth reads the archive that **`npm run calls:fetch`** downloaded, checked against the pin and kept in `.calls-archives/` (not committed), and says to run it when the archive is missing: run it once after a clone and after every pin change. `…File` names another copy. Either way the synth fails unless the file has the pin's SHA-256. Never with the stub. |
+| `callsIssuerStub` | `true`: the origin is the **stub**, for the handshake test only. With the real issuer committed, the stub needs the committed issuer emptied on its command (`-c stagingCallsIssuer=`, as in the commands below), or the synth refuses the two together. The renewer and its account stay as committed, so a stub deploy also builds the renewer, its schedule and the CAA record, and needs `npm run calls:fetch` first like any staging command. |
+| `stagingCallsIssuer`, `stagingCallsIssuerFile` | The real issuer: `<release URL>@sha256:<hex>`, **committed in cdk.json**, as is `stagingCallsRenewer`, the renewer's, the same way. Without `…File` the synth reads the archive that **`npm run calls:fetch`** downloaded, checked against the pin and kept in `.calls-archives/` (not committed), and says to run it when the archive is missing: run it once after a clone and after every pin change. `…File` names another copy. Either way the synth fails unless the file has the pin's SHA-256. Never with the stub. **Every staging synth needs the archives**, whatever stack it is for (the whole app is synthesized), so on a fresh clone a staging command of any kind fails, saying so, until `npm run calls:fetch` has run (it reaches github.com). |
 
 **The stub** answers `GET /v1/health` with `200 {}` and everything else with
 `403 attestation_invalid`, with header `x-vettid-calls-stub: 1`. It reads
@@ -696,8 +696,8 @@ must show no `x-vettid-calls-stub` header; stack output `IssuerKind` says
 Written before the TURN server existed. **With `stagingCallsTurnImage` and `callsStages` committed in cdk.json, these commands also build the server** (and its Elastic IP): use them only knowingly, or for the first-deployment order below instead.
 
 ```bash
-npx cdk diff   VettidOrgCallsDataStack VettidOrgCallsStack --exclusively -c stage=staging -c callsStages=staging -c callsIssuerStub=true --profile vault-staging
-npx cdk deploy VettidOrgCallsDataStack VettidOrgCallsStack --exclusively -c stage=staging -c callsStages=staging -c callsIssuerStub=true --profile vault-staging
+npx cdk diff   VettidOrgCallsDataStack VettidOrgCallsStack --exclusively -c stage=staging -c callsStages=staging -c callsIssuerStub=true -c stagingCallsIssuer= --profile vault-staging
+npx cdk deploy VettidOrgCallsDataStack VettidOrgCallsStack --exclusively -c stage=staging -c callsStages=staging -c callsIssuerStub=true -c stagingCallsIssuer= --profile vault-staging
 ```
 
 `--exclusively` matters: master is ahead of what is deployed to staging, so
@@ -848,7 +848,7 @@ does). Destroy **only the service stack**; the data stack (key, log groups,
 topic) is retained and stays:
 
 ```bash
-npx cdk destroy VettidOrgCallsStack --exclusively -c stage=staging -c callsStages=staging -c callsIssuerStub=true --profile vault-staging
+npx cdk destroy VettidOrgCallsStack --exclusively -c stage=staging -c callsStages=staging -c callsIssuerStub=true -c stagingCallsIssuer= --profile vault-staging
 ```
 
 The certificate and the DNS records go with it; the name is re-created with

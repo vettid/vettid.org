@@ -395,10 +395,6 @@ export interface CallsConfig {
 }
 
 /**
- * (§8.5) A Let's Encrypt production account's URL, the only CA the
- * renewer is for and the value the CAA record's `accounturi` names.
- */
-/**
  * A function archive's pin: `<https URL>@sha256:<64 hex>` (the issuer's and
  * the renewer's, from vettid-calls' releases).
  */
@@ -433,6 +429,10 @@ function archiveFile(key: string, sha256: string, given: string): string {
   return p;
 }
 
+/**
+ * (§8.5) A Let's Encrypt production account's URL, the only CA the
+ * renewer is for and the value the CAA record's `accounturi` names.
+ */
 export const LETS_ENCRYPT_ACCOUNT_URL = /^https:\/\/acme-v02\.api\.letsencrypt\.org\/acme\/acct\/[0-9]{1,20}$/;
 
 /**
@@ -443,12 +443,13 @@ export const LETS_ENCRYPT_ACCOUNT_URL = /^https:\/\/acme-v02\.api\.letsencrypt\.
  *   -c callsStages=staging -c stagingCallsIssuer=<url>@sha256:<hex> [-c stagingCallsIssuerFile=<path>]
  *   -c stagingCallsTurnImage=ghcr.io/vettid/vettid-calls/turn@sha256:<hex>   (builds the TURN server)
  *   -c stagingCallsRenewer=<url>@sha256:<hex> [-c stagingCallsRenewerFile=<path>]   (the certificate renewer, §8.5)
+
+ *   -c stagingCallsAcmeAccount=https://acme-v02.api.letsencrypt.org/acme/acct/<n>   (its schedule, CAA, alarms)
  *
  * cdk.json carries staging's pins (the issuer, the renewer, the TURN image,
  * the ACME account), so a staging command needs no -c of its own. Without a
  * `…File`, an archive is read from callsArchiveDir(), where
  * `npm run calls:fetch` puts it after checking its SHA-256.
- *   -c stagingCallsAcmeAccount=https://acme-v02.api.letsencrypt.org/acme/acct/<n>   (its schedule, CAA, alarms)
  *
  * There is no production calling service (CALLS-PLAN D25: production's DNS
  * Firewall does not admit its name, and production has no `calls_url`), so

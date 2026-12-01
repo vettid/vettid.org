@@ -7,7 +7,7 @@
  * written, and a kept file is checked again before it is reused. The stacks
  * check the file's SHA-256 against the pin once more when they read it.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { CALLS_ARCHIVE_PIN, callsArchivePath } from './config';
@@ -29,7 +29,24 @@ export const httpFetch: Fetcher = async (url) => {
     bytes: async () => {
       const len = Number(res.headers.get('content-length') ?? '0');
       if (len > MAX_ARCHIVE_BYTES) throw new Error(`${len} bytes, more than ${MAX_ARCHIVE_BYTES}`);
-      return new Uint8Array(await res.arrayBuffer());
+      // Read in chunks and stop past the limit, whether or not the server
+      // said how long the body is.
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      if (res.body) {
+        const reader = res.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.length;
+          if (total > MAX_ARCHIVE_BYTES) {
+            await reader.cancel();
+            throw new Error(`more than ${MAX_ARCHIVE_BYTES} bytes`);
+          }
+          chunks.push(value);
+        }
+      }
+      return new Uint8Array(Buffer.concat(chunks));
     },
   };
 };
@@ -60,8 +77,12 @@ export async function fetchArchive(pin: string, get: Fetcher = httpFetch): Promi
   const got = sha256(body);
   if (got !== want) throw new Error(`${url}: SHA-256 is ${got}, the pin is ${want}; nothing written`);
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, body, { flag: 'wx' });
-  renameSync(tmp, path);
+  const tmp = `${path}.${randomBytes(8).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmp, body, { flag: 'wx' });
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
   return { path, state: 'downloaded' };
 }

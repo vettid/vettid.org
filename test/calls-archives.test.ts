@@ -107,5 +107,12 @@ describe("cdk.json's staging pins", () => {
     expect(c.renewer).toBeDefined();
     expect(c.turnImage).toMatch(/@sha256:[0-9a-f]{64}$/);
     expect(c.acmeAccount).toMatch(/^https:\/\/acme-v02\.api\.letsencrypt\.org\/acme\/acct\/[0-9]+$/);
+    // The RUNBOOK's stub commands: the committed issuer emptied, the stub on;
+    // the renewer and its account stay as committed.
+    const stub = loadConfig(new cdk.App({ context: { ...calls, stage: 'staging', callsIssuerStub: 'true', stagingCallsIssuer: '' } }).node).calls!;
+    expect(stub.issuer).toEqual({ kind: 'stub' });
+    expect(stub.renewer).toBeDefined();
+    // Without emptying it, the stub beside the real issuer is refused.
+    expect(() => loadConfig(new cdk.App({ context: { ...calls, stage: 'staging', callsIssuerStub: 'true' } }).node)).toThrow(/never runs beside/);
   });
 });
