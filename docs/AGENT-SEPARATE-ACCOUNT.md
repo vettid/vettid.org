@@ -1,8 +1,8 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
-version: 0.1.5
-date: 2026-11-22
+version: 0.1.6
+date: 2026-12-01
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
@@ -10,6 +10,22 @@ related:
   - AGENT-PLAN.md (0.1.21) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.93.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.6: 2026-12-01, erratum from what the CI probe measured on
+    windows-2025 (vettid/vettid-agent#77 at 2a614e3; lead's calls GC
+    #21723, #21631). §2 "A run ends with everything it started", on
+    Windows: the connector's service cannot read other accounts'
+    tokens, so it cannot find a runner's processes by SID. **The run's
+    job is the boundary**: the slot is reused once the job is closed
+    and confirmed empty, and the SID sweep moves to the elevated
+    `status` and repair. Scheduled tasks are **prevented** rather than
+    cleaned up: at install each runner gets a deny entry on the two
+    Tasks folders, which `status` re-checks. The residue list changes
+    to what was measured: Run keys and `C:\Users\Public` can't be
+    written by a run (nothing to remove), and `%windir%\Temp` can be,
+    so the service removes the runner's entries there. §3: the
+    station entries are added and removed per runner under one lock,
+    never saved and restored. §9: a note on how decision 6 a is met
+    on Windows. Nothing else changes.
   - 0.1.5: 2026-11-22, erratum (VAULT-MESSAGING 0.93.2, AGENT-PLAN
     0.1.21; owner-approved card GC #16477). §6 "Outputs": the reserved
     Windows names are VAULT-MESSAGING §10.11's list, which the note now
@@ -175,12 +191,43 @@ in this mode.
   When a run ends, the slot is not used again until every process of
   its account is gone: on Linux each run is its own cgroup (the run
   helper's service with `Delegate=yes`), killed as a whole; on macOS
-  every process of the runner uid is killed and the kill confirmed; on
-  Windows the run's job refuses breakaway, and every process whose
-  token has the runner's SID is ended. Then the runner's scheduled
-  tasks, its Run keys, and its files in `/tmp`, `/var/tmp`, `/dev/shm`
-  and `C:\Users\Public` are removed. A slot whose cleanup cannot be
-  confirmed stays out of use, and `status` says so. Tests: a daemon
+  every process of the runner uid is killed and the kill confirmed.
+  Then the runner's files in `/tmp`, `/var/tmp` and `/dev/shm` are
+  removed. **On Windows the run's job is the boundary (0.1.6).** Every
+  process of the run is in its kill-on-close job, which refuses
+  breakaway. The slot is used again once the job is closed and its
+  process list is confirmed empty. The connector's service cannot find
+  a runner's processes by SID: it can list them, but it is refused
+  their tokens (measured by vettid/vettid-agent#77). So nothing outside
+  the job may start one:
+  - **Scheduled tasks are prevented:** at install, each runner gets
+    the deny entry `(D;CI;0x40116;;;<runner SID>)` on
+    `C:\Windows\System32\Tasks` and `C:\Windows\Tasks` (add file, add
+    subfolder, write EA, write attributes, WRITE_DAC), removed at
+    uninstall. Measured: with it, every way a runner tried to create a
+    task or task folder was refused (`schtasks /create`, `/xml`,
+    `/ru`, a folder of its own); a runner without it still could, and
+    the folders' descriptors came back exactly after removal.
+    `Register-ScheduledTask` (CIM) and WMI's `Win32_Process.Create`
+    are refused to a runner anyway (measured). The elevated `status`
+    re-checks the entries. If one is missing, it says so and tells
+    the service, which refuses runs until `install` or the repair
+    restores it. A
+    Windows update resetting those folders' descriptors is not
+    measured; the re-check covers it.
+  - **The elevated `status` and repair sweep by SID:** they end every
+    process whose token has a runner's SID (an administrator can open
+    them; measured). A slot whose runner still has a process at that
+    sweep stays out of use until it is gone.
+  - **What a run can leave, as measured:** a run cannot create a Run
+    key (with no profile loaded, `HKCU` is `.DEFAULT`, and the create
+    is refused) or write in `C:\Users\Public` (the restricted token
+    has no INTERACTIVE), so there is nothing to remove there. It can
+    write in `%windir%\Temp`, so at the slot's release the service
+    removes the entries there that the runner owns.
+
+  On every platform, a slot whose cleanup cannot be confirmed stays
+  out of use, and `status` says so. Tests: a daemon
   forked by one run is gone before the next run starts.
 - **What the separation gives.** The agent can still call every tool:
   reaching the tools is its job, and the vault's rules decide what it
@@ -332,7 +379,11 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   (READ_CONTROL, WINSTA_ACCESSGLOBALATOMS, WINSTA_EXITWINDOWS), the
   measured minimum (0x37F, 0x2003A and 0x2005A fail), removed after the
   run; it is never 0xF037F, which would give WRITE_DAC and WRITE_OWNER
-  on the shared station. The job's UI limits stop clipboard, atom and handle sharing. The per-run desktop's access list is SYSTEM, the service's SID, and that runner's SID, with the runner's entry exactly 0x83 (DESKTOP_READOBJECTS, DESKTOP_CREATEWINDOW and DESKTOP_WRITEOBJECTS; measured by vettid/vettid-agent#60 at 380958b as the narrowest that lets user32 and ole32 initialize: without READOBJECTS or WRITEOBJECTS user32 fails, and without CREATEWINDOW ole32 is refused; no standard right is needed, and HOOKCONTROL, JOURNALRECORD, JOURNALPLAYBACK, ENUMERATE, CREATEMENU and SWITCHDESKTOP are never granted). The desktop is closed after the run, and the connector creates no windows on the shared station. Window messages between processes on the run's
+  on the shared station. **The service adds and removes each runner's
+  station entry under one lock, and never saves and restores the
+  station's access list (0.1.6):** measured by vettid/vettid-agent#77,
+  concurrent edits lost and left entries, and a save-and-restore
+  around one run drops the entry of a run still going. The job's UI limits stop clipboard, atom and handle sharing. The per-run desktop's access list is SYSTEM, the service's SID, and that runner's SID, with the runner's entry exactly 0x83 (DESKTOP_READOBJECTS, DESKTOP_CREATEWINDOW and DESKTOP_WRITEOBJECTS; measured by vettid/vettid-agent#60 at 380958b as the narrowest that lets user32 and ole32 initialize: without READOBJECTS or WRITEOBJECTS user32 fails, and without CREATEWINDOW ole32 is refused; no standard right is needed, and HOOKCONTROL, JOURNALRECORD, JOURNALPLAYBACK, ENUMERATE, CREATEMENU and SWITCHDESKTOP are never granted). The desktop is closed after the run, and the connector creates no windows on the shared station. Window messages between processes on the run's
   desktop are untried (low risk: a detached program has no peer window
   in its job, and other desktops are out of reach). Without a desktop, programs that
   load user32 fail at start (0xC0000142). `lpDesktop` is never null; a
@@ -811,7 +862,9 @@ The owner answered "rec" to questions 1–8 (thread
 - **4 c:** macOS runs and proxies wait for signed builds;
 - **5 b:** the service starts on demand;
 - **6 a:** two runner slots, a slot reused only once every process of
-  the previous run is confirmed gone;
+  the previous run is confirmed gone (on Windows, 0.1.6: the run's
+  job, closed and confirmed empty, with task creation denied to
+  runners and the SID sweep in the elevated `status` and repair; §2);
 - **7 a:** `pair`, `forget` and `share` need an administrator;
 - **8 a:** hardened profiles plus pinned control files, as a general
   mechanism for non-coding agents too;
