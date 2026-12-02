@@ -14,12 +14,16 @@ export interface VettidOrgSnacksStackProps extends cdk.StackProps {
   readonly config: AppConfig;
 }
 
-/** Per-IP request budgets over a 5-minute window (WAF rate-based rules). */
+/**
+ * Per-IP request budgets (WAF rate-based rules): `limit` requests per
+ * `windowSec`. WAF accepts no limit under 10 and windows of 60, 120, 300 or
+ * 600 s, so "5 session starts per 5 minutes" is written as 10 per 10 minutes.
+ */
 export const SNACKS_RATE_LIMITS = {
   /** POST /api/sessions: a presenter starts a handful. */
-  sessions: 20,
+  sessions: { limit: 10, windowSec: 600 },
   /** Everything under /api/*: the session view polls every 2 s (150 per 5 min), plus the agent and a class's phones. */
-  api: 1500,
+  api: { limit: 1500, windowSec: 300 },
 };
 
 /**
@@ -99,13 +103,16 @@ export class VettidOrgSnacksStack extends cdk.Stack {
       // No sampled requests and no WAF log: they would keep viewers' addresses.
       sampledRequestsEnabled: false,
     });
-    const rateLimit = (ruleName: string, priority: number, limit: number, scopeDownStatement: wafv2.CfnWebACL.StatementProperty): wafv2.CfnWebACL.RuleProperty => ({
+    const rateLimit = (ruleName: string, priority: number, { limit, windowSec }: { limit: number; windowSec: number }, scopeDownStatement: wafv2.CfnWebACL.StatementProperty): wafv2.CfnWebACL.RuleProperty => {
+      if (limit < 10 || ![60, 120, 300, 600].includes(windowSec)) throw new Error(`${ruleName}: WAF needs a limit of 10 or more and a window of 60, 120, 300 or 600 s`);
+      return {
       name: ruleName,
       priority,
       action: { block: { customResponse: { responseCode: 429 } } },
-      statement: { rateBasedStatement: { limit, aggregateKeyType: 'IP', evaluationWindowSec: 300, scopeDownStatement } },
+      statement: { rateBasedStatement: { limit, aggregateKeyType: 'IP', evaluationWindowSec: windowSec, scopeDownStatement } },
       visibilityConfig: visibility(`${name}-${ruleName}`),
-    });
+      };
+    };
     const webAcl = new wafv2.CfnWebACL(this, 'WebAcl', {
       name,
       scope: 'CLOUDFRONT',
@@ -127,8 +134,11 @@ export class VettidOrgSnacksStack extends cdk.Stack {
       webAclArn: webAcl.attrArn,
       apiOriginDomain: cdk.Fn.select(2, cdk.Fn.split('/', api.apiEndpoint)),
       apiOriginHeaders: { 'X-Origin-Verify': originSecret.secretValue.unsafeUnwrap() },
-      // The snack URLs answer browsers with a page and agents with JSON.
-      apiForwardHeaders: ['Accept'],
+      // All the service reads: the body's type, and Accept (the snack URLs
+      // answer browsers with a page, agents with JSON). No viewer address.
+      apiForwardHeaders: ['Content-Type', 'Accept'],
+      // No CloudFront access logs: the site keeps no viewer addresses.
+      accessLogs: false,
     });
 
     new cdk.CfnOutput(this, 'Url', { value: `https://${host}/` });

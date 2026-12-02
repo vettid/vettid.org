@@ -33,6 +33,14 @@ describe('VettidOrgSnacksStack', () => {
     t.hasResourceProperties('AWS::Route53::RecordSet', { Name: 'snacks.vettid.org.', Type: 'A' });
   });
 
+  test('no CloudFront access logs and no viewer address forwarded (the site keeps no addresses)', () => {
+    const dist = Object.values<any>(t.findResources('AWS::CloudFront::Distribution'))[0].Properties.DistributionConfig;
+    expect(dist.Logging).toBeUndefined();
+    expect(Object.keys(t.findResources('AWS::S3::Bucket'))).toHaveLength(1);
+    const policy = Object.values<any>(t.findResources('AWS::CloudFront::OriginRequestPolicy'))[0].Properties.OriginRequestPolicyConfig;
+    expect(policy.HeadersConfig.Headers).toEqual(['Content-Type', 'Accept']);
+  });
+
   test('/s/<id> is the session view (edge function)', () => {
     const fns = Object.values<any>(t.findResources('AWS::CloudFront::Function'));
     expect(fns).toHaveLength(1);
@@ -42,8 +50,10 @@ describe('VettidOrgSnacksStack', () => {
   test('WAF rate limits per address, with no sampled requests or log (no addresses kept)', () => {
     const acl = Object.values<any>(t.findResources('AWS::WAFv2::WebACL'))[0].Properties;
     expect(acl.Scope).toBe('CLOUDFRONT');
-    expect(acl.Rules.map((r: any) => [r.Statement.RateBasedStatement.Limit, r.Statement.RateBasedStatement.ScopeDownStatement.ByteMatchStatement.SearchString]))
-      .toEqual([[SNACKS_RATE_LIMITS.sessions, '/api/sessions'], [SNACKS_RATE_LIMITS.api, '/api/']]);
+    const rb = (r: any) => r.Statement.RateBasedStatement;
+    expect(acl.Rules.map((r: any) => [rb(r).Limit, rb(r).EvaluationWindowSec, rb(r).ScopeDownStatement.ByteMatchStatement.SearchString]))
+      .toEqual([[10, 600, '/api/sessions'], [1500, 300, '/api/']]);
+    expect(SNACKS_RATE_LIMITS.sessions).toEqual({ limit: 10, windowSec: 600 });
     for (const r of acl.Rules) expect(r.VisibilityConfig.SampledRequestsEnabled).toBe(false);
     t.resourceCountIs('AWS::WAFv2::LoggingConfiguration', 0);
   });

@@ -31,10 +31,18 @@ export interface StaticSiteProps {
   /** Extra headers CloudFront adds to /api/* origin requests (e.g. an origin-verify secret). */
   readonly apiOriginHeaders?: Record<string, string>;
   /**
-   * Viewer headers forwarded to the API beyond the standard set (e.g.
-   * `Accept`, for an API that answers browsers with HTML).
+   * The viewer headers forwarded to the API, replacing the standard set
+   * (Content-Type, X-VettID-CSRF, X-VettID-App, CloudFront-Viewer-Address),
+   * e.g. `['Content-Type', 'Accept']` for an API that needs neither the
+   * apps' headers nor the viewer's address. Default: the standard set.
    */
   readonly apiForwardHeaders?: string[];
+  /**
+   * CloudFront standard access logs (with viewer addresses) in a private
+   * per-site bucket, 90 days. Default true; false for a site that promises
+   * to keep no addresses (no log bucket is created).
+   */
+  readonly accessLogs?: boolean;
   /**
    * Path prefixes served by one page, e.g. `{ '/s/': '/s/index.html' }`:
    * every request under the prefix gets that page (a client-side route
@@ -130,7 +138,8 @@ export function isExcludedSitePath(relPath: string): boolean {
  */
 export class StaticSite extends Construct {
   readonly bucket: s3.Bucket;
-  readonly logBucket: s3.Bucket;
+  /** Undefined when `accessLogs` is false. */
+  readonly logBucket?: s3.Bucket;
   readonly distribution: cloudfront.Distribution;
 
   constructor(scope: Construct, id: string, props: StaticSiteProps) {
@@ -150,14 +159,17 @@ export class StaticSite extends Construct {
     // CloudFront writes them with an ACL grant, so the bucket must keep ACLs
     // enabled (OBJECT_WRITER). Still private (BLOCK_ALL), TLS-only, SSE-S3.
     // Raw request logs keep 90 days (logging spec §5); cookies never logged.
-    this.logBucket = new s3.Bucket(this, 'LogBucket', {
-      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      enforceSSL: true,
-      objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
-      lifecycleRules: [{ expiration: cdk.Duration.days(90) }],
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
-    });
+    const accessLogs = props.accessLogs ?? true;
+    if (accessLogs) {
+      this.logBucket = new s3.Bucket(this, 'LogBucket', {
+        blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+        encryption: s3.BucketEncryption.S3_MANAGED,
+        enforceSSL: true,
+        objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
+        lifecycleRules: [{ expiration: cdk.Duration.days(90) }],
+        removalPolicy: cdk.RemovalPolicy.RETAIN,
+      });
+    }
 
     const certificate = new acm.Certificate(this, 'Certificate', {
       domainName: props.hostName,
@@ -307,7 +319,7 @@ function handler(event) {
         comment: `${props.hostName} /api/*`,
         cookieBehavior: cloudfront.OriginRequestCookieBehavior.all(),
         queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.all(),
-        headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList('Content-Type', 'X-VettID-CSRF', 'X-VettID-App', 'CloudFront-Viewer-Address', ...(props.apiForwardHeaders ?? [])),
+        headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList(...(props.apiForwardHeaders ?? ['Content-Type', 'X-VettID-CSRF', 'X-VettID-App', 'CloudFront-Viewer-Address'])),
       });
       additionalBehaviors['/api/*'] = {
         origin: new origins.HttpOrigin(props.apiOriginDomain, { customHeaders: props.apiOriginHeaders }),
@@ -330,10 +342,14 @@ function handler(event) {
       priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
       defaultRootObject: 'index.html',
       webAclId: props.webAclArn,
-      enableLogging: true,
-      logBucket: this.logBucket,
-      logFilePrefix: 'cloudfront/',
-      logIncludesCookies: false, // logging spec §5
+      ...(accessLogs
+        ? {
+            enableLogging: true,
+            logBucket: this.logBucket,
+            logFilePrefix: 'cloudfront/',
+            logIncludesCookies: false, // logging spec §5
+          }
+        : { enableLogging: false }),
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(this.bucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
