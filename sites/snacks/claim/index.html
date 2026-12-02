@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0b12">
+  <title>Load your vault · VettID snack machine</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="stylesheet" href="/assets/fonts.css">
+  <link rel="stylesheet" href="/assets/snacks.css">
+  <script type="module" src="/js/claim.js"></script>
+</head>
+<body class="page">
+  <main class="start claim" id="main">
+    <h1>Load your vault</h1>
+    <p class="lede" id="claim-lede">This code gives the snack machine's two keys to one phone, once. Copy each key into your VettID vault as its own item.</p>
+    <p><button type="button" class="btn" id="claim-btn" hidden>Get the keys</button></p>
+    <p class="status" id="claim-status" role="status"></p>
+    <ul class="keys" id="keys" hidden></ul>
+    <p class="note" id="claim-note" hidden>Make two items in your vault, <strong>Cookie key</strong> and <strong>Cake key</strong>, and paste each key into its item's secret field. Keep this page open until both are in; it will not show them again. The keys are demo values with no use outside this game.</p>
+  </main>
+</body>
+</html>

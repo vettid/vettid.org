@@ -18,6 +18,7 @@ const FONTS = readdirSync(join(SRC, 'fonts')).map((f) => `fonts/${f}`);
 const TARGETS = {
   'sites/account/assets': ['fonts.css', 'favicon.svg', 'favicon.png', 'logo-192.png', 'vettid-horizontal-transparent.svg', 'vettid-horizontal-transparent-on-light.svg', ...FONTS],
   'sites/admin': ['favicon.svg', 'favicon.png'],
+  'sites/snacks/assets': ['fonts.css', 'favicon.svg', 'favicon.png', 'vettid-horizontal-transparent.svg', ...FONTS],
 };
 
 const check = process.argv.includes('--check');
