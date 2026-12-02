@@ -1,10 +1,10 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import { createHmac } from 'node:crypto';
 import { mockClient } from 'aws-sdk-client-mock';
-import { DeleteCommand, DynamoDBDocumentClient, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, DynamoDBDocumentClient, GetCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { createApp } from '../../lambda/snacks/app';
-import { DATA_PREFIX, LIMITS, decodeProof, hmac, proofMatches, signedData } from '../../lambda/snacks/core';
-import { DynamoStore } from '../../lambda/snacks/dynamo-store';
+import { DATA_PREFIX, LIMITS, StoreBusy, decodeProof, hmac, proofMatches, signedData } from '../../lambda/snacks/core';
+import { CONFLICT_RETRIES, DynamoStore } from '../../lambda/snacks/dynamo-store';
 import { MemoryStore } from '../../lambda/snacks/memory-store';
 
 const ORIGIN = 'https://snacks.vettid.org';
@@ -329,6 +329,38 @@ describe('secrets never leave', () => {
     expect(logs).toEqual(['{"route":"error","status":500,"error":"Boom"}']);
   });
 
+  it('a busy store is a 503 "try again", never a limit, and a vend is never served unrecorded', async () => {
+    const { id, cookie } = await startAndClaim();
+    const busyStore = Object.assign(Object.create(store), { recordAttempt: async () => 'busy' });
+    const busy = createApp({ store: busyStore, origin: ORIGIN, now: () => clock, log: (l) => logs.push(JSON.stringify(l)) });
+    const ch = await call('POST', `/api/s/${id}/cookie/challenge`);
+    const r = await busy(event('POST', `/api/s/${id}/cookie`, { body: { challenge: ch.body.challenge, proof: vaultSign(cookie, ch.body.data) } }));
+    expect(r.statusCode).toBe(503);
+    expect(r.headers?.['retry-after']).toBe('1');
+    expect(String(r.body)).toMatch(/busy/);
+    expect(String(r.body)).not.toMatch(/limit|cookie\./);
+    const busyChallenges = createApp({ store: Object.assign(Object.create(store), { issueChallenge: async () => 'busy' }), origin: ORIGIN });
+    expect((await busyChallenges(event('POST', `/api/s/${id}/cookie/challenge`))).statusCode).toBe(503);
+    const thrown = createApp({ store: Object.assign(Object.create(store), { countSessionStart: async () => { throw new StoreBusy(); } }), origin: ORIGIN });
+    expect((await thrown(event('POST', '/api/sessions'))).statusCode).toBe(503);
+  });
+
+  it('the X-Forwarded-For CloudFront adds is never logged', async () => {
+    const { id, cookie } = await startAndClaim();
+    const xff = '203.0.113.77, 198.51.100.9';
+    const before = logs.length;
+    await app(event('GET', `/api/s/${id}/cookie`, { headers: { 'x-forwarded-for': xff } }));
+    await app(event('GET', `/api/s/${id}/history`, { headers: { 'x-forwarded-for': xff } }));
+    const ch = await app(event('POST', `/api/s/${id}/cookie/challenge`, { headers: { 'x-forwarded-for': xff } }));
+    const c = JSON.parse(String(ch.body));
+    await app(event('POST', `/api/s/${id}/cookie`, { headers: { 'x-forwarded-for': xff }, body: { challenge: c.challenge, proof: vaultSign(cookie, c.data) } }));
+    expect(logs.length - before).toBe(4);
+    for (const l of logs) {
+      expect(l).not.toContain('203.0.113.77');
+      expect(l).not.toContain('198.51.100.9');
+    }
+  });
+
   it('refuses requests without the origin-verify header', async () => {
     const guarded = createApp({ store, origin: ORIGIN, originSecret: async () => 'v'.repeat(48) });
     expect((await guarded(event('POST', '/api/sessions'))).statusCode).toBe(403);
@@ -340,7 +372,49 @@ describe('secrets never leave', () => {
 describe('DynamoStore conditions', () => {
   const ddb = mockClient(DynamoDBDocumentClient);
   beforeEach(() => ddb.reset());
-  const ds = () => new DynamoStore('snacks', ddb as unknown as DynamoDBDocumentClient);
+  let waits: number[];
+  beforeEach(() => { waits = []; });
+  const ds = () => new DynamoStore('snacks', ddb as unknown as DynamoDBDocumentClient, { sleep: async (ms) => { waits.push(ms); } });
+  const cancelled = (...codes: string[]) => Object.assign(new Error('cancelled'), { name: 'TransactionCanceledException', CancellationReasons: codes.map((Code) => ({ Code })) });
+  const session = { pk: 'S#S', sk: 'S', id: 'S', created_ms: Date.now(), key_cookie: 'k', key_cake: 'k', claim_id: 'C', claim_hash: 'h' };
+
+  it('a transaction conflict is retried, then succeeds (not a limit)', async () => {
+    ddb.on(TransactWriteCommand).rejectsOnce(cancelled('None', 'TransactionConflict')).rejectsOnce(cancelled('TransactionConflict', 'None')).resolves({});
+    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'cookie', outcome: 'Valid token' })).toBe('ok');
+    expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(3);
+    expect(waits).toHaveLength(2);
+    for (const w of waits) expect(w >= 20 && w <= 100).toBe(true);
+  });
+
+  it('conflicts that never clear are "busy", never "limit"', async () => {
+    ddb.on(TransactWriteCommand).rejects(cancelled('TransactionConflict', 'None'));
+    ddb.on(GetCommand).resolves({ Item: session });
+    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'cookie', outcome: 'No token' })).toBe('busy');
+    expect(await ds().issueChallenge('S', 'cookie', 'C', Date.now())).toBe('busy');
+    expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(2 * (CONFLICT_RETRIES + 1));
+  });
+
+  it('only ConditionalCheckFailed in the reasons is a limit (or gone)', async () => {
+    ddb.on(TransactWriteCommand).rejects(cancelled('ConditionalCheckFailed', 'None'));
+    ddb.on(GetCommand).resolvesOnce({ Item: session }).resolvesOnce({});
+    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'cookie', outcome: 'No token' })).toBe('limit');
+    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'cookie', outcome: 'No token' })).toBe('gone');
+    expect(waits).toHaveLength(0);
+  });
+
+  it('other cancellation reasons are errors, not limits', async () => {
+    ddb.on(TransactWriteCommand).rejects(cancelled('ThrottlingError', 'None'));
+    await expect(ds().recordAttempt('S', { at_ms: 1, snack: 'cookie', outcome: 'No token' })).rejects.toMatchObject({ name: 'TransactionCanceledException' });
+  });
+
+  it('a conflicting single write is retried, and throws StoreBusy when it never clears', async () => {
+    const conflict = () => Object.assign(new Error('c'), { name: 'TransactionConflictException' });
+    ddb.on(DeleteCommand).rejectsOnce(conflict()).resolves({});
+    expect(await ds().consumeChallenge('S', 'cookie', 'C', 1)).toBe(true);
+    ddb.reset();
+    ddb.on(DeleteCommand).rejects(conflict());
+    await expect(ds().consumeChallenge('S', 'cookie', 'C', 1)).rejects.toBeInstanceOf(StoreBusy);
+  });
   const ccf = () => Object.assign(new Error('ccf'), { name: 'ConditionalCheckFailedException' });
 
   it('consumes a challenge with one conditional delete (single use, unexpired, same snack)', async () => {

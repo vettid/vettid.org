@@ -8,7 +8,7 @@ import {
   TransactWriteCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
-import { Attempt, Counters, LIMITS, OUTCOMES, SessionRecord, Snack, SnackStore, WriteResult, emptyCounters, outcomeCounter } from './core';
+import { Attempt, Counters, LIMITS, OUTCOMES, SessionRecord, Snack, SnackStore, StoreBusy, WriteResult, emptyCounters, outcomeCounter } from './core';
 
 /**
  * The snack store in one DynamoDB table (pk, sk; TTL attribute `ttl`, in
@@ -22,66 +22,108 @@ import { Attempt, Counters, LIMITS, OUTCOMES, SessionRecord, Snack, SnackStore, 
  *
  * Every item expires with its session (24 h); DynamoDB's TTL can lag, so
  * every read and write also checks the session's age itself.
+ *
+ * A failed condition (a cap, a used challenge, a gone session) and a
+ * conflict with a concurrent write on the same item are told apart: a
+ * transaction is cancelled for either, so its CancellationReasons decide.
+ * Only ConditionalCheckFailed means limit or gone; a TransactionConflict
+ * is retried (5 times, 20-100 ms apart, jittered) and then reported as
+ * busy (503), never as a limit.
  */
+
+/** What one conditional write came to. */
+type Write<T> = { kind: 'ok'; out: T } | { kind: 'condition' } | { kind: 'busy' };
+
+export interface DynamoStoreOptions {
+  /** For the tests: the wait between retries. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Retries after a conflict before the store reports busy. */
+export const CONFLICT_RETRIES = 5;
 export class DynamoStore implements SnackStore {
   constructor(
     private readonly tableName: string,
     private readonly ddb: DynamoDBDocumentClient = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
       marshallOptions: { removeUndefinedValues: true },
     }),
+    private readonly opts: DynamoStoreOptions = {},
   ) {}
 
   private static ttl(ms: number): number {
     return Math.ceil(ms / 1000);
   }
 
-  private static isConditionFailure(e: unknown): boolean {
-    const name = (e as { name?: string })?.name;
-    return name === 'ConditionalCheckFailedException' || name === 'TransactionCanceledException';
+  /** A write's error: a failed condition, a conflict worth retrying, or anything else (thrown). */
+  static classify(e: unknown): 'condition' | 'conflict' | 'other' {
+    const err = e as { name?: string; CancellationReasons?: { Code?: string }[] };
+    if (err?.name === 'ConditionalCheckFailedException') return 'condition';
+    if (err?.name === 'TransactionConflictException') return 'conflict';
+    if (err?.name === 'TransactionCanceledException') {
+      const codes = (err.CancellationReasons ?? []).map((r) => r?.Code);
+      if (codes.includes('ConditionalCheckFailed')) return 'condition';
+      if (codes.includes('TransactionConflict')) return 'conflict';
+    }
+    return 'other';
+  }
+
+  /** Sends a conditional write, retrying conflicts. */
+  private async write<T>(send: () => Promise<T>): Promise<Write<T>> {
+    const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return { kind: 'ok', out: await send() };
+      } catch (e) {
+        const kind = DynamoStore.classify(e);
+        if (kind === 'condition') return { kind: 'condition' };
+        if (kind !== 'conflict') throw e;
+        if (attempt >= CONFLICT_RETRIES) return { kind: 'busy' };
+        await sleep(20 + Math.floor(Math.random() * 81));
+      }
+    }
   }
 
   async countSessionStart(minute: number, cap: number, expiresMs: number): Promise<boolean> {
-    try {
-      await this.ddb.send(new UpdateCommand({
-        TableName: this.tableName,
-        Key: { pk: `RATE#${minute}`, sk: 'R' },
-        UpdateExpression: 'ADD n :one SET #ttl = :ttl',
-        ConditionExpression: 'attribute_not_exists(n) OR n < :cap',
-        ExpressionAttributeNames: { '#ttl': 'ttl' },
-        ExpressionAttributeValues: { ':one': 1, ':cap': cap, ':ttl': DynamoStore.ttl(expiresMs) },
-      }));
-      return true;
-    } catch (e) {
-      if (DynamoStore.isConditionFailure(e)) return false;
-      throw e;
-    }
+    const w = await this.write(() => this.ddb.send(new UpdateCommand({
+      TableName: this.tableName,
+      Key: { pk: `RATE#${minute}`, sk: 'R' },
+      UpdateExpression: 'ADD n :one SET #ttl = :ttl',
+      ConditionExpression: 'attribute_not_exists(n) OR n < :cap',
+      ExpressionAttributeNames: { '#ttl': 'ttl' },
+      ExpressionAttributeValues: { ':one': 1, ':cap': cap, ':ttl': DynamoStore.ttl(expiresMs) },
+    })));
+    if (w.kind === 'busy') throw new StoreBusy();
+    return w.kind === 'ok';
   }
 
   async createSession(s: SessionRecord): Promise<void> {
     const ttl = DynamoStore.ttl(s.created_ms + LIMITS.sessionTtlMs);
-    await this.ddb.send(new TransactWriteCommand({
-      TransactItems: [
-        {
-          Put: {
-            TableName: this.tableName,
-            Item: {
-              pk: `S#${s.id}`, sk: 'S', id: s.id, created_ms: s.created_ms,
-              key_cookie: s.key_cookie, key_cake: s.key_cake,
-              claim_id: s.claim_id, claim_hash: s.claim_hash,
-              ...s.counters, ttl,
-            },
-            ConditionExpression: 'attribute_not_exists(pk)',
+    const w = await this.write(() => this.ddb.send(new TransactWriteCommand({
+    TransactItems: [
+      {
+        Put: {
+          TableName: this.tableName,
+          Item: {
+            pk: `S#${s.id}`, sk: 'S', id: s.id, created_ms: s.created_ms,
+            key_cookie: s.key_cookie, key_cake: s.key_cake,
+            claim_id: s.claim_id, claim_hash: s.claim_hash,
+            ...s.counters, ttl,
           },
+          ConditionExpression: 'attribute_not_exists(pk)',
         },
-        {
-          Put: {
-            TableName: this.tableName,
-            Item: { pk: `C#${s.claim_id}`, sk: 'C', session_id: s.id, ttl },
-            ConditionExpression: 'attribute_not_exists(pk)',
-          },
+      },
+      {
+        Put: {
+          TableName: this.tableName,
+          Item: { pk: `C#${s.claim_id}`, sk: 'C', session_id: s.id, ttl },
+          ConditionExpression: 'attribute_not_exists(pk)',
         },
-      ],
-    }));
+      },
+    ],
+    })));
+    if (w.kind === 'busy') throw new StoreBusy();
+    // 128 random bits each: a taken id is not worth handling.
+    if (w.kind === 'condition') throw new Error('session or claim id taken');
   }
 
   private static toSession(item: Record<string, any>): SessionRecord {
@@ -105,20 +147,17 @@ export class DynamoStore implements SnackStore {
   }
 
   async markClaimed(sessionId: string, claimId: string, nowMs: number): Promise<SessionRecord | undefined> {
-    try {
-      const r = await this.ddb.send(new UpdateCommand({
-        TableName: this.tableName,
-        Key: { pk: `S#${sessionId}`, sk: 'S' },
-        UpdateExpression: 'SET claimed_ms = :now',
-        ConditionExpression: 'claim_id = :cid AND attribute_not_exists(claimed_ms) AND created_ms > :claimCutoff',
-        ExpressionAttributeValues: { ':now': nowMs, ':cid': claimId, ':claimCutoff': nowMs - LIMITS.claimTtlMs },
-        ReturnValues: 'ALL_NEW',
-      }));
-      return r.Attributes ? DynamoStore.toSession(r.Attributes) : undefined;
-    } catch (e) {
-      if (DynamoStore.isConditionFailure(e)) return undefined;
-      throw e;
-    }
+    const w = await this.write(() => this.ddb.send(new UpdateCommand({
+      TableName: this.tableName,
+      Key: { pk: `S#${sessionId}`, sk: 'S' },
+      UpdateExpression: 'SET claimed_ms = :now',
+      ConditionExpression: 'claim_id = :cid AND attribute_not_exists(claimed_ms) AND created_ms > :claimCutoff',
+      ExpressionAttributeValues: { ':now': nowMs, ':cid': claimId, ':claimCutoff': nowMs - LIMITS.claimTtlMs },
+      ReturnValues: 'ALL_NEW',
+    })));
+    if (w.kind === 'busy') throw new StoreBusy();
+    if (w.kind === 'condition') return undefined;
+    return w.out.Attributes ? DynamoStore.toSession(w.out.Attributes) : undefined;
   }
 
   /** The session's update condition: it exists and is under 24 h old. */
@@ -131,48 +170,41 @@ export class DynamoStore implements SnackStore {
 
   async issueChallenge(sessionId: string, snack: Snack, challenge: string, nowMs: number): Promise<WriteResult> {
     const expires = nowMs + LIMITS.challengeTtlMs;
-    try {
-      await this.ddb.send(new TransactWriteCommand({
-        TransactItems: [
-          {
-            Update: {
-              TableName: this.tableName,
-              Key: { pk: `S#${sessionId}`, sk: 'S' },
-              UpdateExpression: 'ADD challenges :one',
-              ConditionExpression: `${DynamoStore.liveCondition} AND (attribute_not_exists(challenges) OR challenges < :cap)`,
-              ExpressionAttributeValues: { ':one': 1, ':cutoff': nowMs - LIMITS.sessionTtlMs, ':cap': LIMITS.challenges },
-            },
+    const w = await this.write(() => this.ddb.send(new TransactWriteCommand({
+      TransactItems: [
+        {
+          Update: {
+            TableName: this.tableName,
+            Key: { pk: `S#${sessionId}`, sk: 'S' },
+            UpdateExpression: 'ADD challenges :one',
+            ConditionExpression: `${DynamoStore.liveCondition} AND (attribute_not_exists(challenges) OR challenges < :cap)`,
+            ExpressionAttributeValues: { ':one': 1, ':cutoff': nowMs - LIMITS.sessionTtlMs, ':cap': LIMITS.challenges },
           },
-          {
-            Put: {
-              TableName: this.tableName,
-              Item: { pk: `S#${sessionId}`, sk: `CH#${challenge}`, snack, expires_ms: expires, ttl: DynamoStore.ttl(expires) },
-              ConditionExpression: 'attribute_not_exists(pk)',
-            },
+        },
+        {
+          Put: {
+            TableName: this.tableName,
+            Item: { pk: `S#${sessionId}`, sk: `CH#${challenge}`, snack, expires_ms: expires, ttl: DynamoStore.ttl(expires) },
+            ConditionExpression: 'attribute_not_exists(pk)',
           },
-        ],
-      }));
-      return 'ok';
-    } catch (e) {
-      if (DynamoStore.isConditionFailure(e)) return this.limitOrGone(sessionId);
-      throw e;
-    }
+        },
+      ],
+    })));
+    if (w.kind === 'ok') return 'ok';
+    if (w.kind === 'busy') return 'busy';
+    return this.limitOrGone(sessionId);
   }
 
   async consumeChallenge(sessionId: string, snack: Snack, challenge: string, nowMs: number): Promise<boolean> {
-    try {
-      // Single use: only one delete can satisfy the condition.
-      await this.ddb.send(new DeleteCommand({
-        TableName: this.tableName,
-        Key: { pk: `S#${sessionId}`, sk: `CH#${challenge}` },
-        ConditionExpression: 'attribute_exists(pk) AND snack = :snack AND expires_ms > :now',
-        ExpressionAttributeValues: { ':snack': snack, ':now': nowMs },
-      }));
-      return true;
-    } catch (e) {
-      if (DynamoStore.isConditionFailure(e)) return false;
-      throw e;
-    }
+    // Single use: only one delete can satisfy the condition.
+    const w = await this.write(() => this.ddb.send(new DeleteCommand({
+      TableName: this.tableName,
+      Key: { pk: `S#${sessionId}`, sk: `CH#${challenge}` },
+      ConditionExpression: 'attribute_exists(pk) AND snack = :snack AND expires_ms > :now',
+      ExpressionAttributeValues: { ':snack': snack, ':now': nowMs },
+    })));
+    if (w.kind === 'busy') throw new StoreBusy();
+    return w.kind === 'ok';
   }
 
   async recordAttempt(sessionId: string, a: Attempt): Promise<WriteResult> {
@@ -182,37 +214,34 @@ export class DynamoStore implements SnackStore {
     if (capped) adds.push('attempts :one');
     if (a.outcome === OUTCOMES.valid) adds.push(`${a.snack === 'cookie' ? 'served_cookie' : 'served_cake'} :one`);
     const sk = `A#${String(a.at_ms).padStart(13, '0')}#${randomBytes(4).toString('hex')}`;
-    try {
-      await this.ddb.send(new TransactWriteCommand({
-        TransactItems: [
-          {
-            Update: {
-              TableName: this.tableName,
-              Key: { pk: `S#${sessionId}`, sk: 'S' },
-              UpdateExpression: `ADD ${adds.join(', ')}`,
-              ConditionExpression: capped
-                ? `${DynamoStore.liveCondition} AND (attribute_not_exists(attempts) OR attempts < :cap)`
-                : DynamoStore.liveCondition,
-              ExpressionAttributeValues: {
-                ':one': 1,
-                ':cutoff': a.at_ms - LIMITS.sessionTtlMs,
-                ...(capped ? { ':cap': LIMITS.attempts } : {}),
-              },
+    const w = await this.write(() => this.ddb.send(new TransactWriteCommand({
+      TransactItems: [
+        {
+          Update: {
+            TableName: this.tableName,
+            Key: { pk: `S#${sessionId}`, sk: 'S' },
+            UpdateExpression: `ADD ${adds.join(', ')}`,
+            ConditionExpression: capped
+              ? `${DynamoStore.liveCondition} AND (attribute_not_exists(attempts) OR attempts < :cap)`
+              : DynamoStore.liveCondition,
+            ExpressionAttributeValues: {
+              ':one': 1,
+              ':cutoff': a.at_ms - LIMITS.sessionTtlMs,
+              ...(capped ? { ':cap': LIMITS.attempts } : {}),
             },
           },
-          {
-            Put: {
-              TableName: this.tableName,
-              Item: { pk: `S#${sessionId}`, sk, at_ms: a.at_ms, snack: a.snack, outcome: a.outcome, ttl: DynamoStore.ttl(a.at_ms + LIMITS.sessionTtlMs) },
-            },
+        },
+        {
+          Put: {
+            TableName: this.tableName,
+            Item: { pk: `S#${sessionId}`, sk, at_ms: a.at_ms, snack: a.snack, outcome: a.outcome, ttl: DynamoStore.ttl(a.at_ms + LIMITS.sessionTtlMs) },
           },
-        ],
-      }));
-      return 'ok';
-    } catch (e) {
-      if (DynamoStore.isConditionFailure(e)) return this.limitOrGone(sessionId);
-      throw e;
-    }
+        },
+      ],
+    })));
+    if (w.kind === 'ok') return 'ok';
+    if (w.kind === 'busy') return 'busy';
+    return this.limitOrGone(sessionId);
   }
 
   async history(sessionId: string, limit: number): Promise<Attempt[]> {

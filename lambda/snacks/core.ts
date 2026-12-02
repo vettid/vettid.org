@@ -29,8 +29,12 @@ export const LIMITS = {
   attempts: 5_000,
   /**
    * A storage backstop only: challenges a session hands out. Each is one
-   * item with a 120 s TTL; the WAF per-address rule and the API throttle
-   * are the real limits, so one visitor cannot starve the agent.
+   * item with a 120 s TTL. With no per-session cap, one visitor's
+   * challenges cannot use up the agent's; the WAF holds each address to
+   * 1,500 requests per 5 minutes (5 a second), well under the API's
+   * 100 a second. Many addresses at once could still reach the API
+   * throttle (429s for everyone until it eases); the WAF and
+   * pay-per-request billing bound what that costs.
    */
   challenges: 100_000,
   /** Sessions the whole site starts in one minute. */
@@ -127,7 +131,16 @@ export interface Attempt {
   outcome: Outcome;
 }
 
-export type WriteResult = 'ok' | 'limit' | 'gone';
+/** 'busy': concurrent writes on the session kept conflicting; the caller answers 503. */
+export type WriteResult = 'ok' | 'limit' | 'gone' | 'busy';
+
+/** Thrown by a store when concurrent writes kept conflicting (answered 503, never as a limit). */
+export class StoreBusy extends Error {
+  constructor() {
+    super('store busy');
+    this.name = 'StoreBusy';
+  }
+}
 
 /**
  * What the service needs from storage. Every method that a limit or a

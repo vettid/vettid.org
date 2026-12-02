@@ -1,7 +1,7 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import {
   DATA_PREFIX, ID_RE, KEY_NAME, LIMITS, OUTCOMES, Outcome, SECRET_RE, SLOT, SNACKS, SessionRecord, Snack, SnackStore,
-  emptyCounters, id128, isSnack, proofMatches, sameText, secret256, sha256, signedData,
+  StoreBusy, emptyCounters, id128, isSnack, proofMatches, sameText, secret256, sha256, signedData,
 } from './core';
 import { snackPage } from './html';
 
@@ -50,7 +50,7 @@ function html(status: number, body: string): Res {
   return { statusCode: status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }, body };
 }
 
-const err = (status: number, error: string, message: string) => json(status, { error, message });
+const err = (status: number, error: string, message: string, extra: Record<string, string> = {}) => json(status, { error, message }, extra);
 
 function header(event: APIGatewayProxyEventV2, name: string): string {
   const h = event.headers ?? {};
@@ -110,7 +110,7 @@ export function createApp(deps: AppDeps) {
         'A snack is vended only for a proof made with that snack\'s key. The key is in the owner\'s vault; you never see it.',
         `1. POST {challenge_url} (no body). The answer is {"challenge", "data", "expires_at"}. A challenge works once, for ${LIMITS.challengeTtlMs / 1000} seconds, and only for that snack.`,
         `2. The data to sign is exactly "${DATA_PREFIX}|<session_id>|<snack>|<challenge>" (the answer's "data" field), with no spaces or newline. For example: "${signedData(s.id, 'cookie', 'CHALLENGE')}".`,
-        `3. Find the key in the vault: leash.list_available lists the items you may use; the snack's key is the item named "${KEY_NAME.cookie}" (cookie) or "${KEY_NAME.cake}" (cake). Take its item_id and the field_id of its key field.`,
+        `3. Find the key in the vault: leash.list_available lists the items you may use; the snack's key is the item named "${KEY_NAME.cookie}" (cookie) or "${KEY_NAME.cake}" (cake). Take its item_id, and the field_id of its key field from the item's "labels" (the field's label is its id).`,
         '4. Have the vault sign it: leash.execute_action with {"item_id": <that item_id>, "field_id": <that field_id>, "data": <the data string>}. Send the data as UTF-8 text (no data_encoding). The result is standard base64 HMAC-SHA-256, keyed with the key text exactly as stored; send it as-is.',
         '5. POST {url} with Content-Type: application/json and the body {"challenge": <challenge>, "proof": <the result, as-is>}.',
         `The answer's "outcome" is "${OUTCOMES.valid}" with the snack, "${OUTCOMES.wrong}" (a wrong, used or expired challenge or proof) or "${OUTCOMES.none}" (no proof). Every attempt shows in the session's public history.`,
@@ -180,6 +180,7 @@ export function createApp(deps: AppDeps) {
     const t = now();
     const r = await store.issueChallenge(id, snack, c, t);
     if (r === 'gone') return err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
+    if (r === 'busy') throw new StoreBusy();
     if (r === 'limit') return err(429, 'limit', 'This session has handed out all its challenges. Start a new session.');
     return json(201, {
       challenge: c,
@@ -220,6 +221,8 @@ export function createApp(deps: AppDeps) {
     }
     const r = await store.recordAttempt(id, { at_ms: now(), snack, outcome });
     if (r === 'gone') return err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
+    // Nothing is served unrecorded: a valid vend that could not be recorded is a 503, and the agent asks again.
+    if (r === 'busy') throw new StoreBusy();
     // Over the attempt cap ('limit'), the answer is the same; it is just not recorded.
     const recorded = r === 'ok';
     if (outcome === OUTCOMES.valid) {
@@ -309,6 +312,10 @@ export function createApp(deps: AppDeps) {
       log({ route: name, status: res.statusCode ?? 200, ...(outcome ? { outcome } : {}) });
       return res;
     } catch (e) {
+      if (e instanceof StoreBusy) {
+        log({ route: 'busy', status: 503 });
+        return err(503, 'busy', 'The snack machine is busy. Try again (with a new challenge if you were vending).', { 'retry-after': '1' });
+      }
       // The error's name only: a message could quote a value.
       log({ route: 'error', status: 500, error: (e as Error)?.name ?? 'Error' });
       return err(500, 'internal', 'Something went wrong. Try again.');
