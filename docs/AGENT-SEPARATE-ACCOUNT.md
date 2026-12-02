@@ -11,7 +11,7 @@ related:
   - VAULT-MESSAGING.md (0.93.2) §10.11 "Ways to use a secret"
 changelog:
   - 0.1.6: 2026-12-01/02, erratum from what the CI probe measured on
-    windows-2025 (vettid/vettid-agent#77, up to eda64bd, each claim
+    windows-2025 (vettid/vettid-agent#77, up to 915199b, each claim
     with its baseline and controls) and the owner's decisions b on
     Ground Control #21814 (a per-run logon lock) and b on #21903 (stop
     measuring existing tasks; fail secure instead), with the lead's
@@ -19,8 +19,9 @@ changelog:
     started", on Windows: the connector's service cannot find a
     runner's processes by SID, so **the run's job is the boundary**, and
     **each run's secret and program are bound to that run's own logon
-    SID** (decision 6 a's "confirmed gone" is met by the two together;
-    §9). Routes outside the job are listed with what was measured;
+    SID** (decision 6 a's "confirmed gone" is met by the two together,
+    but for the residual; §9). Routes outside the job are listed with
+    what was measured;
     scheduled-task creation is denied to runners at install, and
     existing task files and folders a runner could change are denied
     too; each run gets its own temporary folder; the SID sweep is in the
@@ -31,31 +32,58 @@ changelog:
     service cannot see those processes; the logon lock covers it, but
     for the residual below); the
     station entries are edited per runner under one lock. **After the
-    owner's a on #21985 and a on #22106 (2026-12-02):** §2 and §3 say
-    plainly what the logon lock does not cover (a process of that
+    owner's a on #21985, #22106 and #22151 (2026-12-02, "still accept;
+    narrow both windows and measure them in #77"):** §2 and §3 state
+    every window the logon lock does not cover: a process of that
     runner already outside a job can open the launcher from its
-    creation until a lock is put on it, and keep that handle; the
-    window's length is not measured; the earlier "about 100 ms" was
-    the probe's own polling interval), list each way out with what
-    closes it (or that nothing does), and add two locks, design to be
-    measured in vettid/vettid-agent#77 before anything is built: the
-    service locks the suspended launcher's process and first thread
-    before resuming it, and the launcher locks every thread it already
-    has (measured: its own lock left most of its threads open to
-    `THREAD_SET_CONTEXT`). The service takes the run's logon SID from
-    the launcher's as-created security descriptor, checked against
-    the launcher's report, and grants it on the secret and the run
-    folders before the resume. COM activation from a run is measured
-    as refused, against working controls (#77 at 06f4230), and the
-    routes say which token each ran under. Every folder the service
-    makes for a run (`work/` with `in/` and `out/`, `tmp/`, `HOME` or
-    `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`) grants that run's logon
-    SID Modify, never the runner's SID, with an inherit-only `OWNER
-    RIGHTS` entry of 0x120000 (the design rule taken from one measured
-    run), with what it does not cover; a folder the service cannot
-    empty keeps the slot out of use. Sentences that said the lock
-    covers "any process" or a leaked password are corrected. AGENT-PLAN
-    0.1.26 updates A3.10c's row to match.
+    creation until the service's lock (measured at 915199b: 0.0–0.6 ms
+    from `CreateProcessWithLogonW`'s return, 0.9–1.3 ms from the
+    kernel's creation; the earlier "about 100 ms" was the probe's own
+    polling interval) and the launcher's loader threads from the
+    resume until its thread lock (about 25 ms, inferred; to be
+    attacked in #77, with `MaxLoaderThreads=1` as the narrowing to
+    try), and keep that handle; the launcher's token is out of reach
+    after the service's lock (measured). Each way out is listed with
+    what closes it (or that nothing does); BITS and COM activation are
+    "refused where tried"; the per-run desktop, the station entry and
+    the report pipe, which grant the runner's SID, are named as
+    reachable. Locks, design to be measured in vettid/vettid-agent#77
+    before anything is built: the service locks the suspended
+    launcher's process and first thread before resuming it; the
+    launcher sets its default access list and then locks every thread
+    it already has (its own lock left most of its threads open to
+    `THREAD_SET_CONTEXT`; after the new lock an earlier logon opened 0
+    of 12, measured); the launcher locks the program's first thread
+    before it reports (measured: an earlier logon could resume it
+    before the service's checks) and sets the program token's own
+    list. Every lock and default list has a limited `OWNER RIGHTS`
+    entry with exact masks (measured at 915199b), and §2 says why. The
+    service takes the run's logon SID from the launcher's as-created
+    security descriptor (exactly one `S-1-5-5-x-y` entry; its read
+    measured), grants it on the run folders before the launcher's
+    resume, compares it with the launcher's report before the
+    program's resume, and only then grants the secret; the launcher's
+    `lpCurrentDirectory` is its own folder; the new failure steps
+    refuse the run. "Refused every open" of the program is narrowed to
+    the opens tried (its query-limited open and `THREAD_RESUME` on its
+    later threads are not refused). COM activation from a run is
+    measured as refused, against working controls (#77 at 06f4230),
+    and the routes say which token each ran under. Every folder the
+    service makes for a run (`work/` and `work/out/`, `tmp/`, `HOME`
+    or `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`) grants that run's
+    logon SID Modify, never the runner's SID, with an inherit-only
+    `OWNER RIGHTS` entry of 0x120000 (measured with the service-read
+    SID at 915199b); Modify is design, with git and node measured
+    working and Python's `tempfile.mkdtemp` failing; `work/in/` has
+    its own read-only list, like `secret/`; cleanup never follows a
+    reparse point; a folder the service cannot empty, a runtime's
+    private folder being the common case, keeps the slot out of use.
+    OpenSSH refuses a service-owned key, so the `file` secret's
+    ownership for ssh keys is open and `ssh -i` with a `file` secret
+    is not supported on Windows until #77 settles it. Sentences that
+    said the lock covers "any process" or a leaked password are
+    corrected. AGENT-PLAN 0.1.26 updates A3.10c's row and §4.9 to
+    match.
   - 0.1.5: 2026-11-22, erratum (VAULT-MESSAGING 0.93.2, AGENT-PLAN
     0.1.21; owner-approved card GC #16477). §6 "Outputs": the reserved
     Windows names are VAULT-MESSAGING §10.11's list, which the note now
@@ -223,9 +251,9 @@ in this mode.
   helper's service with `Delegate=yes`), killed as a whole; on macOS
   every process of the runner uid is killed and the kill confirmed.
   Then the runner's files in `/tmp`, `/var/tmp` and `/dev/shm` are
-  removed. **On Windows (0.1.6) two things together meet this, with one
-  residual the owner accepted (below): the run's job, and a lock on the
-  run's own logon.**
+  removed. **On Windows (0.1.6) two things together meet this, with a
+  residual the owner accepted, every window of it stated (below): the
+  run's job, and a lock on the run's own logon.**
   - **The job is the boundary for what the service can see.** Every
     process of the run is in its kill-on-close job, which refuses
     breakaway (measured). At the run's end the service terminates the
@@ -248,59 +276,133 @@ in this mode.
     by the launcher **before** `CreateProcessAsUser` (§3). Measured:
     the same logon opens the program and reads the secret (the
     positive control); a process from an earlier or later logon of
-    the same runner, and the other runner, are refused every open, of
-    the program's threads too. A lock added after start is **not**
-    relied on: measured, a process of another logon could then
-    rewrite the program's access list and open most of its threads.
+    the same runner, and the other runner, are refused the secret and
+    **the opens of the program that were tried**: its process for the
+    VM, duplicate-handle and query rights, `WRITE_DAC` and
+    `WRITE_OWNER`, and its threads for `THREAD_SET_CONTEXT` (0 of 8;
+    vettid/vettid-agent#77 at eda64bd). **Not refused, said plainly**
+    (measured at 915199b): the `OWNER RIGHTS` entry's 0x1000 lets any
+    logon of the runner open the program's process for
+    `PROCESS_QUERY_LIMITED_INFORMATION`, and on a thread 0x1000 is
+    `THREAD_RESUME`, so another logon can resume the program's later
+    threads (its first thread is locked, §3 (c)). `OpenProcessToken`
+    on the program is refused (measured); the program token's own
+    access list could not be read (not shown), so the launcher sets it
+    (§3 (c); design, to be measured in #77). A lock added after start
+    is **not** relied on: measured, a process of another logon could
+    then rewrite the program's access list and open most of its
+    threads.
   - **Where the service gets the logon SID, and in what order (design;
-    to be measured in vettid/vettid-agent#77, owner's a on #22106).**
-    The service cannot read the launcher's token (measured), so it
-    takes the run's logon SID from the **launcher process's
-    as-created security descriptor**, which names it (seen in
-    #77's log; the service's own read of it is to be measured), and
-    checks it against the SID the launcher reports. A missing SID, one
-    not of the form `S-1-5-5-x-y`, or a mismatch refuses the run with
-    §11's "The program could not be started safely (<step>)." The
-    order: seclogon creates the launcher **suspended**; the service
-    reads the SID, adds that SID's entries to the secret's and the run
-    folders' access lists (until then they grant SYSTEM,
-    Administrators and the service only), locks the launcher (next
-    bullet), and only then resumes it. The launcher opens `cwd` and
-    starts the program after that. The SID is otherwise the launcher's
-    claim, and is sound under the same condition as the residual.
+    to be measured in vettid/vettid-agent#77, owner's a on #22106 and
+    #22151).** The service cannot read the launcher's token (measured:
+    its `OpenProcessToken` is refused), so it takes the run's logon
+    SID from the **launcher process's as-created security
+    descriptor**, which must hold **exactly one** `S-1-5-5-x-y` entry
+    (measured at 915199b: the SID the service read there equals the
+    one an administrator read from the launcher's token). The order:
+    seclogon creates the launcher **suspended**, with
+    `lpCurrentDirectory` the launcher's own administrator-only folder
+    (never a run folder); the service assigns it to the run's job,
+    reads the SID, adds that SID's entries to the run folders' access
+    lists (until then they grant SYSTEM, Administrators and the
+    service only), applied with propagation to anything already in
+    them (the inputs written into `work/in/` before the grant get the
+    entry that way; or the service writes them after the grant),
+    locks the launcher's process and first thread (next bullet), and
+    only then resumes it. The launcher opens `cwd` and starts the
+    program after that, and its report carries the logon SID (§3
+    (d)). The service compares that SID with the descriptor's
+    **before** it resumes the program, and only after they match does
+    it add the SID's entry to the secret (or write the secret): the
+    launcher never needs the secret. A descriptor read that fails, no
+    single `S-1-5-5-x-y` entry, a grant that fails, or a mismatch
+    refuses the run with §11's "The program could not be started
+    safely (<step>)."; on a mismatch the service removes the grants
+    it made and closes the job. The descriptor can be changed by a
+    handle taken in the first window below (inferred), so the SID is
+    sound under the same condition as the residual.
   - **What the logon lock does not cover (said plainly; the owner
-    accepted it, decisions a on Ground Control #21985 and #22106).**
-    The launcher is created by Windows' seclogon as the runner, and
-    any other process of the same runner account can open it with
-    full access from its creation until a lock is put on it; a handle
-    taken then keeps working after every later lock (measured by
-    vettid/vettid-agent#77, with the launcher held suspended; **how
-    long that window is in practice is not measured**). The service
-    cannot give the launcher an access list at creation or change its
-    token (measured: opening the token for `TOKEN_ADJUST_DEFAULT` is
-    refused). The launcher's own lock (§3 (b)) covers its process and
-    token, **not its threads**: measured, after that lock an earlier
-    logon of the same runner still opened 10 of the launcher's 11
-    threads for `THREAD_SET_CONTEXT`, and 5 of 10 when the launcher
-    had first set its own default access list. Control of a thread is
-    control of the launcher, and with it the run's secret and
-    program. **So two more locks are required (design; owner's a on
-    #22106; the run is refused until #77 measures them):** (1) the
-    service, before it resumes the suspended launcher, sets the
-    access lists of the launcher's process and first thread to grant
-    SYSTEM, the service and the run's logon SID (its handles carry
-    the rights: 0x1fffff, measured); (2) the launcher, after setting
-    its token's default access list (§3 (b)), sets the access list of
-    **every thread it already has** the same way, so no thread made
-    before the change stays open. What remains: **a process of that
-    runner already outside a job when the launcher is created can
-    open it before the service's lock and keep that handle**, and
-    take over the run. **So the logon lock holds only while no
-    process of that runner has left a job.** The ways out, and what
-    closes each:
+    accepted it, decisions a on Ground Control #21985, #22106 and
+    #22151, the last on 2026-12-02: "still accept; narrow both windows
+    and measure them in #77").** The launcher is created by Windows'
+    seclogon as the runner, and any other process of the same runner
+    account can open it with full access until a lock is put on it; a
+    handle taken then keeps working after every later lock (measured
+    by vettid/vettid-agent#77, with the launcher held suspended). The
+    service cannot give the launcher an access list at creation or
+    change its token (measured: opening the token for
+    `TOKEN_ADJUST_DEFAULT` is refused). The launcher's own lock (§3
+    (b)) covers its process and token, **not its threads**: measured,
+    after that lock an earlier logon of the same runner still opened
+    10 of the launcher's 11 threads for `THREAD_SET_CONTEXT`, and 5 of
+    10 when the launcher had first set its own default access list.
+    Control of a thread is control of the launcher, and with it the
+    run's secret and program. **So two more locks are required
+    (design; owner's a on #22106; the run is refused until #77
+    measures them), each list with a limited `OWNER RIGHTS` entry:**
+    1. the service, before it resumes the suspended launcher, sets the
+       access list of the launcher's process to
+       `D:P(A;;FA;;;<logon SID>)(A;;FA;;;SY)(A;;0x121001;;;<service>)(A;;0x100000;;;OW)`
+       and of its first thread to the same logon SID and SYSTEM
+       entries with `(A;;0x120801;;;<service>)(A;;0x100800;;;OW)` (its
+       handles from `CreateProcessWithLogonW` carry the rights:
+       0x1fffff, measured);
+    2. the launcher sets its token's default access list to the logon
+       SID, SYSTEM, the service as the program's list has it
+       (0x101001, §3 (c)) and `OWNER RIGHTS` 0x101000, then sets the
+       access list of **every thread it already has** to the service's
+       thread list above, so no thread made before the change stays
+       open.
+
+    **Why the `OWNER RIGHTS` entry:** without one, the runner, as the
+    object's owner, keeps `READ_CONTROL|WRITE_DAC` and can rewrite the
+    list (measured on the program, Ground Control #21887). **The masks
+    are measured** (#77 at 915199b): the service set the lists above;
+    after the launcher's thread lock an earlier logon of the same
+    runner opened 0 of 12 launcher threads for `THREAD_SET_CONTEXT`
+    and 0 of 12 for `WRITE_DAC` (the same logon, the control: 11 of 11
+    for `THREAD_SET_CONTEXT`); after each lock an earlier logon was
+    refused `WRITE_DAC|READ_CONTROL` and `WRITE_OWNER` on the
+    launcher's process and every thread; and on the launcher
+    `PROCESS_QUERY_LIMITED_INFORMATION` is refused and
+    `OpenProcessToken` gets no handle.
+
+    **What remains, every window stated** (#77 at 915199b; labels
+    kept apart):
+    - **from the launcher's creation until the service's lock:**
+      measured 0.0–0.6 ms from `CreateProcessWithLogonW`'s return to
+      the lock, over five runs, and 0.9–1.3 ms from the kernel's
+      creation of the process (this includes seclogon's own work; the
+      creation stamp's precision is unknown);
+    - **the launcher's loader threads, from the resume until the
+      launcher's thread lock:** measured, the launcher has 1 thread at
+      the resume, 107.6 ms after the create; by its own reads it has 7
+      at `main` (119 ms), 6 of them loader threads with the runner's
+      default access list, all 7 locked by 132 ms, and later 12, all
+      with the `OWNER RIGHTS` entry. So the loader threads are open for
+      about 25 ms (inferred; not yet attacked; to be attacked and
+      measured in #77, with `MaxLoaderThreads=1` as the narrowing to
+      try);
+    - **the launcher's token:** out of reach after the service's lock
+      (measured, above), so it is open only in the first window.
+
+    A handle taken in a window persists. The condition is the same for
+    each: **only a process of that runner already outside a job when
+    the launcher is created** can use them, and with one it can take
+    over the run. **So the logon lock holds only while no process of
+    that runner has left a job.** Narrowing either window is design,
+    measured in #77 before anything is built (#22151 a). **Other
+    per-run objects grant the runner's SID, not the logon SID,** and
+    are reachable by such a process too: the per-run desktop (0x83),
+    the runner's entry on the service's window station (0x20060) and
+    the report pipe (§3). The ways out, and what closes each:
     - the kill-on-close job that refuses breakaway: closed (measured);
-    - WMI, BITS, seclogon and COM activation from a run: closed
-      (measured; next bullet says under which token);
+    - WMI and seclogon from a run: closed (measured, under both
+      tokens; next bullet);
+    - BITS and COM activation from a run: refused where tried
+      (measured; the kinds tried and the tokens below); §3's caveat
+      stands: a COM class whose launch permission grants Authenticated
+      Users, Everyone or Users is treated as launchable;
     - scheduled tasks: creation closed (measured); changes to existing
       task files closed by design, **not measured** (owner's b on
       #21903);
@@ -315,27 +417,44 @@ in this mode.
     The other designs, a fresh runner account per run made by a
     privileged helper, or one slot with an administrator's check
     before each reuse, were not chosen (#21985, #22106).
-  - **Files a run creates are bound to its logon too (0.1.6, from one
-    measured run):** a file the program creates is owned by the
-    runner, and an owner may rewrite a file's access list. Measured
-    once (vettid/vettid-agent#77 at 06f4230): another logon of the
-    same runner was refused a plain read of the run's file in a
-    locked folder, but opened it as owner for exactly
-    `WRITE_DAC|READ_CONTROL`, rewrote its access list and read it;
-    with an inherited `OWNER RIGHTS` entry of 0x120000 on the folder
-    the same open was refused. (The folder's logon SID in that run was
-    reported by the launcher, not read by the service, so this is
-    taken as the design rule until #77 credits it.) **So every folder
-    the service makes for a run**, `work/` (the default `cwd`, with
-    `in/` and `out/`), `tmp/` (the temporary folder), `HOME` or
-    `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`, is owned by the
-    service, with a protected access list of: SYSTEM, Administrators
-    and the service, full control, inherited by files and subfolders;
-    **that run's logon SID**, Modify (no `WRITE_DAC` or
-    `WRITE_OWNER`), inherited; never the runner's SID; and an
-    inherit-only `OWNER RIGHTS` entry of 0x120000 (READ_CONTROL and
-    SYNCHRONIZE), so whatever the run creates there **with inherited
-    security** gives its owner no `WRITE_DAC` or `WRITE_OWNER`. Not
+  - **Files a run creates are bound to its logon too (0.1.6):** a file
+    the program creates is owned by the runner, and an owner may
+    rewrite a file's access list. Measured (vettid/vettid-agent#77 at
+    06f4230, and again at 915199b with the folder's logon SID read by
+    the service): in a folder with no `OWNER RIGHTS` entry, an earlier
+    logon of the same runner was refused a plain read of the run's
+    file, but opened it as owner for `WRITE_DAC`, rewrote its access
+    list and read it; with an inherited `OWNER RIGHTS` entry of
+    0x120000 on the folder the same open was refused, and so it was in
+    a subfolder that inherited the entry; the program made, reopened,
+    wrote, read and deleted its own file there, and the service
+    removed the subtree. **So every folder the service makes for a
+    run**, `work/` (the default `cwd`) and `work/out/`, `tmp/` (the
+    temporary folder), `HOME` or `USERPROFILE`, `APPDATA` and
+    `LOCALAPPDATA`, is owned by the service, with a protected access
+    list of: SYSTEM, Administrators and the service, full control,
+    inherited by files and subfolders; **that run's logon SID**,
+    Modify (0x1301bf; no `WRITE_DAC` or `WRITE_OWNER`), inherited;
+    never the runner's SID; and an inherit-only `OWNER RIGHTS` entry
+    of 0x120000 (READ_CONTROL and SYNCHRONIZE), so whatever the run
+    creates there **with inherited security** gives its owner no
+    `WRITE_DAC` or `WRITE_OWNER`. **`work/in/`** has its own protected
+    list, like `secret/`: SYSTEM, Administrators and the service, and
+    that run's logon SID with read and execute only, so the inputs
+    written there are read-only to the program (§6).
+    **Modify is design; tool runs under these lists were measured**
+    (#77 at 915199b): git (a commit included) and node work; Python's
+    `tempfile.mkdtemp` **fails** (exit 1; the cause is not yet shown
+    and is being measured). OpenSSH (System32, 9.5p2) refuses a key
+    file owned by the service that grants read only to the logon SID
+    ("bad permissions" from `ssh-keygen -y`, "Permission denied
+    (publickey)" from `ssh -i`), while a key owned by the user passes;
+    git's own ssh does not check. **So the `file` secret's ownership
+    for ssh keys is open**, being measured in #77 (owned by the
+    runner's SID with the logon SID read, SYSTEM, Administrators and
+    `OWNER RIGHTS` 0x120000; the same without Administrators; the
+    logon SID only). **Until it is settled, `ssh -i` with a `file`
+    secret is not supported on Windows.** Not
     covered, said plainly: an object the program creates with its own
     protected access list (some runtimes do this for private
     folders), or a file moved in from elsewhere on the volume, keeps
@@ -346,9 +465,16 @@ in this mode.
     so what a run writes there is open to any logon of that runner;
     this rule covers only the run's own folders. The secret folder
     keeps its own list (above). At the run's end the service empties
-    and deletes every run folder; a folder it cannot empty (for
-    example a subfolder the run made with its own access list) keeps the slot out of use, and
-    `status` names it, until the elevated repair removes it.
+    and deletes every run folder. **Cleanup never follows a reparse
+    point:** the service opens every entry with
+    `FILE_FLAG_OPEN_REPARSE_POINT`, removes a reparse point itself, as
+    the service, and never descends through one. A folder it cannot
+    empty keeps the slot out of use, and `status` names it, until the
+    elevated repair removes it (it fails secure). **The common case is
+    a runtime's private folder:** one a program makes with its own
+    protected access list (for example Python 3.13 and later,
+    `os.mkdir(mode=0o700)`), which the service may not be able to
+    empty.
   - **Routes outside the job, as measured** (each from a run, with
     controls): WMI `ConnectServer` and seclogon were refused under both
     the program's restricted token and the launcher's unrestricted
@@ -474,9 +600,18 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   secondary-logon service: `CreateProcessWithLogonW` with the runner's
   name and password (the password the connector keeps under its DPAPI),
   `dwLogonFlags` exactly 0 (never `LOGON_NETCREDENTIALS_ONLY`, which
-  would run as the connector; no profile), `CREATE_NO_WINDOW` (seclogon refuses `DETACHED_PROCESS` for it; the launcher is a GUI-subsystem executable, so the flag is ignored and not relied on, measured by vettid/vettid-agent#60), the run's own desktop (`lpDesktop`
-  is never null), suspended, assigned to the run's kill-on-close job (one job per run),
-  then resumed. **The job is mandatory** (the service cannot end a
+  would run as the connector; no profile), `CREATE_NO_WINDOW` (seclogon
+  refuses `DETACHED_PROCESS` for it; the launcher is a GUI-subsystem
+  executable, so the flag is ignored and not relied on, measured by
+  vettid/vettid-agent#60), the run's own desktop (`lpDesktop`
+  is never null), suspended, with `lpCurrentDirectory` the launcher's
+  own administrator-only folder (never a run folder). Then, in this
+  order (0.1.6, design, to be measured in vettid/vettid-agent#77):
+  the service assigns it to the run's kill-on-close job (one job per
+  run), reads the run's logon SID from its as-created descriptor and
+  grants it on the run folders (§2), locks the launcher's process and
+  first thread (§2), and only then resumes it. **The job is mandatory**
+  (the service cannot end a
   program without it), with no breakaway and the UI limits
   `JOB_OBJECT_UILIMIT_HANDLES`, `GLOBALATOMS`, `DESKTOP`,
   `READCLIPBOARD`, `WRITECLIPBOARD`, `EXITWINDOWS`, `SYSTEMPARAMETERS`
@@ -499,27 +634,146 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   them for `THREAD_SET_CONTEXT` after it), so (0.1.6, design, owner's
   a on #22106, to be measured in vettid/vettid-agent#77) the launcher
   **first** sets its token's default access list to the run's logon
-  SID, SYSTEM and the service, **then sets the access list of every
-  thread it already has** the same way, and only then the lock above;
-  and the **service** has already locked the launcher's process and
-  first thread before resuming it (§2). Opens taken between the
-  launcher's creation and the service's lock persist: the residual
-  stated in §2 (owner's a, #21985, #22106). (c) The launcher opens
-  and holds `cwd` (AGENT-PLAN §4.9) and builds a restricted token from
+  SID, SYSTEM, the service (0x101001, as the program's list) and
+  `OWNER RIGHTS` 0x101000, **then sets the access list of every
+  thread it already has** to the service's thread list (the logon
+  SID, SYSTEM, the service 0x120801 and `OWNER RIGHTS` 0x100800), and
+  only then the lock above; and the **service** has already locked
+  the launcher's process and first thread before resuming it (§2;
+  the masks measured in #77 at 915199b). Without an `OWNER RIGHTS`
+  entry the runner, as owner, keeps `READ_CONTROL|WRITE_DAC` (§2).
+  The windows that remain, from the launcher's creation until the
+  service's lock and its loader threads from the resume until its
+  thread lock, and a handle taken in them, which persists, are the
+  residual stated in §2 (owner's a, #21985, #22106, #22151).
+  (c) The launcher opens and holds `cwd` (AGENT-PLAN §4.9) and builds a
+  restricted token from
   its own: every privilege removed but `SeChangeNotifyPrivilege`, and
   INTERACTIVE deny-only (LOCAL is absent on the run's desktop, so no
   LOCAL step is needed). It starts the program with `CreateProcessAsUser`
   on that token, **suspended** and **`DETACHED_PROCESS`**, with
   `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` limited to the standard handles,
-  in the held folder. The program token's default access list (0.1.6, the per-run logon lock of §2) grants that run's logon SID, SYSTEM and `OWNER RIGHTS` 0x101000, set by the launcher before `CreateProcessAsUser`, never added after start, and also grants the service's SID SYNCHRONIZE, QUERY_LIMITED_INFORMATION and TERMINATE (0x101001), and the launcher sets the program thread's access list to give the service SYNCHRONIZE, QUERY_LIMITED_INFORMATION and THREAD_SUSPEND_RESUME (not through the default list, since 0x2 on a process is CREATE_THREAD). The default list (0x101001 to the service) also applies to objects the program creates without an access list; that is harmless. (d) The launcher reports the program's
-  process and thread ids to the service and **exits**. The service waits
+  in the held folder. The program token's default access list (0.1.6,
+  the per-run logon lock of §2) grants that run's logon SID, SYSTEM and
+  `OWNER RIGHTS` 0x101000, set by the launcher before
+  `CreateProcessAsUser`, never added after start, and also grants the
+  service's SID SYNCHRONIZE, QUERY_LIMITED_INFORMATION and TERMINATE
+  (0x101001), and the launcher sets the program thread's access list to
+  give the service SYNCHRONIZE, QUERY_LIMITED_INFORMATION and
+  THREAD_SUSPEND_RESUME (not through the default list, since 0x2 on a
+  process is CREATE_THREAD). The default list (0x101001 to the service)
+  also applies to objects the program creates without an access list;
+  that is harmless. **The program's first thread (0.1.6):** the launcher
+  sets that thread's access list, the service's entry above plus the
+  logon SID, SYSTEM and `OWNER RIGHTS` 0x100800 (as the service's
+  thread list of §2), **before it reports**, so no other logon of the
+  runner can resume the program
+  before the service's checks (design, to be measured in #77). Measured
+  at 915199b: under the default list's `OWNER RIGHTS` 0x101000, 0x1000
+  on a thread is `THREAD_RESUME`, and an earlier logon resumed the
+  program's suspended first thread before the service's image and job
+  checks (the launcher's own resume then saw a count of 0). **Said
+  plainly:** the program's later threads keep the default list, so any
+  logon of the runner can resume them (`THREAD_RESUME`), and can open
+  the program's process for `PROCESS_QUERY_LIMITED_INFORMATION`
+  (measured: that open succeeds; `OpenProcessToken` on the program is
+  refused). The program token's own access list could not be read (not
+  shown), so the launcher sets it before `CreateProcessAsUser`: SYSTEM,
+  the logon SID and `OWNER RIGHTS` with `TOKEN_QUERY` at most (design,
+  to be measured in #77). (d) The launcher reports the program's
+  process and thread ids and the run's logon SID (0.1.6) to the
+  service and **exits**. The service waits
   for the launcher's exit, closes its handles to it, and **waits until
-  the job's process list is exactly the program** (a belt: the GUI-subsystem launcher has no conhost). It checks `GetProcessIdOfThread(th) == pid`, `IsProcessInJob` and the program's image (`QueryFullProcessImageNameW`, measured possible) against the pinned file, and only then resumes the program. The service's own read of the image decides; the launcher's check is a pre-check. **Output:** the
+  the job's process list is exactly the program** (a belt: the
+  GUI-subsystem launcher has no conhost). It compares the reported logon
+  SID with the as-created descriptor's, and only after they match adds
+  the SID's entry to the secret (or writes the secret; §2; 0.1.6,
+  design). It checks `GetProcessIdOfThread(th) == pid`, `IsProcessInJob`
+  and the program's image (`QueryFullProcessImageNameW`, measured
+  possible) against the pinned file, and only then resumes the program.
+  The service's own read of the image decides; the launcher's check is a
+  pre-check. **Output:** the
   service creates the standard pipes and passes them through the
   launcher's standard handles to the program (measured by vettid/vettid-agent#60: the service creates them non-inheritable and passes them with `STARTF_USESTDHANDLES` to `CreateProcessWithLogonW`; they arrive at the launcher as inheritable handles either way, and the launcher passes them in the program's handle list; output from the launcher and the program reaches the service after the launcher exits); with `DETACHED_PROCESS`
   there is no console, and no conhost exists while the program runs
   (measured: the job holds only the program). (e) The read-only folder
-  check (`AccessCheck`) uses the program's token, not the launcher's. (f) **Order in the launcher (0.1.19, second review round):** after the lock, `OpenProcessToken` on itself is denied (measured by vettid/vettid-agent#60), so it opens its token handle, with the rights `CreateRestrictedToken` needs, **before** the lock and builds the program's restricted token from that handle (measured: INTERACTIVE deny-only, `SeChangeNotifyPrivilege` only). **The launcher's conhost (0.1.19; measured by vettid/vettid-agent#60 at 380958b, windows-2025, asserted):** with `CREATE_NO_WINDOW` the launcher has a conhost, and it holds an INTERACTIVE-enabled copy of the unlocked token (measured). It was gone by the time the program ran in every run, but that depends on timing, not a guarantee. **Design (the lead's call):** the launcher is a **GUI-subsystem executable, built with `-ldflags -H=windowsgui`** (not a patched binary, which would break an Authenticode signature). It has no console and no conhost (measured with an equivalent subsystem-2 binary), and the lock, the handoff, the resume, the output and the report work the same (measured). `CREATE_NO_WINDOW` is ignored for a GUI image, so nothing relies on it. Fallbacks, if ever needed: `FreeConsole` ends the conhost at once (measured), or the launcher locks the conhost's process and token (measured). **The belt (keep):** the service resumes the program only once the job's process list is exactly the program. **The report channel (the lead's call, with the tightening; only the content and the two refusals were measured, by vettid/vettid-agent#60 at 380958b):** a per-run named pipe the service creates before the launcher starts: a random name of at least 48 bits, `FILE_FLAG_FIRST_PIPE_INSTANCE`, one instance, `PIPE_REJECT_REMOTE_CLIENTS`; its name is on the launcher's command line. Its access list grants the service and that runner only, the runner with write-only rights (no `FILE_CREATE_PIPE_INSTANCE`, 0x4). The service checks that `GetNamedPipeClientProcessId` equals the launcher's process id, and the launcher opens the pipe with exactly `FILE_WRITE_DATA|SYNCHRONIZE` and `SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION`, never `GENERIC_WRITE`: on a pipe GENERIC_WRITE includes 0x4 (FILE_APPEND_DATA, the same bit as `FILE_CREATE_PIPE_INSTANCE`), which the runner's entry withholds, so the open would be refused. The 48-bit name, the one instance, the write-only runner entry, the `GetNamedPipeClientProcessId` check and the SQOS flags are the lead's design, not measured. The launcher reports through it the `cwd` final path and whether it is listable, the lock's result, and the program's process and thread ids (these four measured), and the read-only `AccessCheck` result and the image's volume serial number and file index (§4.9; design, not measured). Another runner and a plain local user are refused both read and write (measured). The report is a claim: the service verifies the ids through the job, `GetProcessIdOfThread`, the creation time and the image. The standard handles are the program's alone. **Failure handling (the lead's call):** the launcher never starts the program unless the lock, the default access list and the thread's access list all succeeded, and it reports each result. On any failure, or on a timeout, the service closes the job (which kills everything in it), removes the station entry and the desktop, and refuses the run with the NEW §11 text "The program could not be started safely (<step>)."; `status` and the Event Log name the step. The failures covered: the lock or an access list failing; the restricted token or `CreateProcessAsUser` failing; the launcher exiting without a report; ids that fail `GetProcessIdOfThread`, `IsProcessInJob` or the image check; the job not coming down to exactly the program within 5 s; `ResumeThread` returning a count other than 1. Then the slot goes through its usual cleanup. **The setup steps before the launcher starts (the lead's call):** the desktop, the station entry, the report pipe (its creation, or a client process id that is not the launcher's), the output pipes, and the job with its assignment and its UI limits. A failure in any of them refuses the run with the same NEW text, naming the step, and whatever was made is removed. If removing the 0x20060 station entry or closing the desktop after a run fails, the slot stays out of use and `status` names it.
+  check (`AccessCheck`) uses the program's token, not the launcher's.
+  (f) **Order in the launcher (0.1.19, second review round):** after the
+  lock, `OpenProcessToken` on itself is denied (measured by
+  vettid/vettid-agent#60), so it opens its token handle, with the rights
+  `CreateRestrictedToken` needs, **before** the lock and builds the
+  program's restricted token from that handle (measured: INTERACTIVE
+  deny-only, `SeChangeNotifyPrivilege` only). **The launcher's conhost
+  (0.1.19; measured by vettid/vettid-agent#60 at 380958b, windows-2025,
+  asserted):** with `CREATE_NO_WINDOW` the launcher has a conhost, and
+  it holds an INTERACTIVE-enabled copy of the unlocked token (measured).
+  It was gone by the time the program ran in every run, but that depends
+  on timing, not a guarantee. **Design (the lead's call):** the launcher
+  is a **GUI-subsystem executable, built with `-ldflags -H=windowsgui`**
+  (not a patched binary, which would break an Authenticode signature).
+  It has no console and no conhost (measured with an equivalent
+  subsystem-2 binary), and the lock, the handoff, the resume, the output
+  and the report work the same (measured). `CREATE_NO_WINDOW` is ignored
+  for a GUI image, so nothing relies on it. Fallbacks, if ever needed:
+  `FreeConsole` ends the conhost at once (measured), or the launcher
+  locks the conhost's process and token (measured). **The belt (keep):**
+  the service resumes the program only once the job's process list is
+  exactly the program. **The report channel (the lead's call, with the
+  tightening; only the content and the two refusals were measured, by
+  vettid/vettid-agent#60 at 380958b):** a per-run named pipe the service
+  creates before the launcher starts: a random name of at least 48 bits,
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`, one instance,
+  `PIPE_REJECT_REMOTE_CLIENTS`; its name is on the launcher's command
+  line. Its access list grants the service and that runner only, the
+  runner with write-only rights (no `FILE_CREATE_PIPE_INSTANCE`, 0x4).
+  The service checks that `GetNamedPipeClientProcessId` equals the
+  launcher's process id, and the launcher opens the pipe with exactly
+  `FILE_WRITE_DATA|SYNCHRONIZE` and
+  `SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION`, never
+  `GENERIC_WRITE`: on a pipe GENERIC_WRITE includes 0x4
+  (FILE_APPEND_DATA, the same bit as `FILE_CREATE_PIPE_INSTANCE`), which
+  the runner's entry withholds, so the open would be refused. The 48-bit
+  name, the one instance, the write-only runner entry, the
+  `GetNamedPipeClientProcessId` check and the SQOS flags are the lead's
+  design, not measured. The launcher reports through it the `cwd` final
+  path and whether it is listable, the lock's result, and the program's
+  process and thread ids (these four measured), and the read-only
+  `AccessCheck` result and the image's volume serial number and file
+  index (§4.9; design, not measured). Another runner and a plain local
+  user are refused both read and write (measured). The report is a
+  claim: the service verifies the ids through the job,
+  `GetProcessIdOfThread`, the creation time and the image. The standard
+  handles are the program's alone. **Failure handling (the lead's
+  call):** the launcher never starts the program unless the lock, the
+  default access list and the thread's access list all succeeded (0.1.6:
+  and its own default list and thread lock), never reports success
+  unless the program token's list and the program's first-thread lock
+  succeeded, and it reports each result. On any failure, or on a
+  timeout, the service closes the job (which kills everything in it),
+  removes the station entry and the desktop, and refuses the run with
+  the NEW §11 text "The program could not be started safely (<step>).";
+  `status` and the Event Log name the step. The failures covered: the
+  lock or an access list failing; the restricted token or
+  `CreateProcessAsUser` failing; the launcher exiting without a report;
+  ids that fail `GetProcessIdOfThread`, `IsProcessInJob` or the image
+  check; the job not coming down to exactly the program within 5 s;
+  `ResumeThread` returning a count other than 1; (0.1.6) the launcher's
+  default list, its thread lock or the program's first-thread lock
+  failing; the reported logon SID differing from the descriptor's (the
+  service removes the grants it made and closes the job); the grant to
+  the secret (or its writing) failing. Then the slot goes through its
+  usual cleanup. **The setup steps before the launcher starts (the
+  lead's call):** the desktop, the station entry, the report pipe (its
+  creation, or a client process id that is not the launcher's), the
+  output pipes, and the job with its assignment and its UI limits;
+  (0.1.6) and, while the launcher is held suspended, the read of its
+  as-created descriptor (failing, or giving no single `S-1-5-5-x-y`
+  entry), a grant to a run folder failing, and the service's lock of the
+  launcher's process or first thread failing. A failure in any of them
+  refuses the run with the same NEW text, naming the step, and whatever
+  was made is removed. If removing the 0x20060 station entry or closing
+  the desktop after a run fails, the slot stays out of use and `status`
+  names it.
   Every handle the connector creates is non-inheritable. Measured: the
   launcher builds the restricted token and starts the program on it with
   no privilege; the program runs as exactly the runner, and git, node,
@@ -564,10 +818,16 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   pairing's shares; it does not reach the connector's keys. The
   service cannot see such processes (0.1.6), so they do not keep the
   slot out of use. The per-run logon lock (§2) refuses them every
-  run's secret and program, **except** that, already being outside a
-  job, it can open that runner's next launcher before the service's
-  lock (§2, accepted by the owner, #21985 a and #22106 a) and take it
-  over, and with it that run's secret. The elevated `status` finds and ends them.
+  run's secret and the opens of the program that were tried (§2 lists
+  them; the program's query-limited open and `THREAD_RESUME` on its
+  later threads are not refused), **except** that, already being
+  outside a job, such a process can open that runner's next launcher
+  in the windows of §2 (from its creation until the service's lock,
+  measured 0.0–0.6 ms from the create's return; its loader threads
+  from the resume until its thread lock, about 25 ms, inferred) and
+  take it over, and with it that run's secret (accepted by the owner,
+  #21985 a, #22106 a and #22151 a). The elevated `status` finds and
+  ends them.
   Denying network logon blocks loopback NTLM as the runner (`\\localhost`
   shares, WMI over the network). The logon audit is documented to show
   type 2 logons for runs (not measured). Its profile is never
@@ -625,7 +885,9 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   - On Windows the service makes them under its state folder, with the
     access lists of §2 (0.1.6): the run's logon SID, never the
     runner's SID, and an inherit-only `OWNER RIGHTS` entry; `secret/`
-    grants the logon SID read only. Not `systemd-run`: polkit sees only the unit
+    grants the logon SID read only, and `work/in/`, with its own
+    protected list, read and execute only. Not `systemd-run`: polkit
+    sees only the unit
   name and verb, so a rule for it would also let the connector start a
   unit as root, and a unit's environment and command line can be read
   by any local user (`systemctl show`). The helper is the one root
@@ -1071,9 +1333,11 @@ The owner answered "rec" to questions 1–8 (thread
   job, closed and confirmed empty, together with the per-run logon lock
   the owner chose on 2026-12-01, Ground Control #21814 b, so that a
   process which left a job cannot reach a later run, except by
-  opening that runner's next launcher before the service's lock, a
-  residual the owner accepted on 2026-12-02, Ground Control #21985 a
-  and #22106 a; §2);
+  opening that runner's next launcher in the windows the owner
+  accepted on 2026-12-02: from its creation until the service's lock,
+  and its loader threads from the resume until its thread lock (a
+  handle taken then persists), Ground Control #21985 a, #22106 a and
+  #22151 a; §2);
 - **7 a:** `pair`, `forget` and `share` need an administrator;
 - **8 a:** hardened profiles plus pinned control files, as a general
   mechanism for non-coding agents too;
