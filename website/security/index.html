@@ -170,7 +170,7 @@
       </div>
     </div>
   </nav>
-  <span class="coming-soon-chip">Coming Soon</span>
+  <span class="coming-soon-chip">Alpha</span>
   <button class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
     <span></span><span></span><span></span>
   </button>
@@ -236,9 +236,9 @@
     <p>In scope for disclosure:</p>
     <ul>
       <li>The vault enclave (<a href="https://github.com/vettid/vettid-vault">vettid-vault</a>: supervisor, per-vault processes, parent forwarder), its attestation chain, release sealing and the signed release manifest.</li>
-      <li>The mobile app (Android, iOS; in development) — credential handling, pairing, session crypto, key storage, device attestation.</li>
-      <li>The desktop app (Tauri; in development) — session establishment, capability gating, IPC.</li>
-      <li>The agent connector (being rebuilt) — pairing flow, LEASH signing, message encryption.</li>
+      <li>The mobile app (Android, iOS; in alpha testing) — credential handling, pairing, session crypto, key storage, device attestation.</li>
+      <li>The desktop app (Tauri; in alpha testing) — session establishment, capability gating, IPC.</li>
+      <li>The agent connector (in alpha testing) — pairing flow, LEASH signing, message encryption.</li>
       <li>The account site and member API at <code>account.vettid.org</code>, and the relay at <code>relay.vettid.org</code> (<a href="https://github.com/vettid/vettid-relay">vettid-relay</a>).</li>
       <li>The admin site and admin API (private; access is restricted to VettID's own network).</li>
       <li>The web surfaces at <code>vettid.org</code>, including the <a href="/security/releases/">vault release log</a>.</li>
@@ -324,7 +324,7 @@ dfUPJp1chfcTSDeC7O4JCyaDLFrTpBgfNxobpSgBALaLBd69bz7GrelAbCQa
 
   <section>
     <h2>Cryptography at a glance</h2>
-    <p>The short version: VettID is built so that everything between your devices, your vault and your connections is encrypted end to end, with a post-quantum hybrid key exchange. This is the design as it is specified and implemented in the published code; it runs in testing, and no production release serves members yet. The details, from the <a href="https://github.com/vettid/vettid.org/blob/master/docs/VAULT-MESSAGING.md">vault messaging spec</a>:</p>
+    <p>The short version: VettID is built so that everything between your devices, your vault and your connections is encrypted end to end, with a post-quantum hybrid key exchange. This is the design as it is specified and implemented in the published code; it runs in alpha testing, and no production release serves members yet. The details, from the <a href="https://github.com/vettid/vettid.org/blob/master/docs/VAULT-MESSAGING.md">vault messaging spec</a>:</p>
     <ul>
       <li><strong>Key exchange: hybrid post-quantum.</strong> Every end-to-end key agreement combines ML-KEM-768 with X25519 in HPKE (RFC 9180; the X-Wing construction, <code>MLKEM768X25519</code>). An attacker has to break both, so traffic recorded today stays protected against a future quantum computer (&ldquo;harvest now, decrypt later&rdquo;). This covers messages, session handshakes, the Protean Credential and its one-time keys, and the keys for calls (calls are in development).</li>
       <li><strong>Encryption:</strong> ChaCha20-Poly1305 for sealed messages, XChaCha20-Poly1305 for sessions and for your vault's stored state. Key derivation: HKDF-SHA-256.</li>
@@ -341,6 +341,7 @@ dfUPJp1chfcTSDeC7O4JCyaDLFrTpBgfNxobpSgBALaLBd69bz7GrelAbCQa
   <section>
     <h2>What we log</h2>
     <p>Honest disclosure of what the operator side can see.</p>
+    <p>Alpha testing means these features run on our staging service with test accounts. No production vault has been released.</p>
     <p><strong>Running today:</strong></p>
     <ul>
       <li><strong>Website</strong>: standard access logs and TLS fingerprints for traffic analysis; email addresses are never logged. The <a href="/privacy">privacy notice</a> has the detail.</li>
