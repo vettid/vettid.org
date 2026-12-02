@@ -76,7 +76,7 @@ function renderHeader(currentPath) {
     '  <nav class="desktop-nav">',
     groups,
     '  </nav>',
-    '  <span class="coming-soon-chip">Coming Soon</span>',
+    '  <span class="coming-soon-chip">Alpha</span>',
     '  <button class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">',
     '    <span></span><span></span><span></span>',
     '  </button>',
