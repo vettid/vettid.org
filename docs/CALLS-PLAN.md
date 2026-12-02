@@ -1,8 +1,8 @@
 ---
 title: CALLS-PLAN
 status: approved by the owner 2026-10-11 (D1–D11 as recommended; D1 with the owner's position of §3.1) and 2026-10-12 (§13, D12–D26 as recommended; D23 as (c))
-version: 0.1.15
-date: 2026-12-01
+version: 0.1.16
+date: 2026-12-02
 owner: Al Liebl (Mesmer)
 related:
   - STAGING-DEVELOPMENT-PLAN.md (0.1.2) §2 rules, §2.4 promotion, §5 phase 2
@@ -150,6 +150,15 @@ changelog:
     vettid-vault#344 (f3c9aa4), and the C4 rulings made since 0.98.0 are
     written into VAULT-MESSAGING §10.10. §2's network-change row, §6.1
     V7 and §7's C4 row say what is built. No decision (D1–D26) changes
+  - 0.1.16 (2026-12-02): desktop calls planned, for the owner's
+    approval (owner-approved card GC #17709): the new §14, the plan
+    for them against today's vault and relay (§8 kept them "required
+    later"). It states where the desktop is, the rules VAULT-MESSAGING
+    already holds a desktop to, five decisions (DD1 the media stack, DD2
+    ringing from the tray, DD3 audio first, DD4 Windows and macOS first,
+    DD5 the relay WebSocket while a call rings or runs) and build items
+    DC0–DC7. No decision (D1–D26) changes; no vault or relay change is
+    expected. Not built
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -584,7 +593,7 @@ two or three vault releases cover C2–C4.
 ## 8. Out of scope for now
 
 - **Group calls.** A different service (a media router), never this one.
-- **Desktop calls.** Required later. Already kept open: the vault rings
+- **Desktop calls.** Required later; (0.1.16) planned in §14. Already kept open: the vault rings
   desktops within a session, first answer wins, shares are device-signed
   and vault-vouched. Not to be designed out: the frame format must be
   one a desktop can implement (§4 proof 3), and nothing in the app may
@@ -1316,3 +1325,103 @@ Found while writing this, by reading vettid-vault `origin/main`
   implementations must reproduce them.
 - F-Droid's acceptance of the media library (§10 risk 1) is still open
   and is not a C2 item.
+
+## 14. Desktop calls (0.1.16; for the owner's approval)
+
+§8 kept desktop calls "required later". This section is the plan for
+them, against today's vault and relay, with build items DC0–DC7. It
+replaces DESKTOP-REWORK-PLAN's Phase 6, which was written for NATS
+(that document is edited in its own repository once this is approved,
+§14.6).
+
+### 14.1 Where the desktop is (read 2026-12-02, vettid-desktop `main` 1df77cd)
+
+| Piece | State | Where |
+|---|---|---|
+| The protocol for desktops | **Specified**: a desktop within its access session places and answers calls like an app; without a session it is not rung and its `call.start` is answered `session_required`; a call it is in outlives an expired session and ends on an access ended on purpose or an unlink | VAULT-MESSAGING §10.10 "Devices", §6.8 (0.88.13) |
+| The vault | **Built**: it rings desktops in a session with the app, first answer wins (`answered_elsewhere` to the others), and applies the session rules above | vettid-vault `features/calls` |
+| Relay | Nothing call-specific, and none needed (§6.2). It offers a streaming collect over WebSocket (RELAY-PROTOCOL §6.4) | vettid-relay |
+| The desktop's link to its vault | Pairing, the access session, `vault.status`, and `message.new`/`sync.event` into the views (Phase 5.1). It collects its mailbox over HTTPS **every 5 s** with `wait=0` while a session is live; no WebSocket | `src-tauri/src/link.rs` (`COLLECT_EVERY`) |
+| Call signalling in the desktop | **None for today's protocol.** `commands/calls.rs` has the old NATS wire shape, and every call operation answers "not available in this build" | `src-tauri/src/commands/calls.rs`, `commands/unavailable.rs` |
+| Media in the desktop | Behind the `webrtc` Cargo feature: webrtc-rs 0.17, microphone through cpal, Opus through libopus, and a frame cryptor written to interoperate with libwebrtc's FrameCryptor (AES-128-GCM, audio only). Built in CI on three platforms (`calls-build`); never used against today's vault | `src-tauri/src/webrtc/`, `src-tauri/src/crypto/frame_cryptor.rs` |
+| Call screens | An old `CallOverlay` (ring, accept, decline) bound to the old events | `src/lib/components/CallOverlay.svelte`, `src/lib/stores/calls` |
+
+### 14.2 What a desktop must do (the rules the vault already holds it to)
+
+- **Form 2 only, suite 1 only** until form 1 is retired (VAULT-MESSAGING
+  §10.10 "Call forms"): the signed `suites`, `ek_sig2`, `device_sig2`,
+  and the key confirmation; the hybrid X25519 + ML-KEM-768 KEM
+  (MLKEM768X25519); `k_call`, `k_confirm`, the audio and (C4) video
+  direction keys, each by the labels in "Media suites and keys"; the
+  vectors in §16 reproduced by the desktop's code.
+- **The vault's ICE configuration is checked** (`ice_sig` against the
+  vault's key) before any server in it is used, as on the phones.
+- **No addresses before answering** (§2 step 6): the callee's desktop
+  opens its peer connection only on Answer.
+- **First answer wins**: a desktop that rings stops at
+  `call.end{answered_elsewhere}` from its vault; a phone that rings for
+  the same call does the same when the desktop answers.
+- **The session rules of §6.8**: no ring and no `call.start` without a
+  session; a call that outlives the session sends only that call's
+  `call.keepalive`, `call.ice`, `call.update` and `call.end`; the
+  member's End session, "Deny and end access now" and an unlink end the
+  call (`unavailable`), and the desktop says so plainly.
+- **Keep-alive, `call.update` and the 12 h limit** as the apps do
+  (§10.10 "Liveness", "Changing a call").
+- **Frames**: suite 1's frame format ("The encrypted frame"), the same
+  bytes as the phones' media stack, so a desktop and a phone interoperate
+  in both directions; video under its own direction keys (0.98.0).
+- **Nothing in the call reaches a log**: no SDP, candidates, keys or
+  frame contents, as on the phones (§12.8).
+
+### 14.3 Owner decisions (with recommendations)
+
+| # | Decision | Recommendation |
+|---|---|---|
+| DD1 | **The media stack.** (a) libwebrtc, the phones' engine (webrtc-sdk), through Rust bindings; (b) the webview's own WebRTC (WebView2, WKWebView, WebKitGTK), with frames encrypted in a script transform; (c) webrtc-rs, as scaffolded | **(a), confirmed or replaced by the DC0 spike.** It is the engine whose frame format, echo cancellation, codecs and network handling the phones already prove. (b) puts the frame keys into the webview, where they would live beside the page's script, and its WebRTC differs per platform (WebKitGTK often ships without it). (c) has, as far as read, no echo cancellation, noise suppression or video encoders, which would all be ours to add |
+| DD2 | **Ringing with the window closed.** The desktop keeps running in the tray and rings with an OS notification, or rings only while its window is open | **In the tray, while the app runs** (DESKTOP-REWORK-PLAN Phase 7's background mode). No start at sign-in unless the member turns it on |
+| DD3 | **Video in the first pass** | **No: audio first** (DC1–DC4), video in DC5, as D5 did for the phones |
+| DD4 | **Platforms** | **Windows and macOS first; Linux best effort** (PipeWire, the camera portal), not blocking the exit test |
+| DD5 | **How a desktop collects while a call rings or runs.** Today's 5 s HTTPS collect would add up to 5 s to every step of ringing, answering and ICE | **The relay's WebSocket collect while the session is live** (or at least from a ring to the call's end), HTTPS polling otherwise; measured in DC2 |
+
+### 14.4 Build items
+
+| Item | Contents | Exit test | Needs | Effort |
+|---|---|---|---|---|
+| DC0 | **Spike** (no merge): DD1's stack built on Windows and macOS, its size, its build time, and where its binaries come from (built from source, or a pinned prebuilt with a checksum); one audio call between the desktop and a phone on one network with hard-coded signalling, frames encrypted under suite 1 both ways; echo cancellation heard on laptop speakers | A written result, as §12.1 is for C0, and the owner's confirmation of DD1 | Nothing deployed | 5–8 |
+| DC1 | **Signalling** in the device engine (`crates/vettid-vms`, `crates/vettid-device`): the `call.*` types of §10.10 in form 2, the KEM, the signatures and the vault's vouching checked, `k_call` and the key confirmation, `ice_sig`; the vectors of §16; the session rules of §14.2 | Unit tests on the vectors; a desktop and a phone exchange offer, answer and confirmation through two staging vaults (no media) | Nothing deployed | 6–10 |
+| DC2 | **Collecting for calls** (DD5): the relay WebSocket while it is needed, falling back to HTTPS; ring and ICE latency measured | Time from the caller's tap to the desktop ringing, measured 20 times; a call's ICE exchange not slowed by the collect | Nothing deployed | 3–5 |
+| DC3 | **Audio calls**: place, ring (with the window open and in the tray), answer, decline, hang up, busy, no answer, ring-back; first answer wins with a phone of the same member ringing too; a call through an expired session and its end on End session; the old `calls.rs` wire shape and screens removed | Desktop ↔ phone on staging: each case once, and "first answer wins" both ways (the desktop answers, the phone answers) | DC1, DC2 | 8–12 |
+| DC4 | **TURN**: the vault's servers used (UDP, and TCP/TLS 443 when C5's are), the withheld copy kept without servers (VAULT-MESSAGING 0.97.0) | A call with the desktop on a network that blocks UDP | The calling service as C2 and C5 have it | 2–4 |
+| DC5 | **Video**: camera, adding and dropping video with `call.update`, video direction keys, a network change mid-call | Video both ways for 10 minutes with a phone; Wi-Fi to wired and back without the call dropping | DC3 | 6–10 |
+| DC6 | **Devices and permissions per OS**: microphone and camera permission prompts and their refusal (macOS usage strings and the hardened runtime's entitlements; Windows "Let desktop apps access your microphone/camera"; Linux portals), choosing devices, a headset plugged in mid-call, what the member sees when a permission is off | A written test sheet passed on Windows and macOS | DC3 (DC5 for the camera) | 3–5 |
+| DC7 | **The desktop exit test**: DC3–DC6's cases on Windows and macOS against an Android phone on staging, with the phone and the desktop of one member ringing together | All cases pass, written up in this section | All the above | 2–3 |
+
+Total: roughly 35–57 working days, after C2 (the vault's form 2
+and the calling service) and alongside C4. No vault or relay release is
+expected: the vault rings desktops already. If DC1 finds a gap in
+the vault (a rule it does not hold for desktops), it is a vault card, not
+a desktop workaround.
+
+### 14.5 Risks
+
+1. **DD1's binary**: libwebrtc is large and slow to build; a prebuilt
+   from a third party is a supply-chain dependency of a security-relevant
+   component. DC0 records size and provenance; the choice is the owner's.
+2. **Interop**: the desktop's frames must be byte-for-byte the phones'
+   format. DC0 and DC1 test against a phone, not only against
+   themselves.
+3. **Ringing while the desktop sleeps**: a desktop asleep or with the
+   app closed is not rung; the phone still is. Nothing promises desktop
+   ringing beyond "while the app runs".
+4. **Two devices answering at once**: the vault decides (first answer
+   wins); the loser must stop its media at once and say so.
+
+### 14.6 What this changes elsewhere (not edited in this PR)
+
+- **DESKTOP-REWORK-PLAN** (vettid-desktop): Phase 6 points here, and
+  its "reuse the signalling subjects from Android" and "TURN (already
+  deployed)" lines go.
+- **VAULT-MESSAGING**: nothing, unless DC1 finds a gap.
+- **§7's table** gains the DC items once this section is approved; the
+  build cards are proposed then, one per item.
