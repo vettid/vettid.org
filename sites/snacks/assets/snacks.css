@@ -156,6 +156,166 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 .tape-valid .tape-outcome { color: var(--success); }
 .tape-empty { color: var(--ink-mute); }
 
+/* ── The vending-machine look (session view) ────────────────
+   An original machine in vettid.org colors: a dark cabinet with gold
+   trim, a glass front with two coil slots, an LED display, a token slot,
+   a delivery tray, stickers with the QR codes on its side, and a paper
+   receipt tape. Readable first: large type for a compressed screen share. */
+.session { background: var(--ground-0); }
+.session .machine {
+  grid-template-columns: 250px 1fr 400px;
+  gap: 14px;
+  padding: 12px;
+}
+
+/* The cabinet: marquee + front share one body with a gold trim. */
+.session .marquee {
+  background: var(--surface-1);
+  border: 3px solid var(--gold);
+  border-radius: 18px;
+  padding: 8px 18px;
+  box-shadow: inset 0 -4px 0 var(--ground-0);
+}
+.session .marquee-title { font-size: 2rem; font-weight: 800; letter-spacing: 0.02em; }
+.session .marquee-note { color: var(--ink-hi); font-size: 1.05rem; }
+
+.session .front {
+  background: var(--surface-1);
+  border: 3px solid var(--gold);
+  border-radius: 18px;
+  padding: 14px;
+  gap: 10px;
+  box-shadow: inset 0 0 0 6px var(--ground-1);
+}
+
+/* LED display. */
+.session .display {
+  font-size: 2.6rem;
+  background: #050508;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.9);
+  padding: 6px 16px;
+  letter-spacing: 0.12em;
+}
+
+/* Glass front with two coil slots. */
+.session .glass {
+  background: #0e0e22;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  gap: 12px;
+  box-shadow: inset 6px 6px 0 rgba(255, 255, 255, 0.03);
+}
+.session .slot {
+  background: transparent;
+  border: 0;
+  border-bottom: 4px solid var(--border);
+  border-radius: 0;
+  justify-content: flex-end;
+  padding: 8px 8px 0;
+  gap: 4px;
+}
+.session .slot .snack { margin-bottom: -6px; }
+/* The coil under each snack. */
+.session .slot::after {
+  content: '';
+  display: block;
+  width: 86%;
+  height: 16px;
+  border-radius: 8px;
+  background: repeating-linear-gradient(90deg, var(--ink-mute) 0 3px, transparent 3px 14px);
+  opacity: 0.55;
+  order: 2;
+}
+.session .slot-code {
+  order: 3;
+  font-size: 1.3rem;
+  color: var(--ink-on-gold);
+  background: var(--gold);
+  border-radius: 4px;
+  padding: 0 10px;
+  margin-top: 6px;
+}
+.session .slot-name { order: 4; font-size: 1.5rem; }
+.session .slot-count { order: 5; font-size: 1.15rem; padding-bottom: 8px; }
+.session .slot .snack { order: 1; }
+.session .snack-cookie { width: 84px; height: 84px; }
+.session .snack-cake { width: 96px; height: 74px; }
+
+/* Token slot. */
+.session .coin {
+  background: var(--ground-1);
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  color: var(--ink-hi);
+  font-size: 1rem;
+}
+.session .coin-slot { width: 10px; height: 36px; background: #050508; border: 2px solid var(--gold); }
+
+/* Delivery tray: a recessed flap. */
+.session .tray {
+  height: 72px;
+  background: #050508;
+  border: 2px solid var(--border);
+  border-top: 8px solid var(--surface-2);
+  border-radius: 6px 6px 14px 14px;
+  box-shadow: inset 0 10px 14px rgba(0, 0, 0, 0.9);
+}
+.session .tray .snack { width: 52px; height: 52px; }
+.session .tray .snack-cake { width: 60px; height: 46px; }
+
+.session .totals { gap: 10px; }
+.session .total { background: var(--ground-1); border: 2px solid var(--border); }
+.session .total-n { font-size: 2rem; }
+.session .total-l { color: var(--ink-hi); font-size: 1.05rem; }
+.session .agents-line { color: var(--ink); font-size: 0.85rem; }
+
+/* Stickers on the machine's side. */
+.session .sticker {
+  background: var(--ink-hi);
+  color: var(--ink-on-gold);
+  border: 3px solid var(--gold);
+  border-radius: 14px;
+  padding: 10px;
+}
+.session .sticker h2 { color: var(--ink-on-gold); font-size: 1.05rem; font-weight: 800; }
+.session .sticker-sub { color: #3a3a48; font-size: 0.85rem; }
+.session .sticker-sub.link { color: var(--ink-on-gold); font-size: 0.78rem; }
+.session .claimed { color: #11803f; font-size: 1.6rem; }
+
+/* Receipt tape: paper, large mono type, newest line at the top. */
+.session .receipt {
+  background: #f4f1e6;
+  color: #1a1a22;
+  border: 0;
+  border-radius: 4px;
+  padding: 14px 16px;
+  box-shadow: 0 0 0 3px var(--gold);
+  /* Torn bottom edge. */
+  -webkit-mask: linear-gradient(#000 0 0) top / 100% calc(100% - 8px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 8px repeat-x;
+          mask: linear-gradient(#000 0 0) top / 100% calc(100% - 8px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 8px repeat-x;
+}
+.session .receipt h2 {
+  color: #1a1a22;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  text-align: center;
+  border-bottom: 2px dashed #1a1a22;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+}
+.session .tape-row { border-bottom: 1px dashed #b9b4a2; font-size: 1.2rem; padding: 5px 0; }
+.session .tape-time { color: #55525e; }
+.session .tape-slot { color: #1a1a22; }
+.session .tape-none .tape-outcome { color: #8a5a00; }
+.session .tape-wrong .tape-outcome { color: #b3261e; }
+.session .tape-valid .tape-outcome { color: #11803f; font-weight: 700; }
+.session .tape-empty { color: #55525e; font-family: var(--font-mono); }
+
 /* One short drop, under a second; nothing loops; none with reduced motion. */
 .dropping { animation: drop 600ms cubic-bezier(0.3, 0, 0.6, 1) 1 both; }
 @keyframes drop {
