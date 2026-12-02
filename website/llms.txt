@@ -4,12 +4,12 @@
 
 Status, as the site states it today:
 
-- VettID is in active development. Membership is not open yet ("Membership opens soon"); the home page takes email addresses for a list.
-- Most features on the site are in alpha testing on our staging service with test accounts; voting is in build and paused. No production vault release has been published yet.
+- VettID is in alpha testing. Membership is not open yet ("Membership opens soon"); the home page takes email addresses for a list.
+- Most features on the site are in alpha testing on VettID's staging service with test accounts. Service Vaults and Service Connections are in build; voting is in build and paused; identity proofs and agent messages are still being built. No production vault release has been published yet.
 - VettID is being set up as a member-governed organization. Its legal entity is in formation (see About).
 - VettID is non-custodial: members hold their own keys, and no AI system processes member data.
 - LEASH is a proposed open standard, not a product. It is a position paper being prepared for the Agentic AI Foundation (AAIF), of which VettID is an associate member.
-- The Agent Connector has been rebuilt for the current vault and relay and is in alpha testing. The push gateway is built and deployed on staging with no push platform switched on.
+- The Agent Connector has been rebuilt for the current vault and relay and is in alpha testing; it is not released. The push gateway is built and deployed on staging with no push platform switched on.
 
 ## Start here
 
@@ -43,9 +43,9 @@ Status, as the site states it today:
 - [vettid-relay](https://github.com/vettid/vettid-relay): The relay: mailboxes that hold end-to-end encrypted messages they cannot read
 - [vettid-push](https://github.com/vettid/vettid-push): The push gateway: wakes a phone with a push that carries no content. Built and deployed on staging; not switched on for members
 - [vettid-android](https://github.com/vettid/vettid-android): The Android app. In alpha testing; not yet released
-- [vettid-ios](https://github.com/vettid/vettid-ios): The iOS app. In alpha testing with internal testers; not yet released
+- [vettid-ios](https://github.com/vettid/vettid-ios): The iOS app. In alpha testing; not yet released
 - [vettid-desktop](https://github.com/vettid/vettid-desktop): The desktop companion: time-limited, capability-scoped sessions where the phone stays in control. In alpha testing; not yet released
-- [vettid-agent](https://github.com/vettid/vettid-agent): The Agent Connector, the sidecar an AI agent will run to use its owner's vault under LEASH, rebuilt for the current vault and relay. In alpha testing; not released
+- [vettid-agent](https://github.com/vettid/vettid-agent): The Agent Connector, the sidecar an AI agent runs to use its owner's vault under LEASH, rebuilt for the current vault and relay. In alpha testing; not released
 - [vettid-service-vault](https://github.com/vettid/vettid-service-vault): The integration layer that lets organizations run Service Vaults. In build; not yet a product
 
 ## Contact
