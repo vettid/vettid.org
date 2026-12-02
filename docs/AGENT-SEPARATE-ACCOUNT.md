@@ -46,8 +46,11 @@ changelog:
     and without `MaxLoaderThreads=1`, which narrows only the
     loader's), and keep that handle; the launcher's token gets no new
     open after the service's lock (measured) but is reachable through
-    a handle taken in either window, and so is an `env` secret while
-    the launcher holds it. Each way out is listed
+    a handle taken in either window, for as long as the handle is
+    held, and so is the secret, by every way (`file` and `stdin`
+    through the launcher's handles to the program and its standard
+    input; `env` also in the launcher's memory while it holds it).
+    Each way out is listed
     with what closes it (or that nothing does), a service crash
     between the create's return and the job assignment among them
     (only the elevated sweep covers it); BITS and COM activation are
@@ -61,8 +64,10 @@ changelog:
     launcher's process, alive or dead; the launcher keeps that list,
     reaches itself through its pseudo-handle and locks only its token;
     the launcher's threads lose the logon SID's entry before it exits:
-    it switches its default list to one without it and, as its last
-    act, sets every thread to a list without it, since 0x1fffff on a
+    it records its threads' ids, switches its default list to one
+    without it and, as its last act, sets each recorded thread still
+    its own to a list without it and reads it back, threads made
+    after the switch carrying the switched list, since 0x1fffff on a
     thread includes `THREAD_DIRECT_IMPERSONATION` and
     `NtImpersonateThread` would give the program the launcher's
     INTERACTIVE-enabled token, inferred; the earlier "an exited thread
@@ -164,7 +169,31 @@ changelog:
     is marked as measured under the lists of that time (under the
     final lists git and node work, Python's `tempfile.mkdtemp` fails
     and `ssh -i` with a service-owned key is refused). AGENT-PLAN
-    0.1.26 updates A3.10c's row and §4.9 to match.
+    0.1.26 updates A3.10c's row and §4.9 to match. **Fix round of
+    2026-12-02 (the lead's rulings after both reviewers at
+    d74e7061c):** the launcher's last thread set is ordered (record
+    the thread ids, switch, then open, check the owning process, set
+    and read back each recorded thread) and applies to the threads
+    that still carry the logon SID, with positive controls and the
+    read-back before exit as the assertion; the elevated sweep
+    enables `SeDebugPrivilege`, identifies a runner's process by the
+    process object's owner SID (the token's user as a second source,
+    which serves only processes that have not rewritten their
+    token's list) and fails closed, with tests (design, to be
+    measured in #77), and the places §2 and §3 lean on it say so; a
+    window handle reaches the launcher's token for as long as it is
+    held, and reaches a `file` or `stdin` secret too; the service
+    resumes the program only on a launcher exit code of 0, read
+    through the creation handle (any other code is "the lock"; a test
+    kills the launcher after its report); the secret pipe is
+    specified exactly (outbound, byte mode, the logon SID's entry and
+    the launcher's open, sent only after every lock succeeded and the
+    SID matched, closed after its one write, the value only in wiped
+    buffers); §6 reads outputs relative to the held `work/out/`
+    handle; the secret pipe's failure is "the start" as its creation
+    or client check; the `OpenThreadToken` clause covers a token the
+    program impersonates; the service's 0x101001 on a token is noted
+    beside the 0x8.
   - 0.1.5: 2026-11-22, erratum (VAULT-MESSAGING 0.93.2, AGENT-PLAN
     0.1.21; owner-approved card GC #16477). §6 "Outputs": the reserved
     Windows names are VAULT-MESSAGING §10.11's list, which the note now
@@ -381,7 +410,9 @@ in this mode.
     `THREAD_SUSPEND_RESUME`, `THREAD_SET_CONTEXT` or `WRITE_DAC`;
     what it leaves is information only, as a file's `READ_CONTROL`
     is below: an `OpenThreadToken` through it meets the impersonation
-    token's own list, and the launcher never impersonates).
+    token's own list, and the launcher never impersonates; a token the
+    program impersonates carries the program's default list, which
+    gives another logon nothing).
     `OpenProcessToken` on the program is refused
     (measured); the program token's own access list could not be read
     (not shown), so the launcher sets it and reads it back per run
@@ -430,10 +461,13 @@ in this mode.
       `CreateProcessAsUser`, so here the launcher does hold the value.
       The service sends it to the launcher over a service-to-launcher
       pipe (written only by the service, read by the launcher; §3
-      (d), "the secret pipe") **only after** the service's lock and the SID match (the
-      launcher reports its logon SID before it starts the program);
-      the launcher builds the program's environment block, starts the
-      program and wipes its copy. **Said plainly:** an `env` secret is
+      (d), "the secret pipe") **only after** the service's lock and
+      the SID match, and only if the launcher's early report shows
+      every lock succeeded (the launcher reports its logon SID before
+      it starts the program); the service closes the pipe after its
+      one write, before the program's resume; the launcher builds the
+      program's environment block, starts the program and wipes its
+      copy. **Said plainly:** an `env` secret is
       then in the launcher's memory from that point until the
       launcher exits, so a process holding a handle taken in either
       window below can read it (the same accepted condition: a
@@ -503,19 +537,37 @@ in this mode.
        process or token handle at all (a reviewer's finding on
        vettid/vettid.org#698; inferred from Windows' semantics, to be
        measured in #77). So, after its thread locks and before it
-       exits, the launcher (a) switches its token's default access
-       list to one without the logon SID (SYSTEM `GENERIC_ALL`, the
-       service 0x101001, Administrators 0x8 and `OWNER RIGHTS`
-       0x100000), so threads made after that have no entry for it,
-       and (b) as its last act sets every thread it has to
-       `D:P(A;;0x1fffff;;;SY)(A;;0x120801;;;<service>)(A;;0x100800;;;OW)`.
-       (0.1.6 had argued this safe because an exited thread gives no
-       context, process or token; that argument is superseded, since
+       exits, the launcher, in this order: (a) records the ids of the
+       threads it has; (b) switches its token's default access list
+       to one without the logon SID (SYSTEM `GENERIC_ALL`, the service
+       0x101001, Administrators 0x8 and `OWNER RIGHTS` 0x100000), so
+       threads made after that have no entry for it; (c) as its last
+       act, for each recorded thread id, opens the thread for
+       `WRITE_DAC|READ_CONTROL`, confirms with `GetProcessIdOfThread`
+       that it is still a thread of its own process (thread ids are
+       reused; an id that is not is skipped), sets its list to
+       `D:P(A;;0x1fffff;;;SY)(A;;0x120801;;;<service>)(A;;0x100800;;;OW)`
+       and reads the list back. **The last set applies to the threads
+       that still carry the logon SID**, the recorded ones. A thread
+       made after the switch carries the switched default list (no
+       logon SID; the launcher, as owner, gets `SYNCHRONIZE` only) and
+       is not set; an open refused on a thread not in the recorded
+       set is expected, not a failure. A failed set or read-back of a
+       recorded thread is a failure (§3, failure handling). (0.1.6 had
+       argued this safe because an exited thread gives no context,
+       process or token; that argument is superseded, since
        impersonation needs neither.) An A3.10c test checks that after
        the program's resume the program cannot open any launcher
        thread for `THREAD_DIRECT_IMPERSONATION`, and that
        `NtImpersonateThread` against each launcher thread id gives it
-       no INTERACTIVE-enabled impersonation.
+       no INTERACTIVE-enabled impersonation; its positive controls: a
+       recorded thread after the last set grants the service
+       `READ_CONTROL` (in its 0x120801) and reads back as that list,
+       and a launcher thread made after the switch gives an earlier
+       logon of the runner `SYNCHRONIZE` only. **The assertion that
+       must hold is that read-back, made before the launcher exits**,
+       through the service's `READ_CONTROL`: a test after the exit can
+       pass only because the thread objects are gone.
 
     **Why the `OWNER RIGHTS` entry:** without one, the runner, as the
     object's owner, keeps `READ_CONTROL|WRITE_DAC` and can rewrite the
@@ -545,7 +597,9 @@ in this mode.
     What the `OWNER RIGHTS` masks leave is information only, as a
     file's `READ_CONTROL` is (below); an `OpenThreadToken` through
     `THREAD_QUERY_LIMITED_INFORMATION` meets the impersonation token's
-    own list, and the launcher never impersonates. (0.1.3 measured
+    own list, and the launcher never impersonates (a token the program
+    impersonates carries the program's default list, which gives
+    another logon nothing). (0.1.3 measured
     every open tried of the process refused for the program, with the
     launcher's own
     process list of that time, SYSTEM full and `OWNER RIGHTS` with
@@ -579,10 +633,19 @@ in this mode.
     - **the launcher's token:** no new open of it after the service's
       lock (measured, above), but it is reachable through a handle
       taken in either window (a launcher thread's handle taken in the
-      second reaches it too, by impersonation, until step 3 above);
-    - **an `env` secret:** in the launcher's memory from when the
-      service sends it until the launcher exits (above), so readable
-      through a handle taken in either window;
+      second reaches it too, by impersonation, for as long as that
+      handle is held; step 3 above stops new opens only; whether
+      impersonating an exited thread works is not measured, #77);
+    - **the secret, every way of it:** through a handle taken in
+      either window, a `file` or `stdin` secret is reachable too:
+      through the launcher's handle to the program and through its
+      standard-input read end (passed with `STARTF_USESTDHANDLES`),
+      and a process with the logon SID made from such a handle can
+      read `secret/` after the grant. An `env` secret differs only in
+      that the value is in the launcher's memory from when the service
+      sends it until the launcher exits (above), and that it sits in
+      the suspended program's environment before the service's checks
+      (a failed check kills the job before the program runs);
     - **the program's first thread, only in the fallback:** it is
       locked at its creation (§3 (c); design, to be measured in #77).
       If #77 shows that a list given at creation does not work, the
@@ -603,7 +666,10 @@ in this mode.
     - the kill-on-close job that refuses breakaway: closed (measured);
     - a service crash between `CreateProcessWithLogonW`'s return and
       the job assignment: it leaves a suspended, unlocked launcher
-      outside a job; only the elevated sweep (below) covers it;
+      outside a job; only the elevated sweep (below) covers it, as
+      far as it can identify the process (design, to be measured in
+      #77; one it cannot identify is reported and keeps the slots out
+      of use);
     - WMI and seclogon from a run: closed (measured, under both
       tokens; next bullet);
     - BITS and COM activation from a run: refused where tried
@@ -619,7 +685,9 @@ in this mode.
       denies;
     - a route not listed here: not known; one that exists defeats the
       lock for that runner until the elevated `status` finds and ends
-      the process.
+      the process (by its owner, or its token's user, below; design,
+      to be measured in #77; one it cannot identify is reported and
+      keeps the slots out of use).
 
     The other designs, a fresh runner account per run made by a
     privileged helper, or one slot with an administrator's check
@@ -751,17 +819,39 @@ in this mode.
     run's job (an administrator can open them; measured under the
     lists before 0.1.6), and they say so: a process found there means
     something left a run's job. A slot whose runner still has such a
-    process stays out of use until it is gone. **Under the 0.1.6 token
-    lists (design, to be measured in #77)** the sweep still needs to
-    read the token's user, so every token list of a run gives
-    Administrators `TOKEN_QUERY`, `(A;;0x8;;;BA)`: the launcher token's
-    own list, the program token's own list and both token default
-    lists, so that the tokens of the program's descendants carry it
-    too. (In a default list the 0x8 is not mapped per object type: on
-    a process it is `PROCESS_VM_OPERATION` and on a thread
-    `THREAD_GET_CONTEXT`, for Administrators only, who are trusted
-    here.) An A3.10c test checks that the elevated `status` finds and
-    ends a program's descendant outside a job under these lists.
+    process stays out of use until it is gone. **Under the 0.1.6
+    lists (design, to be measured in #77):** the process lists of a
+    run grant Administrators no query or terminate right, so the
+    sweep enables `SeDebugPrivilege` and, through it, opens each
+    process for
+    `PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE|READ_CONTROL`.
+    It identifies a runner's process **by the process object's owner
+    SID** (a standard user cannot set an owner other than itself),
+    and, as a second source, by its token's user SID, read through
+    the Administrators `TOKEN_QUERY` entry: every token list of a run
+    gives Administrators `TOKEN_QUERY`, `(A;;0x8;;;BA)`, the launcher
+    token's own list, the program token's own list and both token
+    default lists, so that the tokens of the program's descendants
+    carry it too. **Said plainly:** that token entry serves only
+    processes that have not rewritten their token's list; the logon
+    SID has `WRITE_DAC` on its own token, so a process can remove it.
+    **It fails closed:** a process outside every live job whose owner
+    is a runner, or whose owner and token both cannot be read, is
+    reported (its process id, image and session) and keeps the
+    slots out of use until an administrator resolves it; if
+    `SeDebugPrivilege` is not held, `status` says so and the slots
+    stay out of use. (In a default list the 0x8 is not mapped per
+    object type: on a process it is `PROCESS_VM_OPERATION` and on a
+    thread `THREAD_GET_CONTEXT`, for Administrators only, who are
+    trusted here. The service's 0x101001 in the default lists is
+    likewise unmapped where the object is a token: there it is
+    `TOKEN_ASSIGN_PRIMARY` with `SYNCHRONIZE`, of no use without the
+    privilege to assign a primary token, which the service does not
+    hold, §3.) A3.10c tests check that the elevated `status` finds
+    and ends a program's descendant outside a job under these lists,
+    and one that has stripped the Administrators entry from its
+    token's list (found by its owner), and that a missing
+    `SeDebugPrivilege` is reported and keeps the slots out of use.
   - **What a run can leave, as measured:** a run cannot create a Run
     key (with no profile loaded, `HKCU` is `.DEFAULT`, and the create
     is refused) or write a file in `C:\Users\Public` (refused), so
@@ -905,13 +995,18 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   thread beyond `SYNCHRONIZE|THREAD_QUERY_LIMITED_INFORMATION`
   (`OWNER RIGHTS` 0x100800, information only: an `OpenThreadToken`
   through it meets the impersonation token's own list, and the
-  launcher never impersonates). The program holds the logon SID, so
-  **after its thread locks and before it exits** the launcher
-  switches its default list to one without the logon SID and, as its
-  last act, sets every thread it has to
+  launcher never impersonates; a token the program impersonates
+  carries the program's default list, which gives another logon
+  nothing). The program holds the logon SID, so **after its thread
+  locks and before it exits** the launcher records the ids of its
+  threads, switches its default list to one without the logon SID
+  and, as its last act, sets each recorded thread that is still its
+  own (checked with `GetProcessIdOfThread`) to
   `D:P(A;;0x1fffff;;;SY)(A;;0x120801;;;<service>)(A;;0x100800;;;OW)`
-  (§2, step 3: 0x1fffff on a thread includes
-  `THREAD_DIRECT_IMPERSONATION`; design, to be measured in #77).
+  and reads it back; threads made after the switch carry the
+  switched default list and are not set (§2, step 3: 0x1fffff on a
+  thread includes `THREAD_DIRECT_IMPERSONATION`; design, to be
+  measured in #77).
   The **service** has already locked the launcher's process and
   first thread before resuming it (§2). Without an `OWNER RIGHTS`
   entry the runner, as owner, keeps `READ_CONTROL|WRITE_DAC` (§2).
@@ -945,7 +1040,9 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   `THREAD_SUSPEND_RESUME`, `THREAD_SET_CONTEXT` or `WRITE_DAC`;
   information only: an `OpenThreadToken` through it meets the
   impersonation token's own list, and the launcher never
-  impersonates). The service gets SYNCHRONIZE,
+  impersonates; a token the program impersonates carries the
+  program's default list, which gives another logon nothing). The
+  service gets SYNCHRONIZE,
   QUERY_LIMITED_INFORMATION and TERMINATE (0x101001) on the process
   and SYNCHRONIZE, QUERY_LIMITED_INFORMATION and
   THREAD_SUSPEND_RESUME (0x100802; it needs 0x2 to resume the
@@ -995,17 +1092,25 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   `safe.directory` ownership check and node's `os.userInfo` work
   under it. (d) **For an `env` secret only (0.1.6; design, to be
   measured in #77),** the launcher, before it starts the program,
-  reports its logon SID and waits; the service compares it with the
-  as-created descriptor's and only on a match writes the value to
-  the secret pipe (below); the launcher builds the program's
-  environment block with it, starts the program and wipes its copy
-  (§2 says plainly what stays open). The launcher then reports the
-  program's process and thread ids and the run's logon SID (0.1.6),
-  read from its own token's groups through the handle it opened
-  before its lock (f), to the service, and **exits** after the last
-  steps of (b). The service waits for the launcher's exit, closes its
-  handles to it, and **waits until the job's process list is exactly
-  the program** (a belt: the GUI-subsystem launcher has no conhost).
+  reports its logon SID and the results of its locks so far and
+  waits; the service compares the SID with the as-created
+  descriptor's and writes the value to the secret pipe (below), once,
+  only if that early report shows every lock succeeded and the SID
+  matched, then closes the pipe, before the program's resume; the
+  launcher builds the program's environment block with it, starts
+  the program and wipes its copy (§2 says plainly what stays open).
+  The launcher then reports the program's process and thread ids and
+  the run's logon SID (0.1.6), read from its own token's groups
+  through the handle it opened before its lock (f), to the service,
+  and **exits** after the last steps of (b). The service waits for
+  the launcher's exit, reads its exit code through the launcher's
+  creation handle, then closes its handles to it, and **waits until
+  the job's process list is exactly the program** (a belt: the
+  GUI-subsystem launcher has no conhost). **The service resumes the
+  program only if the launcher's exit code, read through its
+  creation handle before that handle is closed, is 0; any other
+  code, a crash's or a kill's included, refuses the run as "the
+  lock"** (0.1.6; design).
   In this order (0.1.6, design): it compares the reported logon SID
   with the as-created descriptor's; it checks
   `GetProcessIdOfThread(th) == pid`, `IsProcessInJob` and the
@@ -1043,8 +1148,10 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   report its logon SID and receive the value ((d)); start the program
   suspended, with its process and first-thread lists; read back the
   program's actual token list and set it if it differs ((c)); report;
-  switch its default list to one without the logon SID; set every
-  thread to the list without it; exit. **The launcher's conhost
+  record the ids of its threads; switch its default list to one
+  without the logon SID; set each recorded thread that is still its
+  own to the list without it and read it back (§2, step 3); exit.
+  **The launcher's conhost
   (0.1.19; measured by vettid/vettid-agent#60 at 380958b, windows-2025,
   asserted):** with `CREATE_NO_WINDOW` the launcher has a conhost, and
   it holds an INTERACTIVE-enabled copy of the unlocked token (measured).
@@ -1092,16 +1199,25 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   the logon SID against the as-created descriptor. The standard
   handles are the program's alone. **The secret pipe (0.1.6, for an
   `env` secret only; design, not measured):** a second per-run named
-  pipe the service creates before the launcher starts, made like the
-  report pipe (a random name of at least 48 bits, first instance, one
-  instance, remote clients rejected, its name on the launcher's
-  command line), but written only by the service and read by the
-  launcher: its access list grants the service write and the run's
-  logon SID read only, that entry added with the run folders' grant,
-  after the service's lock. The service checks
-  `GetNamedPipeClientProcessId` against the launcher's id and writes
-  the value only after the SID match; the pipe is not in the
-  program's handle list. **Failure handling (the lead's
+  pipe the service creates before the launcher starts, written only
+  by the service and read only by the launcher: a random name of at
+  least 48 bits on the launcher's command line,
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`, the server end
+  `PIPE_ACCESS_OUTBOUND`, byte mode, one instance,
+  `PIPE_REJECT_REMOTE_CLIENTS`, and the server handle opened with
+  `WRITE_DAC`, since the logon SID's entry is added after creation,
+  with the run folders' grant, after the service's lock. That entry
+  is `FILE_READ_DATA|FILE_READ_ATTRIBUTES|SYNCHRONIZE`; the launcher
+  opens the pipe with exactly that and
+  `SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION`. The service checks
+  `GetNamedPipeClientProcessId` against the launcher's id, and sends
+  the value only if the launcher's early report shows every lock
+  succeeded and the SID matched ((d)). After its one write the
+  service closes the pipe, before the program's resume (the program
+  holds the same logon SID). The value is kept only in buffers that
+  are wiped after use, in the service and in the launcher (in Go,
+  never in a `string`). The pipe is not in the program's handle
+  list. **Failure handling (the lead's
   call):** the launcher never starts the program unless its token
   lock, its default access list, its lock of every thread it has and
   (0.1.6) the program token's own list all succeeded, and never
@@ -1113,10 +1229,12 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   fallback of (c), the launcher ends the program and never reports
   success unless they were set); and it reports each result. Its
   last steps come after its report: a failed switch of its default
-  list, or a failed last set of its threads, makes it exit with a
-  failure code, which the service reads, since it waits for the
-  launcher's exit before the program's resume, and refuses the run
-  as "the lock". On any
+  list, or a failed set or read-back of a recorded thread, makes it
+  exit with a failure code. **The service resumes the program only
+  if the launcher's exit code, read through its creation handle
+  before that handle is closed, is 0; any other code, a crash's or a
+  kill's included, refuses the run as "the lock"** ((d); an A3.10c
+  test kills the launcher after its report). On any
   failure, or on a timeout, the service closes the job (which kills
   everything in it), removes the station entry and the desktop, and
   refuses the run with the NEW §11 text "The program could not be
@@ -1136,8 +1254,9 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   `env` secret, the launcher's early SID report missing or
   mismatched, the secret pipe's client not being the launcher, or the
   value's write failing; the read-back of the program's token list
-  failing; the launcher's switch of its default list or last set of
-  its threads failing (its exit code). Then the slot goes through its
+  failing; the launcher's exit code other than 0 (a failed switch of
+  its default list, a failed set or read-back of a recorded thread,
+  a crash or a kill). Then the slot goes through its
   usual cleanup. **The setup
   steps before the launcher starts (the lead's call):** the desktop,
   the station entry, the report pipe (its creation, or a client
@@ -1156,11 +1275,12 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   the program token's own list (set or read back) and the secret's
   grant are "an access list"; only the service's process or thread
   lock, the launcher's token and thread locks, its last switch and
-  thread set, and, in the fallback of (c), a failed set of the
-  program's process or first-thread list are "the lock"; a failed
-  `CreateProcessAsUser`, which carries the program's process and
-  first-thread lists, is "the start", and so are the secret's writing
-  and, for an `env` secret, the secret pipe and the value's write; the
+  thread set (any exit code other than 0), and, in the fallback of
+  (c), a failed set of the program's process or first-thread list
+  are "the lock"; a failed `CreateProcessAsUser`, which carries the
+  program's process and first-thread lists, is "the start", and so
+  are the secret's writing and, for an `env` secret, the secret
+  pipe's creation or client check and the value's write; the
   SID mismatch, early or late, is "the launcher's report". If removing
   the 0x20060 station entry or closing the desktop after a run fails,
   the slot stays out of use and `status` names it.
@@ -1207,11 +1327,13 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   refused (0x80070005), but a class whose launch permission grants
   Authenticated Users, Everyone or Users passes the launch check
   (0x80080005, measured); treat it as launchable, as the Interactive
-  User, in the member's session. Under the 0.1.3 list the program could read the launcher's token groups
-  through TOKEN_QUERY (inferred from the lock's grant, not measured),
-  which is information only; under the 0.1.6 list the launcher's
-  process grants the program no query right, so its token is out of
-  reach (design, to be measured). No VettID access list uses
+  User, in the member's session. Under the 0.1.3 list the program
+  could read the launcher's token groups through TOKEN_QUERY
+  (inferred from the lock's grant, not measured), which is
+  information only; under the 0.1.6 list the launcher's process
+  grants the program no query right, so its token is out of reach
+  once its threads have lost the logon SID (§2, step 3; design, to
+  be measured). No VettID access list uses
   Interactive users to mean the member. A console or `runas` session
   as a runner (a leaked password) reaches what any standard local
   account reaches and the
@@ -1231,7 +1353,9 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   about 25 ms, inferred) and
   take it over, and with it that run's secret (accepted by the owner,
   #21985 a, #22106 a and #22151 a). The elevated `status` finds and
-  ends them.
+  ends them, by the process's owner or its token's user (§2; design,
+  to be measured in #77); one it cannot identify is reported and
+  keeps the slots out of use.
   Denying network logon blocks loopback NTLM as the runner (`\\localhost`
   shares, WMI over the network). The logon audit is documented to show
   type 2 logons for runs (not measured). Its profile is never
@@ -1668,8 +1792,10 @@ cannot read the member's files**. This is the main cost.
         texts already approved: each named output is reported not
         copied with the reason `link` (AGENT-PLAN §4.9 "The result"),
         and the answer gives §11's "Some files were not copied back:
-        <names> (… not a plain file …)"; no new text. Design, from
-        Windows' semantics, not measured; an A3.10d test.
+        <names> (… not a plain file …)"; no new text. Otherwise it
+        keeps that handle and opens every output entry relative to it,
+        so the reparse check and the reads hit the same folder. Design,
+        from Windows' semantics, not measured; an A3.10d test.
       - It accepts only regular files owned by the slot's runner, with a
         link count of 1, opened with `O_NOFOLLOW`, never a reparse point
         or a symbolic link. A run can't link an output to the
