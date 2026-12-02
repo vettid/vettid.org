@@ -10,22 +10,27 @@ related:
   - AGENT-PLAN.md (0.1.21) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.93.2) §10.11 "Ways to use a secret"
 changelog:
-  - 0.1.6: 2026-12-01, erratum from what the CI probe measured on
-    windows-2025 (vettid/vettid-agent#77 at d0da25d; lead's calls GC
-    #21723, #21631). §2 "A run ends with everything it started", on
-    Windows: the connector's service cannot read other accounts'
-    tokens, so it cannot find a runner's processes by SID. **The run's
-    job is the boundary**: the slot is reused once the job is closed
-    and confirmed empty, and the SID sweep moves to the elevated
-    `status` and repair. Scheduled tasks are **prevented** rather than
-    cleaned up: at install each runner gets a deny entry on the two
-    Tasks folders, which `status` re-checks. The residue list changes
-    to what was measured: Run keys and `C:\Users\Public` can't be
-    written by a run (nothing to remove), and `%windir%\Temp` can be,
-    so the service removes the runner's entries there. §3: the
-    station entries are added and removed per runner under one lock,
-    never saved and restored. §9: a note on how decision 6 a is met
-    on Windows. Nothing else changes.
+  - 0.1.6: 2026-12-01/02, erratum from what the CI probe measured on
+    windows-2025 (vettid/vettid-agent#77, up to eda64bd, each claim
+    with its baseline and controls) and the owner's decisions b on
+    Ground Control #21814 (a per-run logon lock) and b on #21903 (stop
+    measuring existing tasks; fail secure instead), with the lead's
+    calls (#21723, #21750, #21888). §2 "A run ends with everything it
+    started", on Windows: the connector's service cannot find a
+    runner's processes by SID, so **the run's job is the boundary**, and
+    **each run's secret and program are bound to that run's own logon
+    SID** (decision 6 a's "confirmed gone" is met by the two together;
+    §9). Routes outside the job are listed with what was measured;
+    scheduled-task creation is denied to runners at install, and
+    existing task files and folders a runner could change are denied
+    too; each run gets its own temporary folder; the SID sweep is in the
+    elevated `status` and repair. §3: the program token's default
+    access list grants the run's logon SID (set before the program
+    starts; a lock added after start is not relied on, measured); a
+    leaked runner password no longer "keeps the slot out of use" (the
+    service cannot see those processes; the logon lock covers it); the
+    station entries are edited per runner under one lock. AGENT-PLAN
+    0.1.26 updates A3.10c's row to match.
   - 0.1.5: 2026-11-22, erratum (VAULT-MESSAGING 0.93.2, AGENT-PLAN
     0.1.21; owner-approved card GC #16477). §6 "Outputs": the reserved
     Windows names are VAULT-MESSAGING §10.11's list, which the note now
@@ -193,50 +198,83 @@ in this mode.
   helper's service with `Delegate=yes`), killed as a whole; on macOS
   every process of the runner uid is killed and the kill confirmed.
   Then the runner's files in `/tmp`, `/var/tmp` and `/dev/shm` are
-  removed. **On Windows the run's job is the boundary (0.1.6).** Every
-  process of the run is in its kill-on-close job, which refuses
-  breakaway. The slot is used again once the job is closed and its
-  process list is confirmed empty. The connector's service cannot find
-  a runner's processes by SID: it can list them, but it is refused
-  their tokens (measured by vettid/vettid-agent#77). So nothing outside
-  the job may start one. Besides tasks, measured: a run could not
-  reach WMI (`IWbemLocator::ConnectServer` refused, access denied)
-  under the program's restricted token or the launcher's unrestricted
-  one, and no process escaped through it. Why COM refuses it (the
-  same error from `CoInitializeSecurity`) is not established.
-  - **Scheduled tasks are prevented:** at install, before a runner
-    first runs, each runner gets the deny entry
-    `(D;CI;0x40116;;;<runner SID>)` on `C:\Windows\System32\Tasks` and
-    `C:\Windows\Tasks` (add file, add subfolder, write EA, write
-    attributes, WRITE_DAC), removed at uninstall. Measured, each route
-    with the runner's own baseline before the deny and a second runner
-    without it as the control: under the deny, `schtasks /create`,
-    `/xml`, `/ru <runner>`, the Task Scheduler's COM interface
-    (`ITaskFolder::RegisterTask`), a new task folder, and a task in a
-    folder the runner made earlier were all refused, and each worked
-    for the control. The entry reached the two folders and the
-    runner's own earlier folder; it did not reach the protected
-    `Tasks\Microsoft`, where a runner can't create anything anyway
-    (refused with or without it); other existing subfolders were not
-    examined. A task the runner made **before** the deny could still be
-    changed (`schtasks /change`), so the entries must be set before a
-    runner's first run. The folders' descriptors came back exactly
-    after removal. The elevated `status` re-checks the entries. If one is missing, it says so and tells
-    the service, which refuses runs until `install` or the repair
-    restores it. A
-    Windows update resetting those folders' descriptors is not
-    measured; the re-check covers it.
+  removed. **On Windows (0.1.6) two things together meet this: the run's
+  job, and a lock on the run's own logon.**
+  - **The job is the boundary for what the service can see.** Every
+    process of the run is in its kill-on-close job, which refuses
+    breakaway (measured). At the run's end the service terminates the
+    job, confirms it has no active process, then closes it; the slot is
+    used again only then. The service cannot find a runner's processes
+    by SID: it can list them, but it is refused their tokens (measured
+    by vettid/vettid-agent#77).
+  - **The per-run logon lock (owner's decision b, Ground Control
+    #21814)** covers any process that left the job by a route not
+    closed below. Each run's seclogon logon has its own logon SID
+    (measured: three logons of one runner, three SIDs). The run's
+    secret folder and file are owned by the service, with a protected
+    access list granting SYSTEM, Administrators, the service and **that
+    run's logon SID only**; the program's process and threads are
+    created with a default access list granting **that logon SID**,
+    SYSTEM and a limited `OWNER RIGHTS` entry (0x101000), set by the
+    launcher **before** `CreateProcessAsUser` (§3). Measured: the same
+    logon opens the program and reads the secret (the positive
+    control); a process from an earlier or later logon of the same
+    runner, and the other runner, are refused every open, of the
+    program's threads too. A lock added after start is **not** relied
+    on: measured, a process of another logon could then rewrite the
+    program's access list and open most of its threads.
+  - **Routes outside the job, as measured** (each from a run, under the
+    program's restricted token and the launcher's unrestricted one,
+    with controls): WMI (`ConnectServer`, also through a scripting
+    moniker), BITS and seclogon from inside the run were refused, and
+    no process escaped. COM activation of a server as the launching
+    user is **not shown either way** (the control itself was refused).
+    A console or `runas` logon with a leaked runner password is outside
+    the job by nature. Any of these is covered by the logon lock, not
+    by the job.
+  - **Scheduled tasks.** At install, before a runner first runs, each
+    runner gets the deny entry `(D;CI;0x40116;;;<runner SID>)` on
+    `C:\Windows\System32\Tasks` and `C:\Windows\Tasks` (add file, add
+    subfolder, write EA, write attributes, WRITE_DAC). Measured with
+    baselines and controls: under it, `schtasks /create`, `/xml`,
+    `/ru <runner>`, the Task Scheduler's COM interface, a new task
+    folder and a task in the runner's own earlier folder were refused,
+    and each worked for a runner without it. The entry does not reach
+    protected subfolders such as `Tasks\Microsoft`, and **existing**
+    task files and folders a runner can change were found (a lower
+    bound: 14 writable task files, 2 of them running as SYSTEM or a
+    service, on the CI image; the measurement was stopped, owner's
+    decision b on #21903). So **`install` also walks the Tasks tree and
+    puts the same runner deny on every existing task file and folder
+    whose access list would let that runner change it**, before a
+    runner's first run. **The service itself reads both top folders'
+    descriptors before every run** (measured: it can) and refuses runs
+    if a runner's entry is missing; the elevated `status` re-checks the
+    whole set, and says what is missing. A refusal for a missing entry
+    is kept in the service's state until `install --upgrade` or the
+    repair restores it. Uninstall removes only that pairing's runners'
+    entries, one by one (never a saved descriptor put back), before it
+    deletes the accounts. (The probe restored a saved descriptor; that
+    is a test method, not how uninstall works.)
   - **The elevated `status` and repair sweep by SID:** they end every
-    process whose token has a runner's SID (an administrator can open
-    them; measured). A slot whose runner still has a process at that
-    sweep stays out of use until it is gone.
+    process whose token has a runner's SID and that is not in a live
+    run's job (an administrator can open them; measured), and they say
+    so: a process found there means something left a run's job. A slot
+    whose runner still has such a process stays out of use until it is
+    gone.
   - **What a run can leave, as measured:** a run cannot create a Run
     key (with no profile loaded, `HKCU` is `.DEFAULT`, and the create
-    is refused) or write a file in `C:\Users\Public` (refused; the
-    restricted token has no INTERACTIVE), so there is nothing to
-    remove there. It can
-    write in `%windir%\Temp`, so at the slot's release the service
-    removes the entries there that the runner owns.
+    is refused) or write a file in `C:\Users\Public` (refused), so
+    there is nothing to remove there. **Each run has its own temporary
+    folder,** made by the service, with `TEMP`, `TMP` and
+    `GetTempPath` pointing at it (measured: the run's files landed
+    there, and the service deleted every entry and the folder, even one
+    whose descriptor it could not read, through the folder's delete
+    right). A folder a runner leaves in `%windir%\Temp` with an
+    owner-only access list cannot be removed by the service (measured);
+    other places a standard user can write (`C:\ProgramData`, the drive
+    root and the like) are not examined. What stays there is covered
+    by the logon lock and removed by the elevated repair.
 
   On every platform, a slot whose cleanup cannot be confirmed stays
   out of use, and `status` says so. Tests: a daemon
@@ -325,7 +363,7 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   LOCAL step is needed). It starts the program with `CreateProcessAsUser`
   on that token, **suspended** and **`DETACHED_PROCESS`**, with
   `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` limited to the standard handles,
-  in the held folder. The program token's default access list also grants the service's SID SYNCHRONIZE, QUERY_LIMITED_INFORMATION and TERMINATE (0x101001), and the launcher sets the program thread's access list to give the service SYNCHRONIZE, QUERY_LIMITED_INFORMATION and THREAD_SUSPEND_RESUME (not through the default list, since 0x2 on a process is CREATE_THREAD). The default list (0x101001 to the service) also applies to objects the program creates without an access list; that is harmless. (d) The launcher reports the program's
+  in the held folder. The program token's default access list (0.1.6, the per-run logon lock of §2) grants that run's logon SID, SYSTEM and `OWNER RIGHTS` 0x101000, set by the launcher before `CreateProcessAsUser`, never added after start, and also grants the service's SID SYNCHRONIZE, QUERY_LIMITED_INFORMATION and TERMINATE (0x101001), and the launcher sets the program thread's access list to give the service SYNCHRONIZE, QUERY_LIMITED_INFORMATION and THREAD_SUSPEND_RESUME (not through the default list, since 0x2 on a process is CREATE_THREAD). The default list (0x101001 to the service) also applies to objects the program creates without an access list; that is harmless. (d) The launcher reports the program's
   process and thread ids to the service and **exits**. The service waits
   for the launcher's exit, closes its handles to it, and **waits until
   the job's process list is exactly the program** (a belt: the GUI-subsystem launcher has no conhost). It checks `GetProcessIdOfThread(th) == pid`, `IsProcessInJob` and the program's image (`QueryFullProcessImageNameW`, measured possible) against the pinned file, and only then resumes the program. The service's own read of the image decides; the launcher's check is a pre-check. **Output:** the
@@ -376,8 +414,10 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   mean the member. A console or `runas` session as a runner (a leaked
   password) reaches what any standard local account reaches, the
   pairing's shares, and the secrets and processes of runs in progress for
-  that account; it does not reach the connector's keys, and keeping the
-  runner's processes alive keeps the slot out of use (it fails secure).
+  that account; it does not reach the connector's keys. The service
+  cannot see such processes (0.1.6), so they do not keep the slot out
+  of use; the per-run logon lock (§2) keeps them from later runs'
+  secrets and programs, and the elevated `status` finds and ends them.
   Denying network logon blocks loopback NTLM as the runner (`\\localhost`
   shares, WMI over the network). The logon audit is documented to show
   type 2 logons for runs (not measured). Its profile is never
@@ -875,8 +915,9 @@ The owner answered "rec" to questions 1–8 (thread
 - **5 b:** the service starts on demand;
 - **6 a:** two runner slots, a slot reused only once every process of
   the previous run is confirmed gone (on Windows, 0.1.6: the run's
-  job, closed and confirmed empty, with task creation denied to
-  runners and the SID sweep in the elevated `status` and repair; §2);
+  job, closed and confirmed empty, together with the per-run logon lock
+  the owner chose on 2026-12-01, Ground Control #21814 b, so that a
+  process which left a job cannot reach a later run; §2);
 - **7 a:** `pair`, `forget` and `share` need an administrator;
 - **8 a:** hardened profiles plus pinned control files, as a general
   mechanism for non-coding agents too;
