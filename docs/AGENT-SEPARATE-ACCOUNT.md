@@ -2,7 +2,7 @@
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
 version: 0.1.6
-date: 2026-12-01
+date: 2026-12-02
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
@@ -29,7 +29,16 @@ changelog:
     starts; a lock added after start is not relied on, measured); a
     leaked runner password no longer "keeps the slot out of use" (the
     service cannot see those processes; the logon lock covers it); the
-    station entries are edited per runner under one lock. AGENT-PLAN
+    station entries are edited per runner under one lock. **After the
+    owner's a on #21985 (2026-12-02):** §2 and §3 say plainly what the
+    logon lock does not cover (the launcher's creation window, about
+    100 ms, measured; the lock holds only while no process of that
+    runner has left a job); COM activation from a run is now measured
+    as refused, against working controls (vettid/vettid-agent#77 at
+    06f4230); and every folder the service makes for a run grants that
+    run's logon SID, not the runner's, with an inheritable `OWNER
+    RIGHTS` entry of 0x120000, so a run's files give their owner no
+    `WRITE_DAC` (the design rule taken from one measured run). AGENT-PLAN
     0.1.26 updates A3.10c's row to match.
   - 0.1.5: 2026-11-22, erratum (VAULT-MESSAGING 0.93.2, AGENT-PLAN
     0.1.21; owner-approved card GC #16477). §6 "Outputs": the reserved
@@ -223,12 +232,52 @@ in this mode.
     program's threads too. A lock added after start is **not** relied
     on: measured, a process of another logon could then rewrite the
     program's access list and open most of its threads.
+  - **What the logon lock does not cover (said plainly; the owner
+    accepted it, decision a on Ground Control #21985).** The launcher
+    is created by Windows' seclogon as the runner, and for a moment
+    at creation (about 100 ms, measured by vettid/vettid-agent#77)
+    any other process of the same runner account can open it with
+    full access; a handle taken then keeps working after every later
+    lock. The service cannot give the launcher an access list at
+    creation, read its token or change it (measured: opening it for
+    `TOKEN_ADJUST_DEFAULT` is refused), so the lock is the launcher's
+    own, set from inside (§3). **So the logon lock holds only while no
+    process of that runner has left a job.** A process that has
+    escaped could take over the next run's launcher and reach its
+    secret. Every known way out is closed: the kill-on-close job that
+    refuses breakaway, and each route below, as measured. A route not
+    listed here that leads out of the job defeats the lock for that
+    runner until the elevated `status` finds and ends the process.
+    The other designs, a fresh runner account per run made by a
+    privileged helper, or one slot with an administrator's check
+    before each reuse, were not chosen (#21985).
+  - **Files a run creates are bound to its logon too (0.1.6, from
+    one measured run):** a file the program creates is owned by the
+    runner, and an owner may rewrite a file's access list. Measured
+    once (vettid/vettid-agent#77 at 06f4230): another logon of the
+    same runner was refused a plain read of the run's file in a
+    locked folder, but opened it as owner for exactly
+    `WRITE_DAC|READ_CONTROL`, rewrote its access list and read it;
+    with an inherited `OWNER RIGHTS` entry of 0x120000 on the folder
+    the same open was refused. (The folder's logon SID in that run was
+    reported by the launcher, not read by the service, so this is
+    taken as the design rule, not credited as a measurement.) **So
+    every folder the service makes for a run** (the temporary folder,
+    `HOME` or `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`) has a
+    protected access list granting SYSTEM, the service and **that
+    run's logon SID**, never the runner's SID, plus an inheritable
+    `OWNER RIGHTS` entry of 0x120000 (READ_CONTROL and SYNCHRONIZE),
+    so whatever the run creates there gives its owner no `WRITE_DAC`
+    or `WRITE_OWNER`.
   - **Routes outside the job, as measured** (each from a run, under the
     program's restricted token and the launcher's unrestricted one,
     with controls): WMI (`ConnectServer`, also through a scripting
     moniker), BITS and seclogon from inside the run were refused, and
     no process escaped. COM activation of a server as the launching
-    user is **not shown either way** (the control itself was refused).
+    user from inside the run was refused too (0x80070005, no marker
+    written), while a standard user outside a job activated the same
+    server and wrote its marker, and an administrator's control wrote
+    it as well (measured by vettid/vettid-agent#77 at 06f4230).
     A console or `runas` logon with a leaked runner password is outside
     the job by nature. Any of these is covered by the logon lock, not
     by the job.
@@ -356,7 +405,12 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   copy a token with INTERACTIVE enabled, even after the launcher has
   exited and the service has closed its handles to it. Something keeps
   the dead launcher's object alive (not a conhost; the holder is
-  unknown). With the lock every open is refused. (c) The launcher opens
+  unknown). With the lock every open is refused. The lock is set from
+  inside the launcher, so it cannot cover the moment between the
+  launcher's creation and the lock (about 100 ms, measured), in which
+  another process of the same runner can open it with full access and
+  keep that handle; this is the residual stated in §2 (owner's a,
+  #21985). (c) The launcher opens
   and holds `cwd` (AGENT-PLAN §4.9) and builds a restricted token from
   its own: every privilege removed but `SeChangeNotifyPrivilege`, and
   INTERACTIVE deny-only (LOCAL is absent on the run's desktop, so no
@@ -412,12 +466,14 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   Authenticated Users, Everyone or Users passes the launch check (0x80080005, measured); treat it as launchable, as the Interactive User, in the member's session. The program
   can read the launcher's token groups through TOKEN_QUERY (inferred from the lock's grant, not measured), which is information only. No VettID access list uses Interactive users to
   mean the member. A console or `runas` session as a runner (a leaked
-  password) reaches what any standard local account reaches, the
-  pairing's shares, and the secrets and processes of runs in progress for
-  that account; it does not reach the connector's keys. The service
-  cannot see such processes (0.1.6), so they do not keep the slot out
-  of use; the per-run logon lock (§2) keeps them from later runs'
-  secrets and programs, and the elevated `status` finds and ends them.
+  password) reaches what any standard local account reaches and the
+  pairing's shares; it does not reach the connector's keys. The
+  service cannot see such processes (0.1.6), so they do not keep the
+  slot out of use. The per-run logon lock (§2) refuses them every
+  run's secret and program, **except through the launcher's creation
+  window** (§2, accepted by the owner, #21985 a): such a process can
+  take over that runner's next launcher, and with it that run's
+  secret. The elevated `status` finds and ends them.
   Denying network logon blocks loopback NTLM as the runner (`\\localhost`
   shares, WMI over the network). The logon audit is documented to show
   type 2 logons for runs (not measured). Its profile is never
@@ -917,7 +973,9 @@ The owner answered "rec" to questions 1–8 (thread
   the previous run is confirmed gone (on Windows, 0.1.6: the run's
   job, closed and confirmed empty, together with the per-run logon lock
   the owner chose on 2026-12-01, Ground Control #21814 b, so that a
-  process which left a job cannot reach a later run; §2);
+  process which left a job cannot reach a later run, except through
+  the launcher's creation window, a residual the owner accepted on
+  2026-12-02, Ground Control #21985 a; §2);
 - **7 a:** `pair`, `forget` and `share` need an administrator;
 - **8 a:** hardened profiles plus pinned control files, as a general
   mechanism for non-coding agents too;
