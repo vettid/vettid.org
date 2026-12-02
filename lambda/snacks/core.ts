@@ -21,12 +21,20 @@ export const LIMITS = {
   challengeTtlMs: 120_000,
   /** The vault QR's claim works once, within this time of the session's start. */
   claimTtlMs: 10 * 60_000,
-  /** Attempts without a valid proof (No token + Wrong token) a session records. */
-  attempts: 300,
-  /** Challenges a session hands out. Each valid vend needs one. */
-  challenges: 300,
+  /**
+   * Attempts without a valid proof (No token + Wrong token) a session
+   * records. Past it they are still answered, just not recorded, so a
+   * flood from the class never changes what the agent gets.
+   */
+  attempts: 5_000,
+  /**
+   * A storage backstop only: challenges a session hands out. Each is one
+   * item with a 120 s TTL; the WAF per-address rule and the API throttle
+   * are the real limits, so one visitor cannot starve the agent.
+   */
+  challenges: 100_000,
   /** Sessions the whole site starts in one minute. */
-  sessionsPerMinute: 20,
+  sessionsPerMinute: 60,
   /** Rows in GET /api/s/{id}/history. */
   history: 50,
 };

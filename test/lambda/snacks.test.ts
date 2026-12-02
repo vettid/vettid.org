@@ -172,22 +172,43 @@ describe('vending', () => {
     expect(r.body.outcome).toBe('Wrong token');
   });
 
-  it('caps No/Wrong token attempts at 300; valid ones are still served', async () => {
+  it('limits: attempts 5,000, challenges a 100,000 backstop, 60 session starts a minute', () => {
+    expect(LIMITS.attempts).toBe(5_000);
+    expect(LIMITS.challenges).toBe(100_000);
+    expect(LIMITS.sessionsPerMinute).toBe(60);
+  });
+
+  it('over the attempt cap, No/Wrong token are answered as usual but not recorded; valid ones are recorded', async () => {
     const { id, cookie } = await startAndClaim();
-    for (let i = 0; i < LIMITS.attempts; i += 1) expect((await call('GET', `/api/s/${id}/cookie`)).status).toBe(401);
+    store.sessions.get(id)!.counters.attempts = LIMITS.attempts - 1;
+    expect((await call('GET', `/api/s/${id}/cookie`)).body.recorded).toBeUndefined();
     const over = await call('GET', `/api/s/${id}/cookie`);
-    expect(over.status).toBe(429);
+    expect(over.status).toBe(401);
+    expect(over.body).toMatchObject({ outcome: 'No token', message: 'No snack. Ask your owner through LEASH.', recorded: false });
+    const browser = await call('GET', `/api/s/${id}/cookie`, { accept: 'text/html' });
+    expect(browser.status).toBe(401);
+    expect(browser.body).toContain('No snack. Ask your owner through LEASH.');
+    const ch = await call('POST', `/api/s/${id}/cake/challenge`);
+    const wrong = await call('POST', `/api/s/${id}/cake`, { body: { challenge: ch.body.challenge, proof: vaultSign('nope', ch.body.data) } });
+    expect(wrong.status).toBe(403);
+    expect(wrong.body).toMatchObject({ outcome: 'Wrong token', recorded: false });
     const v = await vend(id, 'cookie', cookie);
     expect(v.res.body.outcome).toBe('Valid token');
     const h = await call('GET', `/api/s/${id}/history`);
-    expect(h.body.attempts).toHaveLength(LIMITS.history);
+    expect(h.body.attempts.map((a: any) => a.outcome)).toEqual(['Valid token', 'No token']);
     expect(h.body.attempts_left).toBe(0);
-    expect(h.body.counters.no_token).toBe(LIMITS.attempts);
+    expect(h.body.counters).toMatchObject({ no_token: 1, wrong_token: 0, valid_token: 1 });
   });
 
-  it('caps challenges per session', async () => {
+  it('one visitor asking for many challenges does not starve the agent', async () => {
+    const { id, cookie } = await startAndClaim();
+    for (let i = 0; i < 1_000; i += 1) expect((await call('POST', `/api/s/${id}/cookie/challenge`)).status).toBe(201);
+    expect((await vend(id, 'cookie', cookie)).res.body.outcome).toBe('Valid token');
+  });
+
+  it('the challenge backstop still holds', async () => {
     const { id } = await startAndClaim();
-    for (let i = 0; i < LIMITS.challenges; i += 1) await call('POST', `/api/s/${id}/cookie/challenge`);
+    store.sessions.get(id)!.counters.challenges = LIMITS.challenges;
     expect((await call('POST', `/api/s/${id}/cookie/challenge`)).status).toBe(429);
   });
 
@@ -218,7 +239,13 @@ describe('vending', () => {
     const d = await call('GET', `/api/s/${id}`);
     expect(d.body.data_format).toBe('vettid-snack-v1|<session_id>|<snack>|<challenge>');
     expect(d.body.snacks.cookie).toEqual({ slot: 'A1', url: `${ORIGIN}/api/s/${id}/cookie`, challenge_url: `${ORIGIN}/api/s/${id}/cookie/challenge`, key: 'Cookie key' });
-    expect(d.body.how_to_get_a_snack.join('\n')).toMatch(/leash\.execute_action/);
+    const steps = d.body.how_to_get_a_snack.join('\n');
+    expect(steps).toMatch(/leash\.execute_action/);
+    expect(steps).toMatch(/leash\.list_available/);
+    expect(steps).toContain('"Cookie key"');
+    expect(steps).toContain('"Cake key"');
+    expect(steps).toMatch(/UTF-8 text/);
+    expect(steps).toMatch(/standard base64.*as-is/);
     expect(d.body.keys_claimed).toBe(true);
   });
 });

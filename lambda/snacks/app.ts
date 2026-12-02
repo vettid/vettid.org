@@ -110,8 +110,9 @@ export function createApp(deps: AppDeps) {
         'A snack is vended only for a proof made with that snack\'s key. The key is in the owner\'s vault; you never see it.',
         `1. POST {challenge_url} (no body). The answer is {"challenge", "data", "expires_at"}. A challenge works once, for ${LIMITS.challengeTtlMs / 1000} seconds, and only for that snack.`,
         `2. The data to sign is exactly "${DATA_PREFIX}|<session_id>|<snack>|<challenge>" (the answer's "data" field), with no spaces or newline. For example: "${signedData(s.id, 'cookie', 'CHALLENGE')}".`,
-        '3. Have the vault sign it: the LEASH tool leash.execute_action with {"item_id": <the item for the snack\'s key>, "field_id": <its key field>, "data": <the data string>}. The result is base64 HMAC-SHA-256, keyed with the key text exactly as stored.',
-        '4. POST {url} with Content-Type: application/json and the body {"challenge": <challenge>, "proof": <the result>}.',
+        `3. Find the key in the vault: leash.list_available lists the items you may use; the snack's key is the item named "${KEY_NAME.cookie}" (cookie) or "${KEY_NAME.cake}" (cake). Take its item_id and the field_id of its key field.`,
+        '4. Have the vault sign it: leash.execute_action with {"item_id": <that item_id>, "field_id": <that field_id>, "data": <the data string>}. Send the data as UTF-8 text (no data_encoding). The result is standard base64 HMAC-SHA-256, keyed with the key text exactly as stored; send it as-is.',
+        '5. POST {url} with Content-Type: application/json and the body {"challenge": <challenge>, "proof": <the result, as-is>}.',
         `The answer's "outcome" is "${OUTCOMES.valid}" with the snack, "${OUTCOMES.wrong}" (a wrong, used or expired challenge or proof) or "${OUTCOMES.none}" (no proof). Every attempt shows in the session's public history.`,
       ],
       data_format: `${DATA_PREFIX}|<session_id>|<snack>|<challenge>`,
@@ -219,16 +220,14 @@ export function createApp(deps: AppDeps) {
     }
     const r = await store.recordAttempt(id, { at_ms: now(), snack, outcome });
     if (r === 'gone') return err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
-    if (r === 'limit') {
-      return wantsHtml(event)
-        ? html(429, snackPage(undefined, snack, SLOT[snack], 'This session has seen its 300 attempts. No more are taken.'))
-        : err(429, 'limit', 'This session has seen its 300 attempts without a valid token. No more are taken.');
-    }
+    // Over the attempt cap ('limit'), the answer is the same; it is just not recorded.
+    const recorded = r === 'ok';
     if (outcome === OUTCOMES.valid) {
       return snackResponse(event, 200, { outcome, snack, message, served: { snack, slot: SLOT[snack] } });
     }
     return snackResponse(event, outcome === OUTCOMES.none ? 401 : 403, {
       outcome, snack, message,
+      ...(recorded ? {} : { recorded: false }),
       ...(outcome === OUTCOMES.none ? { how: urls(id).describe } : {}),
     });
   }
