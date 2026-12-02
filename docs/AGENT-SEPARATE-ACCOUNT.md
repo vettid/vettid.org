@@ -343,8 +343,10 @@ in this mode.
     1. the service, before it resumes the suspended launcher, sets the
        access list of the launcher's process to
        `D:P(A;;FA;;;<logon SID>)(A;;FA;;;SY)(A;;0x121001;;;<service>)(A;;0x100000;;;OW)`
-       and of its first thread to the same logon SID and SYSTEM
-       entries with `(A;;0x120801;;;<service>)(A;;0x100800;;;OW)` (its
+       and of its first thread to
+       `D:P(A;;FA;;;<logon SID>)(A;;FA;;;SY)(A;;0x120801;;;<service>)(A;;0x100800;;;OW)`
+       (the logon SID's and SYSTEM's entries as the probe set them;
+       the read-back in #77 to confirm) (its
        handles from `CreateProcessWithLogonW` carry the rights:
        0x1fffff, measured);
     2. the launcher sets its token's default access list to the logon
@@ -618,10 +620,14 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   and `DISPLAYSETTINGS`, **set before the resume**. Measured:
   CreateDesktop is denied only with them, and global atoms are separate
   only with them. A run whose job or limits cannot be set is refused.
-  (b) The launcher **locks its own token and process**: their access
-  lists become SYSTEM full plus OWNER RIGHTS with only TOKEN_QUERY
-  (token) and SYNCHRONIZE and QUERY_LIMITED_INFORMATION (process); the
-  token is owned by the runner, so OWNER RIGHTS applies to it. **The
+  (b) The launcher **locks its own token**, and **keeps the process
+  list the service set** (0.1.6: the launcher no longer sets its own
+  process list, which would replace the service's lock of §2 and give
+  every logon of the runner QUERY_LIMITED_INFORMATION through OWNER
+  RIGHTS; measured with the service's list: query-limited refused). The
+  token's list becomes SYSTEM full plus OWNER RIGHTS with only
+  TOKEN_QUERY; the token is owned by the runner, so OWNER RIGHTS
+  applies to it. **The
   lock is required.** Measured: without it the program can open the
   launcher's process (VM_WRITE, CREATE_THREAD, WRITE_DAC) and token
   (DUPLICATE, IMPERSONATE, READ_CONTROL, WRITE_DAC, WRITE_OWNER) and
