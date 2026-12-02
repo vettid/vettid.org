@@ -7,7 +7,7 @@ owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.21) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.26) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.93.2) §10.11 "Ways to use a secret"
 changelog:
   - 0.1.6: 2026-12-01/02, erratum from what the CI probe measured on
@@ -28,17 +28,33 @@ changelog:
     access list grants the run's logon SID (set before the program
     starts; a lock added after start is not relied on, measured); a
     leaked runner password no longer "keeps the slot out of use" (the
-    service cannot see those processes; the logon lock covers it); the
+    service cannot see those processes; the logon lock covers it, but
+    for the residual below); the
     station entries are edited per runner under one lock. **After the
-    owner's a on #21985 (2026-12-02):** §2 and §3 say plainly what the
-    logon lock does not cover (the launcher's creation window, about
-    100 ms, measured; the lock holds only while no process of that
-    runner has left a job); COM activation from a run is now measured
-    as refused, against working controls (vettid/vettid-agent#77 at
-    06f4230); and every folder the service makes for a run grants that
-    run's logon SID, not the runner's, with an inheritable `OWNER
-    RIGHTS` entry of 0x120000, so a run's files give their owner no
-    `WRITE_DAC` (the design rule taken from one measured run). AGENT-PLAN
+    owner's a on #21985 and a on #22106 (2026-12-02):** §2 and §3 say
+    plainly what the logon lock does not cover (a process of that
+    runner already outside a job can open the launcher from its
+    creation until a lock is put on it, and keep that handle; the
+    window's length is not measured; the earlier "about 100 ms" was
+    the probe's own polling interval), list each way out with what
+    closes it (or that nothing does), and add two locks, design to be
+    measured in vettid/vettid-agent#77 before anything is built: the
+    service locks the suspended launcher's process and first thread
+    before resuming it, and the launcher locks every thread it already
+    has (measured: its own lock left most of its threads open to
+    `THREAD_SET_CONTEXT`). The service takes the run's logon SID from
+    the launcher's as-created security descriptor, checked against
+    the launcher's report, and grants it on the secret and the run
+    folders before the resume. COM activation from a run is measured
+    as refused, against working controls (#77 at 06f4230), and the
+    routes say which token each ran under. Every folder the service
+    makes for a run (`work/` with `in/` and `out/`, `tmp/`, `HOME` or
+    `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`) grants that run's logon
+    SID Modify, never the runner's SID, with an inherit-only `OWNER
+    RIGHTS` entry of 0x120000 (the design rule taken from one measured
+    run), with what it does not cover; a folder the service cannot
+    empty keeps the slot out of use. Sentences that said the lock
+    covers "any process" or a leaked password are corrected. AGENT-PLAN
     0.1.26 updates A3.10c's row to match.
   - 0.1.5: 2026-11-22, erratum (VAULT-MESSAGING 0.93.2, AGENT-PLAN
     0.1.21; owner-approved card GC #16477). §6 "Outputs": the reserved
@@ -207,8 +223,9 @@ in this mode.
   helper's service with `Delegate=yes`), killed as a whole; on macOS
   every process of the runner uid is killed and the kill confirmed.
   Then the runner's files in `/tmp`, `/var/tmp` and `/dev/shm` are
-  removed. **On Windows (0.1.6) two things together meet this: the run's
-  job, and a lock on the run's own logon.**
+  removed. **On Windows (0.1.6) two things together meet this, with one
+  residual the owner accepted (below): the run's job, and a lock on the
+  run's own logon.**
   - **The job is the boundary for what the service can see.** Every
     process of the run is in its kill-on-close job, which refuses
     breakaway (measured). At the run's end the service terminates the
@@ -217,42 +234,89 @@ in this mode.
     by SID: it can list them, but it is refused their tokens (measured
     by vettid/vettid-agent#77).
   - **The per-run logon lock (owner's decision b, Ground Control
-    #21814)** covers any process that left the job by a route not
-    closed below. Each run's seclogon logon has its own logon SID
-    (measured: three logons of one runner, three SIDs). The run's
-    secret folder and file are owned by the service, with a protected
-    access list granting SYSTEM, Administrators, the service and **that
-    run's logon SID only**; the program's process and threads are
-    created with a default access list granting **that logon SID**,
-    SYSTEM and a limited `OWNER RIGHTS` entry (0x101000), set by the
-    launcher **before** `CreateProcessAsUser` (§3). Measured: the same
-    logon opens the program and reads the secret (the positive
-    control); a process from an earlier or later logon of the same
-    runner, and the other runner, are refused every open, of the
-    program's threads too. A lock added after start is **not** relied
-    on: measured, a process of another logon could then rewrite the
-    program's access list and open most of its threads.
+    #21814)** is a second barrier against a process that left a job;
+    it does not hold against one that is already outside when the
+    next run's launcher is created (the residual, below). Each run's
+    seclogon logon has its own logon SID (measured: three logons of
+    one runner, three SIDs; the program's logon SID equals its
+    launcher's, read by an administrator). The run's secret folder
+    and file are owned by the service, with a protected access list
+    granting SYSTEM, Administrators, the service and **that run's
+    logon SID only** (read only); the program's process and threads
+    are created with a default access list granting **that logon
+    SID**, SYSTEM and a limited `OWNER RIGHTS` entry (0x101000), set
+    by the launcher **before** `CreateProcessAsUser` (§3). Measured:
+    the same logon opens the program and reads the secret (the
+    positive control); a process from an earlier or later logon of
+    the same runner, and the other runner, are refused every open, of
+    the program's threads too. A lock added after start is **not**
+    relied on: measured, a process of another logon could then
+    rewrite the program's access list and open most of its threads.
+  - **Where the service gets the logon SID, and in what order (design;
+    to be measured in vettid/vettid-agent#77, owner's a on #22106).**
+    The service cannot read the launcher's token (measured), so it
+    takes the run's logon SID from the **launcher process's
+    as-created security descriptor**, which names it (seen in
+    #77's log; the service's own read of it is to be measured), and
+    checks it against the SID the launcher reports. A missing SID, one
+    not of the form `S-1-5-5-x-y`, or a mismatch refuses the run with
+    §11's "The program could not be started safely (<step>)." The
+    order: seclogon creates the launcher **suspended**; the service
+    reads the SID, adds that SID's entries to the secret's and the run
+    folders' access lists (until then they grant SYSTEM,
+    Administrators and the service only), locks the launcher (next
+    bullet), and only then resumes it. The launcher opens `cwd` and
+    starts the program after that. The SID is otherwise the launcher's
+    claim, and is sound under the same condition as the residual.
   - **What the logon lock does not cover (said plainly; the owner
-    accepted it, decision a on Ground Control #21985).** The launcher
-    is created by Windows' seclogon as the runner, and for a moment
-    at creation (about 100 ms, measured by vettid/vettid-agent#77)
+    accepted it, decisions a on Ground Control #21985 and #22106).**
+    The launcher is created by Windows' seclogon as the runner, and
     any other process of the same runner account can open it with
-    full access; a handle taken then keeps working after every later
-    lock. The service cannot give the launcher an access list at
-    creation, read its token or change it (measured: opening it for
-    `TOKEN_ADJUST_DEFAULT` is refused), so the lock is the launcher's
-    own, set from inside (§3). **So the logon lock holds only while no
-    process of that runner has left a job.** A process that has
-    escaped could take over the next run's launcher and reach its
-    secret. Every known way out is closed: the kill-on-close job that
-    refuses breakaway, and each route below, as measured. A route not
-    listed here that leads out of the job defeats the lock for that
-    runner until the elevated `status` finds and ends the process.
+    full access from its creation until a lock is put on it; a handle
+    taken then keeps working after every later lock (measured by
+    vettid/vettid-agent#77, with the launcher held suspended; **how
+    long that window is in practice is not measured**). The service
+    cannot give the launcher an access list at creation or change its
+    token (measured: opening the token for `TOKEN_ADJUST_DEFAULT` is
+    refused). The launcher's own lock (§3 (b)) covers its process and
+    token, **not its threads**: measured, after that lock an earlier
+    logon of the same runner still opened 10 of the launcher's 11
+    threads for `THREAD_SET_CONTEXT`, and 5 of 10 when the launcher
+    had first set its own default access list. Control of a thread is
+    control of the launcher, and with it the run's secret and
+    program. **So two more locks are required (design; owner's a on
+    #22106; the run is refused until #77 measures them):** (1) the
+    service, before it resumes the suspended launcher, sets the
+    access lists of the launcher's process and first thread to grant
+    SYSTEM, the service and the run's logon SID (its handles carry
+    the rights: 0x1fffff, measured); (2) the launcher, after setting
+    its token's default access list (§3 (b)), sets the access list of
+    **every thread it already has** the same way, so no thread made
+    before the change stays open. What remains: **a process of that
+    runner already outside a job when the launcher is created can
+    open it before the service's lock and keep that handle**, and
+    take over the run. **So the logon lock holds only while no
+    process of that runner has left a job.** The ways out, and what
+    closes each:
+    - the kill-on-close job that refuses breakaway: closed (measured);
+    - WMI, BITS, seclogon and COM activation from a run: closed
+      (measured; next bullet says under which token);
+    - scheduled tasks: creation closed (measured); changes to existing
+      task files closed by design, **not measured** (owner's b on
+      #21903);
+    - a console or `runas` logon with a leaked runner password: **not
+      closed** by the job; it rests on the password staying under the
+      connector's protection (§3) and on the network and remote logon
+      denies;
+    - a route not listed here: not known; one that exists defeats the
+      lock for that runner until the elevated `status` finds and ends
+      the process.
+
     The other designs, a fresh runner account per run made by a
     privileged helper, or one slot with an administrator's check
-    before each reuse, were not chosen (#21985).
-  - **Files a run creates are bound to its logon too (0.1.6, from
-    one measured run):** a file the program creates is owned by the
+    before each reuse, were not chosen (#21985, #22106).
+  - **Files a run creates are bound to its logon too (0.1.6, from one
+    measured run):** a file the program creates is owned by the
     runner, and an owner may rewrite a file's access list. Measured
     once (vettid/vettid-agent#77 at 06f4230): another logon of the
     same runner was refused a plain read of the run's file in a
@@ -261,26 +325,49 @@ in this mode.
     with an inherited `OWNER RIGHTS` entry of 0x120000 on the folder
     the same open was refused. (The folder's logon SID in that run was
     reported by the launcher, not read by the service, so this is
-    taken as the design rule, not credited as a measurement.) **So
-    every folder the service makes for a run** (the temporary folder,
-    `HOME` or `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`) has a
-    protected access list granting SYSTEM, the service and **that
-    run's logon SID**, never the runner's SID, plus an inheritable
-    `OWNER RIGHTS` entry of 0x120000 (READ_CONTROL and SYNCHRONIZE),
-    so whatever the run creates there gives its owner no `WRITE_DAC`
-    or `WRITE_OWNER`.
-  - **Routes outside the job, as measured** (each from a run, under the
-    program's restricted token and the launcher's unrestricted one,
-    with controls): WMI (`ConnectServer`, also through a scripting
-    moniker), BITS and seclogon from inside the run were refused, and
-    no process escaped. COM activation of a server as the launching
-    user from inside the run was refused too (0x80070005, no marker
-    written), while a standard user outside a job activated the same
-    server and wrote its marker, and an administrator's control wrote
-    it as well (measured by vettid/vettid-agent#77 at 06f4230).
-    A console or `runas` logon with a leaked runner password is outside
-    the job by nature. Any of these is covered by the logon lock, not
-    by the job.
+    taken as the design rule until #77 credits it.) **So every folder
+    the service makes for a run**, `work/` (the default `cwd`, with
+    `in/` and `out/`), `tmp/` (the temporary folder), `HOME` or
+    `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`, is owned by the
+    service, with a protected access list of: SYSTEM, Administrators
+    and the service, full control, inherited by files and subfolders;
+    **that run's logon SID**, Modify (no `WRITE_DAC` or
+    `WRITE_OWNER`), inherited; never the runner's SID; and an
+    inherit-only `OWNER RIGHTS` entry of 0x120000 (READ_CONTROL and
+    SYNCHRONIZE), so whatever the run creates there **with inherited
+    security** gives its owner no `WRITE_DAC` or `WRITE_OWNER`. Not
+    covered, said plainly: an object the program creates with its own
+    protected access list (some runtimes do this for private
+    folders), or a file moved in from elsewhere on the volume, keeps
+    the list it was given, which may grant the runner's SID; the
+    READ_CONTROL left to the owner lets any logon of the runner read a
+    file's access list, which names the run's logon SID (information
+    only). The member's shared folders (§6) grant the runners' SIDs,
+    so what a run writes there is open to any logon of that runner;
+    this rule covers only the run's own folders. The secret folder
+    keeps its own list (above). At the run's end the service empties
+    and deletes every run folder; a folder it cannot empty (for
+    example a subfolder the run made with its own access list) keeps the slot out of use, and
+    `status` names it, until the elevated repair removes it.
+  - **Routes outside the job, as measured** (each from a run, with
+    controls): WMI `ConnectServer` and seclogon were refused under both
+    the program's restricted token and the launcher's unrestricted
+    one; WMI through a scripting moniker (weak evidence: it exited
+    with no text), WMI with security skipped, BITS and COM activation
+    were tried under the restricted token only, and were refused. No
+    process escaped. COM activation of a local server as the launching
+    user from inside the run was refused (0x80070005, no marker
+    written), while a standard user outside a job launched a server
+    registered with the same launch permission (Everyone and
+    Authenticated Users) and it wrote its marker (its call returned
+    0x80080005, as expected for a server that registers no class), and
+    an administrator's control wrote it as well (measured by
+    vettid/vettid-agent#77 at 06f4230); why the run was refused is not
+    shown, and only this kind of activation was tried (§3 still treats
+    a broad-permission "Interactive User" class as launchable). A
+    console or `runas` logon with a leaked runner password is outside
+    the job by nature. None of these is covered by the job; the logon
+    lock covers them only as far as the residual above allows.
   - **Scheduled tasks.** At install, before a runner first runs, each
     runner gets the deny entry `(D;CI;0x40116;;;<runner SID>)` on
     `C:\Windows\System32\Tasks` and `C:\Windows\Tasks` (add file, add
@@ -296,7 +383,8 @@ in this mode.
     decision b on #21903). So **`install` also walks the Tasks tree and
     puts the same runner deny on every existing task file and folder
     whose access list would let that runner change it**, before a
-    runner's first run. **The service itself reads both top folders'
+    runner's first run (design; whether it closes every such file is
+    not measured, #21903). **The service itself reads both top folders'
     descriptors before every run** (measured: it can) and refuses runs
     if a runner's entry is missing; the elevated `status` re-checks the
     whole set, and says what is missing. A refusal for a missing entry
@@ -322,8 +410,8 @@ in this mode.
     right). A folder a runner leaves in `%windir%\Temp` with an
     owner-only access list cannot be removed by the service (measured);
     other places a standard user can write (`C:\ProgramData`, the drive
-    root and the like) are not examined. What stays there is covered
-    by the logon lock and removed by the elevated repair.
+    root and the like) are not examined. What stays there is not
+    covered by the logon lock; the elevated repair removes it.
 
   On every platform, a slot whose cleanup cannot be confirmed stays
   out of use, and `status` says so. Tests: a daemon
@@ -405,12 +493,18 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   copy a token with INTERACTIVE enabled, even after the launcher has
   exited and the service has closed its handles to it. Something keeps
   the dead launcher's object alive (not a conhost; the holder is
-  unknown). With the lock every open is refused. The lock is set from
-  inside the launcher, so it cannot cover the moment between the
-  launcher's creation and the lock (about 100 ms, measured), in which
-  another process of the same runner can open it with full access and
-  keep that handle; this is the residual stated in §2 (owner's a,
-  #21985). (c) The launcher opens
+  unknown). With the lock every open of the process and token is
+  refused. **The lock does not cover the launcher's threads**
+  (measured: an earlier logon of the same runner still opened most of
+  them for `THREAD_SET_CONTEXT` after it), so (0.1.6, design, owner's
+  a on #22106, to be measured in vettid/vettid-agent#77) the launcher
+  **first** sets its token's default access list to the run's logon
+  SID, SYSTEM and the service, **then sets the access list of every
+  thread it already has** the same way, and only then the lock above;
+  and the **service** has already locked the launcher's process and
+  first thread before resuming it (§2). Opens taken between the
+  launcher's creation and the service's lock persist: the residual
+  stated in §2 (owner's a, #21985, #22106). (c) The launcher opens
   and holds `cwd` (AGENT-PLAN §4.9) and builds a restricted token from
   its own: every privilege removed but `SeChangeNotifyPrivilege`, and
   INTERACTIVE deny-only (LOCAL is absent on the run's desktop, so no
@@ -470,10 +564,10 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   pairing's shares; it does not reach the connector's keys. The
   service cannot see such processes (0.1.6), so they do not keep the
   slot out of use. The per-run logon lock (§2) refuses them every
-  run's secret and program, **except through the launcher's creation
-  window** (§2, accepted by the owner, #21985 a): such a process can
-  take over that runner's next launcher, and with it that run's
-  secret. The elevated `status` finds and ends them.
+  run's secret and program, **except** that, already being outside a
+  job, it can open that runner's next launcher before the service's
+  lock (§2, accepted by the owner, #21985 a and #22106 a) and take it
+  over, and with it that run's secret. The elevated `status` finds and ends them.
   Denying network logon blocks loopback NTLM as the runner (`\\localhost`
   shares, WMI over the network). The logon audit is documented to show
   type 2 logons for runs (not measured). Its profile is never
@@ -528,8 +622,10 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   - The helper writes the `file` secret there from the descriptor the
     connector passed: the connector can't chown to the runner, or write
     into the runner's 0700 folder.
-  - On Windows the service makes them under its state folder, with an
-    access list for that run's runner account only. Not `systemd-run`: polkit sees only the unit
+  - On Windows the service makes them under its state folder, with the
+    access lists of §2 (0.1.6): the run's logon SID, never the
+    runner's SID, and an inherit-only `OWNER RIGHTS` entry; `secret/`
+    grants the logon SID read only. Not `systemd-run`: polkit sees only the unit
   name and verb, so a rule for it would also let the connector start a
   unit as root, and a unit's environment and command line can be read
   by any local user (`systemctl show`). The helper is the one root
@@ -728,8 +824,9 @@ A run's program runs as the runner account. That keeps the connector's
 secrets from it and from the agent, but it also means **the program
 cannot read the member's files**. This is the main cost.
 
-- **The default directory** is the run's `work/`, as today, owned by
-  the runner for that run.
+- **The default directory** is the run's `work/`, as today: on Linux
+  and macOS owned by the runner for that run; on Windows made by the
+  service with §2's access list (the run's logon SID; 0.1.6).
 - **A member's folder** as `cwd` (question 1). Proposed: the item's run
   binding gains `folders` (absolute paths, at most 16), set on the
   phone, and `vettid-agent share <folder>`, run as an administrator
@@ -973,9 +1070,10 @@ The owner answered "rec" to questions 1–8 (thread
   the previous run is confirmed gone (on Windows, 0.1.6: the run's
   job, closed and confirmed empty, together with the per-run logon lock
   the owner chose on 2026-12-01, Ground Control #21814 b, so that a
-  process which left a job cannot reach a later run, except through
-  the launcher's creation window, a residual the owner accepted on
-  2026-12-02, Ground Control #21985 a; §2);
+  process which left a job cannot reach a later run, except by
+  opening that runner's next launcher before the service's lock, a
+  residual the owner accepted on 2026-12-02, Ground Control #21985 a
+  and #22106 a; §2);
 - **7 a:** `pair`, `forget` and `share` need an administrator;
 - **8 a:** hardened profiles plus pinned control files, as a general
   mechanism for non-coding agents too;
