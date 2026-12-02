@@ -30,6 +30,17 @@ export interface StaticSiteProps {
   readonly apiOriginDomain?: string;
   /** Extra headers CloudFront adds to /api/* origin requests (e.g. an origin-verify secret). */
   readonly apiOriginHeaders?: Record<string, string>;
+  /**
+   * Viewer headers forwarded to the API beyond the standard set (e.g.
+   * `Accept`, for an API that answers browsers with HTML).
+   */
+  readonly apiForwardHeaders?: string[];
+  /**
+   * Path prefixes served by one page, e.g. `{ '/s/': '/s/index.html' }`:
+   * every request under the prefix gets that page (a client-side route
+   * such as /s/<id>). Default: none.
+   */
+  readonly pageRoutes?: Record<string, string>;
   /** Extra CSP connect-src sources beyond 'self' (e.g. a Cognito or API host). */
   readonly connectSrc?: string[];
   /** ARN of a CLOUDFRONT-scope WAF web ACL (us-east-1). */
@@ -247,15 +258,24 @@ var NOT_FOUND = ${JSON.stringify(page)};
       ? `var GATE = ${JSON.stringify({ prefix: props.requireCookie.pathPrefix, cookie: props.requireCookie.cookie, to: props.requireCookie.redirectTo, except: props.requireCookie.except ?? [] })};`
       : 'var GATE = null;';
     const raw = `var RAW = ${JSON.stringify(Object.fromEntries(wellKnownRaw.map(([name]) => [`/.well-known/${name}`, 1])))};`;
+    const routes = Object.entries(props.pageRoutes ?? {});
+    for (const [prefix, page] of routes) {
+      if (!/^\/[a-z0-9-]+\/$/.test(prefix) || !/^\/[a-z0-9/-]+\.html$/.test(page)) throw new Error(`${props.hostName}: pageRoutes ${prefix} -> ${page}: expected '/x/' -> '/x/page.html'`);
+    }
+    // Empty when unused, so the function of a site without page routes is unchanged.
+    const routeDecl = routes.length ? `\nvar ROUTES = ${JSON.stringify(routes)};` : '';
+    const routeCheck = routes.length
+      ? `\n  // One page answers every path under a prefix (a client-side route).\n  for (var i = 0; i < ROUTES.length; i++) { if (uri.indexOf(ROUTES[i][0]) === 0 && uri.length > ROUTES[i][0].length) { req.uri = ROUTES[i][1]; return req; } }`
+      : '';
     const rewriteCode = `${decls}
 ${gate}
-${raw}
+${raw}${routeDecl}
 function handler(event) {
   var req = event.request;
 
   var uri = req.uri;
   // Extensionless well-known files are served as they are, never as /x/index.html.
-  if (RAW[uri]) { return req; }
+  if (RAW[uri]) { return req; }${routeCheck}
   if (uri.endsWith('/')) {
     uri = uri + 'index.html';
   } else if (uri.lastIndexOf('.') < uri.lastIndexOf('/') + 1) {
@@ -287,7 +307,7 @@ function handler(event) {
         comment: `${props.hostName} /api/*`,
         cookieBehavior: cloudfront.OriginRequestCookieBehavior.all(),
         queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.all(),
-        headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList('Content-Type', 'X-VettID-CSRF', 'X-VettID-App', 'CloudFront-Viewer-Address'),
+        headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList('Content-Type', 'X-VettID-CSRF', 'X-VettID-App', 'CloudFront-Viewer-Address', ...(props.apiForwardHeaders ?? [])),
       });
       additionalBehaviors['/api/*'] = {
         origin: new origins.HttpOrigin(props.apiOriginDomain, { customHeaders: props.apiOriginHeaders }),
