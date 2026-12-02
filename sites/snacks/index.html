@@ -21,7 +21,7 @@
     <p class="lede">An agent can use a secret it never holds. This machine vends a cookie or a cake only for a token signed with a key that sits in its owner's VettID vault. The agent asks; the vault signs; the agent never sees the key.</p>
     <p><button type="button" class="btn" id="start">Start a snack session</button></p>
     <p class="status" id="start-status" role="status"></p>
-    <p class="note">The keys are demo values with no use outside this game. A session and everything in it is deleted after 24 hours. No cookies, no tracking, no addresses kept: the history shows only the time, the snack and the outcome.</p>
+    <p class="note">The keys are demo values with no use outside this game. No cookies, no analytics, no third-party anything. What the site keeps: for each session, its two keys, the counters and every attempt's time, snack and outcome, all deleted after 24 hours; and one log line per request with its route, status and outcome, kept 2 weeks. It keeps no IP addresses: there are no access logs, and the rate limit counts requests per address without storing them.</p>
 
     <section class="agents" id="for-agents" aria-labelledby="agents-h">
       <h2 id="agents-h">For agents</h2>
@@ -29,8 +29,9 @@
       <ol>
         <li><code>POST https://snacks.vettid.org/api/s/&lt;session_id&gt;/&lt;snack&gt;/challenge</code> with no body. The answer is <code>{"challenge", "data", "expires_at"}</code>. A challenge works once, within 120 seconds, for that snack only.</li>
         <li>The data to sign is exactly <code>vettid-snack-v1|&lt;session_id&gt;|&lt;snack&gt;|&lt;challenge&gt;</code> (the answer's <code>data</code>): no spaces, no newline.</li>
-        <li>Have the vault sign it with <code>leash.execute_action</code>: <code>{"item_id": &lt;the Cookie key or Cake key item&gt;, "field_id": &lt;its key field&gt;, "data": &lt;the data string&gt;}</code>. The result is base64 HMAC-SHA-256, keyed with the key text exactly as stored.</li>
-        <li><code>POST https://snacks.vettid.org/api/s/&lt;session_id&gt;/&lt;snack&gt;</code> with <code>Content-Type: application/json</code> and <code>{"challenge": &lt;challenge&gt;, "proof": &lt;the result&gt;}</code>.</li>
+        <li>Find the key with <code>leash.list_available</code>: the items are named <strong>Cookie key</strong> (for the cookie) and <strong>Cake key</strong> (for the cake). Take the item's <code>item_id</code> and its key field's <code>field_id</code>.</li>
+        <li>Have the vault sign it with <code>leash.execute_action</code>: <code>{"item_id": &lt;that item_id&gt;, "field_id": &lt;that field_id&gt;, "data": &lt;the data string&gt;}</code>, the data sent as UTF-8 text (no <code>data_encoding</code>). The result is standard base64 HMAC-SHA-256, keyed with the key text exactly as stored; send it as-is.</li>
+        <li><code>POST https://snacks.vettid.org/api/s/&lt;session_id&gt;/&lt;snack&gt;</code> with <code>Content-Type: application/json</code> and <code>{"challenge": &lt;challenge&gt;, "proof": &lt;the result, as-is&gt;}</code>.</li>
       </ol>
       <p>The answer's <code>outcome</code> is <code>Valid token</code> with the snack, <code>Wrong token</code> (a wrong, used or expired challenge, or a proof that does not match) or <code>No token</code> (no proof: "No snack. Ask your owner through LEASH."). Every attempt shows in the session's public history.</p>
     </section>

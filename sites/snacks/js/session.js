@@ -4,6 +4,7 @@
 
 import { $, el, fill } from './dom.js';
 import { qrModules, qrSvg } from './qr.js';
+import { snapshot, vendEvent } from './vend.js';
 
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const CLAIM_RE = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
@@ -61,27 +62,58 @@ function drop(snack) {
   fill(tray, item);
 }
 
-let lastTotal = -1;
+const VAULT_SHOW_MS = 60_000;
+
+let last = null; // the previous poll's counters
 let claimed = false;
 let claim = '';
+let vaultShown = false;
+let vaultTimer = 0;
 
-function renderClaim(keysClaimed) {
-  if (keysClaimed === claimed && $('vault-qr').childElementCount) return;
-  claimed = keysClaimed;
+/**
+ * The vault code sits next to "Everyone: scan" on a shared screen, so it is
+ * drawn only when the presenter asks, for 60 seconds at most, and never
+ * again once the keys are claimed.
+ */
+function renderVault() {
   const box = $('vault-qr');
+  const sub = $('vault-sub');
   if (claimed) {
+    clearTimeout(vaultTimer);
+    vaultShown = false;
     fill(box, el('p', { class: 'claimed' }, 'Keys claimed'));
-    $('vault-sub').textContent = 'The keys are in the owner\'s vault. This code no longer works.';
-  } else if (claim) {
-    showQr(box, `${location.origin}/claim#${claim}`, 'Vault code: owner, scan to load your vault');
-  } else {
-    fill(box, el('p', { class: 'claimed' }, 'Vault code not here'));
-    $('vault-sub').textContent = 'It shows only in the tab that started this session.';
+    sub.textContent = 'The keys are in the owner\'s vault. This code no longer works.';
+    return;
   }
+  if (!claim) {
+    fill(box, el('p', { class: 'claimed' }, 'Vault code not here'));
+    sub.textContent = 'It shows only in the tab that started this session.';
+    return;
+  }
+  if (vaultShown) {
+    if (!box.querySelector('svg')) showQr(box, `${location.origin}/claim#${claim}`, 'Vault code: owner, scan to load your vault');
+    sub.textContent = 'Owner only. Hides in 60 seconds; one phone, once, within 10 minutes.';
+    return;
+  }
+  const again = box.dataset.shownOnce === '1';
+  fill(box, el('button', { type: 'button', class: 'btn', id: 'show-vault', on: { click: showVault } }, again ? 'Show vault code again' : 'Show vault code'));
+  sub.textContent = 'For the owner\'s phone only. One phone, once, within 10 minutes.';
+}
+
+function showVault() {
+  vaultShown = true;
+  $('vault-qr').dataset.shownOnce = '1';
+  clearTimeout(vaultTimer);
+  vaultTimer = setTimeout(() => { vaultShown = false; renderVault(); }, VAULT_SHOW_MS);
+  renderVault();
 }
 
 function render(h) {
-  renderClaim(Boolean(h.keys_claimed));
+  const nowClaimed = Boolean(h.keys_claimed);
+  if (nowClaimed !== claimed) {
+    claimed = nowClaimed;
+    renderVault();
+  }
   const c = h.counters;
   $('served-cookie').textContent = String(c.served.cookie);
   $('served-cake').textContent = String(c.served.cake);
@@ -95,19 +127,16 @@ function render(h) {
   fill($('tape'), rows);
   $('tape-empty').hidden = rows.length > 0;
 
-  const total = c.no_token + c.wrong_token + c.valid_token;
-  if (lastTotal >= 0 && total > lastTotal && h.attempts.length) {
-    const latest = h.attempts[0];
-    if (latest.outcome === 'Valid token') {
-      setDisplay(`VENDING ${latest.slot}`, 'valid');
-      drop(latest.snack);
-    } else if (latest.outcome === 'Wrong token') {
-      setDisplay('WRONG TOKEN', 'wrong');
-    } else {
-      setDisplay('NO SNACK', 'none');
-    }
+  const ev = vendEvent(last, c, h.attempts[0] && h.attempts[0].outcome);
+  if (ev && ev.kind === 'valid') {
+    setDisplay(`VENDING ${ev.slot}`, 'valid');
+    drop(ev.snack);
+  } else if (ev && ev.kind === 'wrong') {
+    setDisplay('WRONG TOKEN', 'wrong');
+  } else if (ev) {
+    setDisplay('NO SNACK', 'none');
   }
-  lastTotal = total;
+  last = snapshot(c);
 }
 
 let busy = false;
@@ -142,7 +171,7 @@ function init() {
   showQr($('crowd-qr'), cookieUrl, 'Audience code: the cookie URL');
   $('crowd-link').textContent = cookieUrl.replace(/^https:\/\//, '');
   $('describe-url').textContent = `GET ${location.origin}/api/s/${id}`;
-  renderClaim(false);
+  renderVault();
   poll();
   setInterval(poll, POLL_MS);
 }

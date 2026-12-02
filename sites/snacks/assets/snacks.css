@@ -316,6 +316,37 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 .session .tape-valid .tape-outcome { color: #11803f; font-weight: 700; }
 .session .tape-empty { color: #55525e; font-family: var(--font-mono); }
 
+/* Short screens (a browser with its toolbars at 1280 × 720, about 600 px
+   of page): shrink the glass, the tray and the type so nothing clips. */
+@media (max-height: 660px) {
+  .session .machine { gap: 10px; padding: 8px; }
+  .session .marquee { padding: 4px 14px; }
+  .session .marquee-logo { height: 28px; }
+  .session .marquee-title { font-size: 1.5rem; }
+  .session .front { padding: 10px; gap: 7px; }
+  .session .display { font-size: 2rem; padding: 2px 12px; }
+  .session .glass { padding: 8px; }
+  .session .slot { gap: 2px; }
+  .session .snack-cookie { width: 56px; height: 56px; }
+  .session .snack-cake { width: 64px; height: 50px; }
+  .session .slot::after { height: 10px; }
+  .session .slot-code { font-size: 1.1rem; margin-top: 2px; }
+  .session .slot-name { font-size: 1.25rem; }
+  .session .slot-count { font-size: 1rem; padding-bottom: 4px; }
+  .session .coin { padding: 3px 10px; }
+  .session .coin-slot { height: 24px; }
+  .session .tray { height: 50px; border-top-width: 6px; }
+  .session .tray .snack { width: 38px; height: 38px; }
+  .session .tray .snack-cake { width: 44px; height: 34px; }
+  .session .total { padding: 2px 12px; }
+  .session .total-n { font-size: 1.5rem; }
+  .session .stickers { gap: 8px; }
+  .session .sticker { padding: 6px 8px; }
+  .session .sticker h2 { font-size: 0.95rem; }
+  .session .qr-box { margin: 4px 0; }
+  .session .tape-row { font-size: 1.05rem; padding: 3px 0; }
+}
+
 /* One short drop, under a second; nothing loops; none with reduced motion. */
 .dropping { animation: drop 600ms cubic-bezier(0.3, 0, 0.6, 1) 1 both; }
 @keyframes drop {
