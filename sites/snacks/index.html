@@ -29,7 +29,7 @@
       <ol>
         <li><code>POST https://snacks.vettid.org/api/s/&lt;session_id&gt;/&lt;snack&gt;/challenge</code> with no body. The answer is <code>{"challenge", "data", "expires_at"}</code>. A challenge works once, within 120 seconds, for that snack only.</li>
         <li>The data to sign is exactly <code>vettid-snack-v1|&lt;session_id&gt;|&lt;snack&gt;|&lt;challenge&gt;</code> (the answer's <code>data</code>): no spaces, no newline.</li>
-        <li>Find the key with <code>leash.list_available</code>: the items are named <strong>Cookie key</strong> (for the cookie) and <strong>Cake key</strong> (for the cake). Take the item's <code>item_id</code> and its key field's <code>field_id</code>.</li>
+        <li>Find the key with <code>leash.list_available</code>: the items are named <strong>Cookie key</strong> (for the cookie) and <strong>Cake key</strong> (for the cake). Take the item's <code>item_id</code>, and its key field's <code>field_id</code> from the item's <code>labels</code>.</li>
         <li>Have the vault sign it with <code>leash.execute_action</code>: <code>{"item_id": &lt;that item_id&gt;, "field_id": &lt;that field_id&gt;, "data": &lt;the data string&gt;}</code>, the data sent as UTF-8 text (no <code>data_encoding</code>). The result is standard base64 HMAC-SHA-256, keyed with the key text exactly as stored; send it as-is.</li>
         <li><code>POST https://snacks.vettid.org/api/s/&lt;session_id&gt;/&lt;snack&gt;</code> with <code>Content-Type: application/json</code> and <code>{"challenge": &lt;challenge&gt;, "proof": &lt;the result, as-is&gt;}</code>.</li>
       </ol>

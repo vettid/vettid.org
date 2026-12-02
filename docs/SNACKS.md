@@ -33,7 +33,7 @@ claim page (two items, one secret field each).
    field is this string, ready to use.
 3. The agent finds the key with `leash.list_available`: the items are named
    **Cookie key** and **Cake key**; it takes the item's `item_id` and its
-   key field's `field_id`.
+   key field's `field_id` from the item's `labels`.
 4. The vault signs it: `leash.execute_action` with
    `{"item_id": <that item_id>, "field_id": <that field_id>, "data": <the string>}`,
    the data sent as UTF-8 text (no `data_encoding`).
@@ -78,11 +78,18 @@ All under `https://snacks.vettid.org`. JSON unless noted. No cookies.
   always served and recorded. The vault's contract decides how many snacks
   an agent may get.
 - Challenges: no real per-session cap (a 100,000 backstop for storage);
-  each is one item that expires in 120 s.
+  each is one item that expires in 120 s. So one visitor cannot use up the
+  agent's challenges; many addresses at once could still reach the API
+  throttle below (429s for everyone until it eases).
+- Concurrent writes on one session that conflict are retried (5 times,
+  20-100 ms apart); if they still conflict the answer is 503 "busy, try
+  again", never a limit, and nothing is served unrecorded.
 - WAF per address: 10 session starts per 10 minutes (WAF's floor is 10, so
   this is the closest to "5 per 5 minutes"), and 1,500 API requests per
   5 minutes (the session view's 2-second poll is 150). HTTP API throttle:
-  20 a second, bursts of 40. The WAF counts requests per address to
+  100 a second, bursts of 200, for the whole API; one address (the WAF's
+  5 a second) cannot reach it alone, many at once could, and the WAF and
+  pay-per-request billing bound the cost. The WAF counts requests per address to
   apply these; it keeps no log and no sampled requests.
 - The vault code is drawn only after the presenter clicks **Show vault
   code** in the session tab, for 60 seconds at most (a button shows it
@@ -100,8 +107,10 @@ All under `https://snacks.vettid.org`. JSON unless noted. No cookies.
   its route, status and outcome, plus Lambda's own start/end lines. No key,
   proof, claim secret, body, header or address; the tests check it.
 - **Nothing else.** No CloudFront access logs (`accessLogs: false`), no
-  HTTP API access log, no WAF log or sampled requests, and no viewer
-  address forwarded to the service. No cookies, no analytics, no
+  HTTP API access log, and no WAF log or sampled requests. No viewer
+  address is logged or stored: CloudFront's `X-Forwarded-For` still reaches
+  the service, which ignores it (it never reads or logs a header but
+  `Accept`, `Content-Type` and the origin check). No cookies, no analytics, no
   third-party scripts or fonts.
 - The claim id and secret ride in the URL fragment, which browsers never
   send; the claim page clears it from the address bar and never shows the

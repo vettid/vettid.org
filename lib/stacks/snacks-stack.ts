@@ -72,7 +72,7 @@ export class VettidOrgSnacksStack extends cdk.Stack {
       description: 'LEASH snack demo service (behind snacks.vettid.org CloudFront)',
     });
     const stage = api.defaultStage!.node.defaultChild as apigwv2.CfnStage;
-    stage.defaultRouteSettings = { throttlingRateLimit: 20, throttlingBurstLimit: 40 };
+    stage.defaultRouteSettings = { throttlingRateLimit: 100, throttlingBurstLimit: 200 };
 
     const fn = new HttpRouteGroup(this, 'Service', {
       api,
@@ -135,9 +135,10 @@ export class VettidOrgSnacksStack extends cdk.Stack {
       apiOriginDomain: cdk.Fn.select(2, cdk.Fn.split('/', api.apiEndpoint)),
       apiOriginHeaders: { 'X-Origin-Verify': originSecret.secretValue.unsafeUnwrap() },
       // All the service reads: the body's type, and Accept (the snack URLs
-      // answer browsers with a page, agents with JSON). No viewer address.
+      // answer browsers with a page, agents with JSON). CloudFront still
+      // adds X-Forwarded-For; the service ignores it and logs no address.
       apiForwardHeaders: ['Content-Type', 'Accept'],
-      // No CloudFront access logs: the site keeps no viewer addresses.
+      // No CloudFront access logs: no viewer address is logged or stored.
       accessLogs: false,
     });
 

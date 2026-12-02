@@ -33,7 +33,7 @@ describe('VettidOrgSnacksStack', () => {
     t.hasResourceProperties('AWS::Route53::RecordSet', { Name: 'snacks.vettid.org.', Type: 'A' });
   });
 
-  test('no CloudFront access logs and no viewer address forwarded (the site keeps no addresses)', () => {
+  test('no CloudFront access logs and no CloudFront-Viewer-Address forwarded (no viewer address is logged or stored)', () => {
     const dist = Object.values<any>(t.findResources('AWS::CloudFront::Distribution'))[0].Properties.DistributionConfig;
     expect(dist.Logging).toBeUndefined();
     expect(Object.keys(t.findResources('AWS::S3::Bucket'))).toHaveLength(1);
@@ -62,6 +62,6 @@ describe('VettidOrgSnacksStack', () => {
     t.hasResourceProperties('AWS::Lambda::Function', {
       Environment: { Variables: Match.objectLike({ SNACKS_HOST: 'snacks.vettid.org', SNACKS_TABLE: Match.anyValue(), ORIGIN_VERIFY_SECRET_ARN: Match.anyValue() }) },
     });
-    t.hasResourceProperties('AWS::ApiGatewayV2::Stage', { DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 } });
+    t.hasResourceProperties('AWS::ApiGatewayV2::Stage', { DefaultRouteSettings: { ThrottlingRateLimit: 100, ThrottlingBurstLimit: 200 } });
   });
 });
