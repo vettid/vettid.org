@@ -31,12 +31,17 @@ claim page (two items, one secret field each).
 
    ASCII, no spaces, no trailing newline. The challenge answer's `data`
    field is this string, ready to use.
-3. The vault signs it: `leash.execute_action` with
-   `{"item_id": <the key's item>, "field_id": <its secret field>, "data": <the string>}`.
+3. The agent finds the key with `leash.list_available`: the items are named
+   **Cookie key** and **Cake key**; it takes the item's `item_id` and its
+   key field's `field_id`.
+4. The vault signs it: `leash.execute_action` with
+   `{"item_id": <that item_id>, "field_id": <that field_id>, "data": <the string>}`,
+   the data sent as UTF-8 text (no `data_encoding`).
    The vault keys HMAC-SHA-256 with **the field value's UTF-8 bytes**
    (VAULT-MESSAGING §10.11 `item.use`), so the key is the 43-character text
-   itself, not its decoded bytes. The result is base64.
-4. `POST /api/s/<session_id>/<snack>` with `Content-Type: application/json`
+   itself, not its decoded bytes. The result is standard base64, accepted
+   as-is (base64url is accepted too).
+5. `POST /api/s/<session_id>/<snack>` with `Content-Type: application/json`
    and `{"challenge": "<challenge>", "proof": "<base64 result>"}`.
 
 Outcomes (each is recorded in the history):
@@ -56,10 +61,10 @@ All under `https://snacks.vettid.org`. JSON unless noted. No cookies.
 
 | Method and path | What it does |
 | --- | --- |
-| `POST /api/sessions` | Starts a session → `{session_id, session_url, claim_url, claim_expires_at, expires_at, snacks}`. The only response with the claim secret (in `claim_url`'s fragment). Capped at 20 sessions a minute site-wide (429). |
+| `POST /api/sessions` | Starts a session → `{session_id, session_url, claim_url, claim_expires_at, expires_at, snacks}`. The only response with the claim secret (in `claim_url`'s fragment). Capped at 60 sessions a minute site-wide (429). |
 | `GET /api/s/<id>` | The session described, with the steps above (`how_to_get_a_snack`, `data_format`, URLs). No keys. |
 | `GET /api/s/<id>/history` | The last 50 attempts (`at`, `snack`, `slot`, `outcome`), `counters` (`no_token`, `wrong_token`, `valid_token`, `turned_down`, `served.cookie`, `served.cake`), `keys_claimed`, `attempts_left`. |
-| `POST /api/s/<id>/<snack>/challenge` | A challenge (above). At most 300 per session (429). |
+| `POST /api/s/<id>/<snack>/challenge` | A challenge (above). A backstop of 100,000 per session (429); the real limits are the WAF and API throttle. |
 | `GET` or `POST /api/s/<id>/<snack>` | The snack machine (above). |
 | `POST /api/claim/<claimId>` body `{"k": "<k>"}` | The two keys `{keys: [{name, snack, value}]}`, **once**, within 10 minutes of the session's start. A second claim: 409 "Already claimed". A wrong `k` does not use the claim up. |
 
@@ -67,25 +72,40 @@ All under `https://snacks.vettid.org`. JSON unless noted. No cookies.
 
 - Session ids, claim ids and challenges: 128 random bits. Keys and the
   claim secret: 256 random bits.
-- 300 attempts without a valid proof per session (then 429, not recorded);
-  valid proofs are always served (each needs a challenge, at most 300).
-  The vault's contract decides how many snacks an agent may get.
-- WAF per address, per 5 minutes: 20 session starts, 1,500 API requests
-  (the session view's 2-second poll is 150). HTTP API throttle: 20 a
-  second, bursts of 40.
-- Stored: per session the two keys raw (the HMAC needs them; demo values,
-  encrypted at rest by DynamoDB's default), the claim secret's SHA-256, the
-  counters, the challenges and the attempts (time, snack, outcome). No
-  addresses, no cookies, no analytics. Everything expires after 24 hours
-  (DynamoDB TTL, and the service checks the age itself).
-- Logs: one line per request with route, status and outcome only. No key,
-  proof, claim secret, body or header is ever logged; the tests check it.
+- Up to 5,000 attempts without a valid proof are recorded per session.
+  Past that they are still answered as usual (401 "No snack", 403 "Wrong
+  token", with `"recorded": false`), just not recorded. Valid proofs are
+  always served and recorded. The vault's contract decides how many snacks
+  an agent may get.
+- Challenges: no real per-session cap (a 100,000 backstop for storage);
+  each is one item that expires in 120 s.
+- WAF per address: 10 session starts per 10 minutes (WAF's floor is 10, so
+  this is the closest to "5 per 5 minutes"), and 1,500 API requests per
+  5 minutes (the session view's 2-second poll is 150). HTTP API throttle:
+  20 a second, bursts of 40. The WAF counts requests per address to
+  apply these; it keeps no log and no sampled requests.
+- The vault code is drawn only after the presenter clicks **Show vault
+  code** in the session tab, for 60 seconds at most (a button shows it
+  again while unclaimed), and never once the keys are claimed.
+
+### Exactly what is kept
+
+- **The table** (DynamoDB, encrypted at rest by default), per session: the
+  two keys raw (the HMAC needs them; demo values), the claim secret's
+  SHA-256, whether and when it was claimed, the counters, the open
+  challenges, and each recorded attempt's time, snack and outcome.
+  Everything expires 24 hours after the session starts (DynamoDB TTL, and
+  the service checks the age itself).
+- **The service's log** (CloudWatch, 2 weeks): one line per request with
+  its route, status and outcome, plus Lambda's own start/end lines. No key,
+  proof, claim secret, body, header or address; the tests check it.
+- **Nothing else.** No CloudFront access logs (`accessLogs: false`), no
+  HTTP API access log, no WAF log or sampled requests, and no viewer
+  address forwarded to the service. No cookies, no analytics, no
+  third-party scripts or fonts.
 - The claim id and secret ride in the URL fragment, which browsers never
-  send, so they reach no access log; the claim page clears the fragment
-  from the address bar and never shows the keys (masked, Copy buttons).
-- CloudFront's standard access logs (the repo's StaticSite) record request
-  paths and viewer addresses, as for every site here; no key or claim
-  secret is ever in a path.
+  send; the claim page clears it from the address bar and never shows the
+  keys (masked, Copy buttons).
 
 ## Compute a proof by hand (rehearsal)
 
