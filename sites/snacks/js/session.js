@@ -1,8 +1,10 @@
-// The session view (/s/<id>): the two QR codes, the shelf, the display, the
-// totals and the live history, refreshed every 2 seconds. Builds the DOM
-// with text nodes only (CSP + Trusted Types).
+// The session view (/s/<id>): the two QR codes, the machine (glass, LED
+// display, keypad, tray, totals) and the receipt with the live history,
+// refreshed every 2 seconds. Builds the DOM with text nodes and
+// createElementNS only (CSP + Trusted Types).
 
 import { $, el, fill } from './dom.js';
+import { drawLed } from './led.js';
 import { qrModules, qrSvg } from './qr.js';
 import { snapshot, vendEvent } from './vend.js';
 
@@ -10,7 +12,20 @@ const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const CLAIM_RE = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/;
 const POLL_MS = 2000;
 const DISPLAY_REST = 'INSERT TOKEN';
+const NOTE_REST = 'Only the owner\'s vault can make a token.';
 const DISPLAY_HOLD_MS = 5000;
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** What the machine says, per event. Short lines for the LED, a plain note under it. */
+const SAYS = {
+  vend_gpu: ['VENDING A1', 'GPU minutes, approved inside the contract.'],
+  vend_root: ['ROOT ACCESS', 'Phone approved by the owner. Vending B2.'],
+  none_gpu: ['NO GPU', 'No token: the URL alone gets nothing.'],
+  none_root: ['NO ROOT', 'No token: the URL alone gets nothing.'],
+  wrong: ['WRONG TOKEN', 'The proof did not match a fresh challenge.'],
+};
+const SLOT_KEYS = { gpu: ['A', '1'], root: ['B', '2'] };
+const SHORT = { gpu: 'GPU', root: 'Root' };
 
 const id = decodeURIComponent(location.pathname.split('/')[2] || '');
 const storageKey = `snacks-claim-${id}`;
@@ -46,20 +61,39 @@ function fmtTime(iso) {
 const OUTCOME_CLASS = { 'No token': 'none', 'Wrong token': 'wrong', 'Valid token': 'valid' };
 
 let displayTimer = 0;
-function setDisplay(text, kind) {
-  const d = $('display');
-  d.textContent = text;
-  d.className = `display${kind ? ` display-${kind}` : ''}`;
+function showDisplay(text, note, kind) {
+  $('display').className = `display${kind ? ` display-${kind}` : ''}`;
+  $('display-text').textContent = text;
+  $('display-note').textContent = note;
+  drawLed($('led'), text);
+}
+
+/** Lights the selection keys and the slot (snack) for a vend, or nothing. */
+function light(snack) {
+  for (const k of document.querySelectorAll('#keypad .key')) k.classList.toggle('lit', Boolean(snack) && SLOT_KEYS[snack].includes(k.dataset.key));
+  $('slot-gpu').classList.toggle('lit', snack === 'gpu');
+  $('slot-root').classList.toggle('lit', snack === 'root');
+}
+
+function setDisplay(text, note, kind, snack = null) {
+  showDisplay(text, note, kind);
+  light(snack);
   clearTimeout(displayTimer);
   if (text !== DISPLAY_REST) {
-    displayTimer = setTimeout(() => { d.textContent = DISPLAY_REST; d.className = 'display'; }, DISPLAY_HOLD_MS);
+    displayTimer = setTimeout(() => { showDisplay(DISPLAY_REST, NOTE_REST, ''); light(null); }, DISPLAY_HOLD_MS);
   }
 }
 
+/** The vended item lands in the tray: one short drop, none with reduced motion. */
 function drop(snack) {
-  const tray = $('tray');
-  const item = el('span', { class: `snack snack-${snack}${reducedMotion() ? '' : ' dropping'}` });
-  fill(tray, item);
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', `snack snack-${snack}${reducedMotion() ? '' : ' dropping'}`);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const use = document.createElementNS(SVG, 'use');
+  use.setAttribute('href', `#g-${snack}`);
+  svg.append(use);
+  fill($('tray'), svg);
 }
 
 const VAULT_SHOW_MS = 60_000;
@@ -122,19 +156,20 @@ function render(h) {
 
   const rows = h.attempts.map((a) => el('li', { class: `tape-row tape-${OUTCOME_CLASS[a.outcome] || 'none'}` },
     el('span', { class: 'tape-time' }, fmtTime(a.at)),
-    el('span', { class: 'tape-slot' }, `${a.slot} ${a.snack}`),
+    el('span', { class: 'tape-slot' }, `${a.slot} ${SHORT[a.snack] || a.snack}`),
     el('span', { class: 'tape-outcome' }, a.outcome)));
   fill($('tape'), rows);
   $('tape-empty').hidden = rows.length > 0;
 
   const ev = vendEvent(last, c, h.attempts[0] && h.attempts[0].outcome);
   if (ev && ev.kind === 'valid') {
-    setDisplay(`VENDING ${ev.slot}`, 'valid');
+    setDisplay(...SAYS[`vend_${ev.snack}`], 'valid', ev.snack);
     drop(ev.snack);
   } else if (ev && ev.kind === 'wrong') {
-    setDisplay('WRONG TOKEN', 'wrong');
+    setDisplay(...SAYS.wrong, 'wrong');
   } else if (ev) {
-    setDisplay('NO SNACK', 'none');
+    const said = SAYS[`none_${h.attempts[0] && h.attempts[0].snack === 'root' ? 'root' : 'gpu'}`];
+    setDisplay(...said, 'none');
   }
   last = snapshot(c);
 }
@@ -148,7 +183,7 @@ async function poll() {
     const r = await fetch(`/api/s/${encodeURIComponent(id)}/history`, { headers: { accept: 'application/json' }, cache: 'no-store' });
     if (r.status === 404) {
       stopped = true;
-      setDisplay('SESSION ENDED', 'wrong');
+      setDisplay('SESSION ENDED', 'Sessions last 24 hours. Start a new one.', 'wrong');
       clearTimeout(displayTimer);
       return;
     }
@@ -161,12 +196,14 @@ async function poll() {
 }
 
 function init() {
+  drawLed($('led'), DISPLAY_REST);
   if (!ID_RE.test(id)) {
-    setDisplay('NO SUCH SESSION', 'wrong');
+    setDisplay('NO SUCH SESSION', 'Start a session from the front page.', 'wrong');
     clearTimeout(displayTimer);
     return;
   }
   claim = takeClaim();
+  $('receipt-session').textContent = `Session ${id.slice(0, 8)}`;
   const gpuUrl = `${location.origin}/api/s/${id}/gpu`;
   showQr($('crowd-qr'), gpuUrl, 'Audience code: the GPU minutes URL');
   $('crowd-link').textContent = gpuUrl.replace(/^https:\/\//, '');

@@ -6,11 +6,18 @@ computes from a key the agent never sees. Built for the class demo of
 
 - **Page:** `sites/snacks` (`/` start, `/s/<id>` session view,
   `/claim#<claimId>.<k>` the vault code's page).
+  The session view is drawn as a vending machine for the class screen:
+  glass front with the A1 and B2 slots, a dot-matrix LED panel
+  (`js/led.js`), keypad, token slot, delivery tray (one drop under a
+  second, none with reduced motion) and the history as a printed receipt.
+  Everything is inline SVG and CSS; it fits 1280 × 720 and 1280 × 600
+  without scrolling. Agents get JSON and never see it.
 - **Service:** `lambda/snacks` (the rules in `core.ts`, the routes in
   `app.ts`, DynamoDB in `dynamo-store.ts`).
 - **Stack:** `VettidOrgSnacksStack` (`lib/stacks/snacks-stack.ts`), prod
   account, independent of every other stack. vettid.org stays static.
-- **Tests:** `test/lambda/snacks.test.ts`, `test/snacks-stack.test.ts`.
+- **Tests:** `test/lambda/snacks.test.ts`, `test/snacks-stack.test.ts`,
+  `test/snacks-site.test.ts`.
 
 ## How a snack is vended
 
