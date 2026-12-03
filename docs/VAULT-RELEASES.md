@@ -1444,10 +1444,12 @@ earlier step:
    exists by now, so the row is completed as `logged` (step 8), no
    served document with this `tlog` is ever written or published, and
    the serial is spent: the next attempt signs the next serial after a
-   new intent PR. The row carries `unserved: true`. **The entry is not
-   served, not untrusted**: a build whose root accepts the entry still
-   trusts that manifest if it is ever fed the document, which is why
-   only its hash is published (below) and the document is destroyed.
+   new intent PR. The row carries `unserved: true`, a bookkeeping state:
+   the document is not served and no file is kept. **The entry is not
+   served, not untrusted**, and its bytes are reconstructible by anyone
+   (see the `unserved` bullet of the record, below): a build whose root
+   accepts the entry trusts that manifest if it is fed the rebuilt
+   document.
 8. **Complete.** Fill in the row (below), and write the served document
    with `tlog` (VAULT-MESSAGING §11.10.1).
 
@@ -1539,10 +1541,17 @@ failed after the submit, below.)
   global index in a v1 log, or the index in a v2 log. `integrated_time`
   is present for v1 only (v2 entries have none). A `logged` row may add
   `unserved: true` (step 7's failure): it has no served file and no
-  `vault/manifests/` file. It is exempt from the 7-day publication rule
-  and from the `unpublished` alarm, and `check:manifest`'s all-roots
-  `tlog` check has no file to run on. Only its hash is public, in the
-  row (chosen; not in the decisions, the same as choice 3 (c)).
+  `vault/manifests/` file, and `check:manifest` refuses a served file
+  or a `vault/manifests/` file for the serial of an `unserved` row. It
+  is exempt from the 7-day publication rule and from the `unpublished`
+  alarm (chosen; not in the decisions). **Its bytes are not secret.**
+  Anyone can rebuild a valid served document for any logged serial from
+  public data: the row's `issued_at`, the public release list and the
+  renderer give the manifest bytes exactly (as `check:manifest` does);
+  `sig` and `dsse_sig` are in the completed row; and the bundle (entry,
+  proof, checkpoint, SET) comes from Rekor's API, the apps ignoring the
+  RFC 3161 timestamp. So the bytes and a working `tlog` are public as
+  soon as the entry exists, whatever is published.
 - `check:manifest` checks:
   - a `pending` row's `manifest_sha256` is the hash of a render of the
     release list at that commit with the row's `issued_at`;
@@ -1857,18 +1866,26 @@ Ground Control handles; 5 to 8 are new and have no decision yet.
 3. **The failed-canary exposure** (GC #8592; this also settles the 7-day
    bound of **The bytes become public**). A canary that fails, or whose
    check at step 7 fails, is not published, and no later serial may
-   follow for a while, so its manifest, with the PCRs of an unreleased
-   image, would be public only when a later serial is. The exposure of
-   publishing it: once public, the failed canary's document (serial
-   s + 1, with the last published serial s) is the channel's highest,
-   valid and logged, and can be fed to any phone. That phone stores s + 1
-   and then refuses the published manifest at s until s + 2 is out. Options: (a)
-   publish the failed canary's own signed document within 7 days, as
-   the text now says, so an `unpublished` alarm follows the bound; (b) accept the wider window,
-   publishing once a higher serial is out, as #8536 a says, and drop the
-   alarm for a serial with no higher one yet; (c) publish only the hash
-   (it is already public in the log and the record) until a higher
-   serial supersedes it, which is the answer to that exposure. **Recommendation: (c).**
+   follow for a while. The exposure is not that its bytes are secret:
+   they are reconstructible from public data as soon as its entry exists
+   (the `unserved` bullet of the record), so publishing or withholding
+   them changes nothing. It is that the failed canary (serial s + 1, with
+   the last published serial s) is then the channel's highest valid
+   logged document, and can be fed to any phone. That phone stores
+   s + 1 and then refuses the published manifest at s until s + 2 is out.
+   Publishing only the hash would not answer it: a hash hides nothing
+   that anyone can rebuild. Options:
+   (a) publish the failed canary's own signed document within 7 days
+   and accept the exposure; (b) publish serial s + 2, a replacement, within
+   **N = 2 days** of the failure, so phones fed s + 1 recover; (c) keep
+   the bytes unreproducible until publication: the pending row carries
+   only a salted commitment to `issued_at`, revealed at publication. (c)
+   weakens the approval of the bytes (**Signing**, step 2): the owner
+   approves a commitment, not a rendered hash. **Recommendation: (b).**
+   Two days (chosen; not in the decisions) because the harm is a phone
+   that cannot unlock the published release for as long as s + 2 is
+   missing; s + 2 may list the same releases as s, so it needs no new
+   canary soak, only an intent PR and the owner's approval.
 4. **Where the monitor's scan starts** (GC #8593). The text scans staging
    v1 and every v2 log from index 0. Option (a): from index 0, as
    written; (b) from a verified checkpoint taken before a manifest key

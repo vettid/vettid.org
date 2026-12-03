@@ -32061,8 +32061,12 @@ can hide, not the accepted risk above:
 - the owner approves a canary's row before it is signed;
 - it is logged when it is signed, like any serial, so its hash is
   public at once and the owner gets a notice for its entry;
-- its bytes become public within 7 days, and in any case once a later
-  serial is published;
+- its bytes are reconstructible from public data as soon as it is
+  logged (VAULT-RELEASES §7.1), so a canary cannot be kept secret, and
+  they are published within 7 days, and in any case once a later serial
+  is published; a canary whose row is `unserved` (its check failed after
+  the submit) has no published file, and VAULT-RELEASES §7.1 "Open
+  choices", choice 3, says how it is dealt with;
 - an app that requires the log refuses a canary without a valid entry.
 
 So a manifest signed under a manifest key for a few chosen phones
