@@ -5,7 +5,10 @@ computes from a key the agent never sees. Built for the class demo of
 2026-12-05 (the owner's plan: "LEASH Snack Demo Site Plan and Demo Flow").
 
 - **Page:** `sites/snacks` (`/` start, `/s/<id>` session view,
-  `/claim#<claimId>.<k>` the vault code's page).
+  `/claim#<claimId>.<k>` the vault code's page, with **Open in VettID**:
+  `vettid://add-items#<claimId>.<k>`, the same fragment).
+  `/s/<id>` asked for `Accept: application/json` (and not `text/html`)
+  answers 307 to `/api/s/<id>` (the edge function's `jsonRoutes`).
   The session view is drawn as a vending machine for the class screen:
   glass front with the A1 and B2 slots, a dot-matrix LED panel
   (`js/led.js`), keypad, token slot, delivery tray (one drop under a
@@ -19,6 +22,12 @@ computes from a key the agent never sees. Built for the class demo of
 - **Tests:** `test/lambda/snacks.test.ts`, `test/snacks-stack.test.ts`,
   `test/snacks-site.test.ts`.
 
+## For agents
+
+If your owner's vault holds a snack key, its item name tells you the
+machine's address: `GPU key · snacks.vettid.org/s/<id>`. Its API is
+`https://snacks.vettid.org/api/s/<id>`.
+
 ## How a snack is vended
 
 Each session has two keys, one per snack: `gpu` (slot A1, GPU minutes,
@@ -26,8 +35,12 @@ Each session has two keys, one per snack: `gpu` (slot A1, GPU minutes,
 contract A1 is the low-stakes slot, approved automatically inside the
 contract (3 per session), and B2 the high-stakes one the owner approves on
 their phone each time; the site treats both the same. Each key is 256 random bits, written as
-43 characters of base64url. The owner copies them into the vault from the
-claim page (two items, one secret field each).
+43 characters of base64url. The claim gives them as a vault item bundle
+(below): two items, one secret field each, named
+`GPU key · snacks.vettid.org/s/<id>` and `Root key · snacks.vettid.org/s/<id>`
+(category `login`, tags `snack` and `gpu` or `root`). The owner's phone
+adds them with **Open in VettID**, or the owner copies them in from the
+claim page (Copy, Copy name).
 
 1. `POST /api/s/<session_id>/<snack>/challenge` (no body) →
    `{challenge, data, expires_at, ...}`. 128 random bits, base64url
@@ -41,9 +54,11 @@ claim page (two items, one secret field each).
 
    ASCII, no spaces, no trailing newline. The challenge answer's `data`
    field is this string, ready to use.
-3. The agent finds the key with `leash.list_available`: the items are named
-   **GPU key** and **Root key**; it takes the item's `item_id` and its
-   key field's `field_id` from the item's `labels`.
+3. The agent finds the key with `leash.list_available`: the key is the
+   item whose name starts with **`GPU key · `** (gpu) or **`Root key · `**
+   (root) followed by this machine's address, `snacks.vettid.org/s/<id>`;
+   it takes the item's `item_id` and its key field's `field_id` from the
+   item's `labels`.
 4. The vault signs it: `leash.execute_action` with
    `{"item_id": <that item_id>, "field_id": <that field_id>, "data": <the string>}`,
    the data sent as UTF-8 text (no `data_encoding`).
@@ -72,11 +87,22 @@ All under `https://snacks.vettid.org`. JSON unless noted. No cookies.
 | Method and path | What it does |
 | --- | --- |
 | `POST /api/sessions` | Starts a session → `{session_id, session_url, claim_url, claim_expires_at, expires_at, snacks}`. The only response with the claim secret (in `claim_url`'s fragment). Capped at 60 sessions a minute site-wide (429). |
-| `GET /api/s/<id>` | The session described, with the steps above (`how_to_get_a_snack`, `data_format`, URLs). No keys. |
+| `GET /api/s/<id>` | The session described, with the steps above (`how_to_get_a_snack`, `data_format`, `machine_address`, URLs; each snack's `key` is its item name). No keys. `GET /s/<id>` with `Accept: application/json` is a 307 here. |
 | `GET /api/s/<id>/history` | The last 50 attempts (`at`, `snack`, `slot`, `outcome`), `counters` (`no_token`, `wrong_token`, `valid_token`, `turned_down`, `served.gpu`, `served.root`), `keys_claimed`, `attempts_left`. |
 | `POST /api/s/<id>/<snack>/challenge` | A challenge (above). A backstop of 100,000 per session (429); the real limits are the WAF and API throttle. |
 | `GET` or `POST /api/s/<id>/<snack>` | The snack machine (above). |
-| `POST /api/claim/<claimId>` body `{"k": "<k>"}` | The two keys `{keys: [{name, snack, value}]}`, **once**, within 10 minutes of the session's start. A second claim: 409 "Already claimed". A wrong `k` does not use the claim up. |
+| `POST /api/claim/<claimId>` body `{"k": "<k>"}` | The two keys as a vault item bundle (below), **once**, within 10 minutes of the session's start. A second claim: 409 "Already claimed". A wrong `k` does not use the claim up. |
+
+The claim's answer (`no-store`), the bundle the VettID app adds from
+`vettid://add-items#<claimId>.<k>`:
+
+```json
+{"v":1,"from":"snacks.vettid.org","items":[
+  {"name":"GPU key · snacks.vettid.org/s/<id>","category":"login","tags":["snack","gpu"],"fields":[{"label":"Key","secret":true,"value":"<gpu key>"}]},
+  {"name":"Root key · snacks.vettid.org/s/<id>","category":"login","tags":["snack","root"],"fields":[{"label":"Key","secret":true,"value":"<root key>"}]}]}
+```
+
+Item names are at most 64 characters (the address's id is 22).
 
 ## Limits and data
 
@@ -124,7 +150,9 @@ All under `https://snacks.vettid.org`. JSON unless noted. No cookies.
   third-party scripts or fonts.
 - The claim id and secret ride in the URL fragment, which browsers never
   send; the claim page clears it from the address bar and never shows the
-  keys (masked, Copy buttons).
+  keys (masked, Copy buttons). **Open in VettID** hands the same fragment
+  to the app on the phone (`vettid://add-items#...`), never a key. Either
+  one uses the claim up, so the app link comes first.
 
 ## Compute a proof by hand (rehearsal)
 
@@ -139,7 +167,7 @@ FRAG=$(echo "$S" | jq -r '.claim_url | split("#")[1]')
 # Claim the keys (what the phone's claim page does).
 KEYS=$(curl -s -X POST -H 'content-type: application/json' \
   -d "{\"k\":\"${FRAG#*.}\"}" $B/api/claim/${FRAG%%.*})
-GPU_KEY=$(echo "$KEYS" | jq -r '.keys[] | select(.snack=="gpu") | .value')
+GPU_KEY=$(echo "$KEYS" | jq -r '.items[] | select(.tags | index("gpu")) | .fields[0].value')
 
 # No proof: "No GPU minutes".
 curl -s $B/api/s/$ID/gpu

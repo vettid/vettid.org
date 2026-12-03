@@ -70,6 +70,12 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 .btn:disabled { opacity: 0.6; cursor: wait; }
 .btn-small { font-size: 1rem; padding: 0.45rem 1.1rem; }
 .btn-big { font-size: 1.35rem; padding: 1rem 2.2rem; }
+a.btn { display: inline-block; text-decoration: none; }
+.btn-tiny {
+  font-size: 0.8rem; padding: 0.15rem 0.75rem;
+  box-shadow: inset 0 -2px 0 var(--gold-deep), 0 0 0 2px var(--surface-2), 0 0 0 3px var(--gold);
+}
+.btn-tiny:active:not(:disabled) { transform: translateY(1px); box-shadow: inset 0 -1px 0 var(--gold-deep), 0 0 0 2px var(--surface-2), 0 0 0 3px var(--gold); }
 
 /* ── Start, claim and 404 pages ─────────────────────────── */
 .page { min-height: 100vh; }
@@ -137,7 +143,7 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 .claim-panel .btn { margin-top: 0.5rem; }
 .keys { list-style: none; }
 .key-row {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'name mask btn' 'state state state';
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'name mask btn' 'item item copyname' 'state state state';
   align-items: center; gap: 0.3rem 0.8rem; padding: 0.9rem 1rem; background: var(--glass);
   border: 2px solid var(--steel); border-left: 6px solid var(--gold); border-radius: 6px 10px 10px 6px;
 }
@@ -145,6 +151,8 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 .key-name { grid-area: name; font: 800 1.2rem var(--font-head); color: var(--ink-hi); white-space: nowrap; }
 .key-mask { grid-area: mask; font-family: var(--font-mono); color: var(--ink-mute); letter-spacing: 0.05em; overflow: hidden; white-space: nowrap; text-align: center; }
 .key-row .btn { grid-area: btn; }
+.key-row .btn.copy-name { grid-area: copyname; }
+.key-item { grid-area: item; font-family: var(--font-mono); font-size: 0.85rem; color: var(--ink); overflow-wrap: anywhere; }
 .key-state { grid-area: state; color: var(--success); font-size: 0.95rem; min-height: 1.2em; }
 
 /* ── A snack URL's page, for people (agents get JSON) ───── */
@@ -312,7 +320,9 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 .tray-flap { position: absolute; left: 0; right: 0; bottom: 0; height: 16px; background: var(--surface-2); border-radius: 0 0 14px 14px; display: grid; place-items: center; }
 .pull-bar { width: 36%; height: 7px; border-radius: 4px; background: var(--gold); }
 
-.agents-line { font-size: 0.85rem; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agents-line { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 0.85rem; color: var(--ink); }
+.agents-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agents-line .btn { flex: none; }
 
 /* The receipt: thermal paper out of the machine's printer, newest line on top. */
 .receipt { grid-area: receipt; min-height: 0; display: flex; flex-direction: column; }

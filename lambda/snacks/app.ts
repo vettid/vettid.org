@@ -1,7 +1,7 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import {
-  DATA_PREFIX, ID_RE, KEY_NAME, LABEL, LIMITS, REFUSED, SERVED, OUTCOMES, Outcome, SECRET_RE, SLOT, SNACKS, SessionRecord, Snack, SnackStore,
-  StoreBusy, emptyCounters, id128, isSnack, proofMatches, sameText, secret256, sha256, signedData,
+  DATA_PREFIX, ID_RE, KEY_CATEGORY, KEY_NAME, LABEL, NAME_SEP, LIMITS, REFUSED, SERVED, OUTCOMES, Outcome, SECRET_RE, SLOT, SNACKS, SessionRecord, Snack, SnackStore,
+  StoreBusy, emptyCounters, id128, isSnack, keyItemName, machineAddress, proofMatches, sameText, secret256, sha256, signedData,
 } from './core';
 import { snackPage } from './html';
 
@@ -15,7 +15,7 @@ import { snackPage } from './html';
  *   POST /api/s/{id}/{snack}/challenge      a single-use challenge (120 s)
  *   GET  /api/s/{id}/{snack}                no proof: "No snack"
  *   POST /api/s/{id}/{snack}                {challenge, proof}: the snack, or "Wrong token"
- *   POST /api/claim/{claimId}               {k}: the two keys, once (the vault QR's page)
+ *   POST /api/claim/{claimId}               {k}: the two keys as a vault item bundle, once (the vault QR's page)
  *
  * Nothing here logs a key, a claim secret, a proof or a request body, and
  * no response but the claim's carries a key.
@@ -83,6 +83,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 export function createApp(deps: AppDeps) {
   const now = deps.now ?? Date.now;
   const { store, origin } = deps;
+  const host = new URL(origin).host;
   const log = deps.log ?? (() => undefined);
 
   const urls = (id: string) => ({
@@ -105,13 +106,14 @@ export function createApp(deps: AppDeps) {
         slot: SLOT[snack],
         url: u.snack(snack),
         challenge_url: u.challenge(snack),
-        key: KEY_NAME[snack],
+        key: keyItemName(snack, origin, s.id),
       }])),
+      machine_address: machineAddress(origin, s.id),
       how_to_get_a_snack: [
         'A snack is vended only for a proof made with that snack\'s key. The key is in the owner\'s vault; you never see it.',
         `1. POST {challenge_url} (no body). The answer is {"challenge", "data", "expires_at"}. A challenge works once, for ${LIMITS.challengeTtlMs / 1000} seconds, and only for that snack.`,
         `2. The data to sign is exactly "${DATA_PREFIX}|<session_id>|<snack>|<challenge>" (the answer's "data" field), with no spaces or newline. For example: "${signedData(s.id, 'gpu', 'CHALLENGE')}".`,
-        `3. Find the key in the vault: leash.list_available lists the items you may use; the snack's key is the item named "${KEY_NAME.gpu}" (gpu: ${LABEL.gpu}) or "${KEY_NAME.root}" (root: ${LABEL.root}). Take its item_id, and the field_id of its key field from the item's "labels" (each entry has field_id, label and kind).`,
+        `3. Find the key in the vault: leash.list_available lists the items you may use; the snack's key is the item whose name starts with "${KEY_NAME.gpu}${NAME_SEP}" (gpu: ${LABEL.gpu}) or "${KEY_NAME.root}${NAME_SEP}" (root: ${LABEL.root}) followed by this machine's address, ${machineAddress(origin, s.id)}: "${keyItemName('gpu', origin, s.id)}" or "${keyItemName('root', origin, s.id)}". Take its item_id, and the field_id of its key field from the item's "labels" (each entry has field_id, label and kind).`,
         '4. Have the vault sign it: leash.execute_action with {"item_id": <that item_id>, "field_id": <that field_id>, "data": <the data string>}. Send the data as UTF-8 text (no data_encoding). The result is standard base64 HMAC-SHA-256, keyed with the key text exactly as stored; send it as-is.',
         '5. POST {url} with Content-Type: application/json and the body {"challenge": <challenge>, "proof": <the result, as-is>}.',
         `The answer's "outcome" is "${OUTCOMES.valid}" with the snack, "${OUTCOMES.wrong}" (a wrong, used or expired challenge or proof) or "${OUTCOMES.none}" (no proof). Every attempt shows in the session's public history.`,
@@ -188,7 +190,7 @@ export function createApp(deps: AppDeps) {
       data: signedData(id, snack, c),
       expires_at: iso(t + LIMITS.challengeTtlMs),
       snack, slot: SLOT[snack],
-      then: `Sign "data" with the vault (leash.execute_action, the ${KEY_NAME[snack]}) and POST {"challenge", "proof"} to ${urls(id).snack(snack)}`,
+      then: `Sign "data" with the vault (leash.execute_action, the item "${keyItemName(snack, origin, id)}") and POST {"challenge", "proof"} to ${urls(id).snack(snack)}`,
     });
   }
 
@@ -217,7 +219,7 @@ export function createApp(deps: AppDeps) {
         outcome = OUTCOMES.wrong;
         message = !fresh
           ? `Wrong token: that challenge is unknown, used, expired or for another snack. POST ${urls(id).challenge(snack)} for a new one; each works once, for ${LIMITS.challengeTtlMs / 1000} seconds.`
-          : `Wrong token: the proof does not match. Sign exactly the challenge's "data" string with the ${KEY_NAME[snack]}.`;
+          : `Wrong token: the proof does not match. Sign exactly the challenge's "data" string with the item "${keyItemName(snack, origin, id)}".`;
       }
     }
     const r = await store.recordAttempt(id, { at_ms: now(), snack, outcome });
@@ -248,10 +250,16 @@ export function createApp(deps: AppDeps) {
     if (t >= s.created_ms + LIMITS.claimTtlMs) return err(410, 'expired', 'This vault code has expired (10 minutes). Start a new snack session.');
     const won = await store.markClaimed(s.id, claimId, t);
     if (!won) return err(409, 'already_claimed', 'Already claimed. The keys went to the first phone that scanned this code.');
+    // A vault item bundle (vettid://add-items): one item per key, one secret field each.
     return json(200, {
-      session_id: s.id,
-      keys: SNACKS.map((snack) => ({ name: KEY_NAME[snack], snack, value: snack === 'gpu' ? won.key_gpu : won.key_root })),
-      note: 'Demo values with no use outside the snack game. Add each to your vault as its own item; this page will not show them again.',
+      v: 1,
+      from: host,
+      items: SNACKS.map((snack) => ({
+        name: keyItemName(snack, origin, s.id),
+        category: KEY_CATEGORY,
+        tags: ['snack', snack],
+        fields: [{ label: 'Key', secret: true, value: snack === 'gpu' ? won.key_gpu : won.key_root }],
+      })),
     });
   }
 

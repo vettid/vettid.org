@@ -1,10 +1,13 @@
-// The snack site's display logic (sites/snacks/js/vend.js) and LED panel
-// (sites/snacks/js/led.js), loaded through
+// The snack site's display logic (sites/snacks/js/vend.js), LED panel
+// (sites/snacks/js/led.js), claim bundle (js/bundle.js) and copy buttons
+// (js/copy.js), loaded through
 // test/site-esm-transform.cjs.
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { vendEvent, snapshot } = require('../sites/snacks/js/vend.js');
 const { ledDots, MIN_CHARS } = require('../sites/snacks/js/led.js');
+const { keyRows, addItemsHref, NAME_SEP } = require('../sites/snacks/js/bundle.js');
+const { copyText, flashCopied, COPIED_MS } = require('../sites/snacks/js/copy.js');
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 const counters = (no = 0, wrong = 0, valid = 0, gpu = 0, root = 0) => ({ no_token: no, wrong_token: wrong, valid_token: valid, served: { gpu, root } });
@@ -48,5 +51,101 @@ describe('the LED panel', () => {
     expect(ledDots('NO SUCH SESSION').cols).toBe(15 * 6 - 1);
     expect(ledDots('vending a1').on).toEqual(ledDots('VENDING A1').on);
     expect(ledDots('~~~').on).toEqual([]);
+  });
+});
+
+const fs = require('node:fs');
+const path = require('node:path');
+const site = (f: string) => fs.readFileSync(path.join(__dirname, '..', 'sites', 'snacks', f), 'utf8');
+
+describe('the claim page reads the item bundle', () => {
+  const id = 'S'.repeat(22);
+  const bundle = {
+    v: 1,
+    from: 'snacks.vettid.org',
+    items: [
+      { name: `GPU key · snacks.vettid.org/s/${id}`, category: 'login', tags: ['snack', 'gpu'], fields: [{ label: 'Key', secret: true, value: 'g'.repeat(43) }] },
+      { name: `Root key · snacks.vettid.org/s/${id}`, category: 'login', tags: ['snack', 'root'], fields: [{ label: 'Key', secret: true, value: 'r'.repeat(43) }] },
+    ],
+  };
+
+  it('one row per item: the label is the name before " · ", with the whole name and the secret value', () => {
+    expect(NAME_SEP).toBe(' · ');
+    expect(keyRows(bundle)).toEqual([
+      { label: 'GPU key', name: `GPU key · snacks.vettid.org/s/${id}`, value: 'g'.repeat(43) },
+      { label: 'Root key', name: `Root key · snacks.vettid.org/s/${id}`, value: 'r'.repeat(43) },
+    ]);
+  });
+
+  it('skips items without a secret field, and reads nothing from the old shape', () => {
+    expect(keyRows({ items: [{ name: 'x', fields: [{ label: 'Key', value: 'v' }] }] })).toEqual([]);
+    expect(keyRows({ keys: [{ name: 'GPU key', snack: 'gpu', value: 'v' }] })).toEqual([]);
+    expect(keyRows(null)).toEqual([]);
+    expect(keyRows({ items: [{ name: 'Plain', fields: [{ secret: true, value: 'v' }] }] })).toEqual([{ label: 'Plain', name: 'Plain', value: 'v' }]);
+  });
+
+  it('"Open in VettID" links the app with the claim fragment only, above "Get the keys"', () => {
+    expect(addItemsHref('A'.repeat(22), 'k'.repeat(43))).toBe(`vettid://add-items#${'A'.repeat(22)}.${'k'.repeat(43)}`);
+    const html = site('claim/index.html');
+    expect(html).toContain('<a class="btn btn-big" id="open-app" hidden>Open in VettID</a>');
+    expect(html.indexOf('id="open-app"')).toBeLessThan(html.indexOf('id="claim-btn"'));
+    const js = site('js/claim.js');
+    expect(js).toContain("openApp.setAttribute('href', addItemsHref(m[1], m[2]))");
+    expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML/);
+  });
+});
+
+describe('copy buttons', () => {
+  it('copyText uses the clipboard', async () => {
+    const put: string[] = [];
+    const nav = { clipboard: { writeText: async (t: string) => { put.push(t); } } };
+    expect(await copyText('https://snacks.vettid.org/api/s/x', nav, {})).toBe(true);
+    expect(put).toEqual(['https://snacks.vettid.org/api/s/x']);
+  });
+
+  it('copyText falls back to the copy command, and says when that fails too', async () => {
+    const nav = { clipboard: { writeText: async () => { throw new Error('denied'); } } };
+    const fake = (ok: boolean) => {
+      const t: any = { setAttribute() {}, select() {}, remove() { t.removed = true; } };
+      return { t, doc: { createElement: () => t, body: { append() {} }, execCommand: () => ok } };
+    };
+    const a = fake(true);
+    expect(await copyText('v', nav, a.doc)).toBe(true);
+    expect(a.t.value).toBe('v');
+    expect(a.t.removed).toBe(true);
+    expect(await copyText('v', nav, fake(false).doc)).toBe(false);
+  });
+
+  it('shows "Copied" briefly, then the label again; a second click restarts the timer', () => {
+    const timers: Array<{ fn: () => void; ms: number; cleared?: boolean }> = [];
+    const clock = {
+      setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }),
+      clearTimeout: (n: number) => { if (timers[n - 1]) timers[n - 1].cleared = true; },
+    };
+    const button = { textContent: 'Copy agent link' };
+    const t1 = flashCopied(button, true, 'Copy agent link', 0, COPIED_MS, clock);
+    expect(button.textContent).toBe('Copied');
+    expect(timers[0].ms).toBe(COPIED_MS);
+    const t2 = flashCopied(button, false, 'Copy agent link', t1, COPIED_MS, clock);
+    expect(button.textContent).toBe('Copy failed');
+    expect(timers[0].cleared).toBe(true);
+    timers[t2 - 1].fn();
+    expect(button.textContent).toBe('Copy agent link');
+  });
+
+  it('the session view has "Copy agent link" by the "For agents:" line, copying /api/s/<id>', () => {
+    expect(site('s/index.html')).toMatch(/<p class="agents-line"><span class="agents-text">For agents: <code id="describe-url"><\/code><\/span><button type="button" class="btn btn-tiny" id="copy-agent-link">Copy agent link<\/button><\/p>/);
+    const js = site('js/session.js');
+    expect(js).toContain('const agentLink = `${location.origin}/api/s/${id}`;');
+    expect(js).toContain("flashCopied(copyBtn, await copyText(agentLink), 'Copy agent link', copyTimer)");
+  });
+});
+
+describe('the start page tells agents the item names lead to the machine', () => {
+  it('says the item name carries the address, and the API', () => {
+    const html = site('index.html');
+    expect(html).toContain("If your owner's vault holds a snack key, its item name tells you the machine's address: <code>GPU key · snacks.vettid.org/s/&lt;id&gt;</code>. Its API is <code>https://snacks.vettid.org/api/s/&lt;id&gt;</code>.");
+    expect(html).toContain('whose name starts with <code>GPU key · </code>');
+    expect(html).not.toMatch(/the items are named <strong>GPU key<\/strong>/);
   });
 });

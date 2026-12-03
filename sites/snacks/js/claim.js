@@ -1,9 +1,13 @@
 // The vault code's page (/claim#<claimId>.<k>). The fragment never leaves
-// the phone except as the claim request's body; it is cleared from the
-// address bar at once. The keys are held in memory, never shown (masked),
-// and put on the clipboard only by a Copy button.
+// the phone except as the claim request's body, or in the "Open in VettID"
+// link (vettid://add-items#<claimId>.<k>, the same fragment, handed to the
+// app on this phone); it is cleared from the address bar at once. The keys
+// are held in memory, never shown (masked), and put on the clipboard only by
+// a Copy button.
 
 import { $, el, fill } from './dom.js';
+import { addItemsHref, keyRows } from './bundle.js';
+import { copyText, flashCopied } from './copy.js';
 
 const CLAIM_RE = /^#([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/;
 const MASK = '••••••••••••';
@@ -13,42 +17,27 @@ history.replaceState(null, '', location.pathname);
 
 const status = $('claim-status');
 const button = $('claim-btn');
+const openApp = $('open-app');
 
-async function copy(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Older browsers: a hidden, read-only field and the copy command.
-    const t = el('textarea', { class: 'offscreen', readOnly: true, 'aria-hidden': 'true' });
-    t.value = text;
-    document.body.append(t);
-    t.select();
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch { ok = false; }
-    t.remove();
-    return ok;
-  }
+/** A Copy button for one value, with a brief "Copied" state. */
+function copyButton(text, label, ariaLabel, extraClass = '') {
+  let timer = 0;
+  const btn = el('button', {
+    type: 'button',
+    class: `btn btn-small ${extraClass}`.trim(),
+    'aria-label': ariaLabel,
+    on: { click: async () => { timer = flashCopied(btn, await copyText(text), label, timer); } },
+  }, label);
+  return btn;
 }
 
-function showKeys(keys) {
-  const rows = keys.map((k) => {
-    const state = el('span', { class: 'key-state', role: 'status' });
-    const btn = el('button', {
-      type: 'button',
-      class: 'btn btn-small',
-      'aria-label': `Copy the ${k.name}`,
-      on: {
-        click: async () => {
-          state.textContent = (await copy(k.value)) ? 'Copied' : 'Copy failed';
-        },
-      },
-    }, 'Copy');
-    return el('li', { class: 'key-row' },
-      el('span', { class: 'key-name' }, k.name),
-      el('span', { class: 'key-mask', 'aria-label': 'hidden' }, MASK),
-      btn, state);
-  });
+function showKeys(bundle) {
+  const rows = keyRows(bundle).map((k) => el('li', { class: 'key-row' },
+    el('span', { class: 'key-name' }, k.label),
+    el('span', { class: 'key-mask', 'aria-label': 'hidden' }, MASK),
+    copyButton(k.value, 'Copy', `Copy the ${k.label}`),
+    el('span', { class: 'key-item' }, k.name),
+    copyButton(k.name, 'Copy name', `Copy the ${k.label}'s item name`, 'copy-name')));
   fill($('keys'), rows);
   $('keys').hidden = false;
   $('claim-note').hidden = false;
@@ -56,6 +45,7 @@ function showKeys(keys) {
 
 async function claim(claimId, k) {
   button.disabled = true;
+  openApp.hidden = true;
   status.textContent = 'Getting the keys…';
   try {
     const r = await fetch(`/api/claim/${encodeURIComponent(claimId)}`, {
@@ -71,16 +61,20 @@ async function claim(claimId, k) {
     }
     button.hidden = true;
     status.textContent = 'Keys received. Copy each into your vault.';
-    showKeys(body.keys);
+    showKeys(body);
   } catch {
     status.textContent = 'Could not reach the snack service. Try again.';
     button.disabled = false;
+    openApp.hidden = false;
   }
 }
 
 if (!m) {
   $('claim-lede').textContent = 'Open this page by scanning the vault code on the snack machine\'s screen.';
 } else {
+  // Either one uses the code up: the app's link first, the keys by hand as the fallback.
+  openApp.setAttribute('href', addItemsHref(m[1], m[2]));
+  openApp.hidden = false;
   button.hidden = false;
   button.addEventListener('click', () => claim(m[1], m[2]), { once: false });
 }

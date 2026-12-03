@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { mockClient } from 'aws-sdk-client-mock';
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { createApp } from '../../lambda/snacks/app';
-import { DATA_PREFIX, LIMITS, StoreBusy, decodeProof, hmac, proofMatches, signedData } from '../../lambda/snacks/core';
+import { DATA_PREFIX, KEY_CATEGORY, LIMITS, MAX_ITEM_NAME, StoreBusy, decodeProof, hmac, keyItemName, proofMatches, signedData } from '../../lambda/snacks/core';
 import { CONFLICT_RETRIES, DynamoStore } from '../../lambda/snacks/dynamo-store';
 import { MemoryStore } from '../../lambda/snacks/memory-store';
 
@@ -52,7 +52,7 @@ async function startAndClaim() {
   const [claimId, k] = frag.split('.');
   const c = await call('POST', `/api/claim/${claimId}`, { body: { k } });
   expect(c.status).toBe(200);
-  const keys = Object.fromEntries(c.body.keys.map((x: any) => [x.snack, x.value]));
+  const keys = Object.fromEntries(c.body.items.map((x: any) => [x.tags[1], x.fields[0].value]));
   return { id: s.body.session_id as string, claimId, k, gpu: keys.gpu as string, root: keys.root as string };
 }
 
@@ -239,12 +239,18 @@ describe('vending', () => {
     const { id } = await startAndClaim();
     const d = await call('GET', `/api/s/${id}`);
     expect(d.body.data_format).toBe('vettid-snack-v1|<session_id>|<snack>|<challenge>');
-    expect(d.body.snacks.gpu).toEqual({ slot: 'A1', url: `${ORIGIN}/api/s/${id}/gpu`, challenge_url: `${ORIGIN}/api/s/${id}/gpu/challenge`, key: 'GPU key' });
+    expect(d.body.snacks.gpu).toEqual({ slot: 'A1', url: `${ORIGIN}/api/s/${id}/gpu`, challenge_url: `${ORIGIN}/api/s/${id}/gpu/challenge`, key: `GPU key \u00b7 snacks.vettid.org/s/${id}` });
+    expect(d.body.snacks.root.key).toBe(`Root key \u00b7 snacks.vettid.org/s/${id}`);
+    expect(d.body.machine_address).toBe(`snacks.vettid.org/s/${id}`);
     const steps = d.body.how_to_get_a_snack.join('\n');
     expect(steps).toMatch(/leash\.execute_action/);
     expect(steps).toMatch(/leash\.list_available/);
-    expect(steps).toContain('"GPU key"');
-    expect(steps).toContain('"Root key"');
+    // URL-free: the item names carry the machine's address, so the vault's list leads to the machine.
+    expect(steps).toContain('whose name starts with "GPU key \u00b7 " (gpu: GPU minutes) or "Root key \u00b7 " (root: Root access) followed by this machine\'s address, ' + `snacks.vettid.org/s/${id}`);
+    expect(steps).toContain(`"GPU key \u00b7 snacks.vettid.org/s/${id}"`);
+    expect(steps).toContain(`"Root key \u00b7 snacks.vettid.org/s/${id}"`);
+    const ch = await call('POST', `/api/s/${id}/root/challenge`);
+    expect(ch.body.then).toContain(`"Root key \u00b7 snacks.vettid.org/s/${id}"`);
     expect(steps).toMatch(/UTF-8 text/);
     expect(steps).toMatch(/standard base64.*as-is/);
     expect(d.body.keys_claimed).toBe(true);
@@ -252,6 +258,36 @@ describe('vending', () => {
 });
 
 describe('the claim', () => {
+  it('answers a vault item bundle: two items, named with the machine\'s address, one secret field each', async () => {
+    const s = await call('POST', '/api/sessions');
+    const id = s.body.session_id;
+    const [claimId, k] = String(s.body.claim_url).split('#')[1].split('.');
+    const c = await call('POST', `/api/claim/${claimId}`, { body: { k } });
+    expect(c.status).toBe(200);
+    expect(c.raw.headers?.['cache-control']).toBe('no-store');
+    const sess = await store.getSession(id);
+    expect(KEY_CATEGORY).toBe('login');
+    expect(c.body).toEqual({
+      v: 1,
+      from: 'snacks.vettid.org',
+      items: [
+        { name: `GPU key \u00b7 snacks.vettid.org/s/${id}`, category: 'login', tags: ['snack', 'gpu'], fields: [{ label: 'Key', secret: true, value: sess!.key_gpu }] },
+        { name: `Root key \u00b7 snacks.vettid.org/s/${id}`, category: 'login', tags: ['snack', 'root'], fields: [{ label: 'Key', secret: true, value: sess!.key_root }] },
+      ],
+    });
+    // The separator is U+00B7 with a space each side.
+    expect(c.body.items[0].name.split(' ')[2]).toBe('\u00b7');
+    for (const item of c.body.items) expect(item.name.length).toBeLessThanOrEqual(MAX_ITEM_NAME);
+  });
+
+  it('item names stay within 64 characters for any session id', () => {
+    expect(MAX_ITEM_NAME).toBe(64);
+    const longest = keyItemName('root', ORIGIN, 'x'.repeat(22));
+    expect(longest).toBe(`Root key \u00b7 snacks.vettid.org/s/${'x'.repeat(22)}`);
+    expect(longest.length).toBeLessThanOrEqual(64);
+    expect(keyItemName('gpu', ORIGIN, 'x'.repeat(22)).length).toBeLessThanOrEqual(64);
+  });
+
   it('works once; a second claim is "Already claimed"', async () => {
     const { claimId, k, id } = await startAndClaim();
     const again = await call('POST', `/api/claim/${claimId}`, { body: { k } });

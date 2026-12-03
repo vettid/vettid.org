@@ -131,6 +131,8 @@ export class VettidOrgSnacksStack extends cdk.Stack {
       notFoundPage: '404.html',
       // /s/<session id> is the session view.
       pageRoutes: { '/s/': '/s/index.html' },
+      // ...and an agent asking it for JSON gets a 307 to its description.
+      jsonRoutes: { '/s/': '/api/s/' },
       webAclArn: webAcl.attrArn,
       apiOriginDomain: cdk.Fn.select(2, cdk.Fn.split('/', api.apiEndpoint)),
       apiOriginHeaders: { 'X-Origin-Verify': originSecret.secretValue.unsafeUnwrap() },
