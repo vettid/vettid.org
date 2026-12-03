@@ -8624,7 +8624,7 @@ The app trusts a release manifest only if it is in VettID's release
 transparency log (VAULT-RELEASES §7.1). The check is normative in
 VAULT-MESSAGING §11.10.1 "The release log check". On Android:
 
-- **Pinned values**, per build flavour, beside the manifest keys in
+- **Pinned values**, per build flavor, beside the manifest keys in
   `core/attestation` (`manifest/ManifestKeys.kt`):
   - `RELEASE_LOG_TRUSTED_ROOT`, a Sigstore TrustedRoot JSON as a raw
     resource (production: Sigstore's public instance; staging: its

@@ -319,7 +319,7 @@ changelog:
     **Open for the owner** (§7.1 "Open choices"): Rekor v2 no longer
     accepts `dsse` entries, which conflicts #8559 a with #8538 a (choice
     1), the shard handover, the failed-canary exposure and where the
-    monitor's scan starts (2 to 4), and three smaller choices (5 to 7).
+    monitor's scan starts (2 to 4), and four smaller choices (5 to 8).
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.37.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1444,9 +1444,10 @@ earlier step:
    exists by now, so the row is completed as `logged` (step 8), no
    served document with this `tlog` is ever written or published, and
    the serial is spent: the next attempt signs the next serial after a
-   new intent PR. A `logged` row with no served file is allowed for
-   this case, and `check:manifest` accepts it only with `unserved:
-   true` on the row.
+   new intent PR. The row carries `unserved: true`. **The entry is not
+   served, not untrusted**: a build whose root accepts the entry still
+   trusts that manifest if it is ever fed the document, which is why
+   only its hash is published (below) and the document is destroyed.
 8. **Complete.** Fill in the row (below), and write the served document
    with `tlog` (VAULT-MESSAGING §11.10.1).
 
@@ -1522,8 +1523,12 @@ in serial order (a row's `issued_at` is the render's, RFC 3339):
  "manifest_sha256": "<64 hex>",
  "sig": "<b64 64 bytes, r || s, low s>", "dsse_sig": "<b64 DER, low s>",
  "log": "<the log's baseUrl>", "entry_id": "<the entry's ID in that log>",
- "log_index": 123456789, "integrated_time": "<RFC 3339, whole seconds>"}
+ "log_index": 123456789, "integrated_time": "<RFC 3339, whole seconds>",
+ "unserved": true}
 ```
+
+(`unserved` is present only on the row of a serial whose offline check
+failed after the submit, below.)
 
 - `state` is `pending`, `logged` or `abandoned`. A row starts
   `pending` and moves to `logged` or to `abandoned`, once; **`logged`
@@ -1532,7 +1537,12 @@ in serial order (a row's `issued_at` is the render's, RFC 3339):
   `manifest_sha256` and `issued_at` only.
 - A `logged` row adds both signatures and the entry. `log_index` is the
   global index in a v1 log, or the index in a v2 log. `integrated_time`
-  is present for v1 only (v2 entries have none).
+  is present for v1 only (v2 entries have none). A `logged` row may add
+  `unserved: true` (step 7's failure): it has no served file and no
+  `vault/manifests/` file. It is exempt from the 7-day publication rule
+  and from the `unpublished` alarm, and `check:manifest`'s all-roots
+  `tlog` check has no file to run on. Only its hash is public, in the
+  row (chosen; not in the decisions, the same as choice 3 (c)).
 - `check:manifest` checks:
   - a `pending` row's `manifest_sha256` is the hash of a render of the
     release list at that commit with the row's `issued_at`;
@@ -1566,10 +1576,10 @@ the record alone:
 - **Branch protection on `master`.** It requires a pull request, the
   code owners' approval, and `check:manifest` as a required check. The
   rules include administrators. GitHub does not let a pull request's
-  author approve it, so who opens the intent PR matters (open choice 7).
-- **No agent holds repository admin.** Once an account only the owner
+  author approve it, so who opens a PR to those paths matters (open choice 7).
+- **No automation holds repository admin.** Once an account only the owner
   uses exists (a setup action of the owner, GC #8558; not a choice, and
-  nothing here waits for it), no agent or sign-step account holds
+  nothing here waits for it), no automation or sign-step account holds
   repository admin on vettid.org, or on the repository where the
   monitor and its second channel live. If the monitor lives in
   vettid/votes, that repository carries the same CODEOWNERS entries for
@@ -1584,7 +1594,8 @@ the record alone:
   row is approved.
 - **The bytes become public.** Every signed served document (canaries
   included) is committed under `vault/manifests/<channel>/<serial>.json`,
-  with its `tlog`, within 7 days of its row becoming `logged` (the bound
+  with its `tlog`, within 7 days of its row becoming `logged` (an
+  `unserved` row has no such file; the bound
   is chosen; not in the decisions, and open, choice 3), and in any case
   once a later serial of the channel is published. Anyone can
   then see what a phone could have trusted. `check:manifest` checks that
@@ -1646,11 +1657,7 @@ run.
 *Alarms* go to the owner at once:
 - **`unknown manifest`:** a verified `dsse` entry under a manifest key
   whose payload hash is no approved row's `manifest_sha256` on
-  `master`; or that matches an `abandoned` row; or that matches a
-  `pending` row that has stood on `master` for more than **3 days**
-  (chosen; not in the decisions: the completed row reaches `master` in
-  a pull request the owner approves, and an entry no row records after
-  that long is not in the record). The key signed a manifest the owner
+  `master`; or that matches an `abandoned` row. The key signed a manifest the owner
   didn't approve. There is no grace (GC #8560): every honest signing has
   its row on `master` before it is logged. *Verified* here means what
   Rekor checked at admission: a v1 `dsse` body holds no payload and no
@@ -1659,15 +1666,24 @@ run.
   with another payload type lands here too.
 - **`second signature`:** a verified `dsse` entry over an approved
   row's manifest whose signature is neither the row's `dsse_sig` nor
-  the first entry's for that row, in either form, (r, s) or (r, n − s).
+  the first entry's for that row, in either form, (r, s) or (r, n − s), whatever its payload type.
   Only the key can make one.
 - **`key used elsewhere`:** a verified entry of a kind for which Rekor
   computed the signed message itself (`rekord`, `intoto` and the like),
   whose signature verifies under a manifest key and is not a replay. The key signed something other than
   a manifest.
+- **`stale pending`** (lower severity than the alarms above; chosen; not
+  in the decisions, and its window is open, choice 8): an entry that
+  matches a `pending` row, still unrecorded **3 days** after the entry's
+  integrated time (v1) or the monitor's first sight of it (v2). It is
+  the owner's approved manifest, so it is not `unknown manifest`. It is
+  measured from the entry, so a sign step run days after the intent PR
+  merged does not trip it, and the completion PR (step 8) is expected
+  within the window.
 - **`missing entry`:** a `logged` row whose entry the log no longer
   returns, or that no longer verifies.
-- **`unpublished`:** a `logged` row older than **7 days** whose served
+- **`unpublished`:** a `logged` row (not an `unserved` one) older than
+  **7 days** whose served
   document is neither the served file nor under `vault/manifests/` on
   `master`.
 - **`scan lag`:** a scanned log whose `scanned_to` stays more than a
@@ -1767,7 +1783,7 @@ beyond the app's check.
 
 **Open choices** (for the owner's decision; this section is removed when
 they are made, and the text above follows them). Choices 1 to 4 have
-Ground Control handles; 5 to 7 are new and have no decision yet.
+Ground Control handles; 5 to 8 are new and have no decision yet.
 
 1. **Rekor v2 has no `dsse` entry** (GC #8590; conflicts decisions
    #8559 a and #8538 a). Rekor v2 (rekor-tiles) dropped the `dsse` entry
@@ -1842,19 +1858,25 @@ Ground Control handles; 5 to 7 are new and have no decision yet.
    bound of **The bytes become public**). A canary that fails, or whose
    check at step 7 fails, is not published, and no later serial may
    follow for a while, so its manifest, with the PCRs of an unreleased
-   image, would be public only when a later serial is. Options: (a)
-   publish the replacement within 7 days, as the text now says, so an
-   `unpublished` alarm follows the bound; (b) accept the wider window,
+   image, would be public only when a later serial is. The exposure of
+   publishing it: once public, the failed canary's document (serial
+   s + 1, with the last published serial s) is the channel's highest,
+   valid and logged, and can be fed to any phone. That phone stores s + 1
+   and then refuses the published manifest at s until s + 2 is out. Options: (a)
+   publish the failed canary's own signed document within 7 days, as
+   the text now says, so an `unpublished` alarm follows the bound; (b) accept the wider window,
    publishing once a higher serial is out, as #8536 a says, and drop the
    alarm for a serial with no higher one yet; (c) publish only the hash
    (it is already public in the log and the record) until a higher
-   serial supersedes it. **Recommendation: (c).**
+   serial supersedes it, which is the answer to that exposure. **Recommendation: (c).**
 4. **Where the monitor's scan starts** (GC #8593). The text scans staging
    v1 and every v2 log from index 0. Option (a): from index 0, as
    written; (b) from a verified checkpoint taken before a manifest key
-   could first be used, bounded by the key's creation date and the
-   CloudTrail Sign events, with alarms degraded until the backlog
-   clears. **Recommendation: (b)**, stating that degradation.
+   could first be used, bounded by the key's creation date and, for key
+   A, the CloudTrail Sign events; key B is a YubiKey with no CloudTrail
+   events, so it is bounded by its creation date and vaultctl's record
+   of each signing, and the earlier checkpoint if neither is trusted.
+   Alarms are degraded until the backlog clears. **Recommendation: (b)**, stating that degradation.
 5. **How production's v1 log is watched** (new; no decision yet).
    Production v1 grows by hundreds of thousands of entries a day. The
    text searches Rekor's index by key and by payload hash, with a
@@ -1867,15 +1889,22 @@ Ground Control handles; 5 to 7 are new and have no decision yet.
    names no medium. Options: (a) a second email at another provider; (b)
    a push or SMS to the owner's phone; (c) both. **Recommendation: (b)**,
    which shares no outage with email.
-7. **Who opens the intent PR** (new; no decision yet). With CODEOWNERS
+7. **Who opens the PRs to the code-owned paths** (new; no decision yet).
+   These are the intent PR, the completion PR (step 8) and the
+   `vault/manifests/` PR, and any other change to those paths. With CODEOWNERS
    naming the owner's everyday account (GC #8558 b), the branch
-   protection including administrators, and that account authoring the
-   intent PR, the PR cannot be approved: GitHub does not let a pull
+   protection including administrators, and that account authoring
+   such a PR, it cannot be approved: GitHub does not let a pull
    request's author approve it. Options: (a) the sign step's account,
-   which is not a code owner, opens it and the owner approves;
+   which is not a code owner, opens each and the owner approves;
    (b) the owner's account opens it and administrators are not enforced,
    so the owner merges without approval, which gives up the review; (c) a
    second code-owner account approves. **Recommendation: (a).**
+8. **The `stale pending` window** (new; no decision yet). 3 days from
+   the entry, as written; or 7 days, the bound of **The bytes become
+   public**, so one window serves both. **Recommendation: 3 days**: the
+   owner approves the completion PR, and a longer window delays hearing
+   that an approved entry was never recorded.
 
 The owner's account that only the owner uses (GC #8558) is a setup action,
 not a choice: nothing in this section waits for it.

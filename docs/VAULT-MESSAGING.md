@@ -25634,7 +25634,8 @@ key_id = hex(SHA-256(SubjectPublicKeyInfo DER of the public key)[0:8])
   app keeps trying:
   - a log that the pinned root does not accept, or a key it lacks
     (Sigstore rotated a key, or the log moved), meaning a `logId`, a
-    `baseUrl`, a tree ID or a key ID the root does not list, or a v2
+    `baseUrl` or a key ID the root does not list (a TrustedRoot lists no
+    tree IDs, and any shard of a listed host is accepted), or a v2
     entry when the build does not accept v2: **"Update the app to
     continue"**. This build cannot check the release list, and a newer
     build can. Both apps use this text for these cases and no other;
