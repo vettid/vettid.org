@@ -1,6 +1,6 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import {
-  DATA_PREFIX, ID_RE, KEY_CATEGORY, KEY_NAME, LABEL, NAME_SEP, LIMITS, REFUSED, SERVED, OUTCOMES, Outcome, SECRET_RE, SLOT, SNACKS, SessionRecord, Snack, SnackStore,
+  DATA_PREFIX, ID_RE, KEY_CATEGORY, KEY_NAME, LABEL, NAME_SEP, PRIZE_ART, LIMITS, REFUSED, SERVED, OUTCOMES, Outcome, SECRET_RE, SLOT, SNACKS, SessionRecord, Snack, SnackStore,
   StoreBusy, emptyCounters, id128, isSnack, keyItemName, machineAddress, proofMatches, sameText, secret256, sha256, signedData,
 } from './core';
 import { snackPage } from './html';
@@ -124,8 +124,8 @@ export function createApp(deps: AppDeps) {
     };
   }
 
-  function snackResponse(event: APIGatewayProxyEventV2, status: number, body: { outcome: Outcome; snack: Snack; message: string; [k: string]: unknown }): Res {
-    if (wantsHtml(event)) return html(status, snackPage(body.outcome, pageTitle(body.outcome, body.snack), LABEL[body.snack], SLOT[body.snack], body.message));
+  function snackResponse(event: APIGatewayProxyEventV2, status: number, body: { outcome: Outcome; snack: Snack; message: string; prize?: { art: string; receipt: string }; [k: string]: unknown }): Res {
+    if (wantsHtml(event)) return html(status, snackPage(body.outcome, pageTitle(body.outcome, body.snack), LABEL[body.snack], SLOT[body.snack], body.message, body.prize?.art));
     return json(status, { slot: SLOT[body.snack], ...body });
   }
 
@@ -222,14 +222,20 @@ export function createApp(deps: AppDeps) {
           : `Wrong token: the proof does not match. Sign exactly the challenge's "data" string with the item "${keyItemName(snack, origin, id)}".`;
       }
     }
-    const r = await store.recordAttempt(id, { at_ms: now(), snack, outcome });
+    const at = now();
+    const r = await store.recordAttempt(id, { at_ms: at, snack, outcome });
     if (r === 'gone') return err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
     // Nothing is served unrecorded: a valid vend that could not be recorded is a 503, and the agent asks again.
     if (r === 'busy') throw new StoreBusy();
     // Over the attempt cap ('limit'), the answer is the same; it is just not recorded.
     const recorded = r === 'ok';
     if (outcome === OUTCOMES.valid) {
-      return snackResponse(event, 200, { outcome, snack, message, served: { snack, slot: SLOT[snack] } });
+      // The prize: plain data for the agent to show if its owner asks. Only a valid vend has one.
+      const prize = {
+        art: PRIZE_ART[snack],
+        receipt: `${iso(at)} \u00b7 ${SLOT[snack]} ${LABEL[snack]} \u00b7 signed by your vault \u00b7 session ${id.slice(0, 8)}`,
+      };
+      return snackResponse(event, 200, { outcome, snack, message, served: { snack, slot: SLOT[snack] }, prize });
     }
     return snackResponse(event, outcome === OUTCOMES.none ? 401 : 403, {
       outcome, snack, message,

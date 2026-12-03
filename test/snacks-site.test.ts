@@ -189,6 +189,12 @@ describe('copy buttons', () => {
   });
 });
 
+describe('the claim page lede', () => {
+  it('is the owner\'s wording', () => {
+    expect(site('claim/index.html')).toContain('<p class="lede" id="claim-lede">This code gives the snack machine\'s two keys to one phone, once. Open in VettID to add both keys, or copy each into your vault as its own item.</p>');
+  });
+});
+
 describe('the start page tells agents the item names lead to the machine', () => {
   it('says the item name carries the address, and the API', () => {
     const html = site('index.html');

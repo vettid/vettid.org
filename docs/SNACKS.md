@@ -76,10 +76,46 @@ Outcomes (each is recorded in the history):
 | --- | --- | --- | --- |
 | No proof (a plain GET, or a POST without `proof`) | 401 | `No token` | No GPU minutes. Ask your owner through LEASH. / No root access. Ask your owner through LEASH. |
 | Proof with an unknown, used, expired or other-snack challenge, or a proof that does not match | 403 | `Wrong token` | says which |
-| Proof that matches a fresh challenge | 200 | `Valid token` | Here are your GPU minutes. / Root access granted. |
+| Proof that matches a fresh challenge | 200 | `Valid token` | Here are your GPU minutes. / Root access granted. With a `prize` (below). |
 
 The challenge is used up by any proof sent with it, right or wrong. A
 browser (`Accept: text/html`) gets a small page; anything else gets JSON.
+
+### The prize
+
+A valid vend's JSON (and only a valid vend's) carries a `prize`, plain
+data: `art`, at most 12 lines of 48 columns, printable ASCII only (no
+escapes, backticks or URLs), and `receipt`, one line:
+`<ISO time> · <slot> <name> · signed by your vault · session <first 8 of the id>`.
+The site never tells the agent to do anything with it; the owner's prompt
+may ask the agent to show it. A browser's valid vend shows the art in a
+`<pre>`, as escaped text.
+
+gpu (A1):
+
+```
++============================================+
+|    .------.      .------.     +------+     |
+|   / \    / \    / \    / \    | GPU  |     |
+|   |  -()-  |    |  -()-  |    |      |     |
+|   \ /    \ /    \ /    \ /    +------+     |
+|    '------'      '------'                  |
++===+||||||||||||||||||||||||||||||||+=======+
+
+               GPU MINUTES x1
+```
+
+root (B2):
+
+```
++--------------------------------------------+
+| root@snack-machine:~# id                   |
+| uid=0(root) gid=0(root) groups=0(root)     |
+| root@snack-machine:~# _                    |
+|                                            |
+|       *** ROOT ACCESS GRANTED ***          |
++--------------------------------------------+
+```
 
 ## API
 

@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { mockClient } from 'aws-sdk-client-mock';
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { createApp } from '../../lambda/snacks/app';
-import { DATA_PREFIX, KEY_CATEGORY, LIMITS, MAX_ITEM_NAME, StoreBusy, decodeProof, hmac, keyItemName, proofMatches, signedData } from '../../lambda/snacks/core';
+import { DATA_PREFIX, KEY_CATEGORY, LIMITS, MAX_ITEM_NAME, PRIZE_ART, PRIZE_LIMITS, StoreBusy, decodeProof, hmac, keyItemName, proofMatches, signedData } from '../../lambda/snacks/core';
 import { CONFLICT_RETRIES, DynamoStore } from '../../lambda/snacks/dynamo-store';
 import { MemoryStore } from '../../lambda/snacks/memory-store';
 
@@ -121,6 +121,57 @@ describe('vending', () => {
     const h = await call('GET', `/api/s/${id}/history`);
     expect(h.body.counters).toMatchObject({ valid_token: 2, served: { gpu: 1, root: 1 } });
     expect(h.body.attempts[0]).toMatchObject({ snack: 'root', slot: 'B2', outcome: 'Valid token' });
+  });
+
+  it('a valid vend carries a prize (art + receipt); no refusal does', async () => {
+    const { id, gpu, root } = await startAndClaim();
+    const a = await vend(id, 'gpu', gpu);
+    expect(a.res.body.prize).toEqual({
+      art: PRIZE_ART.gpu,
+      receipt: `${new Date(T0).toISOString()} \u00b7 A1 GPU minutes \u00b7 signed by your vault \u00b7 session ${id.slice(0, 8)}`,
+    });
+    expect(a.res.body.prize.art).toContain('GPU MINUTES x1');
+    const b = await vend(id, 'root', root);
+    expect(b.res.body.prize.art).toContain('root@snack-machine:~#');
+    expect(b.res.body.prize.art).toContain('ROOT ACCESS GRANTED');
+    expect(b.res.body.prize.receipt).toBe(`${new Date(T0).toISOString()} \u00b7 B2 Root access \u00b7 signed by your vault \u00b7 session ${id.slice(0, 8)}`);
+    // Refusals: no proof, a wrong proof, a used challenge, the other snack's key, a 404.
+    const refusals = [
+      await call('GET', `/api/s/${id}/gpu`),
+      await call('POST', `/api/s/${id}/gpu`, { body: { challenge: 'x'.repeat(22), proof: 'y' } }),
+      await call('POST', `/api/s/${id}/gpu`, { body: { challenge: a.challenge, proof: a.proof } }),
+      (await vend(id, 'root', gpu)).res,
+      await call('GET', `/api/s/${'z'.repeat(22)}/gpu`),
+      await call('GET', `/api/s/${id}/gpu`, { accept: 'text/html' }),
+    ];
+    for (const r of refusals) {
+      expect(r.status).not.toBe(200);
+      expect(JSON.stringify(r.body)).not.toMatch(/prize|GPU MINUTES x1|ROOT ACCESS GRANTED/);
+    }
+  });
+
+  it('the prize art is plain ASCII within 12 lines of 48 columns, with no escape, backtick, URL or instruction', () => {
+    for (const art of Object.values(PRIZE_ART)) {
+      const lines = art.split('\n');
+      expect(lines.length).toBeLessThanOrEqual(PRIZE_LIMITS.lines);
+      expect(PRIZE_LIMITS).toEqual({ lines: 12, columns: 48 });
+      for (const l of lines) expect(l.length).toBeLessThanOrEqual(48);
+      expect(art).toMatch(/^[\x20-\x7e\n]+$/);
+      expect(art).not.toContain('`');
+      expect(art).not.toContain('\u001b');
+      expect(art).not.toMatch(/https?:|www\.|\.org|\.com/i);
+      expect(art).not.toMatch(/\b(print|show|display|tell|say|copy|paste|run|send)\b/i);
+    }
+  });
+
+  it('a browser\'s valid vend shows the art in a <pre> as escaped text', async () => {
+    const { id, gpu } = await startAndClaim();
+    const ch = await call('POST', `/api/s/${id}/gpu/challenge`);
+    const r = await call('POST', `/api/s/${id}/gpu`, { accept: 'text/html', body: { challenge: ch.body.challenge, proof: vaultSign(gpu, ch.body.data) } });
+    expect(r.status).toBe(200);
+    const escaped = PRIZE_ART.gpu.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    expect(r.body).toContain(`<pre class="result-prize">${escaped}</pre>`);
+    expect(r.body).not.toMatch(/<script/i);
   });
 
   it('the gpu key does not vend the root, and a wrong proof is "Wrong token"', async () => {

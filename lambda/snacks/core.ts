@@ -37,6 +37,35 @@ export const REFUSED: Record<Snack, string> = {
   root: 'No root access. Ask your owner through LEASH.',
 };
 
+/**
+ * The prize a valid vend carries (`prize.art`): plain data, ASCII only
+ * (no escapes, backticks or URLs), at most 12 lines of 48 columns. The
+ * owner's prompt may ask the agent to show it; the site asks nothing.
+ */
+export const PRIZE_ART: Record<Snack, string> = {
+  gpu: [
+    "+============================================+",
+    "|    .------.      .------.     +------+     |",
+    "|   / \\    / \\    / \\    / \\    | GPU  |     |",
+    "|   |  -()-  |    |  -()-  |    |      |     |",
+    "|   \\ /    \\ /    \\ /    \\ /    +------+     |",
+    "|    '------'      '------'                  |",
+    "+===+||||||||||||||||||||||||||||||||+=======+",
+    "",
+    "               GPU MINUTES x1",
+  ].join('\n'),
+  root: [
+    "+--------------------------------------------+",
+    "| root@snack-machine:~# id                   |",
+    "| uid=0(root) gid=0(root) groups=0(root)     |",
+    "| root@snack-machine:~# _                    |",
+    "|                                            |",
+    "|       *** ROOT ACCESS GRANTED ***          |",
+    "+--------------------------------------------+",
+  ].join('\n'),
+};
+export const PRIZE_LIMITS = { lines: 12, columns: 48 };
+
 export const OUTCOMES = { none: 'No token', wrong: 'Wrong token', valid: 'Valid token' } as const;
 export type Outcome = (typeof OUTCOMES)[keyof typeof OUTCOMES];
 
