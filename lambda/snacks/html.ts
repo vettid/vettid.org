@@ -7,9 +7,8 @@ const esc = (s: string) =>
  * The small page a browser gets from a snack URL (agents get JSON). No
  * script, no inline style (the site's CSP): the look is /assets/snacks.css.
  */
-export function snackPage(outcome: Outcome | undefined, snack: string, slot: string, message: string): string {
+export function snackPage(outcome: Outcome | undefined, title: string, label: string, slot: string, message: string): string {
   const kind = outcome === OUTCOMES.valid ? 'valid' : outcome === OUTCOMES.wrong ? 'wrong' : 'none';
-  const title = outcome === OUTCOMES.valid ? `Here is your ${snack}` : 'No snack';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -22,7 +21,7 @@ export function snackPage(outcome: Outcome | undefined, snack: string, slot: str
 </head>
 <body class="result result-${kind}">
 <main class="result-card">
-<p class="result-slot">Slot ${esc(slot)} &middot; ${esc(snack)}</p>
+<p class="result-slot">Slot ${esc(slot)} &middot; ${esc(label)}</p>
 <h1 class="result-title">${esc(title)}</h1>
 <p class="result-message">${esc(message)}</p>
 ${outcome ? `<p class="result-outcome">${esc(outcome)}</p>` : ''}

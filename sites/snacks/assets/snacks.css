@@ -140,10 +140,10 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 
 /* Snacks drawn in CSS (no images to fetch). */
 .snack { display: block; width: 64px; height: 64px; }
-.snack-cookie { border-radius: 50%; background: radial-gradient(circle at 30% 35%, #5a3418 0 5px, transparent 6px), radial-gradient(circle at 65% 60%, #5a3418 0 5px, transparent 6px), radial-gradient(circle at 40% 72%, #5a3418 0 4px, transparent 5px), #c98b4a; }
-.snack-cake { width: 72px; height: 56px; border-radius: 8px 8px 4px 4px; background: linear-gradient(#f7f7fa 0 18%, #ffc125 18% 30%, #8a4b2a 30% 62%, #ffc125 62% 72%, #8a4b2a 72%); }
+.snack-gpu { border-radius: 50%; background: radial-gradient(circle at 30% 35%, #5a3418 0 5px, transparent 6px), radial-gradient(circle at 65% 60%, #5a3418 0 5px, transparent 6px), radial-gradient(circle at 40% 72%, #5a3418 0 4px, transparent 5px), #c98b4a; }
+.snack-root { width: 72px; height: 56px; border-radius: 8px 8px 4px 4px; background: linear-gradient(#f7f7fa 0 18%, #ffc125 18% 30%, #8a4b2a 30% 62%, #ffc125 62% 72%, #8a4b2a 72%); }
 .tray .snack { width: 44px; height: 44px; }
-.tray .snack-cake { width: 52px; height: 40px; }
+.tray .snack-root { width: 52px; height: 40px; }
 
 .receipt { grid-area: receipt; background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; min-height: 0; }
 .receipt h2 { font-size: 1.1rem; margin-bottom: 6px; }
@@ -241,8 +241,8 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 .session .slot-name { order: 4; font-size: 1.5rem; }
 .session .slot-count { order: 5; font-size: 1.15rem; padding-bottom: 8px; }
 .session .slot .snack { order: 1; }
-.session .snack-cookie { width: 84px; height: 84px; }
-.session .snack-cake { width: 96px; height: 74px; }
+.session .snack-gpu { width: 84px; height: 84px; }
+.session .snack-root { width: 96px; height: 74px; }
 
 /* Token slot. */
 .session .coin {
@@ -265,7 +265,7 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
   box-shadow: inset 0 10px 14px rgba(0, 0, 0, 0.9);
 }
 .session .tray .snack { width: 52px; height: 52px; }
-.session .tray .snack-cake { width: 60px; height: 46px; }
+.session .tray .snack-root { width: 60px; height: 46px; }
 
 .session .totals { gap: 10px; }
 .session .total { background: var(--ground-1); border: 2px solid var(--border); }
@@ -327,8 +327,8 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
   .session .display { font-size: 2rem; padding: 2px 12px; }
   .session .glass { padding: 8px; }
   .session .slot { gap: 2px; }
-  .session .snack-cookie { width: 56px; height: 56px; }
-  .session .snack-cake { width: 64px; height: 50px; }
+  .session .snack-gpu { width: 56px; height: 56px; }
+  .session .snack-root { width: 64px; height: 50px; }
   .session .slot::after { height: 10px; }
   .session .slot-code { font-size: 1.1rem; margin-top: 2px; }
   .session .slot-name { font-size: 1.25rem; }
@@ -337,7 +337,7 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
   .session .coin-slot { height: 24px; }
   .session .tray { height: 50px; border-top-width: 6px; }
   .session .tray .snack { width: 38px; height: 38px; }
-  .session .tray .snack-cake { width: 44px; height: 34px; }
+  .session .tray .snack-root { width: 44px; height: 34px; }
   .session .total { padding: 2px 12px; }
   .session .total-n { font-size: 1.5rem; }
   .session .stickers { gap: 8px; }

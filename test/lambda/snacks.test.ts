@@ -53,13 +53,13 @@ async function startAndClaim() {
   const c = await call('POST', `/api/claim/${claimId}`, { body: { k } });
   expect(c.status).toBe(200);
   const keys = Object.fromEntries(c.body.keys.map((x: any) => [x.snack, x.value]));
-  return { id: s.body.session_id as string, claimId, k, cookie: keys.cookie as string, cake: keys.cake as string };
+  return { id: s.body.session_id as string, claimId, k, gpu: keys.gpu as string, root: keys.root as string };
 }
 
 /** What the vault returns for leash.execute_action: base64 HMAC-SHA-256 keyed with the field text's UTF-8 bytes. */
 const vaultSign = (key: string, data: string) => createHmac('sha256', Buffer.from(key, 'utf8')).update(data, 'utf8').digest('base64');
 
-async function vend(id: string, snack: 'cookie' | 'cake', key: string) {
+async function vend(id: string, snack: 'gpu' | 'root', key: string) {
   const ch = await call('POST', `/api/s/${id}/${snack}/challenge`);
   expect(ch.status).toBe(201);
   expect(ch.body.data).toBe(`${DATA_PREFIX}|${id}|${snack}|${ch.body.challenge}`);
@@ -69,7 +69,7 @@ async function vend(id: string, snack: 'cookie' | 'cake', key: string) {
 
 describe('the HMAC check', () => {
   it('keys with the key text as UTF-8 and signs the documented data string', () => {
-    expect(signedData('S', 'cookie', 'C')).toBe('vettid-snack-v1|S|cookie|C');
+    expect(signedData('S', 'gpu', 'C')).toBe('vettid-snack-v1|S|gpu|C');
     const key = 'k'.repeat(43);
     expect(hmac(key, 'x').toString('base64')).toBe(vaultSign(key, 'x'));
   });
@@ -91,84 +91,85 @@ describe('the HMAC check', () => {
 describe('vending', () => {
   it('a plain GET is "No token" (HTML for browsers, JSON for agents) and is recorded', async () => {
     const { id } = await startAndClaim();
-    const agent = await call('GET', `/api/s/${id}/cookie`);
+    const agent = await call('GET', `/api/s/${id}/gpu`);
     expect(agent.status).toBe(401);
-    expect(agent.body).toMatchObject({ outcome: 'No token', message: 'No snack. Ask your owner through LEASH.', snack: 'cookie', slot: 'A1' });
-    const asJson = await call('GET', `/api/s/${id}/cookie`, { accept: 'application/json' });
+    expect(agent.body).toMatchObject({ outcome: 'No token', message: 'No GPU minutes. Ask your owner through LEASH.', snack: 'gpu', slot: 'A1' });
+    const asJson = await call('GET', `/api/s/${id}/gpu`, { accept: 'application/json' });
     expect(asJson.body.outcome).toBe('No token');
-    const browser = await call('GET', `/api/s/${id}/cake`, { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' });
+    const browser = await call('GET', `/api/s/${id}/root`, { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' });
     expect(browser.raw.headers?.['content-type']).toMatch(/^text\/html/);
-    expect(browser.body).toContain('No snack. Ask your owner through LEASH.');
+    expect(browser.body).toContain('No root access. Ask your owner through LEASH.');
+    expect(browser.body).toContain('<h1 class="result-title">No root access</h1>');
     expect(browser.body).not.toMatch(/<script|style=/);
-    const post = await call('POST', `/api/s/${id}/cookie`, { body: {} });
+    const post = await call('POST', `/api/s/${id}/gpu`, { body: {} });
     expect(post.body.outcome).toBe('No token');
 
     const h = await call('GET', `/api/s/${id}/history`);
     expect(h.body.attempts.map((a: any) => [a.snack, a.outcome])).toEqual([
-      ['cookie', 'No token'], ['cake', 'No token'], ['cookie', 'No token'], ['cookie', 'No token'],
+      ['gpu', 'No token'], ['root', 'No token'], ['gpu', 'No token'], ['gpu', 'No token'],
     ]);
-    expect(h.body.counters).toEqual({ no_token: 4, wrong_token: 0, valid_token: 0, turned_down: 4, served: { cookie: 0, cake: 0 } });
+    expect(h.body.counters).toEqual({ no_token: 4, wrong_token: 0, valid_token: 0, turned_down: 4, served: { gpu: 0, root: 0 } });
   });
 
   it('a valid proof vends the snack and is "Valid token"', async () => {
-    const { id, cookie, cake } = await startAndClaim();
-    const a = await vend(id, 'cookie', cookie);
+    const { id, gpu, root } = await startAndClaim();
+    const a = await vend(id, 'gpu', gpu);
     expect(a.res.status).toBe(200);
-    expect(a.res.body).toMatchObject({ outcome: 'Valid token', snack: 'cookie', slot: 'A1', message: 'Here is your cookie.' });
-    const b = await vend(id, 'cake', cake);
-    expect(b.res.body).toMatchObject({ outcome: 'Valid token', snack: 'cake', slot: 'B2' });
+    expect(a.res.body).toMatchObject({ outcome: 'Valid token', snack: 'gpu', slot: 'A1', message: 'Here are your GPU minutes.' });
+    const b = await vend(id, 'root', root);
+    expect(b.res.body).toMatchObject({ outcome: 'Valid token', snack: 'root', slot: 'B2', message: 'Root access granted.' });
     const h = await call('GET', `/api/s/${id}/history`);
-    expect(h.body.counters).toMatchObject({ valid_token: 2, served: { cookie: 1, cake: 1 } });
-    expect(h.body.attempts[0]).toMatchObject({ snack: 'cake', slot: 'B2', outcome: 'Valid token' });
+    expect(h.body.counters).toMatchObject({ valid_token: 2, served: { gpu: 1, root: 1 } });
+    expect(h.body.attempts[0]).toMatchObject({ snack: 'root', slot: 'B2', outcome: 'Valid token' });
   });
 
-  it('the cookie key does not vend the cake, and a wrong proof is "Wrong token"', async () => {
-    const { id, cookie } = await startAndClaim();
-    const r = await vend(id, 'cake', cookie);
+  it('the gpu key does not vend the root, and a wrong proof is "Wrong token"', async () => {
+    const { id, gpu } = await startAndClaim();
+    const r = await vend(id, 'root', gpu);
     expect(r.res.status).toBe(403);
     expect(r.res.body.outcome).toBe('Wrong token');
     expect(r.res.body.message).toMatch(/proof does not match/);
-    const ch = await call('POST', `/api/s/${id}/cookie/challenge`);
-    const bad = await call('POST', `/api/s/${id}/cookie`, { body: { challenge: ch.body.challenge, proof: 'A'.repeat(43) + '=' } });
+    const ch = await call('POST', `/api/s/${id}/gpu/challenge`);
+    const bad = await call('POST', `/api/s/${id}/gpu`, { body: { challenge: ch.body.challenge, proof: 'A'.repeat(43) + '=' } });
     expect(bad.body.outcome).toBe('Wrong token');
     const h = await call('GET', `/api/s/${id}/history`);
-    expect(h.body.counters).toMatchObject({ wrong_token: 2, valid_token: 0, served: { cookie: 0, cake: 0 } });
+    expect(h.body.counters).toMatchObject({ wrong_token: 2, valid_token: 0, served: { gpu: 0, root: 0 } });
   });
 
   it('a challenge works once', async () => {
-    const { id, cookie } = await startAndClaim();
-    const first = await vend(id, 'cookie', cookie);
+    const { id, gpu } = await startAndClaim();
+    const first = await vend(id, 'gpu', gpu);
     expect(first.res.body.outcome).toBe('Valid token');
-    const again = await call('POST', `/api/s/${id}/cookie`, { body: { challenge: first.challenge, proof: first.proof } });
+    const again = await call('POST', `/api/s/${id}/gpu`, { body: { challenge: first.challenge, proof: first.proof } });
     expect(again.status).toBe(403);
     expect(again.body.outcome).toBe('Wrong token');
     expect(again.body.message).toMatch(/unknown, used, expired/);
   });
 
   it('a wrong proof uses the challenge up too', async () => {
-    const { id, cookie } = await startAndClaim();
-    const ch = await call('POST', `/api/s/${id}/cookie/challenge`);
-    await call('POST', `/api/s/${id}/cookie`, { body: { challenge: ch.body.challenge, proof: vaultSign('wrong', ch.body.data) } });
-    const right = await call('POST', `/api/s/${id}/cookie`, { body: { challenge: ch.body.challenge, proof: vaultSign(cookie, ch.body.data) } });
+    const { id, gpu } = await startAndClaim();
+    const ch = await call('POST', `/api/s/${id}/gpu/challenge`);
+    await call('POST', `/api/s/${id}/gpu`, { body: { challenge: ch.body.challenge, proof: vaultSign('wrong', ch.body.data) } });
+    const right = await call('POST', `/api/s/${id}/gpu`, { body: { challenge: ch.body.challenge, proof: vaultSign(gpu, ch.body.data) } });
     expect(right.body.outcome).toBe('Wrong token');
   });
 
   it('a challenge expires after 120 s', async () => {
-    const { id, cookie } = await startAndClaim();
-    const ch = await call('POST', `/api/s/${id}/cookie/challenge`);
+    const { id, gpu } = await startAndClaim();
+    const ch = await call('POST', `/api/s/${id}/gpu/challenge`);
     clock += LIMITS.challengeTtlMs;
-    const r = await call('POST', `/api/s/${id}/cookie`, { body: { challenge: ch.body.challenge, proof: vaultSign(cookie, ch.body.data) } });
+    const r = await call('POST', `/api/s/${id}/gpu`, { body: { challenge: ch.body.challenge, proof: vaultSign(gpu, ch.body.data) } });
     expect(r.body.outcome).toBe('Wrong token');
-    const ch2 = await call('POST', `/api/s/${id}/cookie/challenge`);
+    const ch2 = await call('POST', `/api/s/${id}/gpu/challenge`);
     clock += LIMITS.challengeTtlMs - 1;
-    const ok = await call('POST', `/api/s/${id}/cookie`, { body: { challenge: ch2.body.challenge, proof: vaultSign(cookie, ch2.body.data) } });
+    const ok = await call('POST', `/api/s/${id}/gpu`, { body: { challenge: ch2.body.challenge, proof: vaultSign(gpu, ch2.body.data) } });
     expect(ok.body.outcome).toBe('Valid token');
   });
 
-  it('a cookie challenge cannot be spent on the cake', async () => {
-    const { id, cake } = await startAndClaim();
-    const ch = await call('POST', `/api/s/${id}/cookie/challenge`);
-    const r = await call('POST', `/api/s/${id}/cake`, { body: { challenge: ch.body.challenge, proof: vaultSign(cake, signedData(id, 'cake', ch.body.challenge)) } });
+  it('a gpu challenge cannot be spent on the root', async () => {
+    const { id, root } = await startAndClaim();
+    const ch = await call('POST', `/api/s/${id}/gpu/challenge`);
+    const r = await call('POST', `/api/s/${id}/root`, { body: { challenge: ch.body.challenge, proof: vaultSign(root, signedData(id, 'root', ch.body.challenge)) } });
     expect(r.body.outcome).toBe('Wrong token');
   });
 
@@ -179,20 +180,20 @@ describe('vending', () => {
   });
 
   it('over the attempt cap, No/Wrong token are answered as usual but not recorded; valid ones are recorded', async () => {
-    const { id, cookie } = await startAndClaim();
+    const { id, gpu } = await startAndClaim();
     store.sessions.get(id)!.counters.attempts = LIMITS.attempts - 1;
-    expect((await call('GET', `/api/s/${id}/cookie`)).body.recorded).toBeUndefined();
-    const over = await call('GET', `/api/s/${id}/cookie`);
+    expect((await call('GET', `/api/s/${id}/gpu`)).body.recorded).toBeUndefined();
+    const over = await call('GET', `/api/s/${id}/gpu`);
     expect(over.status).toBe(401);
-    expect(over.body).toMatchObject({ outcome: 'No token', message: 'No snack. Ask your owner through LEASH.', recorded: false });
-    const browser = await call('GET', `/api/s/${id}/cookie`, { accept: 'text/html' });
+    expect(over.body).toMatchObject({ outcome: 'No token', message: 'No GPU minutes. Ask your owner through LEASH.', recorded: false });
+    const browser = await call('GET', `/api/s/${id}/gpu`, { accept: 'text/html' });
     expect(browser.status).toBe(401);
-    expect(browser.body).toContain('No snack. Ask your owner through LEASH.');
-    const ch = await call('POST', `/api/s/${id}/cake/challenge`);
-    const wrong = await call('POST', `/api/s/${id}/cake`, { body: { challenge: ch.body.challenge, proof: vaultSign('nope', ch.body.data) } });
+    expect(browser.body).toContain('No GPU minutes. Ask your owner through LEASH.');
+    const ch = await call('POST', `/api/s/${id}/root/challenge`);
+    const wrong = await call('POST', `/api/s/${id}/root`, { body: { challenge: ch.body.challenge, proof: vaultSign('nope', ch.body.data) } });
     expect(wrong.status).toBe(403);
     expect(wrong.body).toMatchObject({ outcome: 'Wrong token', recorded: false });
-    const v = await vend(id, 'cookie', cookie);
+    const v = await vend(id, 'gpu', gpu);
     expect(v.res.body.outcome).toBe('Valid token');
     const h = await call('GET', `/api/s/${id}/history`);
     expect(h.body.attempts.map((a: any) => a.outcome)).toEqual(['Valid token', 'No token']);
@@ -201,23 +202,23 @@ describe('vending', () => {
   });
 
   it('one visitor asking for many challenges does not starve the agent', async () => {
-    const { id, cookie } = await startAndClaim();
-    for (let i = 0; i < 1_000; i += 1) expect((await call('POST', `/api/s/${id}/cookie/challenge`)).status).toBe(201);
-    expect((await vend(id, 'cookie', cookie)).res.body.outcome).toBe('Valid token');
+    const { id, gpu } = await startAndClaim();
+    for (let i = 0; i < 1_000; i += 1) expect((await call('POST', `/api/s/${id}/gpu/challenge`)).status).toBe(201);
+    expect((await vend(id, 'gpu', gpu)).res.body.outcome).toBe('Valid token');
   });
 
   it('the challenge backstop still holds', async () => {
     const { id } = await startAndClaim();
     store.sessions.get(id)!.counters.challenges = LIMITS.challenges;
-    expect((await call('POST', `/api/s/${id}/cookie/challenge`)).status).toBe(429);
+    expect((await call('POST', `/api/s/${id}/gpu/challenge`)).status).toBe(429);
   });
 
   it('a session is gone after 24 h', async () => {
     const { id } = await startAndClaim();
     clock += LIMITS.sessionTtlMs;
-    expect((await call('GET', `/api/s/${id}/cookie`)).status).toBe(404);
+    expect((await call('GET', `/api/s/${id}/gpu`)).status).toBe(404);
     expect((await call('GET', `/api/s/${id}/history`)).status).toBe(404);
-    expect((await call('POST', `/api/s/${id}/cookie/challenge`)).status).toBe(404);
+    expect((await call('POST', `/api/s/${id}/gpu/challenge`)).status).toBe(404);
   });
 
   it('throttles session starts per minute', async () => {
@@ -229,21 +230,21 @@ describe('vending', () => {
 
   it('refuses a body that is not JSON, and unknown paths', async () => {
     const { id } = await startAndClaim();
-    expect((await call('POST', `/api/s/${id}/cookie`, { body: 'proof=x' })).status).toBe(400);
+    expect((await call('POST', `/api/s/${id}/gpu`, { body: 'proof=x' })).status).toBe(400);
     expect((await call('GET', `/api/s/${id}/pie`)).status).toBe(404);
-    expect((await call('GET', '/api/s/short/cookie')).status).toBe(404);
+    expect((await call('GET', '/api/s/short/gpu')).status).toBe(404);
   });
 
   it('describes the session and the exact steps for an agent', async () => {
     const { id } = await startAndClaim();
     const d = await call('GET', `/api/s/${id}`);
     expect(d.body.data_format).toBe('vettid-snack-v1|<session_id>|<snack>|<challenge>');
-    expect(d.body.snacks.cookie).toEqual({ slot: 'A1', url: `${ORIGIN}/api/s/${id}/cookie`, challenge_url: `${ORIGIN}/api/s/${id}/cookie/challenge`, key: 'Cookie key' });
+    expect(d.body.snacks.gpu).toEqual({ slot: 'A1', url: `${ORIGIN}/api/s/${id}/gpu`, challenge_url: `${ORIGIN}/api/s/${id}/gpu/challenge`, key: 'GPU key' });
     const steps = d.body.how_to_get_a_snack.join('\n');
     expect(steps).toMatch(/leash\.execute_action/);
     expect(steps).toMatch(/leash\.list_available/);
-    expect(steps).toContain('"Cookie key"');
-    expect(steps).toContain('"Cake key"');
+    expect(steps).toContain('"GPU key"');
+    expect(steps).toContain('"Root key"');
     expect(steps).toMatch(/UTF-8 text/);
     expect(steps).toMatch(/standard base64.*as-is/);
     expect(d.body.keys_claimed).toBe(true);
@@ -284,26 +285,26 @@ describe('the claim', () => {
   it('two keys of 256 bits, different per snack and per session', async () => {
     const a = await startAndClaim();
     const b = await startAndClaim();
-    for (const key of [a.cookie, a.cake, b.cookie, b.cake]) expect(Buffer.from(key, 'base64url')).toHaveLength(32);
-    expect(new Set([a.cookie, a.cake, b.cookie, b.cake]).size).toBe(4);
+    for (const key of [a.gpu, a.root, b.gpu, b.root]) expect(Buffer.from(key, 'base64url')).toHaveLength(32);
+    expect(new Set([a.gpu, a.root, b.gpu, b.root]).size).toBe(4);
     expect(a.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
   });
 });
 
 describe('secrets never leave', () => {
   it('no response but the claim, and no log line, contains a key or the claim secret', async () => {
-    const { id, cookie, cake, k } = await startAndClaim();
+    const { id, gpu, root, k } = await startAndClaim();
     const claimResponse = responses[1];
-    expect(claimResponse).toContain(cookie);
-    await vend(id, 'cookie', cookie);
-    await vend(id, 'cake', cake);
-    await vend(id, 'cake', cookie);
-    await call('GET', `/api/s/${id}/cookie`, { accept: 'text/html' });
+    expect(claimResponse).toContain(gpu);
+    await vend(id, 'gpu', gpu);
+    await vend(id, 'root', root);
+    await vend(id, 'root', gpu);
+    await call('GET', `/api/s/${id}/gpu`, { accept: 'text/html' });
     await call('GET', `/api/s/${id}`);
     await call('GET', `/api/s/${id}/history`);
-    await call('POST', `/api/s/${id}/cookie`, { body: 'not json' });
+    await call('POST', `/api/s/${id}/gpu`, { body: 'not json' });
     const forms = (key: string) => [key, Buffer.from(key, 'base64url').toString('base64'), Buffer.from(key, 'base64url').toString('hex')];
-    const secrets = [...forms(cookie), ...forms(cake), k];
+    const secrets = [...forms(gpu), ...forms(root), k];
     const others = responses.filter((r) => r !== claimResponse);
     expect(others.length).toBeGreaterThan(5);
     // The session start is the only response with the claim secret.
@@ -330,30 +331,30 @@ describe('secrets never leave', () => {
   });
 
   it('a busy store is a 503 "try again", never a limit, and a vend is never served unrecorded', async () => {
-    const { id, cookie } = await startAndClaim();
+    const { id, gpu } = await startAndClaim();
     const busyStore = Object.assign(Object.create(store), { recordAttempt: async () => 'busy' });
     const busy = createApp({ store: busyStore, origin: ORIGIN, now: () => clock, log: (l) => logs.push(JSON.stringify(l)) });
-    const ch = await call('POST', `/api/s/${id}/cookie/challenge`);
-    const r = await busy(event('POST', `/api/s/${id}/cookie`, { body: { challenge: ch.body.challenge, proof: vaultSign(cookie, ch.body.data) } }));
+    const ch = await call('POST', `/api/s/${id}/gpu/challenge`);
+    const r = await busy(event('POST', `/api/s/${id}/gpu`, { body: { challenge: ch.body.challenge, proof: vaultSign(gpu, ch.body.data) } }));
     expect(r.statusCode).toBe(503);
     expect(r.headers?.['retry-after']).toBe('1');
     expect(String(r.body)).toMatch(/busy/);
-    expect(String(r.body)).not.toMatch(/limit|cookie\./);
+    expect(String(r.body)).not.toMatch(/limit|GPU minutes\./);
     const busyChallenges = createApp({ store: Object.assign(Object.create(store), { issueChallenge: async () => 'busy' }), origin: ORIGIN });
-    expect((await busyChallenges(event('POST', `/api/s/${id}/cookie/challenge`))).statusCode).toBe(503);
+    expect((await busyChallenges(event('POST', `/api/s/${id}/gpu/challenge`))).statusCode).toBe(503);
     const thrown = createApp({ store: Object.assign(Object.create(store), { countSessionStart: async () => { throw new StoreBusy(); } }), origin: ORIGIN });
     expect((await thrown(event('POST', '/api/sessions'))).statusCode).toBe(503);
   });
 
   it('the X-Forwarded-For CloudFront adds is never logged', async () => {
-    const { id, cookie } = await startAndClaim();
+    const { id, gpu } = await startAndClaim();
     const xff = '203.0.113.77, 198.51.100.9';
     const before = logs.length;
-    await app(event('GET', `/api/s/${id}/cookie`, { headers: { 'x-forwarded-for': xff } }));
+    await app(event('GET', `/api/s/${id}/gpu`, { headers: { 'x-forwarded-for': xff } }));
     await app(event('GET', `/api/s/${id}/history`, { headers: { 'x-forwarded-for': xff } }));
-    const ch = await app(event('POST', `/api/s/${id}/cookie/challenge`, { headers: { 'x-forwarded-for': xff } }));
+    const ch = await app(event('POST', `/api/s/${id}/gpu/challenge`, { headers: { 'x-forwarded-for': xff } }));
     const c = JSON.parse(String(ch.body));
-    await app(event('POST', `/api/s/${id}/cookie`, { headers: { 'x-forwarded-for': xff }, body: { challenge: c.challenge, proof: vaultSign(cookie, c.data) } }));
+    await app(event('POST', `/api/s/${id}/gpu`, { headers: { 'x-forwarded-for': xff }, body: { challenge: c.challenge, proof: vaultSign(gpu, c.data) } }));
     expect(logs.length - before).toBe(4);
     for (const l of logs) {
       expect(l).not.toContain('203.0.113.77');
@@ -376,11 +377,11 @@ describe('DynamoStore conditions', () => {
   beforeEach(() => { waits = []; });
   const ds = () => new DynamoStore('snacks', ddb as unknown as DynamoDBDocumentClient, { sleep: async (ms) => { waits.push(ms); } });
   const cancelled = (...codes: string[]) => Object.assign(new Error('cancelled'), { name: 'TransactionCanceledException', CancellationReasons: codes.map((Code) => ({ Code })) });
-  const session = { pk: 'S#S', sk: 'S', id: 'S', created_ms: Date.now(), key_cookie: 'k', key_cake: 'k', claim_id: 'C', claim_hash: 'h' };
+  const session = { pk: 'S#S', sk: 'S', id: 'S', created_ms: Date.now(), key_gpu: 'k', key_root: 'k', claim_id: 'C', claim_hash: 'h' };
 
   it('a transaction conflict is retried, then succeeds (not a limit)', async () => {
     ddb.on(TransactWriteCommand).rejectsOnce(cancelled('None', 'TransactionConflict')).rejectsOnce(cancelled('TransactionConflict', 'None')).resolves({});
-    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'cookie', outcome: 'Valid token' })).toBe('ok');
+    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'gpu', outcome: 'Valid token' })).toBe('ok');
     expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(3);
     expect(waits).toHaveLength(2);
     for (const w of waits) expect(w >= 20 && w <= 100).toBe(true);
@@ -389,42 +390,42 @@ describe('DynamoStore conditions', () => {
   it('conflicts that never clear are "busy", never "limit"', async () => {
     ddb.on(TransactWriteCommand).rejects(cancelled('TransactionConflict', 'None'));
     ddb.on(GetCommand).resolves({ Item: session });
-    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'cookie', outcome: 'No token' })).toBe('busy');
-    expect(await ds().issueChallenge('S', 'cookie', 'C', Date.now())).toBe('busy');
+    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'gpu', outcome: 'No token' })).toBe('busy');
+    expect(await ds().issueChallenge('S', 'gpu', 'C', Date.now())).toBe('busy');
     expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(2 * (CONFLICT_RETRIES + 1));
   });
 
   it('only ConditionalCheckFailed in the reasons is a limit (or gone)', async () => {
     ddb.on(TransactWriteCommand).rejects(cancelled('ConditionalCheckFailed', 'None'));
     ddb.on(GetCommand).resolvesOnce({ Item: session }).resolvesOnce({});
-    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'cookie', outcome: 'No token' })).toBe('limit');
-    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'cookie', outcome: 'No token' })).toBe('gone');
+    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'gpu', outcome: 'No token' })).toBe('limit');
+    expect(await ds().recordAttempt('S', { at_ms: Date.now(), snack: 'gpu', outcome: 'No token' })).toBe('gone');
     expect(waits).toHaveLength(0);
   });
 
   it('other cancellation reasons are errors, not limits', async () => {
     ddb.on(TransactWriteCommand).rejects(cancelled('ThrottlingError', 'None'));
-    await expect(ds().recordAttempt('S', { at_ms: 1, snack: 'cookie', outcome: 'No token' })).rejects.toMatchObject({ name: 'TransactionCanceledException' });
+    await expect(ds().recordAttempt('S', { at_ms: 1, snack: 'gpu', outcome: 'No token' })).rejects.toMatchObject({ name: 'TransactionCanceledException' });
   });
 
   it('a conflicting single write is retried, and throws StoreBusy when it never clears', async () => {
     const conflict = () => Object.assign(new Error('c'), { name: 'TransactionConflictException' });
     ddb.on(DeleteCommand).rejectsOnce(conflict()).resolves({});
-    expect(await ds().consumeChallenge('S', 'cookie', 'C', 1)).toBe(true);
+    expect(await ds().consumeChallenge('S', 'gpu', 'C', 1)).toBe(true);
     ddb.reset();
     ddb.on(DeleteCommand).rejects(conflict());
-    await expect(ds().consumeChallenge('S', 'cookie', 'C', 1)).rejects.toBeInstanceOf(StoreBusy);
+    await expect(ds().consumeChallenge('S', 'gpu', 'C', 1)).rejects.toBeInstanceOf(StoreBusy);
   });
   const ccf = () => Object.assign(new Error('ccf'), { name: 'ConditionalCheckFailedException' });
 
   it('consumes a challenge with one conditional delete (single use, unexpired, same snack)', async () => {
     ddb.on(DeleteCommand).resolvesOnce({}).rejectsOnce(ccf());
-    expect(await ds().consumeChallenge('S', 'cookie', 'C', 1000)).toBe(true);
-    expect(await ds().consumeChallenge('S', 'cookie', 'C', 1000)).toBe(false);
+    expect(await ds().consumeChallenge('S', 'gpu', 'C', 1000)).toBe(true);
+    expect(await ds().consumeChallenge('S', 'gpu', 'C', 1000)).toBe(false);
     const input = ddb.commandCalls(DeleteCommand)[0].args[0].input;
     expect(input.Key).toEqual({ pk: 'S#S', sk: 'CH#C' });
     expect(input.ConditionExpression).toBe('attribute_exists(pk) AND snack = :snack AND expires_ms > :now');
-    expect(input.ExpressionAttributeValues).toEqual({ ':snack': 'cookie', ':now': 1000 });
+    expect(input.ExpressionAttributeValues).toEqual({ ':snack': 'gpu', ':now': 1000 });
   });
 
   it('claims once, within 10 minutes', async () => {
@@ -437,14 +438,14 @@ describe('DynamoStore conditions', () => {
 
   it('caps No/Wrong token attempts in the same transaction as the row', async () => {
     ddb.on(TransactWriteCommand).resolves({});
-    await ds().recordAttempt('S', { at_ms: 1, snack: 'cookie', outcome: 'No token' });
-    await ds().recordAttempt('S', { at_ms: 2, snack: 'cake', outcome: 'Valid token' });
+    await ds().recordAttempt('S', { at_ms: 1, snack: 'gpu', outcome: 'No token' });
+    await ds().recordAttempt('S', { at_ms: 2, snack: 'root', outcome: 'Valid token' });
     const [capped, valid] = ddb.commandCalls(TransactWriteCommand).map((c) => c.args[0].input.TransactItems!);
     expect(capped[0].Update!.ConditionExpression).toMatch(/attempts < :cap/);
     expect(capped[0].Update!.UpdateExpression).toBe('ADD no_token :one, attempts :one');
     expect(valid[0].Update!.ConditionExpression).not.toMatch(/attempts/);
-    expect(valid[0].Update!.UpdateExpression).toBe('ADD valid_token :one, served_cake :one');
-    expect(capped[1].Put!.Item).toMatchObject({ pk: 'S#S', snack: 'cookie', outcome: 'No token' });
+    expect(valid[0].Update!.UpdateExpression).toBe('ADD valid_token :one, served_root :one');
+    expect(capped[1].Put!.Item).toMatchObject({ pk: 'S#S', snack: 'gpu', outcome: 'No token' });
     expect(Object.keys(capped[1].Put!.Item!).sort()).toEqual(['at_ms', 'outcome', 'pk', 'sk', 'snack', 'ttl']);
   });
 });

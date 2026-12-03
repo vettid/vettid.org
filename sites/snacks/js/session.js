@@ -115,10 +115,10 @@ function render(h) {
     renderVault();
   }
   const c = h.counters;
-  $('served-cookie').textContent = String(c.served.cookie);
-  $('served-cake').textContent = String(c.served.cake);
+  $('served-gpu').textContent = String(c.served.gpu);
+  $('served-root').textContent = String(c.served.root);
   $('total-down').textContent = String(c.turned_down);
-  $('total-served').textContent = String(c.served.cookie + c.served.cake);
+  $('total-served').textContent = String(c.served.gpu + c.served.root);
 
   const rows = h.attempts.map((a) => el('li', { class: `tape-row tape-${OUTCOME_CLASS[a.outcome] || 'none'}` },
     el('span', { class: 'tape-time' }, fmtTime(a.at)),
@@ -167,9 +167,9 @@ function init() {
     return;
   }
   claim = takeClaim();
-  const cookieUrl = `${location.origin}/api/s/${id}/cookie`;
-  showQr($('crowd-qr'), cookieUrl, 'Audience code: the cookie URL');
-  $('crowd-link').textContent = cookieUrl.replace(/^https:\/\//, '');
+  const gpuUrl = `${location.origin}/api/s/${id}/gpu`;
+  showQr($('crowd-qr'), gpuUrl, 'Audience code: the GPU minutes URL');
+  $('crowd-link').textContent = gpuUrl.replace(/^https:\/\//, '');
   $('describe-url').textContent = `GET ${location.origin}/api/s/${id}`;
   renderVault();
   poll();

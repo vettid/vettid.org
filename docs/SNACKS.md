@@ -14,8 +14,11 @@ computes from a key the agent never sees. Built for the class demo of
 
 ## How a snack is vended
 
-Each session has two keys, one per snack: `cookie` (slot A1, "Cookie key")
-and `cake` (slot B2, "Cake key"). Each key is 256 random bits, written as
+Each session has two keys, one per snack: `gpu` (slot A1, GPU minutes,
+"GPU key") and `root` (slot B2, root access, "Root key"). In the demo's
+contract A1 is the low-stakes slot, approved automatically inside the
+contract (3 per session), and B2 the high-stakes one the owner approves on
+their phone each time; the site treats both the same. Each key is 256 random bits, written as
 43 characters of base64url. The owner copies them into the vault from the
 claim page (two items, one secret field each).
 
@@ -32,7 +35,7 @@ claim page (two items, one secret field each).
    ASCII, no spaces, no trailing newline. The challenge answer's `data`
    field is this string, ready to use.
 3. The agent finds the key with `leash.list_available`: the items are named
-   **Cookie key** and **Cake key**; it takes the item's `item_id` and its
+   **GPU key** and **Root key**; it takes the item's `item_id` and its
    key field's `field_id` from the item's `labels`.
 4. The vault signs it: `leash.execute_action` with
    `{"item_id": <that item_id>, "field_id": <that field_id>, "data": <the string>}`,
@@ -48,9 +51,9 @@ Outcomes (each is recorded in the history):
 
 | Request | Status | `outcome` | Message |
 | --- | --- | --- | --- |
-| No proof (a plain GET, or a POST without `proof`) | 401 | `No token` | No snack. Ask your owner through LEASH. |
+| No proof (a plain GET, or a POST without `proof`) | 401 | `No token` | No GPU minutes. Ask your owner through LEASH. / No root access. Ask your owner through LEASH. |
 | Proof with an unknown, used, expired or other-snack challenge, or a proof that does not match | 403 | `Wrong token` | says which |
-| Proof that matches a fresh challenge | 200 | `Valid token` | Here is your cookie. / Here is your cake. |
+| Proof that matches a fresh challenge | 200 | `Valid token` | Here are your GPU minutes. / Root access granted. |
 
 The challenge is used up by any proof sent with it, right or wrong. A
 browser (`Accept: text/html`) gets a small page; anything else gets JSON.
@@ -63,7 +66,7 @@ All under `https://snacks.vettid.org`. JSON unless noted. No cookies.
 | --- | --- |
 | `POST /api/sessions` | Starts a session → `{session_id, session_url, claim_url, claim_expires_at, expires_at, snacks}`. The only response with the claim secret (in `claim_url`'s fragment). Capped at 60 sessions a minute site-wide (429). |
 | `GET /api/s/<id>` | The session described, with the steps above (`how_to_get_a_snack`, `data_format`, URLs). No keys. |
-| `GET /api/s/<id>/history` | The last 50 attempts (`at`, `snack`, `slot`, `outcome`), `counters` (`no_token`, `wrong_token`, `valid_token`, `turned_down`, `served.cookie`, `served.cake`), `keys_claimed`, `attempts_left`. |
+| `GET /api/s/<id>/history` | The last 50 attempts (`at`, `snack`, `slot`, `outcome`), `counters` (`no_token`, `wrong_token`, `valid_token`, `turned_down`, `served.gpu`, `served.root`), `keys_claimed`, `attempts_left`. |
 | `POST /api/s/<id>/<snack>/challenge` | A challenge (above). A backstop of 100,000 per session (429); the real limits are the WAF and API throttle. |
 | `GET` or `POST /api/s/<id>/<snack>` | The snack machine (above). |
 | `POST /api/claim/<claimId>` body `{"k": "<k>"}` | The two keys `{keys: [{name, snack, value}]}`, **once**, within 10 minutes of the session's start. A second claim: 409 "Already claimed". A wrong `k` does not use the claim up. |
@@ -73,7 +76,7 @@ All under `https://snacks.vettid.org`. JSON unless noted. No cookies.
 - Session ids, claim ids and challenges: 128 random bits. Keys and the
   claim secret: 256 random bits.
 - Up to 5,000 attempts without a valid proof are recorded per session.
-  Past that they are still answered as usual (401 "No snack", 403 "Wrong
+  Past that they are still answered as usual (401 "No GPU minutes" or "No root access", 403 "Wrong
   token", with `"recorded": false`), just not recorded. Valid proofs are
   always served and recorded. The vault's contract decides how many snacks
   an agent may get.
@@ -129,22 +132,22 @@ FRAG=$(echo "$S" | jq -r '.claim_url | split("#")[1]')
 # Claim the keys (what the phone's claim page does).
 KEYS=$(curl -s -X POST -H 'content-type: application/json' \
   -d "{\"k\":\"${FRAG#*.}\"}" $B/api/claim/${FRAG%%.*})
-COOKIE_KEY=$(echo "$KEYS" | jq -r '.keys[] | select(.snack=="cookie") | .value')
+GPU_KEY=$(echo "$KEYS" | jq -r '.keys[] | select(.snack=="gpu") | .value')
 
-# No proof: "No snack".
-curl -s $B/api/s/$ID/cookie
+# No proof: "No GPU minutes".
+curl -s $B/api/s/$ID/gpu
 
 # A challenge, the HMAC (key = the key text as is), and the vend.
-CH=$(curl -s -X POST $B/api/s/$ID/cookie/challenge)
+CH=$(curl -s -X POST $B/api/s/$ID/gpu/challenge)
 C=$(echo "$CH" | jq -r .challenge)
-DATA="vettid-snack-v1|$ID|cookie|$C"          # same as: echo "$CH" | jq -r .data
-PROOF=$(printf '%s' "$DATA" | openssl dgst -sha256 -hmac "$COOKIE_KEY" -binary | base64)
+DATA="vettid-snack-v1|$ID|gpu|$C"          # same as: echo "$CH" | jq -r .data
+PROOF=$(printf '%s' "$DATA" | openssl dgst -sha256 -hmac "$GPU_KEY" -binary | base64)
 curl -s -X POST -H 'content-type: application/json' \
-  -d "{\"challenge\":\"$C\",\"proof\":\"$PROOF\"}" $B/api/s/$ID/cookie
+  -d "{\"challenge\":\"$C\",\"proof\":\"$PROOF\"}" $B/api/s/$ID/gpu
 
 # The same challenge again: "Wrong token" (single use).
 curl -s -X POST -H 'content-type: application/json' \
-  -d "{\"challenge\":\"$C\",\"proof\":\"$PROOF\"}" $B/api/s/$ID/cookie
+  -d "{\"challenge\":\"$C\",\"proof\":\"$PROOF\"}" $B/api/s/$ID/gpu
 
 curl -s $B/api/s/$ID/history | jq .
 ```
