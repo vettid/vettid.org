@@ -321,8 +321,11 @@ a.btn { display: inline-block; text-decoration: none; }
 .tray-flap { position: absolute; left: 0; right: 0; bottom: 0; height: 16px; background: var(--surface-2); border-radius: 0 0 14px 14px; display: grid; place-items: center; }
 .pull-bar { width: 36%; height: 7px; border-radius: 4px; background: var(--gold); }
 
-/* "For agents:" and its Copy button, then the whole description URL on its own line (never cut off). */
-.agents-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 10px; min-width: 0; font-size: 0.85rem; color: var(--ink); }
+/* "For agents:" with its Copy button beside it, then the whole description URL on its own line (never cut off).
+   The button's gold rings are a box-shadow (3px, outside its box), so it keeps a 4px margin to clear the label,
+   the URL and the machine's border. */
+.agents-line { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 6px 10px; min-width: 0; font-size: 0.85rem; color: var(--ink); }
+.agents-line .btn-tiny { margin: 4px; justify-self: start; }
 .agents-url { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
 
 /* The receipt: thermal paper out of the machine's printer, newest line on top. */
