@@ -4,7 +4,7 @@ status: approved (owner, 2026-10-17)
 version: 0.1.93
 date: 2026-12-03
 changelog:
-  - 0.1.93: 2026-12-03, **for the owner's approval** (ANDROID-PLAN 0.1.151, VAULT-MESSAGING 0.99.0 §11.10.1, VAULT-RELEASES 0.1.37 §7.1; owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560). The iPhone requires the release transparency log as Android does. A manifest is trusted only with a valid DSSE envelope and its Rekor v1 or v2 entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1); the timestamp token is not checked. "Logged publicly" appears on the attestation screen. §4.22 says where the check and the pinned values live on the iPhone, and that no production build ships without it. The Rekor v2 entry profile is an open choice for the owner (VAULT-RELEASES §7.1 "Open choices").
+  - 0.1.93: 2026-12-03, **for the owner's approval** (ANDROID-PLAN 0.1.151, VAULT-MESSAGING 0.99.0 §11.10.1, VAULT-RELEASES 0.1.37 §7.1; owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560). The iPhone requires the release transparency log as Android does. A manifest is trusted only with a valid DSSE envelope and its Rekor `dsse` entry (v1; a v2 entry only if it is built), checked offline against a trusted root built into the app, from the channel's cutover serial (production 1); the timestamp token is not checked. "Logged publicly" appears on the attestation screen. §4.22 says where the check and the pinned values live on the iPhone, and that no production build ships without it. The attestation screen and §6.9's record hold the log, its index and, for v1, the integrated time. The v1 entry is built; a v2 entry only if VAULT-RELEASES §7.1 "Open choices", choice 1, keeps a v2 profile (the owner's #8538 a said every build accepts v2, and Rekor v2 accepts no `dsse` entry).
   - 0.1.92: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; ANDROID-PLAN 0.1.150). §4.12, the 1 s guard: it also covers a request opened by a notification tap that had to wait for a screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the release gate), and a request already open when such a cover lifts. §8 "Later — following Android", devices and agents: an access request's preselected length never exceeds the requested one. No new text.
   - 0.1.91: erratum, 2026-12-01, for the owner's approval of the text (owner-approved card GC #21443; owner decisions a of Ground Control #21355 and #21358; VAULT-MESSAGING 0.98.1; ANDROID-PLAN 0.1.149). §4, the Calls row: `NSCameraUsageDescription` is the owner's text of #21355, which keeps the QR scanning that 0.1.90's draft dropped; the camera stops on `.background`, not on `.inactive` (the lead's ruling #21334); while video is on the call screen is in ID10's secure layer (owner decision a, #21358); the C4 rulings of VAULT-MESSAGING 0.98.1 apply as on Android. Owner decision a, Ground Control #21449: the iPhone may approve a paired desktop's or agent's access-session renewal too (§8 "Later — following Android", devices and agents).
   - 0.1.90: 2026-11-30, for the owner's approval (owner-approved card GC #21125; the owner's decisions of Ground Control #21162, CallKit's "video" on the lock screen accepted among them; ANDROID-PLAN 0.1.148 §4 "Video in calls (C4)"; VAULT-MESSAGING 0.98.0 §10.10; CALLS-PLAN 0.1.14). §4 table, row Calls: the iPhone does C4 as ANDROID-PLAN 0.1.148 says, with every NEW text of that section, identically, and with the iPhone's differences: the camera permission (`AVCaptureDevice`) is asked only when video is first used and a refusal leaves a voice call; the ICE restart on a network change comes from `NWPathMonitor`; CallKit is told a call has video (`hasVideo`), so its own screens say so, and an answer from CallKit's screen is voice only; the camera stops when VettID leaves the foreground. One more NEW text, the camera's usage description. Not built; the apps and the exit test are carded.
@@ -2111,8 +2111,9 @@ and vectors. On the iPhone:
   other environment's.
 - **The verifier** is Swift, with CryptoKit (P-256, SHA-256, and
   Ed25519 as the call shares already use it). It handles the DSSE
-  envelope over PAE, the Rekor v1 `dsse` 0.0.1 and v2 0.0.2 bodies,
-  inclusion, both checkpoint forms (ECDSA for v1, Ed25519 for v2) and
+  envelope over PAE, the Rekor v1 `dsse` 0.0.1 body (and v2 0.0.2 only
+  if VAULT-RELEASES §7.1 "Open choices", choice 1, keeps it),
+  inclusion, the v1 checkpoint (ECDSA; Ed25519 for v2 if built) and
   v1's signed entry timestamp. The RFC 3161
   timestamp is not checked (owner decision a, GC #8537), so there is no
   CMS or timestamp parser. There is no network and no third-party
@@ -2124,6 +2125,17 @@ and vectors. On the iPhone:
 - **The check** runs in the manifest manager and the canary manifest
   path, at the same point as on Android: after the signature and the
   format, and before the serial is stored or the manifest is used.
+- **Vectors** are copied from vettid.org `testdata/release-log/` with a
+  `SOURCE.md` naming the source commit and each file's `sha256sum`
+  (VAULT-MESSAGING §16), the same files as Android's; a v2 vector only
+  if VAULT-RELEASES §7.1 "Open choices", choice 1, keeps a v2 profile.
+- **What is shown and kept:** the attestation screen's "Logged
+  publicly" (line 2) shows the log's host with "Log index" and, for v1,
+  "Logged at"; §6.9's verification record holds the log, its index and
+  the integrated time. A record made by a Debug build, which never pins
+  the check, shows line 2 "Not checked".
+- **Failures** map to the two messages as VAULT-MESSAGING §11.10.1 says,
+  the same as on Android.
 
 ## 5. Architecture
 
@@ -2874,7 +2886,7 @@ Secure Enclave key only gates the prompt (0.1.46).
 | Transport state: session keys, relay token, sealed credential blob, one-time keys, outbox | Encrypted state file (AES-GCM) in Application Support | The state files' key | Wipe; each part when used up or replaced | Excluded |
 | Account ids and flags; with location (not built yet), the "Not now" entries | Encrypted state file | The same | Wipe; an entry at its `exp` | Excluded |
 | Owner-check state, lock record, canary manifest | Encrypted state file | The same | Wipe | Excluded |
-| (0.1.68) The last enclave verification's record: each check's result, the values the attestation screen shows, when it was made | Encrypted state file | The same | Wipe; replaced at the next verification of that instance | Excluded |
+| (0.1.68) The last enclave verification's record: each check's result, the values the attestation screen shows (0.1.93: the manifest's log, its index and, for v1, its integrated time), when it was made | Encrypted state file | The same | Wipe; replaced at the next verification of that instance | Excluded |
 | Theme and Show in notifications (`settings.theme`, `settings.notification_previews`) | UserDefaults | — | Wipe; uninstall | Included in backups (these two only) |
 | App lock | Secure Enclave key (.biometryCurrentSet or .devicePasscode), its "made" record in the keychain WhenUnlockedThisDeviceOnly, encrypted settings file | Hardware; protects no data at rest | Turned off; wipe | None |
 | A file handed to the system: History export (vettid-ios #241, in review), vote proof (0.1.66) | A directory of its own in tmp/ (`vettid-history-export-…`, `vettid-proof-…`) | `NSFileProtectionComplete` on the directory and the file | When the member answers (a save, a cancel, a swipe down), on a failure, when the screen leaves, when the §4.4 (1) cover closes the picker, at launch and when the screen opens again. Not at the app lock and not when the app goes to the background: the picker stays up and the file with it, unreadable while the iPhone is locked. To be built (a vettid-ios follow-up): removal when the app goes to the background | Excluded (tmp/ is never backed up by the system) |
