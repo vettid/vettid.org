@@ -320,9 +320,9 @@ a.btn { display: inline-block; text-decoration: none; }
 .tray-flap { position: absolute; left: 0; right: 0; bottom: 0; height: 16px; background: var(--surface-2); border-radius: 0 0 14px 14px; display: grid; place-items: center; }
 .pull-bar { width: 36%; height: 7px; border-radius: 4px; background: var(--gold); }
 
-.agents-line { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 0.85rem; color: var(--ink); }
-.agents-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.agents-line .btn { flex: none; }
+/* "For agents:" and its Copy button, then the whole description URL on its own line (never cut off). */
+.agents-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 10px; min-width: 0; font-size: 0.85rem; color: var(--ink); }
+.agents-url { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
 
 /* The receipt: thermal paper out of the machine's printer, newest line on top. */
 .receipt { grid-area: receipt; min-height: 0; display: flex; flex-direction: column; }

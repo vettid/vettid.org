@@ -7,7 +7,8 @@ computes from a key the agent never sees. Built for the class demo of
 - **Page:** `sites/snacks` (`/` start, `/s/<id>` session view,
   `/claim#<claimId>.<k>` the vault code's page, with **Open in VettID**:
   `vettid://add-items#<claimId>.<k>`, the same fragment).
-  `/s/<id>` asked for `Accept: application/json` (and not `text/html`)
+  `/s/<id>` asked for anything but `text/html` (`application/json`, `*/*`
+  or no `Accept`, as curl and agents send)
   answers 307 to `/api/s/<id>` (the edge function's `jsonRoutes`).
   The session view is drawn as a vending machine for the class screen:
   glass front with the A1 and B2 slots, a dot-matrix LED panel
@@ -87,7 +88,7 @@ All under `https://snacks.vettid.org`. JSON unless noted. No cookies.
 | Method and path | What it does |
 | --- | --- |
 | `POST /api/sessions` | Starts a session → `{session_id, session_url, claim_url, claim_expires_at, expires_at, snacks}`. The only response with the claim secret (in `claim_url`'s fragment). Capped at 60 sessions a minute site-wide (429). |
-| `GET /api/s/<id>` | The session described, with the steps above (`how_to_get_a_snack`, `data_format`, `machine_address`, URLs; each snack's `key` is its item name). No keys. `GET /s/<id>` with `Accept: application/json` is a 307 here. |
+| `GET /api/s/<id>` | The session described, with the steps above (`how_to_get_a_snack`, `data_format`, `machine_address`, URLs; each snack's `key` is its item name). No keys. `GET /s/<id>` without `text/html` in `Accept` is a 307 here. |
 | `GET /api/s/<id>/history` | The last 50 attempts (`at`, `snack`, `slot`, `outcome`), `counters` (`no_token`, `wrong_token`, `valid_token`, `turned_down`, `served.gpu`, `served.root`), `keys_claimed`, `attempts_left`. |
 | `POST /api/s/<id>/<snack>/challenge` | A challenge (above). A backstop of 100,000 per session (429); the real limits are the WAF and API throttle. |
 | `GET` or `POST /api/s/<id>/<snack>` | The snack machine (above). |

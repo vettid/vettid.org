@@ -19,25 +19,29 @@ const status = $('claim-status');
 const button = $('claim-btn');
 const openApp = $('open-app');
 
-/** A Copy button for one value, with a brief "Copied" state. */
-function copyButton(text, label, ariaLabel, extraClass = '') {
+/** A Copy button for one value, with a brief "Copied" state, also said in the row's status. */
+function copyButton(text, label, ariaLabel, status, prefix, extraClass = '') {
   let timer = 0;
   const btn = el('button', {
     type: 'button',
     class: `btn btn-small ${extraClass}`.trim(),
     'aria-label': ariaLabel,
-    on: { click: async () => { timer = flashCopied(btn, await copyText(text), label, timer); } },
+    on: { click: async () => { timer = flashCopied(btn, await copyText(text), { label, timer, status, prefix }); } },
   }, label);
   return btn;
 }
 
 function showKeys(bundle) {
-  const rows = keyRows(bundle).map((k) => el('li', { class: 'key-row' },
-    el('span', { class: 'key-name' }, k.label),
-    el('span', { class: 'key-mask', 'aria-label': 'hidden' }, MASK),
-    copyButton(k.value, 'Copy', `Copy the ${k.label}`),
-    el('span', { class: 'key-item' }, k.name),
-    copyButton(k.name, 'Copy name', `Copy the ${k.label}'s item name`, 'copy-name')));
+  const rows = keyRows(bundle).map((k) => {
+    const state = el('span', { class: 'key-state', role: 'status' });
+    return el('li', { class: 'key-row' },
+      el('span', { class: 'key-name' }, k.label),
+      el('span', { class: 'key-mask', 'aria-label': 'hidden' }, MASK),
+      copyButton(k.value, 'Copy', `Copy the ${k.label}`, state, `${k.label}: `),
+      el('span', { class: 'key-item' }, k.name),
+      copyButton(k.name, 'Copy name', `Copy the ${k.label}'s item name`, state, 'Item name: ', 'copy-name'),
+      state);
+  });
   fill($('keys'), rows);
   $('keys').hidden = false;
   $('claim-note').hidden = false;

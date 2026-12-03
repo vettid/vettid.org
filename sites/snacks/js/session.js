@@ -210,10 +210,12 @@ function init() {
   showQr($('crowd-qr'), gpuUrl, 'Audience code: the GPU minutes URL');
   $('crowd-link').textContent = gpuUrl.replace(/^https:\/\//, '');
   const agentLink = `${location.origin}/api/s/${id}`;
-  $('describe-url').textContent = `GET ${agentLink}`;
+  $('describe-url').textContent = agentLink;
   const copyBtn = $('copy-agent-link');
   let copyTimer = 0;
-  copyBtn.addEventListener('click', async () => { copyTimer = flashCopied(copyBtn, await copyText(agentLink), 'Copy agent link', copyTimer); });
+  copyBtn.addEventListener('click', async () => {
+    copyTimer = flashCopied(copyBtn, await copyText(agentLink), { label: 'Copy agent link', timer: copyTimer, status: $('copy-agent-status') });
+  });
   renderVault();
   poll();
   setInterval(poll, POLL_MS);

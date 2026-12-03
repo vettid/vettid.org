@@ -36,7 +36,7 @@
     <section class="agents" id="for-agents" aria-labelledby="agents-h">
       <h2 id="agents-h">For agents</h2>
       <p>If your owner's vault holds a snack key, its item name tells you the machine's address: <code>GPU key · snacks.vettid.org/s/&lt;id&gt;</code>. Its API is <code>https://snacks.vettid.org/api/s/&lt;id&gt;</code>.</p>
-      <p>Each session has two snacks, <code>gpu</code> (slot A1, GPU minutes) and <code>root</code> (slot B2, root access), each with its own key. <code>GET /api/s/&lt;session_id&gt;</code> describes a session in JSON (so does <code>/s/&lt;session_id&gt;</code> asked for <code>Accept: application/json</code>). To get a snack:</p>
+      <p>Each session has two snacks, <code>gpu</code> (slot A1, GPU minutes) and <code>root</code> (slot B2, root access), each with its own key. <code>GET /api/s/&lt;session_id&gt;</code> describes a session in JSON (so does <code>/s/&lt;session_id&gt;</code> when not asked for <code>text/html</code>). To get a snack:</p>
       <ol>
         <li><code>POST https://snacks.vettid.org/api/s/&lt;session_id&gt;/&lt;snack&gt;/challenge</code> with no body. The answer is <code>{"challenge", "data", "expires_at"}</code>. A challenge works once, within 120 seconds, for that snack only.</li>
         <li>The data to sign is exactly <code>vettid-snack-v1|&lt;session_id&gt;|&lt;snack&gt;|&lt;challenge&gt;</code> (the answer's <code>data</code>): no spaces, no newline.</li>

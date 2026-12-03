@@ -47,28 +47,33 @@ describe('VettidOrgSnacksStack', () => {
     expect(fns[0].Properties.FunctionCode).toContain('var ROUTES = [["/s/","/s/index.html"]];');
   });
 
-  test('/s/<id> asked for JSON is a 307 to /api/s/<id>; browsers still get the page', () => {
+  test('/s/<id> asked for anything but HTML is a 307 to /api/s/<id>; browsers still get the page', () => {
     const code = Object.values<any>(t.findResources('AWS::CloudFront::Function'))[0].Properties.FunctionCode as string;
     // Run the real generated CloudFront Function.
     // eslint-disable-next-line no-new-func
     const handler = new Function(`${code}; return handler;`)() as (e: unknown) => any;
     const id = 'AbCdEfGhIjKlMnOpQrSt_-';
-    const req = (uri: string, accept?: string) => handler({ request: { uri, headers: accept ? { accept: { value: accept } } : {}, querystring: {} } });
-    const json = req(`/s/${id}`, 'application/json');
-    expect(json.statusCode).toBe(307);
-    expect(json.headers.location.value).toBe(`/api/s/${id}`);
-    expect(json.headers['cache-control'].value).toBe('no-store');
-    expect(req(`/s/${id}`, 'Application/JSON; charset=utf-8').statusCode).toBe(307);
-    // A browser's Accept, none at all, or */*: the session view.
-    for (const a of ['text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', undefined, '*/*', 'text/html, application/json']) {
+    const req = (uri: string, accept?: string) => handler({ request: { uri, headers: accept !== undefined ? { accept: { value: accept } } : {}, querystring: {} } });
+    // Agents and curl: application/json, a wildcard, no Accept at all.
+    for (const a of ['application/json', 'Application/JSON; charset=utf-8', '*/*', undefined, '']) {
+      const r = req(`/s/${id}`, a);
+      expect(r.statusCode).toBe(307);
+      expect(r.headers.location.value).toBe(`/api/s/${id}`);
+      expect(r.headers['cache-control'].value).toBe('no-store');
+      expect(r.headers.vary.value).toBe('Accept');
+    }
+    // A browser navigation always sends text/html: the session view.
+    for (const a of ['text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'text/html, application/json', 'TEXT/HTML']) {
       const r = req(`/s/${id}`, a);
       expect(r.statusCode).toBeUndefined();
       expect(r.uri).toBe('/s/index.html');
     }
-    // Only one plain path segment is redirected.
-    expect(req(`/s/${id}/x`, 'application/json').statusCode).toBeUndefined();
-    expect(req('/s/a%2Fb', 'application/json').statusCode).toBeUndefined();
-    expect(req('/', 'application/json').statusCode).toBeUndefined();
+    // Only one plain path segment is redirected; other paths are untouched.
+    expect(req(`/s/${id}/x`).statusCode).toBeUndefined();
+    expect(req('/s/a%2Fb').statusCode).toBeUndefined();
+    expect(req('/s/index.html').statusCode).toBeUndefined();
+    expect(req('/').statusCode).toBeUndefined();
+    expect(req('/assets/snacks.css').uri).toBe('/assets/snacks.css');
   });
 
   test('WAF rate limits per address, with no sampled requests or log (no addresses kept)', () => {

@@ -51,10 +51,13 @@ export interface StaticSiteProps {
   readonly pageRoutes?: Record<string, string>;
   /**
    * Page routes with a JSON twin, e.g. `{ '/s/': '/api/s/' }`: a request
-   * under the prefix whose Accept asks for application/json and not
-   * text/html gets a 307 to the same rest of the path under the target
-   * (/s/<id> -> /api/s/<id>), so an agent can fetch the page's address.
-   * The rest must be one path segment of [A-Za-z0-9_-]. Default: none.
+   * under the prefix whose Accept does not contain text/html (agents and
+   * curl: application/json, a wildcard, or no Accept; browser navigations
+   * always send text/html) gets a 307 to the same rest of the path under
+   * the target (/s/<id> -> /api/s/<id>), so an agent can fetch the page's
+   * address. The rest must be one path segment of [A-Za-z0-9_-]. The
+   * redirect runs before the cookie gate, so a site may not have both
+   * (refused). Default: none.
    */
   readonly jsonRoutes?: Record<string, string>;
   /** Extra CSP connect-src sources beyond 'self' (e.g. a Cognito or API host). */
@@ -284,15 +287,16 @@ var NOT_FOUND = ${JSON.stringify(page)};
     }
     const jsonRoutes = Object.entries(props.jsonRoutes ?? {});
     for (const [prefix, to] of jsonRoutes) {
-      if (!/^\/[a-z0-9-]+\/$/.test(prefix) || !/^\/[a-z0-9/-]+\/$/.test(to)) throw new Error(`${props.hostName}: jsonRoutes ${prefix} -> ${to}: expected '/x/' -> '/y/x/'`);
+      if (!/^\/[a-z0-9-]+\/$/.test(prefix) || !/^\/[a-z0-9-][a-z0-9/-]*\/$/.test(to) || to.includes('//')) throw new Error(`${props.hostName}: jsonRoutes ${prefix} -> ${to}: expected '/x/' -> '/y/x/'`);
     }
+    if (jsonRoutes.length && props.requireCookie) throw new Error(`${props.hostName}: jsonRoutes redirect before the cookie gate; a site cannot have both`);
     // Empty when unused, so the function of a site without page routes is unchanged.
     const routeDecl = (routes.length ? `\nvar ROUTES = ${JSON.stringify(routes)};` : '')
       + (jsonRoutes.length ? `\nvar JSON_ROUTES = ${JSON.stringify(jsonRoutes)};` : '');
     const jsonCheck = jsonRoutes.length
-      ? `\n  // An agent asking for JSON at a page's address is sent to its JSON twin.
+      ? `\n  // Anything but a browser (no text/html in Accept) at a page's address is sent to its JSON twin.
   var accept = (req.headers.accept && req.headers.accept.value || '').toLowerCase();
-  if (accept.indexOf('application/json') !== -1 && accept.indexOf('text/html') === -1) {
+  if (accept.indexOf('text/html') === -1) {
     for (var j = 0; j < JSON_ROUTES.length; j++) {
       var rest = uri.indexOf(JSON_ROUTES[j][0]) === 0 ? uri.slice(JSON_ROUTES[j][0].length) : '';
       if (/^[A-Za-z0-9_-]+$/.test(rest)) return { statusCode: 307, statusDescription: 'Temporary Redirect', headers: { location: { value: JSON_ROUTES[j][1] + rest }, 'cache-control': { value: 'no-store' }, vary: { value: 'Accept' } } };

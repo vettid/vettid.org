@@ -7,7 +7,7 @@
 const { vendEvent, snapshot } = require('../sites/snacks/js/vend.js');
 const { ledDots, MIN_CHARS } = require('../sites/snacks/js/led.js');
 const { keyRows, addItemsHref, NAME_SEP } = require('../sites/snacks/js/bundle.js');
-const { copyText, flashCopied, COPIED_MS } = require('../sites/snacks/js/copy.js');
+const { copyText, flashCopied, realClock, COPIED_MS } = require('../sites/snacks/js/copy.js');
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 const counters = (no = 0, wrong = 0, valid = 0, gpu = 0, root = 0) => ({ no_token: no, wrong_token: wrong, valid_token: valid, served: { gpu, root } });
@@ -123,21 +123,69 @@ describe('copy buttons', () => {
       clearTimeout: (n: number) => { if (timers[n - 1]) timers[n - 1].cleared = true; },
     };
     const button = { textContent: 'Copy agent link' };
-    const t1 = flashCopied(button, true, 'Copy agent link', 0, COPIED_MS, clock);
+    const status = { textContent: '' };
+    const t1 = flashCopied(button, true, { label: 'Copy agent link', status, clock });
     expect(button.textContent).toBe('Copied');
+    expect(status.textContent).toBe('Copied');
     expect(timers[0].ms).toBe(COPIED_MS);
-    const t2 = flashCopied(button, false, 'Copy agent link', t1, COPIED_MS, clock);
+    const t2 = flashCopied(button, false, { label: 'Copy agent link', timer: t1, status, clock });
     expect(button.textContent).toBe('Copy failed');
+    expect(status.textContent).toBe('Copy failed');
     expect(timers[0].cleared).toBe(true);
     timers[t2 - 1].fn();
     expect(button.textContent).toBe('Copy agent link');
   });
 
+  it('the status says which value was copied', () => {
+    const status = { textContent: '' };
+    const clock = { setTimeout: () => 1, clearTimeout: () => undefined };
+    flashCopied({ textContent: '' }, true, { label: 'Copy', status, prefix: 'GPU key: ', clock });
+    expect(status.textContent).toBe('GPU key: copied');
+    flashCopied({ textContent: '' }, false, { label: 'Copy', status, prefix: 'Item name: ', clock });
+    expect(status.textContent).toBe('Item name: copy failed');
+  });
+
+  it('the default clock calls the timers as plain functions (browsers throw "Illegal invocation" otherwise)', () => {
+    jest.useFakeTimers();
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    // As a browser's window.setTimeout: any `this` but the global object (or none) is refused.
+    const strict = <F extends (...a: any[]) => any>(f: F) => function (this: unknown, ...args: any[]) {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+      return f(...args);
+    };
+    globalThis.setTimeout = strict(realSet) as any;
+    globalThis.clearTimeout = strict(realClear) as any;
+    try {
+      const button = { textContent: 'Copy agent link' };
+      const status = { textContent: '' };
+      const t = flashCopied(button, true, { label: 'Copy agent link', status });
+      expect(button.textContent).toBe('Copied');
+      flashCopied(button, true, { label: 'Copy agent link', timer: t, status });
+      jest.advanceTimersByTime(COPIED_MS);
+      expect(button.textContent).toBe('Copy agent link');
+      expect(() => realClock.clearTimeout(realClock.setTimeout(() => undefined, 1))).not.toThrow();
+      // The bug the default replaced: the timers called as methods of another object.
+      const methods = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+      expect(() => methods.setTimeout(() => undefined, 1)).toThrow('Illegal invocation');
+    } finally {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+      jest.useRealTimers();
+    }
+  });
+
   it('the session view has "Copy agent link" by the "For agents:" line, copying /api/s/<id>', () => {
-    expect(site('s/index.html')).toMatch(/<p class="agents-line"><span class="agents-text">For agents: <code id="describe-url"><\/code><\/span><button type="button" class="btn btn-tiny" id="copy-agent-link">Copy agent link<\/button><\/p>/);
+    expect(site('s/index.html')).toContain('<p class="agents-line"><span class="agents-label">For agents:</span><button type="button" class="btn btn-tiny" id="copy-agent-link">Copy agent link</button><code class="agents-url" id="describe-url"></code><span class="visually-hidden" id="copy-agent-status" role="status"></span></p>');
     const js = site('js/session.js');
     expect(js).toContain('const agentLink = `${location.origin}/api/s/${id}`;');
-    expect(js).toContain("flashCopied(copyBtn, await copyText(agentLink), 'Copy agent link', copyTimer)");
+    expect(js).toContain('$(\'describe-url\').textContent = agentLink;');
+    expect(js).toContain("flashCopied(copyBtn, await copyText(agentLink), { label: 'Copy agent link', timer: copyTimer, status: $('copy-agent-status') })");
+  });
+
+  it('nothing passes the global timers as methods of an object', () => {
+    for (const f of ['js/copy.js', 'js/claim.js', 'js/session.js']) expect(site(f)).not.toMatch(/\{\s*setTimeout\s*,\s*clearTimeout\s*\}/);
+    expect(site('js/claim.js')).toContain("el('span', { class: 'key-state', role: 'status' })");
   });
 });
 
