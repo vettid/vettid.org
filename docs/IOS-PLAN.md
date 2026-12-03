@@ -1,9 +1,10 @@
 ---
 title: IOS-PLAN
 status: approved (owner, 2026-10-17)
-version: 0.1.92
-date: 2026-12-01
+version: 0.1.93
+date: 2026-12-03
 changelog:
+  - 0.1.93: 2026-12-03, **for the owner's approval** (ANDROID-PLAN 0.1.151, VAULT-MESSAGING 0.99.0 §11.10.1, VAULT-RELEASES 0.1.37 §7.1; owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560). The iPhone requires the release transparency log as Android does. A manifest is trusted only with a valid DSSE envelope and its Rekor v1 or v2 entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1); the timestamp token is not checked. "Logged publicly" appears on the attestation screen. §4.22 says where the check and the pinned values live on the iPhone, and that no production build ships without it. The Rekor v2 entry profile is an open choice for the owner (VAULT-RELEASES §7.1 "Open choices").
   - 0.1.92: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; ANDROID-PLAN 0.1.150). §4.12, the 1 s guard: it also covers a request opened by a notification tap that had to wait for a screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the release gate), and a request already open when such a cover lifts. §8 "Later — following Android", devices and agents: an access request's preselected length never exceeds the requested one. No new text.
   - 0.1.91: erratum, 2026-12-01, for the owner's approval of the text (owner-approved card GC #21443; owner decisions a of Ground Control #21355 and #21358; VAULT-MESSAGING 0.98.1; ANDROID-PLAN 0.1.149). §4, the Calls row: `NSCameraUsageDescription` is the owner's text of #21355, which keeps the QR scanning that 0.1.90's draft dropped; the camera stops on `.background`, not on `.inactive` (the lead's ruling #21334); while video is on the call screen is in ID10's secure layer (owner decision a, #21358); the C4 rulings of VAULT-MESSAGING 0.98.1 apply as on Android. Owner decision a, Ground Control #21449: the iPhone may approve a paired desktop's or agent's access-session renewal too (§8 "Later — following Android", devices and agents).
   - 0.1.90: 2026-11-30, for the owner's approval (owner-approved card GC #21125; the owner's decisions of Ground Control #21162, CallKit's "video" on the lock screen accepted among them; ANDROID-PLAN 0.1.148 §4 "Video in calls (C4)"; VAULT-MESSAGING 0.98.0 §10.10; CALLS-PLAN 0.1.14). §4 table, row Calls: the iPhone does C4 as ANDROID-PLAN 0.1.148 says, with every NEW text of that section, identically, and with the iPhone's differences: the camera permission (`AVCaptureDevice`) is asked only when video is first used and a refusal leaves a voice call; the ICE restart on a network change comes from `NWPathMonitor`; CallKit is told a call has video (`hasVideo`), so its own screens say so, and an answer from CallKit's screen is voice only; the camera stops when VettID leaves the foreground. One more NEW text, the camera's usage description. Not built; the apps and the exit test are carded.
@@ -2091,6 +2092,38 @@ iOS differences, which change no behavior or text:
 - VoiceOver reads an escaped character as ANDROID-PLAN's "escaped
   character U+202E".
 - Dynamic Type's largest size in place of the largest font scale.
+
+### 4.22 The release log check (0.1.93)
+
+As ANDROID-PLAN §4 "The release log check" (0.1.151): the same rule
+(VAULT-MESSAGING §11.10.1 "The release log check"), the same messages
+and string keys, the same "Logged publicly" line, and the same tests
+and vectors. On the iPhone:
+
+- **Pinned values** live in `VettIDAttestation` beside the manifest keys,
+  per configuration:
+  - the trusted root, a bundled resource: Sigstore's public instance for
+    Release, its staging instance for Staging;
+  - the cutover serial.
+
+  They are not in an xcconfig a build setting could override. The
+  release check of I0.1 fails an archive whose trusted root is the
+  other environment's.
+- **The verifier** is Swift, with CryptoKit (P-256, SHA-256, and
+  Ed25519 as the call shares already use it). It handles the DSSE
+  envelope over PAE, the Rekor v1 `dsse` 0.0.1 and v2 0.0.2 bodies,
+  inclusion, both checkpoint forms (ECDSA for v1, Ed25519 for v2) and
+  v1's signed entry timestamp. The RFC 3161
+  timestamp is not checked (owner decision a, GC #8537), so there is no
+  CMS or timestamp parser. There is no network and no third-party
+  Sigstore library: what it parses is fixed by the profile.
+- **Production** pins the cutover serial 1 from its first build. No
+  production build ships without the check. CI checks that the
+  bundled root is byte for byte a file in vettid.org
+  `vault/release-log/<channel>/` on `master`.
+- **The check** runs in the manifest manager and the canary manifest
+  path, at the same point as on Android: after the signature and the
+  format, and before the serial is stored or the manifest is used.
 
 ## 5. Architecture
 
