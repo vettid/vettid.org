@@ -19,7 +19,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** What the machine says, per event. Short lines for the LED, a plain note under it. */
 const SAYS = {
   vend_gpu: ['VENDING A1', 'GPU minutes, approved inside the contract.'],
-  vend_root: ['ROOT ACCESS', 'Signed by the owner's vault. Vending B2.'],
+  vend_root: ['ROOT ACCESS', 'Signed by the owner\u2019s vault. Vending B2.'],
   none_gpu: ['NO GPU', 'No token: the URL alone gets nothing.'],
   none_root: ['NO ROOT', 'No token: the URL alone gets nothing.'],
   wrong: ['WRONG TOKEN', 'The proof did not match a fresh challenge.'],
