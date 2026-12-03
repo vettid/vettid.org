@@ -51,6 +51,13 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   res.end(req.method === 'HEAD' ? undefined : r.body);
 }
 
+/** As the edge function's jsonRoutes: /s/<id> asked for anything but text/html is a 307 to /api/s/<id>. */
+function jsonTwin(req: IncomingMessage, uri: string): string | undefined {
+  const accept = String(req.headers.accept ?? '').toLowerCase();
+  const m = /^\/s\/([A-Za-z0-9_-]+)$/.exec(uri);
+  return m && !accept.includes('text/html') ? `/api/s/${m[1]}` : undefined;
+}
+
 async function file(res: ServerResponse, uri: string) {
   // The edge function's rules: /s/<id> is the session view; /x and /x/ are /x/index.html.
   if (uri.startsWith('/s/') && uri.length > 3) uri = '/s/index.html';
@@ -75,6 +82,11 @@ async function file(res: ServerResponse, uri: string) {
 
 createServer((req, res) => {
   const path = (req.url ?? '/').split('?')[0];
+  const twin = jsonTwin(req, path);
+  if (twin) {
+    res.writeHead(307, { location: twin, 'cache-control': 'no-store', vary: 'Accept' }).end();
+    return;
+  }
   (path.startsWith('/api/') ? api(req, res, path) : file(res, path)).catch((e) => {
     console.error(e);
     res.writeHead(500).end();

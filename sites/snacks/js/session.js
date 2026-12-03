@@ -4,6 +4,7 @@
 // createElementNS only (CSP + Trusted Types).
 
 import { $, el, fill } from './dom.js';
+import { copyText, flashCopied } from './copy.js';
 import { drawLed } from './led.js';
 import { qrModules, qrSvg } from './qr.js';
 import { snapshot, vendEvent } from './vend.js';
@@ -198,6 +199,7 @@ async function poll() {
 function init() {
   drawLed($('led'), DISPLAY_REST);
   if (!ID_RE.test(id)) {
+    $('copy-agent-link').hidden = true;
     setDisplay('NO SUCH SESSION', 'Start a session from the front page.', 'wrong');
     clearTimeout(displayTimer);
     return;
@@ -207,7 +209,13 @@ function init() {
   const gpuUrl = `${location.origin}/api/s/${id}/gpu`;
   showQr($('crowd-qr'), gpuUrl, 'Audience code: the GPU minutes URL');
   $('crowd-link').textContent = gpuUrl.replace(/^https:\/\//, '');
-  $('describe-url').textContent = `GET ${location.origin}/api/s/${id}`;
+  const agentLink = `${location.origin}/api/s/${id}`;
+  $('describe-url').textContent = agentLink;
+  const copyBtn = $('copy-agent-link');
+  let copyTimer = 0;
+  copyBtn.addEventListener('click', async () => {
+    copyTimer = flashCopied(copyBtn, await copyText(agentLink), { label: 'Copy agent link', timer: copyTimer, status: $('copy-agent-status') });
+  });
   renderVault();
   poll();
   setInterval(poll, POLL_MS);

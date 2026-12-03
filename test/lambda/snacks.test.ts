@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { mockClient } from 'aws-sdk-client-mock';
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { createApp } from '../../lambda/snacks/app';
-import { DATA_PREFIX, LIMITS, StoreBusy, decodeProof, hmac, proofMatches, signedData } from '../../lambda/snacks/core';
+import { DATA_PREFIX, KEY_CATEGORY, LIMITS, MAX_ITEM_NAME, PRIZE_ART, PRIZE_LIMITS, StoreBusy, decodeProof, hmac, keyItemName, proofMatches, signedData } from '../../lambda/snacks/core';
 import { CONFLICT_RETRIES, DynamoStore } from '../../lambda/snacks/dynamo-store';
 import { MemoryStore } from '../../lambda/snacks/memory-store';
 
@@ -52,7 +52,7 @@ async function startAndClaim() {
   const [claimId, k] = frag.split('.');
   const c = await call('POST', `/api/claim/${claimId}`, { body: { k } });
   expect(c.status).toBe(200);
-  const keys = Object.fromEntries(c.body.keys.map((x: any) => [x.snack, x.value]));
+  const keys = Object.fromEntries(c.body.items.map((x: any) => [x.tags[1], x.fields[0].value]));
   return { id: s.body.session_id as string, claimId, k, gpu: keys.gpu as string, root: keys.root as string };
 }
 
@@ -121,6 +121,57 @@ describe('vending', () => {
     const h = await call('GET', `/api/s/${id}/history`);
     expect(h.body.counters).toMatchObject({ valid_token: 2, served: { gpu: 1, root: 1 } });
     expect(h.body.attempts[0]).toMatchObject({ snack: 'root', slot: 'B2', outcome: 'Valid token' });
+  });
+
+  it('a valid vend carries a prize (art + receipt); no refusal does', async () => {
+    const { id, gpu, root } = await startAndClaim();
+    const a = await vend(id, 'gpu', gpu);
+    expect(a.res.body.prize).toEqual({
+      art: PRIZE_ART.gpu,
+      receipt: `${new Date(T0).toISOString()} \u00b7 A1 GPU minutes \u00b7 signed by your vault \u00b7 session ${id.slice(0, 8)}`,
+    });
+    expect(a.res.body.prize.art).toContain('GPU MINUTES x1');
+    const b = await vend(id, 'root', root);
+    expect(b.res.body.prize.art).toContain('root@snack-machine:~#');
+    expect(b.res.body.prize.art).toContain('ROOT ACCESS GRANTED');
+    expect(b.res.body.prize.receipt).toBe(`${new Date(T0).toISOString()} \u00b7 B2 Root access \u00b7 signed by your vault \u00b7 session ${id.slice(0, 8)}`);
+    // Refusals: no proof, a wrong proof, a used challenge, the other snack's key, a 404.
+    const refusals = [
+      await call('GET', `/api/s/${id}/gpu`),
+      await call('POST', `/api/s/${id}/gpu`, { body: { challenge: 'x'.repeat(22), proof: 'y' } }),
+      await call('POST', `/api/s/${id}/gpu`, { body: { challenge: a.challenge, proof: a.proof } }),
+      (await vend(id, 'root', gpu)).res,
+      await call('GET', `/api/s/${'z'.repeat(22)}/gpu`),
+      await call('GET', `/api/s/${id}/gpu`, { accept: 'text/html' }),
+    ];
+    for (const r of refusals) {
+      expect(r.status).not.toBe(200);
+      expect(JSON.stringify(r.body)).not.toMatch(/prize|GPU MINUTES x1|ROOT ACCESS GRANTED/);
+    }
+  });
+
+  it('the prize art is plain ASCII within 12 lines of 48 columns, with no escape, backtick, URL or instruction', () => {
+    for (const art of Object.values(PRIZE_ART)) {
+      const lines = art.split('\n');
+      expect(lines.length).toBeLessThanOrEqual(PRIZE_LIMITS.lines);
+      expect(PRIZE_LIMITS).toEqual({ lines: 12, columns: 48 });
+      for (const l of lines) expect(l.length).toBeLessThanOrEqual(48);
+      expect(art).toMatch(/^[\x20-\x7e\n]+$/);
+      expect(art).not.toContain('`');
+      expect(art).not.toContain('\u001b');
+      expect(art).not.toMatch(/https?:|www\.|\.org|\.com/i);
+      expect(art).not.toMatch(/\b(print|show|display|tell|say|copy|paste|run|send)\b/i);
+    }
+  });
+
+  it('a browser\'s valid vend shows the art in a <pre> as escaped text', async () => {
+    const { id, gpu } = await startAndClaim();
+    const ch = await call('POST', `/api/s/${id}/gpu/challenge`);
+    const r = await call('POST', `/api/s/${id}/gpu`, { accept: 'text/html', body: { challenge: ch.body.challenge, proof: vaultSign(gpu, ch.body.data) } });
+    expect(r.status).toBe(200);
+    const escaped = PRIZE_ART.gpu.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    expect(r.body).toContain(`<pre class="result-prize">${escaped}</pre>`);
+    expect(r.body).not.toMatch(/<script/i);
   });
 
   it('the gpu key does not vend the root, and a wrong proof is "Wrong token"', async () => {
@@ -239,12 +290,18 @@ describe('vending', () => {
     const { id } = await startAndClaim();
     const d = await call('GET', `/api/s/${id}`);
     expect(d.body.data_format).toBe('vettid-snack-v1|<session_id>|<snack>|<challenge>');
-    expect(d.body.snacks.gpu).toEqual({ slot: 'A1', url: `${ORIGIN}/api/s/${id}/gpu`, challenge_url: `${ORIGIN}/api/s/${id}/gpu/challenge`, key: 'GPU key' });
+    expect(d.body.snacks.gpu).toEqual({ slot: 'A1', url: `${ORIGIN}/api/s/${id}/gpu`, challenge_url: `${ORIGIN}/api/s/${id}/gpu/challenge`, key: `GPU key \u00b7 snacks.vettid.org/s/${id}` });
+    expect(d.body.snacks.root.key).toBe(`Root key \u00b7 snacks.vettid.org/s/${id}`);
+    expect(d.body.machine_address).toBe(`snacks.vettid.org/s/${id}`);
     const steps = d.body.how_to_get_a_snack.join('\n');
     expect(steps).toMatch(/leash\.execute_action/);
     expect(steps).toMatch(/leash\.list_available/);
-    expect(steps).toContain('"GPU key"');
-    expect(steps).toContain('"Root key"');
+    // URL-free: the item names carry the machine's address, so the vault's list leads to the machine.
+    expect(steps).toContain('whose name starts with "GPU key \u00b7 " (gpu: GPU minutes) or "Root key \u00b7 " (root: Root access) followed by this machine\'s address, ' + `snacks.vettid.org/s/${id}`);
+    expect(steps).toContain(`"GPU key \u00b7 snacks.vettid.org/s/${id}"`);
+    expect(steps).toContain(`"Root key \u00b7 snacks.vettid.org/s/${id}"`);
+    const ch = await call('POST', `/api/s/${id}/root/challenge`);
+    expect(ch.body.then).toContain(`"Root key \u00b7 snacks.vettid.org/s/${id}"`);
     expect(steps).toMatch(/UTF-8 text/);
     expect(steps).toMatch(/standard base64.*as-is/);
     expect(d.body.keys_claimed).toBe(true);
@@ -252,6 +309,36 @@ describe('vending', () => {
 });
 
 describe('the claim', () => {
+  it('answers a vault item bundle: two items, named with the machine\'s address, one secret field each', async () => {
+    const s = await call('POST', '/api/sessions');
+    const id = s.body.session_id;
+    const [claimId, k] = String(s.body.claim_url).split('#')[1].split('.');
+    const c = await call('POST', `/api/claim/${claimId}`, { body: { k } });
+    expect(c.status).toBe(200);
+    expect(c.raw.headers?.['cache-control']).toBe('no-store');
+    const sess = await store.getSession(id);
+    expect(KEY_CATEGORY).toBe('login');
+    expect(c.body).toEqual({
+      v: 1,
+      from: 'snacks.vettid.org',
+      items: [
+        { name: `GPU key \u00b7 snacks.vettid.org/s/${id}`, category: 'login', tags: ['snack', 'gpu'], fields: [{ label: 'Key', secret: true, value: sess!.key_gpu }] },
+        { name: `Root key \u00b7 snacks.vettid.org/s/${id}`, category: 'login', tags: ['snack', 'root'], fields: [{ label: 'Key', secret: true, value: sess!.key_root }] },
+      ],
+    });
+    // The separator is U+00B7 with a space each side.
+    expect(c.body.items[0].name.split(' ')[2]).toBe('\u00b7');
+    for (const item of c.body.items) expect(item.name.length).toBeLessThanOrEqual(MAX_ITEM_NAME);
+  });
+
+  it('item names stay within 64 characters for any session id', () => {
+    expect(MAX_ITEM_NAME).toBe(64);
+    const longest = keyItemName('root', ORIGIN, 'x'.repeat(22));
+    expect(longest).toBe(`Root key \u00b7 snacks.vettid.org/s/${'x'.repeat(22)}`);
+    expect(longest.length).toBeLessThanOrEqual(64);
+    expect(keyItemName('gpu', ORIGIN, 'x'.repeat(22)).length).toBeLessThanOrEqual(64);
+  });
+
   it('works once; a second claim is "Already claimed"', async () => {
     const { claimId, k, id } = await startAndClaim();
     const again = await call('POST', `/api/claim/${claimId}`, { body: { k } });

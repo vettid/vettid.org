@@ -299,3 +299,25 @@ describe('StaticSite edge gate (requireCookie)', () => {
     expect(req(uri).statusCode).not.toBe(302); // served, or this fixture's 404: never the redirect
   });
 });
+
+describe('StaticSite jsonRoutes', () => {
+  const site = (id: string, extra: Record<string, unknown>) => () => {
+    const stack = new cdk.Stack(new cdk.App(), id, { env });
+    const zone = route53.HostedZone.fromHostedZoneAttributes(stack, 'Zone', { hostedZoneId: 'Z1', zoneName: 'vettid.org' });
+    new StaticSite(stack, 'S', { hostName: 'snacks.vettid.org', hostedZone: zone, sourceDir: 'test/fixtures/site', ...extra });
+  };
+
+  test("refuses a target that is not a same-site path ('//host/' or no leading slash)", () => {
+    expect(site('J1', { jsonRoutes: { '/s/': '//evil.example/' } })).toThrow(/jsonRoutes/);
+    expect(site('J2', { jsonRoutes: { '/s/': '/api//s/' } })).toThrow(/jsonRoutes/);
+    expect(site('J3', { jsonRoutes: { '/s/': 'api/s/' } })).toThrow(/jsonRoutes/);
+    expect(site('J4', { jsonRoutes: { '/s/': '/api/s/' } })).not.toThrow();
+  });
+
+  test('refuses jsonRoutes together with a cookie gate (the redirect would run before the gate)', () => {
+    expect(site('J5', {
+      jsonRoutes: { '/s/': '/api/s/' },
+      requireCookie: { pathPrefix: '/s/', cookie: 'vid_s', redirectTo: '/signin/' },
+    })).toThrow(/cookie gate/);
+  });
+});

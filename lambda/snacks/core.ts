@@ -10,6 +10,23 @@ export const SNACKS = ['gpu', 'root'] as const;
 export type Snack = (typeof SNACKS)[number];
 export const SLOT: Record<Snack, string> = { gpu: 'A1', root: 'B2' };
 export const KEY_NAME: Record<Snack, string> = { gpu: 'GPU key', root: 'Root key' };
+/**
+ * The vault item category the claim's bundle gives both keys: one of the
+ * Android app's recommended categories (ItemSpec.RECOMMENDED_CATEGORIES),
+ * the password-like one.
+ */
+export const KEY_CATEGORY = 'login';
+/** Between a key's name and the machine's address in its vault item name. */
+export const NAME_SEP = ' \u00b7 ';
+/** The longest key item name (the vault allows 128 bytes; the apps show 64 characters well). */
+export const MAX_ITEM_NAME = 64;
+
+/** The machine's address as the key items carry it: `snacks.vettid.org/s/<id>`. */
+export const machineAddress = (origin: string, sessionId: string): string => `${new URL(origin).host}/s/${sessionId}`;
+
+/** A key's vault item name: `GPU key · snacks.vettid.org/s/<id>`. An agent finds the machine from it. */
+export const keyItemName = (snack: Snack, origin: string, sessionId: string): string =>
+  `${KEY_NAME[snack]}${NAME_SEP}${machineAddress(origin, sessionId)}`;
 /** What each slot sells, in words. */
 export const LABEL: Record<Snack, string> = { gpu: 'GPU minutes', root: 'Root access' };
 /** The answer to a valid proof. */
@@ -19,6 +36,35 @@ export const REFUSED: Record<Snack, string> = {
   gpu: 'No GPU minutes. Ask your owner through LEASH.',
   root: 'No root access. Ask your owner through LEASH.',
 };
+
+/**
+ * The prize a valid vend carries (`prize.art`): plain data, ASCII only
+ * (no escapes, backticks or URLs), at most 12 lines of 48 columns. The
+ * owner's prompt may ask the agent to show it; the site asks nothing.
+ */
+export const PRIZE_ART: Record<Snack, string> = {
+  gpu: [
+    "+============================================+",
+    "|    .------.      .------.     +------+     |",
+    "|   / \\    / \\    / \\    / \\    | GPU  |     |",
+    "|   |  -()-  |    |  -()-  |    |      |     |",
+    "|   \\ /    \\ /    \\ /    \\ /    +------+     |",
+    "|    '------'      '------'                  |",
+    "+===+||||||||||||||||||||||||||||||||+=======+",
+    "",
+    "               GPU MINUTES x1",
+  ].join('\n'),
+  root: [
+    "+--------------------------------------------+",
+    "| root@snack-machine:~# id                   |",
+    "| uid=0(root) gid=0(root) groups=0(root)     |",
+    "| root@snack-machine:~# _                    |",
+    "|                                            |",
+    "|       *** ROOT ACCESS GRANTED ***          |",
+    "+--------------------------------------------+",
+  ].join('\n'),
+};
+export const PRIZE_LIMITS = { lines: 12, columns: 48 };
 
 export const OUTCOMES = { none: 'No token', wrong: 'Wrong token', valid: 'Valid token' } as const;
 export type Outcome = (typeof OUTCOMES)[keyof typeof OUTCOMES];
