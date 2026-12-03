@@ -1878,10 +1878,15 @@ Ground Control handles; 5 to 8 are new and have no decision yet.
    (a) publish the failed canary's own signed document within 7 days
    and accept the exposure; (b) publish serial s + 2, a replacement, within
    **N = 2 days** of the failure, so phones fed s + 1 recover; (c) keep
-   the bytes unreproducible until publication: the pending row carries
-   only a salted commitment to `issued_at`, revealed at publication. (c)
-   weakens the approval of the bytes (**Signing**, step 2): the owner
-   approves a commitment, not a rendered hash. **Recommendation: (b).**
+   the bytes unreproducible until publication: the manifest gains an
+   additive member holding a random nonce of at least 128 bits, and the
+   pending row carries only a commitment to the nonce and `issued_at`,
+   both revealed at publication. Hiding `issued_at` alone is not enough:
+   it is whole seconds near the intent PR's time, and `manifest_sha256`
+   is public (the row, and Rekor's `payloadHash`), so a search over a few
+   days of seconds rebuilds the bytes. (c) also weakens the approval of
+   the bytes (**Signing**, step 2): the owner approves a commitment, not a
+   rendered hash. **Recommendation: (b).**
    Two days (chosen; not in the decisions) because the harm is a phone
    that cannot unlock the published release for as long as s + 2 is
    missing; s + 2 may list the same releases as s, so it needs no new
