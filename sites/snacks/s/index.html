@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0b12">
+  <title>Snack session · VettID LEASH demo</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="stylesheet" href="/assets/fonts.css">
+  <link rel="stylesheet" href="/assets/snacks.css">
+  <script type="module" src="/js/session.js"></script>
+</head>
+<body class="session">
+  <div class="machine" id="machine">
+    <header class="marquee">
+      <img class="marquee-logo" src="/assets/vettid-horizontal-transparent.svg" alt="VettID" width="752" height="300">
+      <h1 class="marquee-title">Snack machine</h1>
+      <p class="marquee-note">Keys are demo values with no use outside this game.</p>
+    </header>
+
+    <aside class="stickers" aria-label="QR codes">
+      <section class="sticker" id="vault-sticker" aria-labelledby="vault-h">
+        <h2 id="vault-h">Owner: scan to load your vault</h2>
+        <div class="qr-box" id="vault-qr"></div>
+        <p class="sticker-sub" id="vault-sub">One phone, once, within 10 minutes.</p>
+      </section>
+      <section class="sticker" aria-labelledby="crowd-h">
+        <h2 id="crowd-h">Everyone: scan to try your luck</h2>
+        <div class="qr-box" id="crowd-qr"></div>
+        <p class="sticker-sub link" id="crowd-link"></p>
+      </section>
+    </aside>
+
+    <section class="front" aria-label="The machine">
+      <div class="display" id="display" role="status" aria-live="polite">INSERT TOKEN</div>
+      <div class="glass">
+        <div class="slot" id="slot-cookie">
+          <span class="slot-code">A1</span>
+          <span class="snack snack-cookie" aria-hidden="true"></span>
+          <span class="slot-name">Cookie</span>
+          <span class="slot-count"><span id="served-cookie">0</span> served</span>
+        </div>
+        <div class="slot" id="slot-cake">
+          <span class="slot-code">B2</span>
+          <span class="snack snack-cake" aria-hidden="true"></span>
+          <span class="slot-name">Cake</span>
+          <span class="slot-count"><span id="served-cake">0</span> served</span>
+        </div>
+      </div>
+      <div class="coin">
+        <span class="coin-slot" aria-hidden="true"></span>
+        <span class="coin-label">Token slot: only the vault holds the key</span>
+      </div>
+      <div class="tray" id="tray" aria-hidden="true"></div>
+      <div class="totals">
+        <div class="total"><span class="total-n" id="total-down">0</span><span class="total-l">turned down</span></div>
+        <div class="total"><span class="total-n" id="total-served">0</span><span class="total-l">served</span></div>
+      </div>
+      <p class="agents-line">For agents: <code id="describe-url"></code></p>
+    </section>
+
+    <section class="receipt" aria-labelledby="receipt-h">
+      <h2 id="receipt-h">History</h2>
+      <ol class="tape" id="tape" aria-live="off"></ol>
+      <p class="tape-empty" id="tape-empty">No requests yet.</p>
+    </section>
+  </div>
+</body>
+</html>

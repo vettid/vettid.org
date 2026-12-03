@@ -20,7 +20,8 @@
     "staging:seed": "ts-node --transpile-only --prefer-ts-exts scripts/staging/seed.ts",
     "staging:mail": "ts-node --transpile-only --prefer-ts-exts scripts/staging/mail.ts",
     "drift": "ts-node --transpile-only --prefer-ts-exts scripts/ops/drift-check.ts",
-    "calls:fetch": "ts-node --transpile-only --prefer-ts-exts scripts/calls/fetch-archives.ts"
+    "calls:fetch": "ts-node --transpile-only --prefer-ts-exts scripts/calls/fetch-archives.ts",
+    "snacks:dev": "ts-node --transpile-only --prefer-ts-exts scripts/snacks/dev-server.ts"
   },
   "devDependencies": {
     "@aws-sdk/client-auto-scaling": "^3.1146.0",
