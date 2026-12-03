@@ -70,7 +70,7 @@ export class MemoryStore implements SnackStore {
     if (capped && s.counters.attempts >= LIMITS.attempts) return 'limit';
     if (capped) s.counters.attempts += 1;
     s.counters[outcomeCounter(a.outcome)] += 1;
-    if (a.outcome === OUTCOMES.valid) s.counters[a.snack === 'cookie' ? 'served_cookie' : 'served_cake'] += 1;
+    if (a.outcome === OUTCOMES.valid) s.counters[a.snack === 'gpu' ? 'served_gpu' : 'served_root'] += 1;
     const list = this.attempts.get(sessionId) ?? [];
     list.push({ ...a });
     this.attempts.set(sessionId, list);

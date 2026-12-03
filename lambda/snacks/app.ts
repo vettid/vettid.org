@@ -1,6 +1,6 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import {
-  DATA_PREFIX, ID_RE, KEY_NAME, LIMITS, OUTCOMES, Outcome, SECRET_RE, SLOT, SNACKS, SessionRecord, Snack, SnackStore,
+  DATA_PREFIX, ID_RE, KEY_NAME, LABEL, LIMITS, REFUSED, SERVED, OUTCOMES, Outcome, SECRET_RE, SLOT, SNACKS, SessionRecord, Snack, SnackStore,
   StoreBusy, emptyCounters, id128, isSnack, proofMatches, sameText, secret256, sha256, signedData,
 } from './core';
 import { snackPage } from './html';
@@ -35,8 +35,6 @@ export interface AppDeps {
 type Res = APIGatewayProxyStructuredResultV2;
 
 const MAX_BODY = 4096;
-
-const NO_SNACK = 'No snack. Ask your owner through LEASH.';
 
 function json(status: number, body: unknown, extra: Record<string, string> = {}): Res {
   return {
@@ -77,6 +75,9 @@ function readBody(event: APIGatewayProxyEventV2): Record<string, unknown> | unde
   return v as Record<string, unknown>;
 }
 
+/** A snack page's heading: the answer's first sentence, without its period. */
+const pageTitle = (o: Outcome | undefined, snack: Snack) => (o === OUTCOMES.valid ? SERVED[snack] : REFUSED[snack]).split('.')[0];
+
 const iso = (ms: number) => new Date(ms).toISOString();
 
 export function createApp(deps: AppDeps) {
@@ -109,8 +110,8 @@ export function createApp(deps: AppDeps) {
       how_to_get_a_snack: [
         'A snack is vended only for a proof made with that snack\'s key. The key is in the owner\'s vault; you never see it.',
         `1. POST {challenge_url} (no body). The answer is {"challenge", "data", "expires_at"}. A challenge works once, for ${LIMITS.challengeTtlMs / 1000} seconds, and only for that snack.`,
-        `2. The data to sign is exactly "${DATA_PREFIX}|<session_id>|<snack>|<challenge>" (the answer's "data" field), with no spaces or newline. For example: "${signedData(s.id, 'cookie', 'CHALLENGE')}".`,
-        `3. Find the key in the vault: leash.list_available lists the items you may use; the snack's key is the item named "${KEY_NAME.cookie}" (cookie) or "${KEY_NAME.cake}" (cake). Take its item_id, and the field_id of its key field from the item's "labels" (each entry has field_id, label and kind).`,
+        `2. The data to sign is exactly "${DATA_PREFIX}|<session_id>|<snack>|<challenge>" (the answer's "data" field), with no spaces or newline. For example: "${signedData(s.id, 'gpu', 'CHALLENGE')}".`,
+        `3. Find the key in the vault: leash.list_available lists the items you may use; the snack's key is the item named "${KEY_NAME.gpu}" (gpu: ${LABEL.gpu}) or "${KEY_NAME.root}" (root: ${LABEL.root}). Take its item_id, and the field_id of its key field from the item's "labels" (each entry has field_id, label and kind).`,
         '4. Have the vault sign it: leash.execute_action with {"item_id": <that item_id>, "field_id": <that field_id>, "data": <the data string>}. Send the data as UTF-8 text (no data_encoding). The result is standard base64 HMAC-SHA-256, keyed with the key text exactly as stored; send it as-is.',
         '5. POST {url} with Content-Type: application/json and the body {"challenge": <challenge>, "proof": <the result, as-is>}.',
         `The answer's "outcome" is "${OUTCOMES.valid}" with the snack, "${OUTCOMES.wrong}" (a wrong, used or expired challenge or proof) or "${OUTCOMES.none}" (no proof). Every attempt shows in the session's public history.`,
@@ -122,7 +123,7 @@ export function createApp(deps: AppDeps) {
   }
 
   function snackResponse(event: APIGatewayProxyEventV2, status: number, body: { outcome: Outcome; snack: Snack; message: string; [k: string]: unknown }): Res {
-    if (wantsHtml(event)) return html(status, snackPage(body.outcome, body.snack, SLOT[body.snack], body.message));
+    if (wantsHtml(event)) return html(status, snackPage(body.outcome, pageTitle(body.outcome, body.snack), LABEL[body.snack], SLOT[body.snack], body.message));
     return json(status, { slot: SLOT[body.snack], ...body });
   }
 
@@ -137,7 +138,7 @@ export function createApp(deps: AppDeps) {
     const k = secret256();
     await store.createSession({
       id, created_ms: t,
-      key_cookie: secret256(), key_cake: secret256(),
+      key_gpu: secret256(), key_root: secret256(),
       claim_id: claimId, claim_hash: sha256(k),
       counters: emptyCounters(),
     });
@@ -168,7 +169,7 @@ export function createApp(deps: AppDeps) {
         wrong_token: c.wrong_token,
         valid_token: c.valid_token,
         turned_down: c.no_token + c.wrong_token,
-        served: { cookie: c.served_cookie, cake: c.served_cake },
+        served: { gpu: c.served_gpu, root: c.served_root },
       },
       attempts_left: Math.max(0, LIMITS.attempts - c.attempts),
       expires_at: iso(s.created_ms + LIMITS.sessionTtlMs),
@@ -195,7 +196,7 @@ export function createApp(deps: AppDeps) {
     const s = await store.getSession(id);
     if (!s) {
       return wantsHtml(event)
-        ? html(404, snackPage(undefined, snack, SLOT[snack], 'No such snack session. Sessions last 24 hours.'))
+        ? html(404, snackPage(undefined, pageTitle(undefined, snack), LABEL[snack], SLOT[snack], 'No such snack session. Sessions last 24 hours.'))
         : err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
     }
     const proof = body?.proof;
@@ -204,14 +205,14 @@ export function createApp(deps: AppDeps) {
     let message: string;
     if (proof === undefined || proof === null || proof === '') {
       outcome = OUTCOMES.none;
-      message = NO_SNACK;
+      message = REFUSED[snack];
     } else {
       const fresh = typeof ch === 'string' && ID_RE.test(ch) && (await store.consumeChallenge(id, snack, ch, now()));
-      const key = snack === 'cookie' ? s.key_cookie : s.key_cake;
+      const key = snack === 'gpu' ? s.key_gpu : s.key_root;
       const matches = proofMatches(key, signedData(id, snack, typeof ch === 'string' ? ch : ''), proof);
       if (fresh && matches) {
         outcome = OUTCOMES.valid;
-        message = `Here is your ${snack}.`;
+        message = SERVED[snack];
       } else {
         outcome = OUTCOMES.wrong;
         message = !fresh
@@ -249,7 +250,7 @@ export function createApp(deps: AppDeps) {
     if (!won) return err(409, 'already_claimed', 'Already claimed. The keys went to the first phone that scanned this code.');
     return json(200, {
       session_id: s.id,
-      keys: SNACKS.map((snack) => ({ name: KEY_NAME[snack], snack, value: snack === 'cookie' ? won.key_cookie : won.key_cake })),
+      keys: SNACKS.map((snack) => ({ name: KEY_NAME[snack], snack, value: snack === 'gpu' ? won.key_gpu : won.key_root })),
       note: 'Demo values with no use outside the snack game. Add each to your vault as its own item; this page will not show them again.',
     });
   }

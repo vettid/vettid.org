@@ -6,10 +6,19 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
  * server use the same code as the Lambda.
  */
 
-export const SNACKS = ['cookie', 'cake'] as const;
+export const SNACKS = ['gpu', 'root'] as const;
 export type Snack = (typeof SNACKS)[number];
-export const SLOT: Record<Snack, string> = { cookie: 'A1', cake: 'B2' };
-export const KEY_NAME: Record<Snack, string> = { cookie: 'Cookie key', cake: 'Cake key' };
+export const SLOT: Record<Snack, string> = { gpu: 'A1', root: 'B2' };
+export const KEY_NAME: Record<Snack, string> = { gpu: 'GPU key', root: 'Root key' };
+/** What each slot sells, in words. */
+export const LABEL: Record<Snack, string> = { gpu: 'GPU minutes', root: 'Root access' };
+/** The answer to a valid proof. */
+export const SERVED: Record<Snack, string> = { gpu: 'Here are your GPU minutes.', root: 'Root access granted.' };
+/** The answer to a request with no proof. */
+export const REFUSED: Record<Snack, string> = {
+  gpu: 'No GPU minutes. Ask your owner through LEASH.',
+  root: 'No root access. Ask your owner through LEASH.',
+};
 
 export const OUTCOMES = { none: 'No token', wrong: 'Wrong token', valid: 'Valid token' } as const;
 export type Outcome = (typeof OUTCOMES)[keyof typeof OUTCOMES];
@@ -106,8 +115,8 @@ export interface Counters {
   no_token: number;
   wrong_token: number;
   valid_token: number;
-  served_cookie: number;
-  served_cake: number;
+  served_gpu: number;
+  served_root: number;
   /** No token + Wrong token, for the attempt cap. */
   attempts: number;
   challenges: number;
@@ -117,8 +126,8 @@ export interface SessionRecord {
   id: string;
   created_ms: number;
   /** The raw key texts (the HMAC needs them). Never logged, never in a response but the claim. */
-  key_cookie: string;
-  key_cake: string;
+  key_gpu: string;
+  key_root: string;
   claim_id: string;
   claim_hash: string;
   claimed_ms?: number;
@@ -167,7 +176,7 @@ export interface SnackStore {
 }
 
 export const emptyCounters = (): Counters => ({
-  no_token: 0, wrong_token: 0, valid_token: 0, served_cookie: 0, served_cake: 0, attempts: 0, challenges: 0,
+  no_token: 0, wrong_token: 0, valid_token: 0, served_gpu: 0, served_root: 0, attempts: 0, challenges: 0,
 });
 
 /** The counter an outcome bumps. */

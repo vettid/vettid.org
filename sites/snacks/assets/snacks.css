@@ -1,7 +1,13 @@
 /*
  * snacks.vettid.org: the LEASH snack demo. "Night Watch" colors from
  * vettid.org (website/assets/site.css). CSP: style-src 'self'; this file is
- * the only styling. Self-hosted fonts only (fonts.css).
+ * the only styling. Self-hosted fonts only (fonts.css). Drawings are inline
+ * SVG in the pages (no images to fetch).
+ *
+ * One idea: the page is a vending machine. A dark cabinet with gold trim,
+ * a lit glass front, a dot-matrix LED panel, a keypad, a token slot, a
+ * delivery tray, QR stickers on its side and a thermal receipt coming out
+ * of its printer. Readable first: large type for a compressed screen share.
  */
 
 :root {
@@ -14,12 +20,19 @@
   --ink: #c9c9d6;
   --ink-mute: #aaaaaa;
   --border: #26263e;
+  --steel: #3a3a66;
   --gold: #ffc125;
   --gold-hover: #ffd25a;
+  --gold-deep: #b8860b;
   --ink-on-gold: #101018;
   --success: #3fd97f;
   --warn: #ffb020;
   --error: #ff6b6b;
+  --well: #050508;
+  --glass: #07071a;
+  --paper: #f3f2ee;
+  --paper-ink: #1c1c24;
+  --paper-mute: #5a5866;
   --qr-light: #ffffff;
   --qr-dark: #000000;
   --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -33,25 +46,36 @@ html { background: var(--ground-1); }
 body { background: var(--ground-1); color: var(--ink); font-family: var(--font-body); line-height: 1.5; }
 a { color: var(--ink-hi); }
 a:hover { color: var(--gold-hover); }
-:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 code { font-family: var(--font-mono); font-size: 0.9em; color: var(--ink-hi); overflow-wrap: anywhere; }
 h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; }
 [hidden] { display: none !important; }
+.defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.offscreen { position: fixed; left: -9999px; top: 0; }
 
+/* ── Buttons: a lit machine button in a dark bezel ──────── */
 .btn {
-  font: 600 1.1rem var(--font-body); color: var(--ink-on-gold); background: var(--gold);
-  border: 0; border-radius: 10px; padding: 0.8rem 1.4rem; cursor: pointer;
+  font: 800 1.1rem var(--font-head); color: var(--ink-on-gold); cursor: pointer;
+  background: radial-gradient(circle at 50% 30%, var(--gold-hover), var(--gold) 60%);
+  border: 0; border-radius: 999px; padding: 0.75rem 1.6rem;
+  box-shadow: inset 0 -4px 0 var(--gold-deep), 0 0 0 4px var(--surface-2), 0 0 0 6px var(--gold);
+  transition: transform 80ms ease-out, box-shadow 80ms ease-out;
 }
 .btn:hover { background: var(--gold-hover); }
+.btn:active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 -1px 0 var(--gold-deep), 0 0 0 4px var(--surface-2), 0 0 0 6px var(--gold); }
 .btn:disabled { opacity: 0.6; cursor: wait; }
-.btn-small { font-size: 1rem; padding: 0.5rem 1rem; }
-.offscreen { position: fixed; left: -9999px; top: 0; }
+.btn-small { font-size: 1rem; padding: 0.45rem 1.1rem; }
+.btn-big { font-size: 1.35rem; padding: 1rem 2.2rem; }
 
 /* ── Start, claim and 404 pages ─────────────────────────── */
 .page { min-height: 100vh; }
 .start { max-width: 46rem; margin: 0 auto; padding: 2rem 16px 4rem; }
 .start > * + * { margin-top: 1.1rem; }
-.brand img { height: 48px; width: auto; }
+.brand img { height: 44px; width: auto; display: block; }
 .start h1 { font-size: 2.4rem; }
 .lede { font-size: 1.15rem; color: var(--ink-hi); }
 .note { color: var(--ink-mute); font-size: 0.95rem; }
@@ -62,24 +86,82 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 .agents ol { padding-left: 1.4rem; }
 .agents li + li { margin-top: 0.5rem; }
 
+/* The start page: copy on the left, the machine on the right. */
+.front-page .start { max-width: 70rem; }
+.hero {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); gap: 3rem; align-items: center;
+  margin-top: 1.5rem;
+}
+.hero h1 { font-size: clamp(2.6rem, 5vw, 4rem); font-weight: 800; letter-spacing: -0.02em; line-height: 1.02; }
+.hero-copy > * + * { margin-top: 1.25rem; }
+.hero .lede { font-size: 1.25rem; max-width: 34rem; }
+.menu { list-style: none; display: grid; gap: 0.75rem; max-width: 34rem; }
+.menu li {
+  display: grid; grid-template-columns: 76px 1fr; gap: 0 1rem; align-items: center;
+  padding: 0.6rem 0.9rem; background: var(--surface-1); border-left: 4px solid var(--gold); border-radius: 4px 10px 10px 4px;
+}
+.menu svg { grid-row: span 2; width: 76px; height: 53px; }
+.menu-name { font: 800 1.15rem var(--font-head); color: var(--ink-hi); }
+.menu-name b { color: var(--gold); margin-right: 0.4rem; }
+.menu-rule { color: var(--ink); font-size: 0.98rem; }
+.hero-cta { padding-top: 0.75rem; }
+.hero-machine { width: 100%; }
+.hero-machine svg { display: block; width: 100%; height: auto; }
+.front-page .note { max-width: 46rem; margin-top: 3rem; }
+.front-page .agents { max-width: 46rem; }
+
+/* A short laptop screen keeps the start button above the fold. */
+@media (min-width: 761px) and (max-height: 700px) {
+  .front-page .start { padding-top: 1.25rem; }
+  .hero { margin-top: 0.75rem; grid-template-columns: minmax(0, 1fr) minmax(0, 280px); }
+  .hero h1 { font-size: 3rem; }
+  .hero-copy > * + * { margin-top: 0.9rem; }
+  .menu li { padding: 0.4rem 0.8rem; }
+  .hero-cta { padding-top: 0.4rem; }
+}
+
+@media (max-width: 760px) {
+  .hero { grid-template-columns: 1fr; gap: 2rem; }
+  .hero-machine { max-width: 240px; margin: 0 auto; grid-row: 1; }
+}
+
+/* The claim page: the machine's service door. */
+.claim-panel {
+  width: calc(100% - 32px); max-width: 34rem; margin: 2rem auto; padding: 1.75rem 1.25rem 2rem;
+  background: var(--surface-1); border: 3px solid var(--gold); border-radius: 20px;
+}
+.claim-panel > * + * { margin-top: 1.1rem; }
+.claim-panel h1 { font-size: 2.2rem; font-weight: 800; }
+.claim-glyphs { display: flex; gap: 0.75rem; }
+.claim-glyphs svg { width: 72px; height: 50px; }
+.claim-panel .btn { margin-top: 0.5rem; }
 .keys { list-style: none; }
 .key-row {
-  display: grid; grid-template-columns: 1fr auto auto; grid-template-areas: 'name mask btn' 'state state state';
-  align-items: center; gap: 0.3rem 0.8rem; padding: 0.9rem 1rem; background: var(--surface-1);
-  border: 1px solid var(--border); border-radius: 10px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'name mask btn' 'state state state';
+  align-items: center; gap: 0.3rem 0.8rem; padding: 0.9rem 1rem; background: var(--glass);
+  border: 2px solid var(--steel); border-left: 6px solid var(--gold); border-radius: 6px 10px 10px 6px;
 }
-.key-row + .key-row { margin-top: 0.7rem; }
-.key-name { grid-area: name; font-weight: 600; color: var(--ink-hi); font-size: 1.1rem; }
-.key-mask { grid-area: mask; font-family: var(--font-mono); color: var(--ink-mute); letter-spacing: 0.1em; }
+.key-row + .key-row { margin-top: 0.8rem; }
+.key-name { grid-area: name; font: 800 1.2rem var(--font-head); color: var(--ink-hi); white-space: nowrap; }
+.key-mask { grid-area: mask; font-family: var(--font-mono); color: var(--ink-mute); letter-spacing: 0.05em; overflow: hidden; white-space: nowrap; text-align: center; }
 .key-row .btn { grid-area: btn; }
-.key-state { grid-area: state; color: var(--success); font-size: 0.9rem; min-height: 1.2em; }
+.key-state { grid-area: state; color: var(--success); font-size: 0.95rem; min-height: 1.2em; }
 
 /* ── A snack URL's page, for people (agents get JSON) ───── */
 .result { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
-.result-card { max-width: 34rem; background: var(--surface-1); border: 1px solid var(--border); border-radius: 16px; padding: 2rem; text-align: center; }
+.result-card {
+  max-width: 34rem; background: var(--surface-1); border: 3px solid var(--gold); border-radius: 20px;
+  padding: 2rem 1.75rem; text-align: center;
+}
 .result-card > * + * { margin-top: 0.9rem; }
-.result-slot { font-family: var(--font-mono); color: var(--ink-mute); text-transform: uppercase; letter-spacing: 0.08em; }
-.result-title { font-size: 2.4rem; }
+.result-slot { font: 800 1.1rem var(--font-head); color: var(--gold); }
+.result-title {
+  font: 500 2.1rem var(--font-mono); color: var(--gold); background: var(--well);
+  border: 2px solid var(--border); border-radius: 8px; padding: 0.6rem 1rem; letter-spacing: 0.02em;
+}
+.result-valid .result-title { color: var(--success); }
+.result-wrong .result-title { color: var(--error); }
+.result-none .result-title { color: var(--warn); }
 .result-message { font-size: 1.2rem; color: var(--ink-hi); }
 .result-outcome { display: inline-block; font-family: var(--font-mono); padding: 0.2rem 0.7rem; border-radius: 999px; border: 1px solid var(--border); }
 .result-valid .result-outcome { color: var(--success); border-color: var(--success); }
@@ -92,269 +174,242 @@ h1, h2 { font-family: var(--font-head); color: var(--ink-hi); line-height: 1.2; 
 .qr-light { fill: var(--qr-light); }
 .qr-dark { fill: var(--qr-dark); }
 
-/* ── The session view: 1280 × 720, no scrolling ─────────── */
-.session { height: 100vh; overflow: hidden; }
+/* ── The session view: 1280 × 720 and 1280 × 600, no scrolling ── */
+.session { height: 100vh; overflow: hidden; background: var(--ground-0); }
 .machine {
-  height: 100vh; max-width: 1280px; margin: 0 auto; padding: 16px;
-  display: grid; gap: 16px;
-  grid-template-columns: 260px 1fr 380px;
-  grid-template-rows: auto 1fr;
-  grid-template-areas: 'marquee marquee marquee' 'stickers front receipt';
+  height: 100vh; max-width: 1280px; margin: 0 auto; padding: 12px;
+  display: grid; gap: 14px;
+  grid-template-columns: 224px minmax(0, 1fr) 356px;
+  grid-template-areas: 'stickers cabinet receipt';
 }
-.marquee { grid-area: marquee; display: flex; align-items: center; gap: 16px; }
-.marquee-logo { height: 36px; width: auto; }
-.marquee-title { font-size: 1.8rem; }
-.marquee-note { margin-left: auto; color: var(--ink-mute); font-size: 1rem; }
 
+/* Stickers on the machine's side: the QR codes, never rotated or covered. */
 .stickers { grid-area: stickers; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.sticker { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.sticker h2 { font-size: 1rem; }
+.sticker {
+  flex: 1; display: flex; flex-direction: column; min-height: 0;
+  background: var(--ink-hi); color: var(--ink-on-gold);
+  border: 3px solid var(--gold); border-radius: 14px; padding: 10px;
+}
+.sticker h2 { color: var(--ink-on-gold); font-size: 1.05rem; font-weight: 800; }
 .qr-box { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; margin: 6px 0; }
-.qr-box .qr { width: auto; height: 100%; max-height: 200px; max-width: 100%; }
-.claimed { font: 700 1.4rem var(--font-head); color: var(--success); text-align: center; }
-.sticker-sub { font-size: 0.85rem; color: var(--ink-mute); }
-.sticker-sub.link { font-family: var(--font-mono); color: var(--ink-hi); overflow-wrap: anywhere; font-size: 0.8rem; }
+.qr-box .qr { width: auto; height: 100%; max-height: 196px; max-width: 100%; }
+.claimed { font: 800 1.5rem var(--font-head); color: #11803f; text-align: center; }
+.sticker-sub { font-size: 0.85rem; color: #3a3a48; }
+.sticker-sub.link { font-family: var(--font-mono); color: var(--ink-on-gold); overflow-wrap: anywhere; font-size: 0.78rem; }
+.sticker .btn { font-size: 1.05rem; padding: 0.7rem 1.1rem; }
 
-.front { grid-area: front; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+/* The cabinet. */
+.cabinet {
+  grid-area: cabinet; min-height: 0;
+  display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 10px;
+  background: var(--surface-1); border: 3px solid var(--gold); border-radius: 22px;
+  padding: 12px 14px 10px;
+  box-shadow: inset 0 0 0 5px var(--ground-1);
+}
+.marquee {
+  display: flex; align-items: center; gap: 14px;
+  background: var(--indigo); border-radius: 10px; padding: 6px 14px;
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.35), 0 0 22px rgba(46, 45, 136, 0.55);
+}
+.marquee-logo { height: 28px; width: auto; }
+.marquee-title { font-size: 1.6rem; font-weight: 800; }
+.marquee-note { margin-left: auto; color: var(--ink-hi); font-size: 0.95rem; text-align: right; }
+
+/* The LED panel: dot-matrix words (js/led.js), a plain note under them. */
 .display {
-  font: 700 2.4rem var(--font-mono); color: var(--gold); background: var(--ground-0);
-  border: 1px solid var(--border); border-radius: 10px; padding: 10px 16px; text-align: center; letter-spacing: 0.08em;
+  --led: var(--gold);
+  background: var(--well); border: 2px solid var(--border); border-radius: 10px;
+  padding: 10px 14px 8px; text-align: center;
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.9);
 }
-.display-none { color: var(--warn); }
-.display-wrong { color: var(--error); }
-.display-valid { color: var(--success); }
-.glass { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: 1; min-height: 0; }
-.slot { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
-.slot-code { font: 700 1.4rem var(--font-mono); color: var(--gold); }
-.slot-name { font: 700 1.6rem var(--font-head); color: var(--ink-hi); }
-.slot-count { font-size: 1.1rem; }
-.slot-count span { font-weight: 700; color: var(--ink-hi); }
-.coin { display: flex; align-items: center; gap: 10px; color: var(--ink-mute); font-size: 0.9rem; }
-.coin-slot { width: 8px; height: 32px; border-radius: 4px; background: var(--ground-0); border: 1px solid var(--gold); }
-.tray { height: 64px; background: var(--ground-0); border: 1px solid var(--border); border-radius: 10px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.totals { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.total { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px; display: flex; align-items: baseline; gap: 8px; }
-.total-n { font: 700 1.8rem var(--font-head); color: var(--ink-hi); }
-.total-l { color: var(--ink-mute); }
-.agents-line { font-size: 0.8rem; color: var(--ink-mute); }
+.display-none { --led: var(--warn); }
+.display-wrong { --led: var(--error); }
+.display-valid { --led: var(--success); }
+.led { display: block; width: 100%; height: 66px; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--led) 45%, transparent)); }
+.led-on { fill: var(--led); }
+.led-off { fill: color-mix(in srgb, var(--led) 7%, var(--well)); }
+.display-note { display: block; margin-top: 4px; font-size: 1.05rem; color: var(--ink-hi); min-height: 1.5em; }
 
-/* Snacks drawn in CSS (no images to fetch). */
-.snack { display: block; width: 64px; height: 64px; }
-.snack-cookie { border-radius: 50%; background: radial-gradient(circle at 30% 35%, #5a3418 0 5px, transparent 6px), radial-gradient(circle at 65% 60%, #5a3418 0 5px, transparent 6px), radial-gradient(circle at 40% 72%, #5a3418 0 4px, transparent 5px), #c98b4a; }
-.snack-cake { width: 72px; height: 56px; border-radius: 8px 8px 4px 4px; background: linear-gradient(#f7f7fa 0 18%, #ffc125 18% 30%, #8a4b2a 30% 62%, #ffc125 62% 72%, #8a4b2a 72%); }
-.tray .snack { width: 44px; height: 44px; }
-.tray .snack-cake { width: 52px; height: 40px; }
-
-.receipt { grid-area: receipt; background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; min-height: 0; }
-.receipt h2 { font-size: 1.1rem; margin-bottom: 6px; }
-.tape { list-style: none; overflow: hidden; flex: 1; min-height: 0; font-family: var(--font-mono); }
-.tape-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; padding: 4px 0; border-bottom: 1px dashed var(--border); font-size: 1.05rem; }
-.tape-time { color: var(--ink-mute); }
-.tape-slot { color: var(--ink-hi); }
-.tape-none .tape-outcome { color: var(--warn); }
-.tape-wrong .tape-outcome { color: var(--error); }
-.tape-valid .tape-outcome { color: var(--success); }
-.tape-empty { color: var(--ink-mute); }
-
-/* ── The vending-machine look (session view) ────────────────
-   An original machine in vettid.org colors: a dark cabinet with gold
-   trim, a glass front with two coil slots, an LED display, a token slot,
-   a delivery tray, stickers with the QR codes on its side, and a paper
-   receipt tape. Readable first: large type for a compressed screen share. */
-.session { background: var(--ground-0); }
-.session .machine {
-  grid-template-columns: 250px 1fr 400px;
-  gap: 14px;
-  padding: 12px;
+.body {
+  min-height: 0; display: grid; gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 140px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: 'glass panel' 'tray panel';
 }
 
-/* The cabinet: marquee + front share one body with a gold trim. */
-.session .marquee {
-  background: var(--surface-1);
-  border: 3px solid var(--gold);
-  border-radius: 18px;
-  padding: 8px 18px;
-  box-shadow: inset 0 -4px 0 var(--ground-0);
+/* Glass front: two lit slots behind a pane with a faint reflection. */
+.glass {
+  grid-area: glass; position: relative; min-height: 0; overflow: hidden;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px;
+  background: var(--glass); border: 2px solid var(--steel); border-radius: 8px;
 }
-.session .marquee-title { font-size: 2rem; font-weight: 800; letter-spacing: 0.02em; }
-.session .marquee-note { color: var(--ink-hi); font-size: 1.05rem; }
+.glass::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(112deg, transparent 0 58%, rgba(255, 255, 255, 0.05) 58% 66%, transparent 66% 70%, rgba(255, 255, 255, 0.03) 70% 73%, transparent 73%);
+}
+.slot {
+  position: relative; min-height: 0; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+  padding-top: 14px; border-radius: 6px;
+  background: radial-gradient(ellipse 90% 70% at 50% 0, rgba(255, 193, 37, 0.13), transparent 70%);
+  transition: background-color 200ms ease-out;
+}
+/* The strip light at the top of each slot. */
+.slot::before {
+  content: ''; position: absolute; top: 0; left: 12%; right: 12%; height: 4px; border-radius: 2px;
+  background: var(--gold-hover); box-shadow: 0 0 14px 3px rgba(255, 193, 37, 0.45);
+}
+.slot.lit { background-color: rgba(63, 217, 127, 0.1); }
+.slot.lit::before { background: var(--success); box-shadow: 0 0 18px 5px rgba(63, 217, 127, 0.55); }
+.item { flex: 1 1 auto; min-height: 0; width: 100%; max-width: 210px; max-height: 150px; }
+.coil { width: 84%; height: 16px; fill: none; stroke: #8d8da3; stroke-width: 1.6; margin-top: -4px; }
+.tag {
+  width: 100%; margin-top: 6px; padding: 6px 8px 7px;
+  background: var(--surface-1); border-top: 3px solid var(--steel); border-radius: 0 0 6px 6px;
+  display: grid; grid-template-columns: auto 1fr; grid-template-areas: 'code count' 'name name' 'rule rule';
+  align-items: center; gap: 1px 8px;
+}
+.slot-code { grid-area: code; font: 800 1.2rem var(--font-head); color: var(--ink-on-gold); background: var(--gold); border-radius: 4px; padding: 0 8px; }
+.slot-count { grid-area: count; justify-self: end; font-size: 1.05rem; color: var(--ink); }
+.slot-count span { font: 800 1.3rem var(--font-head); color: var(--ink-hi); }
+.slot-name { grid-area: name; font: 800 1.4rem var(--font-head); color: var(--ink-hi); margin-top: 2px; }
+.slot-rule { grid-area: rule; font-size: 0.88rem; color: var(--ink); line-height: 1.3; }
 
-.session .front {
-  background: var(--surface-1);
-  border: 3px solid var(--gold);
-  border-radius: 18px;
-  padding: 14px;
-  gap: 10px;
-  box-shadow: inset 0 0 0 6px var(--ground-1);
+/* The control column: selection keypad, token slot, totals. */
+.panel {
+  grid-area: panel; min-height: 0;
+  display: flex; flex-direction: column; gap: 10px;
+  background: var(--surface-2); border: 2px solid var(--border); border-radius: 8px; padding: 10px;
 }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.key {
+  display: grid; place-items: center; height: 34px; border-radius: 7px;
+  font: 800 1.05rem var(--font-head); color: var(--ink); background: var(--border);
+  box-shadow: inset 0 -3px 0 var(--ground-1);
+  transition: background-color 150ms ease-out, color 150ms ease-out, box-shadow 150ms ease-out;
+}
+.key.lit { background: var(--gold); color: var(--ink-on-gold); box-shadow: inset 0 -3px 0 var(--gold-deep), 0 0 14px rgba(255, 193, 37, 0.6); }
+.coin { display: flex; align-items: center; gap: 10px; }
+.coin-plate {
+  flex: none; display: grid; place-items: center; width: 34px; height: 56px;
+  background: var(--surface-1); border: 2px solid var(--gold); border-radius: 6px;
+}
+.coin-slot { width: 7px; height: 36px; border-radius: 4px; background: var(--well); box-shadow: inset 0 0 0 1px var(--steel); }
+.coin-label { font-size: 0.85rem; line-height: 1.3; color: var(--ink-hi); }
+.totals { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.total { background: var(--well); border: 2px solid var(--border); border-radius: 8px; padding: 4px 10px 6px; }
+.total-n { display: block; font: 800 2rem var(--font-head); color: var(--ink-hi); line-height: 1.1; }
+.total-l { font-size: 0.95rem; color: var(--ink); }
 
-/* LED display. */
-.session .display {
-  font-size: 2.6rem;
-  background: #050508;
-  border: 2px solid var(--border);
-  border-radius: 8px;
-  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.9);
-  padding: 6px 16px;
-  letter-spacing: 0.12em;
+/* Delivery tray: a dark well with the flap's pull bar on its lip. */
+.tray-well {
+  grid-area: tray; position: relative; height: 84px;
+  background: var(--well); border: 2px solid var(--steel); border-radius: 8px 8px 16px 16px;
+  box-shadow: inset 0 12px 16px rgba(0, 0, 0, 0.95);
 }
+.tray { position: absolute; inset: 0 0 16px; display: flex; align-items: flex-end; justify-content: center; overflow: hidden; }
+.tray .snack { height: 54px; width: 78px; }
+.tray-flap { position: absolute; left: 0; right: 0; bottom: 0; height: 16px; background: var(--surface-2); border-radius: 0 0 14px 14px; display: grid; place-items: center; }
+.pull-bar { width: 36%; height: 7px; border-radius: 4px; background: var(--gold); }
 
-/* Glass front with two coil slots. */
-.session .glass {
-  background: #0e0e22;
-  border: 2px solid var(--border);
-  border-radius: 10px;
-  padding: 12px;
-  gap: 12px;
-  box-shadow: inset 6px 6px 0 rgba(255, 255, 255, 0.03);
-}
-.session .slot {
-  background: transparent;
-  border: 0;
-  border-bottom: 4px solid var(--border);
-  border-radius: 0;
-  justify-content: flex-end;
-  padding: 8px 8px 0;
-  gap: 4px;
-}
-.session .slot .snack { margin-bottom: -6px; }
-/* The coil under each snack. */
-.session .slot::after {
-  content: '';
-  display: block;
-  width: 86%;
-  height: 16px;
-  border-radius: 8px;
-  background: repeating-linear-gradient(90deg, var(--ink-mute) 0 3px, transparent 3px 14px);
-  opacity: 0.55;
-  order: 2;
-}
-.session .slot-code {
-  order: 3;
-  font-size: 1.3rem;
-  color: var(--ink-on-gold);
-  background: var(--gold);
-  border-radius: 4px;
-  padding: 0 10px;
-  margin-top: 6px;
-}
-.session .slot-name { order: 4; font-size: 1.5rem; }
-.session .slot-count { order: 5; font-size: 1.15rem; padding-bottom: 8px; }
-.session .slot .snack { order: 1; }
-.session .snack-cookie { width: 84px; height: 84px; }
-.session .snack-cake { width: 96px; height: 74px; }
+.agents-line { font-size: 0.85rem; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Token slot. */
-.session .coin {
-  background: var(--ground-1);
-  border: 2px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 12px;
-  color: var(--ink-hi);
-  font-size: 1rem;
+/* The receipt: thermal paper out of the machine's printer, newest line on top. */
+.receipt { grid-area: receipt; min-height: 0; display: flex; flex-direction: column; }
+.printer {
+  height: 22px; flex: none; position: relative; z-index: 1;
+  background: var(--well); border: 3px solid var(--gold); border-radius: 11px;
+  box-shadow: inset 0 4px 6px rgba(0, 0, 0, 0.9);
 }
-.session .coin-slot { width: 10px; height: 36px; background: #050508; border: 2px solid var(--gold); }
-
-/* Delivery tray: a recessed flap. */
-.session .tray {
-  height: 72px;
-  background: #050508;
-  border: 2px solid var(--border);
-  border-top: 8px solid var(--surface-2);
-  border-radius: 6px 6px 14px 14px;
-  box-shadow: inset 0 10px 14px rgba(0, 0, 0, 0.9);
-}
-.session .tray .snack { width: 52px; height: 52px; }
-.session .tray .snack-cake { width: 60px; height: 46px; }
-
-.session .totals { gap: 10px; }
-.session .total { background: var(--ground-1); border: 2px solid var(--border); }
-.session .total-n { font-size: 2rem; }
-.session .total-l { color: var(--ink-hi); font-size: 1.05rem; }
-.session .agents-line { color: var(--ink); font-size: 0.85rem; }
-
-/* Stickers on the machine's side. */
-.session .sticker {
-  background: var(--ink-hi);
-  color: var(--ink-on-gold);
-  border: 3px solid var(--gold);
-  border-radius: 14px;
-  padding: 10px;
-}
-.session .sticker h2 { color: var(--ink-on-gold); font-size: 1.05rem; font-weight: 800; }
-.session .sticker-sub { color: #3a3a48; font-size: 0.85rem; }
-.session .sticker-sub.link { color: var(--ink-on-gold); font-size: 0.78rem; }
-.session .claimed { color: #11803f; font-size: 1.6rem; }
-
-/* Receipt tape: paper, large mono type, newest line at the top. */
-.session .receipt {
-  background: #f4f1e6;
-  color: #1a1a22;
-  border: 0;
-  border-radius: 4px;
-  padding: 14px 16px;
-  box-shadow: 0 0 0 3px var(--gold);
+.paper {
+  flex: 1; min-height: 0; margin: -11px 8px 0; padding: 22px 12px 22px;
+  display: flex; flex-direction: column;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.05), transparent 6% 94%, rgba(0, 0, 0, 0.05)), var(--paper);
+  color: var(--paper-ink); font-family: var(--font-mono);
   /* Torn bottom edge. */
   -webkit-mask: linear-gradient(#000 0 0) top / 100% calc(100% - 8px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 8px repeat-x;
           mask: linear-gradient(#000 0 0) top / 100% calc(100% - 8px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 16px 8px repeat-x;
 }
-.session .receipt h2 {
-  color: #1a1a22;
-  font-family: var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  text-align: center;
-  border-bottom: 2px dashed #1a1a22;
-  padding-bottom: 6px;
-  margin-bottom: 4px;
+.paper h2 { font: 500 1.35rem var(--font-mono); color: var(--paper-ink); text-align: center; }
+.receipt-head { text-align: center; color: var(--paper-mute); font-size: 0.95rem; padding-bottom: 8px; border-bottom: 2px dashed var(--paper-ink); }
+.tape { list-style: none; overflow: hidden; flex: 0 1 auto; min-height: 0; margin-top: 4px; }
+.tape-row {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 8px; white-space: nowrap;
+  padding: 4px 4px; border-bottom: 1px dashed #c4c1b6; font-size: 1.1rem; line-height: 1.35;
 }
-.session .tape-row { border-bottom: 1px dashed #b9b4a2; font-size: 1.2rem; padding: 5px 0; }
-.session .tape-time { color: #55525e; }
-.session .tape-slot { color: #1a1a22; }
-.session .tape-none .tape-outcome { color: #8a5a00; }
-.session .tape-wrong .tape-outcome { color: #b3261e; }
-.session .tape-valid .tape-outcome { color: #11803f; font-weight: 700; }
-.session .tape-empty { color: #55525e; font-family: var(--font-mono); }
+.tape-time { color: var(--paper-mute); }
+.tape-slot { color: var(--paper-ink); }
+.tape-none .tape-outcome { color: #7a5200; }
+.tape-wrong .tape-outcome { color: #b3261e; }
+/* A vend prints in reverse, the way a thermal printer marks a total. */
+.tape-valid { background: var(--paper-ink); border-bottom-color: transparent; }
+.tape-valid .tape-time { color: #c9c8d0; }
+.tape-valid .tape-slot, .tape-valid .tape-outcome { color: var(--paper); font-weight: 500; }
+.tape-empty { color: var(--paper-mute); margin-top: 10px; font-size: 1rem; }
 
-/* Short screens (a browser with its toolbars at 1280 × 720, about 600 px
-   of page): shrink the glass, the tray and the type so nothing clips. */
+/* A browser at 720 high leaves about 600 px of page: everything tightens. */
 @media (max-height: 660px) {
-  .session .machine { gap: 10px; padding: 8px; }
-  .session .marquee { padding: 4px 14px; }
-  .session .marquee-logo { height: 28px; }
-  .session .marquee-title { font-size: 1.5rem; }
-  .session .front { padding: 10px; gap: 7px; }
-  .session .display { font-size: 2rem; padding: 2px 12px; }
-  .session .glass { padding: 8px; }
-  .session .slot { gap: 2px; }
-  .session .snack-cookie { width: 56px; height: 56px; }
-  .session .snack-cake { width: 64px; height: 50px; }
-  .session .slot::after { height: 10px; }
-  .session .slot-code { font-size: 1.1rem; margin-top: 2px; }
-  .session .slot-name { font-size: 1.25rem; }
-  .session .slot-count { font-size: 1rem; padding-bottom: 4px; }
-  .session .coin { padding: 3px 10px; }
-  .session .coin-slot { height: 24px; }
-  .session .tray { height: 50px; border-top-width: 6px; }
-  .session .tray .snack { width: 38px; height: 38px; }
-  .session .tray .snack-cake { width: 44px; height: 34px; }
-  .session .total { padding: 2px 12px; }
-  .session .total-n { font-size: 1.5rem; }
-  .session .stickers { gap: 8px; }
-  .session .sticker { padding: 6px 8px; }
-  .session .sticker h2 { font-size: 0.95rem; }
-  .session .qr-box { margin: 4px 0; }
-  .session .tape-row { font-size: 1.05rem; padding: 3px 0; }
+  .machine { gap: 10px; padding: 8px; }
+  .stickers { gap: 8px; }
+  .sticker { padding: 7px 8px; }
+  .sticker h2 { font-size: 0.98rem; }
+  .qr-box { margin: 4px 0; }
+  .cabinet { gap: 7px; padding: 8px 10px 7px; border-radius: 18px; }
+  .marquee { padding: 3px 12px; }
+  .marquee-logo { height: 22px; }
+  .marquee-title { font-size: 1.3rem; }
+  .marquee-note { font-size: 0.85rem; }
+  .display { padding: 6px 12px 4px; }
+  .led { height: 46px; }
+  .display-note { font-size: 0.95rem; margin-top: 2px; }
+  .glass { padding: 8px; }
+  .slot { padding-top: 10px; }
+  .item { max-height: 112px; }
+  .coil { height: 11px; }
+  .tag { padding: 4px 7px 5px; margin-top: 4px; }
+  .slot-code { font-size: 1.05rem; }
+  .slot-name { font-size: 1.2rem; }
+  .slot-rule { font-size: 0.8rem; }
+  .panel { gap: 8px; padding: 8px; }
+  .key { height: 28px; }
+  .coin-plate { height: 44px; }
+  .coin-slot { height: 28px; }
+  .total-n { font-size: 1.55rem; }
+  .total-l { font-size: 0.88rem; }
+  .tray-well { height: 64px; }
+  .tray { bottom: 13px; }
+  .tray-flap { height: 13px; }
+  .tray .snack { height: 42px; width: 60px; }
+  .paper { padding: 18px 10px 18px; }
+  .paper h2 { font-size: 1.2rem; }
+  .tape-row { font-size: 1.04rem; padding: 3px 4px; }
+}
+
+/* Narrow screens: the machine stacks and the page scrolls. */
+@media (max-width: 1000px) {
+  .session { height: auto; overflow: auto; }
+  .machine { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-areas: 'cabinet' 'stickers' 'receipt'; }
+  .cabinet { min-height: 640px; }
+  .stickers { flex-direction: row; flex-wrap: wrap; }
+  .sticker { flex: 1 1 220px; }
+  .qr-box .qr { height: auto; width: 100%; max-width: 240px; }
+  .paper { min-height: 420px; }
+}
+@media (max-width: 560px) {
+  .body { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'glass' 'tray' 'panel'; }
+  .marquee-note { display: none; }
 }
 
 /* One short drop, under a second; nothing loops; none with reduced motion. */
-.dropping { animation: drop 600ms cubic-bezier(0.3, 0, 0.6, 1) 1 both; }
+.dropping { animation: drop 650ms cubic-bezier(0.3, 0, 0.6, 1) 1 both; }
 @keyframes drop {
-  from { transform: translateY(-120px); opacity: 0; }
-  60% { opacity: 1; }
-  80% { transform: translateY(4px); }
+  from { transform: translateY(-110px) rotate(-6deg); opacity: 0; }
+  45% { opacity: 1; }
+  70% { transform: translateY(3px) rotate(2deg); }
+  85% { transform: translateY(-6px) rotate(0); }
   to { transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .dropping { animation: none; }
+  .btn, .key, .slot { transition: none; }
 }

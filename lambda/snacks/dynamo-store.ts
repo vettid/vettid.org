@@ -105,7 +105,7 @@ export class DynamoStore implements SnackStore {
           TableName: this.tableName,
           Item: {
             pk: `S#${s.id}`, sk: 'S', id: s.id, created_ms: s.created_ms,
-            key_cookie: s.key_cookie, key_cake: s.key_cake,
+            key_gpu: s.key_gpu, key_root: s.key_root,
             claim_id: s.claim_id, claim_hash: s.claim_hash,
             ...s.counters, ttl,
           },
@@ -130,7 +130,7 @@ export class DynamoStore implements SnackStore {
     const counters = emptyCounters();
     for (const k of Object.keys(counters) as (keyof Counters)[]) counters[k] = Number(item[k] ?? 0);
     return {
-      id: item.id, created_ms: item.created_ms, key_cookie: item.key_cookie, key_cake: item.key_cake,
+      id: item.id, created_ms: item.created_ms, key_gpu: item.key_gpu, key_root: item.key_root,
       claim_id: item.claim_id, claim_hash: item.claim_hash, claimed_ms: item.claimed_ms, counters,
     };
   }
@@ -212,7 +212,7 @@ export class DynamoStore implements SnackStore {
     const counter = outcomeCounter(a.outcome);
     const adds = [`${counter} :one`];
     if (capped) adds.push('attempts :one');
-    if (a.outcome === OUTCOMES.valid) adds.push(`${a.snack === 'cookie' ? 'served_cookie' : 'served_cake'} :one`);
+    if (a.outcome === OUTCOMES.valid) adds.push(`${a.snack === 'gpu' ? 'served_gpu' : 'served_root'} :one`);
     const sk = `A#${String(a.at_ms).padStart(13, '0')}#${randomBytes(4).toString('hex')}`;
     const w = await this.write(() => this.ddb.send(new TransactWriteCommand({
       TransactItems: [
