@@ -356,7 +356,11 @@ changelog:
     a failed number is never reused, and only entries added later must
     be numbered above it; no later candidate's entry while an earlier
     candidate exists; the PR merges right after `cdk destroy`, with no
-    deploy in between.
+    deploy in between. Round 6: at most one `candidate` per channel;
+    how `check:manifest` tells an entry added after a failed-release
+    record (the first parent of the commit that adds it); the PR is
+    green and approved before `cdk destroy`; §7's member list names
+    `signed` and `failed_releases`.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1227,7 +1231,9 @@ role (trust, `PassRole`) to CloudFormation's deploy role.
   a rescue in progress, §10.3 step 3, which like `host` is never in the
   manifest) and, in production, `log` (summary, changes, `security`: `none`,
   `recommended` or `urgent`, `security_text`, `affects`). Plus
-  `signed_serial`, the highest serial ever signed. CDK builds one release
+  `signed_serial`, the highest serial ever signed; from 0.1.37 also
+  `signed`, the record of signed manifests, and `failed_releases`, the
+  failed releases whose entries were deleted (§7.1). CDK builds one release
   key per entry and one release stack per entry with `host`; synth fails on
   an invalid file. The files are also valid `vaultctl manifest render
   -releases` input (it ignores the extra members). The window is not a
@@ -1515,8 +1521,8 @@ earlier step:
    approval; its serial is spent. If the row's patch makes a candidate
    N `active` (a hotfix H during N's canary, say), that PR also deletes
    N's entry and records it in `failed_releases`, as for a failed canary
-   (§10.1), before H's key is created: H's key may not admit N, and
-   while N is a candidate no later key may be created at all (below). The owner approves and merges the
+   (§10.1), before H's entry is added: H's key may not admit N, and a
+   channel has at most one `candidate` at a time (below). The owner approves and merges the
    intent PR (**The record's approval**, below).
 3. **Check `master`, before every signing.** Fetch `origin/master` and
    confirm it holds the row with `state` `pending`, this `serial`, this
@@ -1713,17 +1719,22 @@ never has both.)
     PR, by exactly its `release_patch`, and `master`'s list with the
     patch applied renders to the row's `manifest_sha256` and passes the
     release-list validation (**Signing**, step 2);
-  - **no later candidate while an earlier one exists**: no entry for a
-    new candidate is added while any release with a lower number is
-    still a `candidate`, so no later key can be created and CDK synth
-    never fails for the whole app over one (§10.1 "If the canary
-    fails"; this holds before the cutover too, W10-READINESS steps
-    6–8);
-  - `failed_releases` only grows; each entry names the number and PCR0
-    of an entry that the same commit deletes, and its `serial`, when
-    given, names a row that is `unserved` or `abandoned`; no entry has
-    a failed release's number or PCR0, and no entry **added after** that
-    record has a lower number (entries that already exist keep theirs);
+  - **at most one `candidate` per channel**, so no key is ever created
+    while another release is a candidate that it would have to admit,
+    whatever their numbers, and CDK synth never fails for the whole app
+    over one (§10.1 "If the canary fails"; this holds before the cutover
+    too, W10-READINESS steps 6–8);
+  - `failed_releases` only grows (a record is never removed or
+    changed); each record names the number and PCR0 of an entry that
+    the same commit deletes, and its `serial`, when given, names a row
+    that is `unserved` or `abandoned`; no entry has a failed release's
+    number or PCR0; and no entry **added after** a record has a lower
+    number than it. An entry counts as added after a record if it is
+    absent from the release-list file in the first parent of the commit
+    that adds the record, or is added in that same commit or later;
+    `check:manifest` reads the release-list file's git history for this
+    (CI fetches the full depth). An existing entry never changes its
+    number;
   - rows are only added or moved forward across the file's git history:
     never removed, and a filled member never changed, and only the
     moves above;
@@ -3017,15 +3028,16 @@ If the canary fails before step 10: the manifest s+1 is never published
   failed release's number, or a new entry numbered below it): its tag,
   log page and Rekor-logged s+1 belong to the failed image.
 
-`npx cdk destroy VettidOrgVaultRelease<N>Stack` runs first (RUNBOOK
-"Retirement": `cdk deploy` does not delete a stack that has left the
-app), and the PR is merged right after it; between the destroy and the
-merge, no other deploy of the app runs, so nothing rebuilds the stack. The PR does not wait for s+2. N's key is scheduled for
+The PR is green and approved first. Then `npx cdk destroy
+VettidOrgVaultRelease<N>Stack` runs (RUNBOOK "Retirement": `cdk deploy`
+does not delete a stack that has left the app), and the PR is merged at
+once; between the destroy and the merge, no other deploy of the app
+runs, so nothing rebuilds the stack. The PR does not wait for s+2. N's key is scheduled for
 deletion at once, as the retirement role. **No later key admits N**:
 §6.2 admits every earlier release that is not `removed` when a key is
-created (`lib/vault/release-list.ts`), and no later key can be created
-while N is a candidate (§7.1, the `check:manifest` rules), so N's entry
-is gone before N+1's key exists. No member was
+created (`lib/vault/release-list.ts`), and a channel has at most one
+`candidate` (§7.1, the `check:manifest` rules), so N+1's entry, and
+with it N+1's key, can exist only after N's entry is gone. No member was
 ever on N, so there is nothing to rescue. The fix ships as N+1. On the
 test phone the tester removes the canary manifest (Settings →
 Attestation). The phone has used serial s+1, so it refuses the
@@ -3057,11 +3069,11 @@ with the notice job sending the emails of §3.5 automatically:
    `ends_at`, through the row's `release_patch`, and drop the entry's
    `host` in the intent PR (not rendered; the validation refuses
    `removed` with `host`, and §7.1 checks the patched list at the
-   intent PR, before signing). `npx cdk destroy
-   VettidOrgVaultRelease<N>Stack` runs first (RUNBOOK "Retirement";
-   `cdk deploy` does not delete a stack that has left the app), the
-   intent PR is merged right after it, and no other deploy of the app
-   runs in between: instances stop;
+   intent PR, before signing). Once the intent PR is green and
+   approved, `npx cdk destroy VettidOrgVaultRelease<N>Stack` runs
+   (RUNBOOK "Retirement"; `cdk deploy` does not delete a stack that has
+   left the app), the intent PR is merged at once, and no other deploy
+   of the app runs in between: instances stop;
    `available` false; API 410, which is harmless once D has passed.
    Publish; as the retirement role,
    `aws kms schedule-key-deletion --key-id <arn> --pending-window-in-days 30`;
