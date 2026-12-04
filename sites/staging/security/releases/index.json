@@ -1,9 +1,30 @@
 {
-  "serial": 37,
+  "serial": 38,
   "releases": [
     {
-      "release": 35,
+      "release": 36,
       "status": "active",
+      "published_at": "2026-12-04T18:10:15Z",
+      "pcr0": "9f25afa20758ebd3668020b4e028c2990379d77a489158faabbba139fdb8460868d78852d6c0798f845df790ceeeece8",
+      "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
+      "pcr2": "78e98d9137bf9aa7529be51e786d8c080d525dff9a6c6465b72963cc7c5a6c8b733aa77d4c44ac2abbca872075f683aa",
+      "seal_key": "arn:aws:kms:us-east-1:347272280361:key/7f2cc70e-4b1a-45f6-81f9-debf4fe8bf0c",
+      "notes": "https://staging.vettid.org/security/releases/36/",
+      "tag": "release/staging/36",
+      "source_commit": "d778554dcfadfa2038a2037570cf10e6147e3ae7",
+      "summary": "Release 36 lets your app offer automatic sharing rules for agents.",
+      "changes": [
+        "Your vault now tells your app that it never gives an agent a secret's value unless you allow that for the item. Your app can then offer \"Share automatically\" in an agent's sharing rule. Before, it offered only \"Ask me each time\", because it couldn't tell.",
+        "Nothing else changes from release 35.",
+        "Time scale: 1 day = 1 hour (staging)",
+        "Built from vettid-vault commit d778554 (tag release/staging/36) and independently rebuilt on 2026-12-04 with a matching PCR0."
+      ],
+      "security": "none",
+      "listed": true
+    },
+    {
+      "release": 35,
+      "status": "deprecated",
       "published_at": "2026-11-28T23:40:03Z",
       "pcr0": "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
@@ -80,8 +101,9 @@
     },
     {
       "release": 32,
-      "status": "deprecated",
+      "status": "removed",
       "published_at": "2026-11-18T00:54:18Z",
+      "ends_at": "2026-12-04T18:10:15Z",
       "pcr0": "a65e9238633989f59af1d163fb6616c9f6a9391cbb7130b55676733047ce1618ffd638829f447997e0b3139ce14ea99a",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
       "pcr2": "7ac26d31b14d930d45f348221ea4bb83e84da6db0dfd5f54d6fd838af3f289cd9efa5b4615905da90474ade9a4c4de0f",
