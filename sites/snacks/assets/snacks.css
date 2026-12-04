@@ -238,9 +238,11 @@ a.btn { display: inline-block; text-decoration: none; }
 }
 .marquee-logo { height: 28px; width: auto; }
 .marquee-title { font-size: 1.6rem; font-weight: 800; }
-.marquee-title.brand-title { font-size: 2.1rem; font-weight: 400; }
-@media (min-width: 1300px) { .marquee-title.brand-title { white-space: nowrap; } }
+.marquee-title.brand-title { font-size: clamp(1.2rem, 2.3vw, 2.1rem); font-weight: 400; white-space: nowrap; }
+/* The name on one line, the note under it. */
+.marquee-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .marquee-note { margin-left: auto; color: var(--ink-hi); font-size: 0.95rem; text-align: right; }
+.marquee-text .marquee-note { margin-left: 0; text-align: left; }
 
 /* The LED panel: dot-matrix words (js/led.js), a plain note under them. */
 .display {
@@ -390,7 +392,7 @@ a.btn { display: inline-block; text-decoration: none; }
   .marquee { padding: 3px 12px; }
   .marquee-logo { height: 22px; }
   .marquee-title { font-size: 1.3rem; }
-  .marquee-title.brand-title { font-size: 1.7rem; }
+  .marquee-title.brand-title { font-size: clamp(1.3rem, 3vw, 1.7rem); }
   .marquee-note { font-size: 0.85rem; }
   .display { padding: 6px 12px 4px; }
   .led { height: 46px; }
