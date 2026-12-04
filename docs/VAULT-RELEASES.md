@@ -331,6 +331,13 @@ changelog:
     the v2 search, choice 1 (a)'s update latency, choice 4's key scope
     and degraded alarms, the 2-day bound for s+2, branch protection as a
     ruleset, the v2 text marked as #8538 a's, and the `related:` list.
+    The blind pair's round 2 fixes: `release_patch` scoped to `releases`
+    by release number (`status`, `ends_at`, `published_at` only) and
+    `releases` frozen while a row is unpublished; branches up to date in
+    the ruleset; a failed canary's `unserved` in its own PR, N `removed`
+    through s+2; a backup of the served file; `replayed` matches
+    `sig_sha256`; (d) narrows #8536 a; the synthetic test keys refused
+    by `check:manifest`; W10-READINESS 0.1.15 follows the sign step.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1435,22 +1442,37 @@ earlier step:
 2. **Intent PR.** Raise `signed_serial` and add the serial's `pending`
    row (`serial`, `key_id`, `manifest_sha256`, the `issued_at` the
    render used and `release_patch`) to `signed` (below), and open that
-   change as a pull request. `release_patch` is the change to the release
-   list that the publication will make (N `active`, N−1 `deprecated`,
-   any `retired` and `ends_at` changes), as a JSON merge patch (RFC
-   7396). **The intent PR does not change the release list itself**, so
-   until publication the served document stays an exact render of the
-   release list on `master` (§7 "As built"), and nothing the site
-   generates from it shows N `active`. `check:manifest` takes the
-   release list at **the commit that adds the row** (the intent PR's
-   merge commit), applies the row's `release_patch`, renders it with
-   the row's `issued_at`, and requires the row's `manifest_sha256` to
-   equal the hash of that render, so the owner approves the bytes that
-   will be signed, not only a hash. Later changes to the release list
-   do not affect that check. The publication PR (§10.1 step 10) applies
-   the patch to the release list, and the served bytes must again be an
-   exact render of it (chosen; not in the decisions). The owner approves
-   and merges the intent PR (**The record's approval**, below).
+   change as a pull request. `release_patch` is the change to the
+   `releases` array that the publication will make (N `active`, N−1
+   `deprecated`, any `retired` and `ends_at` changes). It is **scoped**:
+   a JSON object keyed by release number (as a decimal string), each
+   value an object holding only the new values of `status`, `ends_at`
+   and `published_at` for that release; `check:manifest` refuses a patch
+   that names a release the list lacks or any other member (so it can
+   never touch PCRs, `seal_key`, `admitted_pcr0s`, `host`, `log`,
+   `notes`, `signed_serial` or `signed`). For example
+   `{"7": {"status": "active", "published_at": "2027-02-01T00:00:00Z"},
+   "6": {"status": "deprecated"}}`. **The intent PR does not change
+   `releases` itself**, so until publication the served document stays
+   an exact render of the release list on `master` (§7 "As built"), and
+   nothing the site generates from it shows N `active`. `check:manifest`
+   takes the release list at **the commit that adds the row** (the
+   intent PR's merge commit), applies the row's `release_patch`, renders
+   it with the row's `issued_at`, and requires the row's
+   `manifest_sha256` to equal the hash of that render, so the owner
+   approves the bytes that will be signed, not only a hash. **While the
+   row is unpublished** (`pending`, or `logged` with neither `sig` nor
+   `unserved`), `releases`
+   changes on `master` only by that row's publication PR (§10.1 step
+   10), whose change to `releases` must equal, exactly, the row's
+   `release_patch` applied to `releases` as `master` holds it; any other
+   change to `releases` fails `check:manifest` until the row is
+   published or marked `unserved`. `releases` therefore cannot move
+   between the intent and the publication, nothing is silently undone
+   at publication, and the served bytes are again an exact render of
+   the list (chosen; not in the decisions). Adding a new candidate waits
+   for the publication. The owner approves and merges the intent PR
+   (**The record's approval**, below).
 3. **Check `master`, before every signing.** Fetch `origin/master` and
    confirm it holds the row with `state` `pending`, this `serial`, this
    `key_id` and this `manifest_sha256`. If it doesn't, stop. This check
@@ -1486,7 +1508,12 @@ earlier step:
    (d); the `unserved` bullet of the record, below).
 8. **Complete.** Fill in the row (below), with `sig_sha256` and without
    `sig`, and write the served document with `tlog` (VAULT-MESSAGING
-   §11.10.1).
+   §11.10.1). Before the publication, that file is the only copy of
+   `sig`, so the step also writes a **backup** of it at once, off the
+   signing machine's disk (an encrypted medium the owner keeps, never a
+   public place; the RUNBOOK names it). If both are lost, the serial is
+   spent: its row is marked `unserved` in its own PR, and the next
+   attempt signs the next serial after a new intent PR.
 
 The completed row goes to `master` in the publication's PR (§10.1 step
 10), or for a canary in a PR before the canary starts (§10.1 step 9).
@@ -1572,7 +1599,8 @@ in serial order (a row's `issued_at` is the render's, RFC 3339):
 ```json
 {"serial": 41, "state": "logged", "key_id": "<16 hex>",
  "manifest_sha256": "<64 hex>", "issued_at": "<RFC 3339>",
- "release_patch": "<an RFC 7396 merge patch, a JSON object>",
+ "release_patch": {"<release number>": {"status": "active",
+                   "published_at": "<RFC 3339>"}},
  "sig_sha256": "<64 hex>", "sig": "<b64 64 bytes, r || s, low s>",
  "dsse_sig": "<b64 DER, low s>",
  "log": "<the log's baseUrl>", "entry_id": "<the entry's ID in that log>",
@@ -1596,9 +1624,9 @@ never has both.)
   (§10.1 step 10), or `unserved: true` (choice 3 (d), which this text
   follows; under (a) to (c) `sig` is filled in with the row).
 - `unserved: true` marks a serial that is never published: step 7's
-  failure (added when the row completes), or, under choice 3 (d), a
-  failed canary (added in the PR that marks its release `removed`,
-  §10.1 "If the canary fails"). Such a row has no served file and no `vault/manifests/`
+  failure (added when the row completes), a lost `sig` (step 8), or,
+  under choice 3 (d), a failed canary (added in a PR of its own as soon
+  as the canary fails, §10.1 "If the canary fails"). Such a row has no served file and no `vault/manifests/`
   file, never gets `sig`, and `check:manifest` refuses a served file or
   a `vault/manifests/` file for its serial. It is exempt from the 7-day
   publication rule and from the `unpublished` alarm (chosen; not in the
@@ -1619,6 +1647,10 @@ never has both.)
   - a `pending` row's `manifest_sha256` is the hash of a render of the
     release list at the commit that adds the row, with the row's
     `release_patch` applied and its `issued_at` (**Signing**, step 2);
+  - a `release_patch` is scoped (a known release, `status`, `ends_at`
+    and `published_at` only), and while a row is unpublished,
+    `releases` changes only by its publication PR, by exactly its
+    `release_patch` (**Signing**, step 2);
   - rows are only added or moved forward across the file's git history:
     never removed, and a filled member never changed, and only the
     moves above;
@@ -1629,7 +1661,12 @@ never has both.)
   - from the cutover on, every committed version of the served file has
     a `tlog` whose entry is its serial's `logged` row, and the same
     `sig` as that row;
-  - the served `tlog` verifies under every root file of the channel.
+  - the served `tlog` verifies under every root file of the channel;
+  - no file under `vault/release-log/` and no key in `lib/config.ts`
+    `manifestKeys` is, or contains, the synthetic test TrustedRoot, test
+    log key or test manifest key of `testdata/release-log/` (compared as
+    SubjectPublicKeyInfo DER and by the root's bytes; VAULT-MESSAGING
+    §16).
 
 This record is public in this repository, and it is what the monitor
 compares the log with. The monitor reads it from `master` only.
@@ -1654,7 +1691,9 @@ the record alone:
   protection can be read only with admin, which the monitor must not
   hold (W12 confirms that its read-only token reads them). It requires a
   pull request, the code owners' approval, and `check:manifest` as a
-  required check, with no bypass, administrators included. GitHub does not let a pull request's
+  required check, **branches required to be up to date** before
+  merging (so the merge commit's tree is the one CI checked), with no
+  bypass, administrators included. GitHub does not let a pull request's
   author approve it, so who opens a PR to those paths matters (open choice 7).
 - **No automation holds repository admin.** Once an account only the owner
   uses exists (a setup action of the owner, GC #8558; not a choice, and
@@ -1666,7 +1705,9 @@ the record alone:
 - **Alarm on a change of the rules.** The monitor alarms on any change
   to the rulesets of those repositories, and on any classic branch
   protection appearing on them (read through the branch's
-  `protected` flag, which needs no admin).
+  `protected` flag, which needs no admin; that flag may also read true
+  when only rulesets apply, and W12 confirms how it reads before relying
+  on it).
   **Until the owner's account exists, the notice per entry is the only
   control**: a thief who holds the shared account can approve a row and
   get a notice instead of an alarm.
@@ -1774,7 +1815,8 @@ run.
   **7 days** whose served
   document is neither the served file nor under `vault/manifests/` on
   `master` (under choice 3 (d): that has neither `sig` nor `unserved`,
-  for example a canary neither published nor marked failed).
+  for example a canary neither published nor marked failed; a failed
+  canary is marked `unserved` at once, §10.1, so it does not trip it).
 - **`scan lag`:** a scanned log whose `scanned_to` stays more than a
   stated number of entries (W12 sets it, at about a day's growth) below
   the verified checkpoint's size for 3 runs in a row.
@@ -1785,8 +1827,11 @@ run.
 - **`replayed`:** any entry, of any kind, digest, hash algorithm or
   digest length, whose signature in either form, (r, s) or (r, n − s),
   equals a known signature of a manifest key. The known signatures are
-  each row's `sig` (from its publication; before it, only
-  `sig_sha256` is public, so nobody else can submit that signature) and
+  each row's `sig` (from its publication), and, for a row that has only
+  `sig_sha256` (unpublished or `unserved`), any signature whose low-s
+  form, as r || s, hashes to `sig_sha256` (so a leaked canary or
+  `unserved` `sig` is classed as a replay, not as `key used elsewhere`;
+  the owner still gets its notice), and
   `dsse_sig`, the first `dsse` entry's signature
   for each approved row, and **every `sig` in the full git history of
   the served files of both channels**, so an outsider cannot raise `key
@@ -2017,7 +2062,13 @@ Ground Control handles; 5 to 8 are new and have no decision yet.
    `sig` gates a rebuild and the manifest bytes may stay public, and the
    owner still approves the rendered bytes' hash (**Signing**, step 2).
    The test phone, which used s + 1, still needs s + 2 if the canary
-   fails (§10.1 "If the canary fails").
+   fails (§10.1 "If the canary fails"). Its costs: it **narrows owner
+   decision #8536 a** ("the signed bytes published"): for a failed
+   canary or any other `unserved` serial, the signed document is never
+   published, only its manifest bytes (rebuildable from the record) and
+   its log entry, so choosing (d) also accepts that narrowing; and until
+   publication `sig` exists only in the sign step's file and its backup
+   (**Signing**, step 8), so losing both spends the serial.
 
    **Recommendation: (d)**; the text of this section, §10.1 and
    VAULT-MESSAGING §13.9 follows it, and changes with this choice. It
@@ -2052,7 +2103,9 @@ Ground Control handles; 5 to 8 are new and have no decision yet.
    which shares no outage with email.
 7. **Who opens the PRs to the code-owned paths** (new; no decision yet).
    These are the intent PR, the completion PR (step 8) and the
-   `vault/manifests/` PR, and any other change to those paths. With CODEOWNERS
+   `vault/manifests/` PR (under choice 3 (a) to (c); under (d) the
+   publication PR), the PR that marks a row `unserved`, and any other
+   change to those paths. With CODEOWNERS
    naming the owner's everyday account (GC #8558 b), the branch
    protection including administrators, and that account authoring
    such a PR, it cannot be approved: GitHub does not let a pull
@@ -2879,18 +2932,24 @@ VAULT-MESSAGING §11.10.1, 0.14.0):
   canary copy.
 
 If the canary fails before step 10: the manifest s+1 is never published
-(the next one is s+2); N's group is deleted; N becomes `removed` in
-the release list, without `ends_at` (no member was ever on it, so there
-is nothing to rescue and no later key admits it, §3.5), and its
-key is scheduled for deletion at once. The
-fix ships as N+1. On the test phone the tester removes the canary
-manifest (Settings → Attestation). The phone has used serial s+1, so it
-refuses the published s: a vault on an older release that it unlocked
-during the canary opens again once s+2 is published (N `removed`).
-Publish s+2 within 2 days when such a vault exists (the bound of §7.1
-choice 3 (b); under (d), the recommendation, only the test phone can
-hold s+1). The PR that marks N `removed` also marks the s+1 row
-`unserved`, so its `sig` never reaches `master` (§7.1, choice 3 (d)).
+(the next one is s+2). At once, **a PR of its own** marks the s+1 row
+`unserved`, so its `sig` never reaches `master` (§7.1, choice 3 (d))
+and the 7-day `unpublished` alarm cannot fire for it; it does not wait
+for s+2. N's group is deleted (that PR, or a later one, drops N's
+`host`), and its key is scheduled for deletion at once. N stays
+`candidate` in `releases` until s+2: a `removed` release is rendered
+into the manifest and a `candidate` is not, so marking N `removed` on
+`master` earlier would break the rule that the served s is an exact
+render of the release list. N becomes `removed`, without `ends_at` (no
+member was ever on it, so there is nothing to rescue and no later key
+admits it, §3.5), through s+2's scoped `release_patch`, applied at
+s+2's publication. The fix ships as N+1. On the test phone the tester
+removes the canary manifest (Settings → Attestation). The phone has
+used serial s+1, so it refuses the published s: a vault on an older
+release that it unlocked during the canary opens again once s+2 is
+published (N `removed`). Publish s+2 within 2 days when such a vault
+exists (the bound of §7.1 choice 3 (b); under (d), the recommendation,
+only the test phone can hold s+1).
 
 ### 10.2 Hotfix
 
@@ -3120,7 +3179,7 @@ release's method until its sealing key is deleted.
 | W9 | Staging stand-up, release S1/S2, hardware tests, capacity measurement, retirement drill (7 days wall time) | both | 3 d |
 | W10 | Production release 1 with the canary (blocked on the signed Android build and on W12's sign step, below), RUNBOOK "Vault" section | both | 2 d |
 | W11 | Release notes on every channel (§7, owner request 2026-10-10): `log` and log `notes` required in every channel; the staging log; check:manifest for both logs; notice email links (§3.5) and per-stage log URLs; the S1–S9 backfill; MEMBER-API "Vault release notices" and RUNBOOK ("Staging", "Adding a release") updated as built. The app's side is ANDROID-PLAN 0.1.31 | vettid.org, vettid-android | 1.5 d |
-| W12 | The release transparency log (§7.1, 0.1.37): the intent PR and the `master` check, the DSSE envelope, the timestamp, the `dsse` entry and the offline check against `vault/release-log/<channel>/`; `tlog` in the served document; `signed`, `vault/manifests/` and their `check:manifest` rules; vectors (a served document, and each failure the apps must refuse; a v2 one only under §7.1 choice 1 (b) or (c)), live ones from the staging instance and mutation-only ones under a synthetic test log key, test manifest key and TrustedRoot (VAULT-MESSAGING §16), with the deliberate staging entries the monitor reports named as expected, kept in vettid.org `testdata/release-log/` with a SOURCE.md as the one source both apps copy (VAULT-MESSAGING §16); the monitor, its notices and alarms, and its second channel; CODEOWNERS and the branch protection as a repository ruleset (the owner sets the latter); staging first, then production (production on the owner's go); RUNBOOK "Publishing a manifest" and the monitor's alarms. The apps' side is ANDROID-PLAN 0.1.151 and IOS-PLAN 0.1.93, shipped only after the channel's cutover serial is served | vettid.org, vettid-vault (`vaultctl manifest sign` makes the envelope and both signatures, key B's YubiKey path included, §7.1), votes, vettid-android, vettid-ios | 4–6 d |
+| W12 | The release transparency log (§7.1, 0.1.37): the intent PR and the `master` check, the DSSE envelope, the timestamp, the `dsse` entry and the offline check against `vault/release-log/<channel>/`; `tlog` in the served document; `signed` (with the scoped `release_patch` and `sig_sha256`), `vault/manifests/` only under §7.1 choice 3 (a) to (c), and their `check:manifest` rules, including the refusal of the synthetic test keys; vectors (a served document, and each failure the apps must refuse; a v2 one only under §7.1 choice 1 (b) or (c)), live ones from the staging instance and mutation-only ones under a synthetic test log key, test manifest key and TrustedRoot (VAULT-MESSAGING §16), with the deliberate staging entries the monitor reports named as expected, kept in vettid.org `testdata/release-log/` with a SOURCE.md as the one source both apps copy (VAULT-MESSAGING §16); the monitor, its notices and alarms, and its second channel; CODEOWNERS and the branch protection as a repository ruleset with branches required to be up to date (the owner sets the latter), and a check of how the branch `protected` flag reads under rulesets alone; the update of W10-READINESS steps 9–12 to this flow (done in its 0.1.15); staging first, then production (production on the owner's go); RUNBOOK "Publishing a manifest" and the monitor's alarms. The apps' side is ANDROID-PLAN 0.1.151 and IOS-PLAN 0.1.93, shipped only after the channel's cutover serial is served | vettid.org, vettid-vault (`vaultctl manifest sign` makes the envelope and both signatures, key B's YubiKey path included, §7.1), votes, vettid-android, vettid-ios | 4–6 d |
 
 About 25–30 engineering days, plus the Android dependency for W10.
 W4 can go any time; W2 and W3 can run beside W1; W5–W8 follow W3.
