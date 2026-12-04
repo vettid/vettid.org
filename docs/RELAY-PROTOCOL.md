@@ -1,6 +1,6 @@
 # VettID Relay Protocol
 
-**Version:** 0.14.1 (draft)
+**Version:** 0.14.2 (draft)
 **Status:** Pre-implementation draft for review
 
 ## 1. Purpose & design principles
@@ -326,6 +326,17 @@ follow this, rounds it up.
   owner was offline, the wait is usually none. An owner that follows
   the no-flag rule below instead needs nothing more: that rule also
   gives `iat` ≥ T.
+- (0.14.2) **A T too far ahead is unreadable.** An honest T is at most
+  about 90 s after the relay's answer (§6.10). The owner reads the
+  time on its own clock as the answer arrives (A). A T later than
+  A + 180 s (those 90 s plus §4.1's 90 s of skew) is treated as a
+  field it cannot parse: the no-flag rule below. The owner MUST NOT
+  keep that T or wait for it, and SHOULD record it as a relay fault.
+  So no single answer can
+  hold off the owner's tokens, its rotation or its recovery beyond
+  the no-flag rule's wait, and a time outside RFC 3339's years
+  (for example the year 10000 after rounding up) never reaches the
+  owner's state.
 - **Flag set, field absent:** no unexpired token the owner minted for
   the id is refused because of a deletion or a removal. Other refusals,
   such as the denylist or expiry, still apply.
@@ -619,6 +630,11 @@ the rotate, and for an older tombstone usually in the past. Tokens with
   - **What it can't read:** a marker with any value other than `true`
     counts as no marker. A field it cannot parse, or a field with no
     marker, counts as if neither were there: the no-flag rule.
+  - (0.14.2) **A T too far ahead:** as at registration (§6.1), a T
+    later than the owner's clock at the answer plus 180 s is a field
+    it cannot parse (the no-flag rule), is never kept or waited for,
+    and SHOULD be recorded as a relay fault. Of several answers, only
+    values within that bound count.
 
 ### 6.8 Blob transfer (files up to relay blob limit)
 
@@ -2055,6 +2071,15 @@ Properties:
 The push gateway API is specified separately.
 
 ## 10. Changelog
+
+- **0.14.2** — 2026-12-04 (erratum, owner choice a in GC #23094,
+  from the blind pair on vettid/vettid-vault#355): a
+  `tokens_not_before` later than the owner's clock at the answer plus
+  180 s is unreadable (the no-flag rule), at registration (§6.1) and
+  at rotation (§6.7). It is never kept or waited for, and is recorded
+  as a relay fault. Before this, one far-future value from a faulty or
+  hostile relay could stall the owner's rotation, recovery and token
+  minting for good. No wire change.
 
 - **0.14.1** — 2026-11-25, with VAULT-MESSAGING 0.94.1 (erratum, from
   vettid/vettid-relay#38): §7.2's backoff exception also covers the
