@@ -1244,6 +1244,44 @@
         ],
         "security": "none"
       }
+    },
+    {
+      "release": 37,
+      "status": "candidate",
+      "pcr0": "f1eb26898e00ce9ee0980405845d20893028fbe4cc0625aea7b27dabc3aeeaedbe68d0195f434ce1e3cf205f712f3e54",
+      "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
+      "pcr2": "b4983ef097720c4a910d4cfe620eec0cca5307d3a3071a5d1ed640540ced7e651c11bf457431e93ff551cddde1e9f741",
+      "seal_key": "",
+      "admitted_pcr0s": [
+        "d820a8f3d3887ae300d42e396b2aa550e70a91ad4180cbb2b30d5120c575786a1a251b56c8e4092938736ab6e3633219",
+        "a65e9238633989f59af1d163fb6616c9f6a9391cbb7130b55676733047ce1618ffd638829f447997e0b3139ce14ea99a",
+        "7d9c299db485f6addb44087b30d7c50195d27749278fbc2b65241c1532c0ee7392780db0b11d5ba81c09a59247b19168",
+        "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b",
+        "9f25afa20758ebd3668020b4e028c2990379d77a489158faabbba139fdb8460868d78852d6c0798f845df790ceeeece8"
+      ],
+      "notes": "https://staging.vettid.org/security/releases/37/",
+      "host": {
+        "tag": "release/staging/37",
+        "source_commit": "9daa71f0604b6f5df2c85f3086018bd4024e56db",
+        "measurements_sha256": "3816e8ba49698b3146e22211876bc2672c31bc0c4258bcc5ce346fc9eab9426a",
+        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
+        "nitro_cli_version": "1.5.0",
+        "base_ami": "ami-04048e843b318bc37",
+        "ami_revision": 0,
+        "min_instances": 0,
+        "max_instances": 2
+      },
+      "log": {
+        "summary": "Release 37 asks you on your phone every time an agent uses an item under an \"ask\" rule.",
+        "changes": [
+          "An agent sharing rule set to \"ask\" now asks you each time the agent wants to use an item it covers, not only when the item is first shared. Rules set to share automatically work as before.",
+          "When an \"ask\" rule and an automatic rule both cover an item, your vault asks.",
+          "Nothing else changes from release 36.",
+          "Time scale: 1 day = 1 hour (staging)",
+          "Built from vettid-vault commit 9daa71f (tag release/staging/37) and independently rebuilt on 2026-12-04 with a matching PCR0."
+        ],
+        "security": "none"
+      }
     }
   ]
 }
