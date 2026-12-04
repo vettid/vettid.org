@@ -37,9 +37,10 @@ export const SNACKS_RATE_LIMITS = {
  *
  * The table holds demo values only (two random keys per session, which
  * the HMAC check needs raw; encrypted at rest by DynamoDB's default) and
- * the log's daily salt; sessions expire after 24 hours, a salt about 48
- * hours after its day starts (it is retained on a stack
- * delete, as every table here, and then empties itself). The HTTP API's own URL is public, so
+ * the log's daily salt. Sessions expire after 24 hours, a salt an hour
+ * after its UTC day ends; DynamoDB deletes expired items usually within a
+ * few days. The table is retained on a stack delete, as every table
+ * here, and then empties itself. The HTTP API's own URL is public, so
  * the Lambda refuses requests without CloudFront's origin-verify header.
  *
  *   npx cdk deploy VettidOrgSnacksStack

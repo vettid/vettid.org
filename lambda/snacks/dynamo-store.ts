@@ -10,7 +10,7 @@ import {
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { Attempt, Counters, LIMITS, OUTCOMES, SessionRecord, Snack, SnackStore, StoreBusy, WriteResult, emptyCounters, outcomeCounter } from './core';
-import { SALT_BYTES, SaltStore, newSalt } from './request-log';
+import { SALT_BYTES, SALT_CALL_TIMEOUT_MS, SaltStore, newSalt } from './request-log';
 
 /**
  * The snack store in one DynamoDB table (pk, sk; TTL attribute `ttl`, in
@@ -25,8 +25,9 @@ import { SALT_BYTES, SaltStore, newSalt } from './request-log';
  *
  * Every session item expires with its session (24 h); DynamoDB's TTL can
  * lag, so every read and write also checks the session's age itself. A
- * day's salt expires about 48 h after the day starts; it is only ever
- * looked up by today's date.
+ * day's salt expires an hour after its UTC day ends (DynamoDB deletes
+ * expired items usually within a few days); it is only ever looked up by
+ * today's date.
  *
  * A failed condition (a cap, a used challenge, a gone session) and a
  * conflict with a concurrent write on the same item are told apart: a
@@ -257,7 +258,7 @@ export class DynamoStore implements SnackStore, SaltStore {
   async daySalt(day: string, expiresMs: number): Promise<Buffer> {
     const key = { pk: `SALT#${day}`, sk: 'SALT' };
     const read = async () => {
-      const r = await this.ddb.send(new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true }));
+      const r = await this.ddb.send(new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true }), { abortSignal: AbortSignal.timeout(SALT_CALL_TIMEOUT_MS) });
       const v = r.Item?.salt;
       const b = typeof v === 'string' ? Buffer.from(v, 'base64') : undefined;
       return b && b.length === SALT_BYTES ? b : undefined;
@@ -270,7 +271,7 @@ export class DynamoStore implements SnackStore, SaltStore {
         TableName: this.tableName,
         Item: { ...key, salt: salt.toString('base64'), ttl: DynamoStore.ttl(expiresMs) },
         ConditionExpression: 'attribute_not_exists(pk)',
-      }));
+      }), { abortSignal: AbortSignal.timeout(SALT_CALL_TIMEOUT_MS) });
       return salt;
     } catch (e) {
       if (DynamoStore.classify(e) !== 'condition') throw e;

@@ -65,29 +65,29 @@ export const methodCode = (m: string | undefined): string => {
   return METHODS.includes(u) ? u : 'other';
 };
 
-export const MAX_PATH = 64;
+/** Segments past this many are not shaped one by one: the shape ends in `/…`. */
+export const MAX_SEGMENTS = 6;
 const ID_SEGMENT = /^[A-Za-z0-9_-]{22}$/;
-/**
- * A longer token-like segment: a key is 43 base64url characters and a
- * proof 44 base64 ones, so a client that puts either in the path never
- * gets it logged.
- */
-const TOKEN_SEGMENT = /^[A-Za-z0-9_+=%.-]{16,}$/;
+/** The only path text ever logged as is: the router's own words. */
+const KNOWN_SEGMENTS = new Set(['api', 's', 'claim', 'sessions', 'history', 'challenge', 'gpu', 'root', 'cookie']);
 
 /**
- * The path's shape: `/api/s/:id/gpu`, `/api/claim/:id`. Every 22-character
- * id-like segment (session, claim, challenge) becomes `:id`, every longer
- * token-like one `:tok`; non-printable characters are dropped, then it is
- * cut to 64 characters. The query string is never part of it (rawPath).
+ * The path's shape: `/api/s/:id/gpu`, `/api/claim/:id`. An allowlist: the
+ * router's own words are kept, a valid id where the router takes one
+ * (`/api/s/<id>`, `/api/claim/<id>`) becomes `:id`, and every other
+ * segment becomes `:x`, so no text a client put in the path (a key, a
+ * proof or a piece of one, an email, an address) is ever logged. Past
+ * 6 segments the shape ends in `/…`. Never the query string (rawPath).
  */
 export function pathShape(rawPath: string | undefined): string {
-  // eslint-disable-next-line no-control-regex
-  const printable = String(rawPath ?? '/').replace(/[^\x20-\x7e]/g, '');
-  const shaped = printable
-    .split('/')
-    .map((s) => (ID_SEGMENT.test(s) ? ':id' : TOKEN_SEGMENT.test(s) ? ':tok' : s))
-    .join('/');
-  return (shaped || '/').slice(0, MAX_PATH);
+  const segs = String(rawPath ?? '/').split('/').slice(1);
+  if (segs.length === 0) return '/';
+  const shaped = segs.slice(0, MAX_SEGMENTS).map((seg, i) => {
+    if (seg === '') return '';
+    if (i === 2 && segs[0] === 'api' && (segs[1] === 's' || segs[1] === 'claim') && ID_SEGMENT.test(seg)) return ':id';
+    return KNOWN_SEGMENTS.has(seg) ? seg : ':x';
+  });
+  return `/${shaped.join('/')}${segs.length > MAX_SEGMENTS ? '/…' : ''}`;
 }
 
 /**
@@ -111,7 +111,8 @@ export function clientClass(userAgent: string | undefined): ClientClass {
 export function bodyBucket(event: Pick<APIGatewayProxyEventV2, 'body' | 'isBase64Encoded'>): BodyBucket {
   const b = event.body;
   if (!b) return '0';
-  const n = event.isBase64Encoded ? Math.floor((b.length * 3) / 4) : Buffer.byteLength(b);
+  // Base64: the decoded length, padding counted out.
+  const n = Buffer.byteLength(b, event.isBase64Encoded ? 'base64' : 'utf8');
   if (n === 0) return '0';
   if (n <= 256) return '<=256';
   if (n <= 1024) return '<=1k';
@@ -166,11 +167,17 @@ export interface SaltStore {
 
 export const SALT_BYTES = 32;
 export const newSalt = (): Buffer => randomBytes(SALT_BYTES);
-/** A day's salt is deleted (DynamoDB TTL) about this long after the day starts. */
-export const SALT_TTL_MS = 48 * 3600_000;
+/**
+ * A day's salt expires (DynamoDB TTL) an hour after its UTC day ends.
+ * DynamoDB deletes expired items usually within a few days; the salt is
+ * only ever looked up by today's date, so a late delete is never used.
+ */
+export const SALT_TTL_AFTER_DAY_MS = 25 * 3600_000;
 /** The longest a request waits for the salt before logging `who: "?"`. */
 export const SALT_WAIT_MS = 250;
-/** After a failed salt read, the store is left alone this long (each request logs `who: "?"`). */
+/** The longest one DynamoDB call for the salt may take (aborted after). */
+export const SALT_CALL_TIMEOUT_MS = 1000;
+/** After a failed or slow salt read, the store is left alone this long (each request logs `who: "?"`). */
 export const SALT_RETRY_MS = 10_000;
 
 export const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
@@ -180,7 +187,9 @@ export const pseudonym = (salt: Buffer, ip: string): string => createHmac('sha25
 
 /**
  * Day salts, cached per instance for their day. Never throws: a salt that
- * cannot be read or created in time gives `?`.
+ * cannot be read or created in time gives `?`. A read that is slow is
+ * given up on (and tried again after SALT_RETRY_MS), so a hung store
+ * costs at most SALT_WAIT_MS per request for a moment, not all day.
  */
 export class Pseudonyms {
   private day?: string;
@@ -194,7 +203,15 @@ export class Pseudonyms {
     private readonly waitMs = SALT_WAIT_MS,
   ) {}
 
-  private saltFor(t: number): Promise<Buffer | undefined> {
+  private giveUp(day: string, p: Promise<unknown> | undefined) {
+    // Only for the day and the read it was about: a stale day's settle
+    // never touches the new day's state.
+    if (this.day !== day) return;
+    if (p && this.pending === p) this.pending = undefined;
+    if (!this.salt) this.failedUntil = this.now() + SALT_RETRY_MS;
+  }
+
+  private saltFor(t: number): { day: string; p: Promise<Buffer | undefined> } {
     const day = utcDay(t);
     if (this.day !== day) {
       this.day = day;
@@ -202,35 +219,44 @@ export class Pseudonyms {
       this.pending = undefined;
       this.failedUntil = 0;
     }
-    if (this.salt) return Promise.resolve(this.salt);
-    if (t < this.failedUntil) return Promise.resolve(undefined);
+    if (this.salt) return { day, p: Promise.resolve(this.salt) };
+    if (t < this.failedUntil) return { day, p: Promise.resolve(undefined) };
     if (!this.pending) {
       const dayStart = Date.parse(`${day}T00:00:00.000Z`);
-      this.pending = this.store.daySalt(day, dayStart + SALT_TTL_MS).then(
+      const p: Promise<Buffer | undefined> = this.store.daySalt(day, dayStart + SALT_TTL_AFTER_DAY_MS).then(
         (s) => {
-          if (this.day === day && s.length === SALT_BYTES) this.salt = s;
-          this.pending = undefined;
-          return this.salt;
+          if (this.day === day && s.length === SALT_BYTES) {
+            this.salt = s;
+            if (this.pending === p) this.pending = undefined;
+            return s;
+          }
+          this.giveUp(day, p);
+          return undefined;
         },
         () => {
-          if (this.day === day) this.failedUntil = this.now() + SALT_RETRY_MS;
-          this.pending = undefined;
+          this.giveUp(day, p);
           return undefined;
         },
       );
+      this.pending = p;
     }
-    return this.pending;
+    return { day, p: this.pending };
   }
 
   /** The address's pseudonym for today, or `?`. */
   async who(ip: string | undefined): Promise<string> {
     if (!ip) return '?';
     try {
-      const pending = this.saltFor(this.now());
+      const { day, p } = this.saltFor(this.now());
       let timer: NodeJS.Timeout | undefined;
-      const timeout = new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), this.waitMs); });
-      const salt = await Promise.race([pending, timeout]);
+      const timedOut = Symbol('timeout');
+      const timeout = new Promise<typeof timedOut>((r) => { timer = setTimeout(() => r(timedOut), this.waitMs); });
+      const salt = await Promise.race([p, timeout]);
       clearTimeout(timer);
+      if (salt === timedOut) {
+        this.giveUp(day, p);
+        return '?';
+      }
       return salt ? pseudonym(salt, ip) : '?';
     } catch {
       return '?';

@@ -176,18 +176,20 @@ Item names are at most 64 characters (the address's id is 22).
   challenges, and each recorded attempt's time, snack and outcome.
   Everything expires 24 hours after the session starts (DynamoDB TTL, and
   the service checks the age itself). Besides the sessions, one item per
-  UTC day: the log's salt (below), deleted about 48 hours after the day
-  starts.
+  UTC day: the log's salt (below), which expires an hour after its day
+  ends (DynamoDB deletes expired items usually within a few days).
 - **The service's log** (CloudWatch, 2 weeks), to see whether and how
   people try to abuse the machine: one JSON line per request, plus
   Lambda's own start/end lines. Its fields (`LogLine` in
   `lambda/snacks/request-log.ts`), each a fixed code or a shape:
   - `method` (`GET`, `POST`, ... or `other`);
-  - `path`, the path's shape: `/api/s/:id/gpu`, `/api/claim/:id`. Every
-    22-character id-like segment becomes `:id` and every longer token-like
-    one (16+ characters, as a key or proof would be) `:tok`; non-printable
-    characters are dropped and it is cut to 64 characters. Never the query
-    string;
+  - `path`, the path's shape: `/api/s/:id/gpu`, `/api/claim/:id`. An
+    allowlist: the router's own words (`api`, `s`, `claim`, `sessions`,
+    `history`, `challenge`, `gpu`, `root`, `cookie`) are kept, a valid id
+    where the router takes one (`/api/s/<id>`, `/api/claim/<id>`) becomes
+    `:id`, and every other segment becomes `:x`, so no text a client puts
+    in the path (a key, a proof or a piece of one, an email, an address) is
+    logged. Past 6 segments it ends in `/…`. Never the query string;
   - `route`, `status` and `outcome` (as before);
   - `reason`, why a request was refused: `method`, `not_found`,
     `body_too_large`, `body_not_json`, `body_not_object`, `no_session`,
@@ -206,10 +208,18 @@ Item names are at most 64 characters (the address's id is 22).
     characters of HMAC-SHA-256(the day's salt, the address). The same
     address has the same `who` all day (UTC) on every Lambda instance, and
     an unrelated one the next day. The salt is 32 random bytes per UTC day
-    in the table (`SALT#<day>`, created by a conditional put, deleted by
-    TTL about 48 hours after the day starts), cached per instance; it is
-    never logged. If it cannot be read or created within 250 ms, `who` is
-    `?` and the request goes on.
+    in the table (`SALT#<day>`, created by a conditional put), cached per
+    instance and never logged. Its TTL is an hour after its day ends;
+    DynamoDB deletes expired items usually within a few days, and the
+    service only ever looks up today's. If the salt cannot be read or
+    created within 250 ms, `who` is `?` and the request goes on; each
+    DynamoDB call for it is aborted after 1 s, and after a failure or a
+    slow read the store is left alone for 10 s.
+
+    While a day's salt exists, someone who can read both the table and
+    the logs could recover that day's IPv4 addresses from `who` (there are
+    only 2^32 to try). Only the account's admins can read both. Once the
+    salt is deleted, `who` cannot be linked to an address.
   - `error`, the error's name, on a 500.
 
   Never a key, proof, claim secret, challenge, body, header value, salt or

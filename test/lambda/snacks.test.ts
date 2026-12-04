@@ -6,7 +6,7 @@ import { createApp } from '../../lambda/snacks/app';
 import { DATA_PREFIX, KEY_CATEGORY, LIMITS, MAX_ITEM_NAME, PRIZE_ART, PRIZE_LIMITS, StoreBusy, decodeProof, hmac, keyItemName, proofMatches, signedData } from '../../lambda/snacks/core';
 import { CONFLICT_RETRIES, DynamoStore } from '../../lambda/snacks/dynamo-store';
 import { MemoryStore } from '../../lambda/snacks/memory-store';
-import { LOG_FIELDS, MAX_PATH, Pseudonyms, SALT_TTL_MS, SALT_WAIT_MS, bodyBucket, clientClass, pathShape, pseudonym, viewerAddress } from '../../lambda/snacks/request-log';
+import { LOG_FIELDS, MAX_SEGMENTS, Pseudonyms, SALT_RETRY_MS, SALT_TTL_AFTER_DAY_MS, SALT_WAIT_MS, bodyBucket, clientClass, pathShape, pseudonym, viewerAddress } from '../../lambda/snacks/request-log';
 
 const ORIGIN = 'https://snacks.vettid.org';
 const T0 = Date.parse('2026-12-05T16:00:00.000Z');
@@ -555,7 +555,7 @@ describe('the request log line', () => {
   const lines = () => logs.map((l) => JSON.parse(l));
   const last = () => lines()[lines().length - 1];
 
-  it('the path is its shape: ids replaced, unknown paths kept but cut, cleaned and with ids replaced', () => {
+  it('the path is its shape: the router\'s words, :id where it takes an id, :x for everything else', () => {
     expect(pathShape('/api/sessions')).toBe('/api/sessions');
     expect(pathShape(`/api/claim/${ID}`)).toBe('/api/claim/:id');
     expect(pathShape(`/api/s/${ID}`)).toBe('/api/s/:id');
@@ -563,16 +563,39 @@ describe('the request log line', () => {
     expect(pathShape(`/api/s/${ID}/gpu`)).toBe('/api/s/:id/gpu');
     expect(pathShape(`/api/s/${ID}/root/challenge`)).toBe('/api/s/:id/root/challenge');
     expect(pathShape(`/api/s/${ID}/cookie`)).toBe('/api/s/:id/cookie');
-    const long = `/wp-admin/\u0001\u007f${ID}/x\ny/${'a'.repeat(10)}/${'b'.repeat(10)}/${'c'.repeat(10)}/${'d'.repeat(10)}/end`;
-    const shaped = pathShape(long);
-    expect(shaped).toHaveLength(MAX_PATH);
-    expect(shaped.startsWith('/wp-admin/:id/xy/aaaaaaaaaa/')).toBe(true);
-    expect(shaped).not.toMatch(/[^\x20-\x7e]/);
-    expect(shaped).not.toContain(ID);
-    // A key or a proof put in the path is never kept.
-    const key = 'k'.repeat(43);
-    expect(pathShape(`/api/s/${ID}/gpu/${key}`)).toBe('/api/s/:id/gpu/:tok');
+    expect(pathShape(`/api/s/${ID}/`)).toBe('/api/s/:id/');
+    // An id anywhere else, and every unknown word, is :x.
+    expect(pathShape(`/wp-admin/\u0001${ID}/${ID}/x\ny/a/b/c/d/end`)).toBe('/:x/:x/:x/:x/:x/:x/…');
+    expect(pathShape(`/api/x/${ID}`)).toBe('/api/:x/:x');
+    expect(pathShape('/.env')).toBe('/:x');
+    expect(pathShape(`/api/s/${ID}/gpu/challenge/a/b/c`).split('/')).toHaveLength(MAX_SEGMENTS + 2);
     expect(pathShape(undefined)).toBe('/');
+    expect(pathShape('/')).toBe('/');
+  });
+
+  it('no text a client puts in the path is logged: keys, proofs (also split on "/"), emails, addresses', async () => {
+    const key = 'Kq3_x-Zr8vB2nL0pW5tY7uA1cE4gI6kM9oQsUwXyZab'; // 43 base64url characters
+    const proof = 'Q2x+aGVs/bG8gd29y+bGQgZm9y/IHRoZSBw+cm9vZjE='; // 32 bytes, standard base64 with / and +
+    expect(Buffer.from(proof, 'base64')).toHaveLength(32);
+    expect(proof).toMatch(/\//);
+    expect(proof).toMatch(/\+/);
+    const probes = [
+      `/api/claim/${key}~`, `/api/claim/id:${key}`, `/api/Bearer ${key}`, `/api/Bearer%20${key}`, `/api/s/${key},`,
+      `/api/s/${ID}/gpu/${key}`, `/api/s/${ID}/gpu/${proof}`, `/api/s/${ID}/${proof}`, `/api/${encodeURIComponent(proof)}`,
+      '/api/s/alice@example.com', '/api/claim/203.0.113.45', '/203.0.113.45/gpu',
+    ];
+    const secrets = [key, proof, 'alice@example.com', '203.0.113.45'];
+    for (const p of probes) await app(event('GET', p));
+    const all = logs.join('\n');
+    for (const secret of secrets) {
+      for (let i = 0; i + 4 <= secret.length; i += 1) {
+        const piece = secret.slice(i, i + 4);
+        // Only the router's own words may appear (a 4-character piece of them would be coincidence).
+        if (/^(api|claim|sessions|history|challenge|gpu|root|cookie)$/.test(piece)) continue;
+        expect([secret, piece, all.includes(piece)]).toEqual([secret, piece, false]);
+      }
+    }
+    for (const l of lines()) expect(l.path).toMatch(/^(\/(api|s|claim|sessions|history|challenge|gpu|root|cookie|:id|:x|…)?)*$/);
   });
 
   it('each route logs method, path shape, route, status, outcome, client, body size and accept', async () => {
@@ -650,6 +673,10 @@ describe('the request log line', () => {
     expect([b(undefined), b(''), b('x'), b('x'.repeat(256)), b('x'.repeat(257)), b('x'.repeat(1024)), b('x'.repeat(1025)), b('x'.repeat(4096)), b('x'.repeat(4097))])
       .toEqual(['0', '0', '<=256', '<=256', '<=1k', '<=1k', '<=4k', '<=4k', '>4k']);
     expect(b(Buffer.alloc(300).toString('base64'), true)).toBe('<=1k');
+    // Base64 counts the decoded bytes, padding out: exactly at each edge, and one over.
+    for (const [n, want] of [[1, '<=256'], [255, '<=256'], [256, '<=256'], [257, '<=1k'], [1024, '<=1k'], [1025, '<=4k'], [4096, '<=4k'], [4097, '>4k']] as const) {
+      expect([n, b(Buffer.alloc(n).toString('base64'), true)]).toEqual([n, want]);
+    }
   });
 
   it('X-Forwarded-For: the viewer entry CloudFront appended, never a leading entry the client sent', () => {
@@ -727,6 +754,52 @@ describe('the request log line', () => {
     expect((await loud(viaCloudFront('POST', '/api/sessions'))).statusCode).toBe(201);
   });
 
+  it('a hung salt read is given up after the wait and asked again after the retry pause, not held all day', async () => {
+    let calls = 0;
+    const hang = new Pseudonyms({ daySalt: () => { calls += 1; return new Promise<Buffer>(() => undefined); } }, () => clock, 20);
+    expect(await hang.who('203.0.113.45')).toBe('?');
+    expect(calls).toBe(1);
+    // Within the retry pause: no wait at all, no new read.
+    const t0 = Date.now();
+    expect(await hang.who('203.0.113.45')).toBe('?');
+    expect(Date.now() - t0).toBeLessThan(15);
+    expect(calls).toBe(1);
+    clock += SALT_RETRY_MS + 1;
+    expect(await hang.who('203.0.113.45')).toBe('?');
+    expect(calls).toBe(2);
+  });
+
+  it('a read from the day before that settles after midnight leaves the new day alone', async () => {
+    clock = Date.parse('2026-12-05T23:59:59.900Z');
+    const settle: ((b: Buffer) => void)[] = [];
+    const reject: ((e: Error) => void)[] = [];
+    const days: string[] = [];
+    const ps = new Pseudonyms({ daySalt: (day) => { days.push(day); return new Promise<Buffer>((res, rej) => { settle.push(res); reject.push(rej); }); } }, () => clock, 1000);
+    const old = ps.who('203.0.113.45');
+    clock = Date.parse('2026-12-06T00:00:00.100Z');
+    const fresh = ps.who('203.0.113.45');
+    expect(days).toEqual(['2026-12-05', '2026-12-06']);
+    // The old day's read fails late: the new day's read is untouched, not paused.
+    reject[0](new Error('late'));
+    expect(await old).toBe('?');
+    const newSalt = Buffer.alloc(32, 9);
+    settle[1](newSalt);
+    expect(await fresh).toBe(pseudonym(newSalt, '203.0.113.45'));
+    expect(await ps.who('203.0.113.45')).toBe(pseudonym(newSalt, '203.0.113.45'));
+    expect(days).toHaveLength(2);
+  });
+
+  it('the DynamoDB salt calls carry an abort signal (a hung call ends)', async () => {
+    const ddb = mockClient(DynamoDBDocumentClient);
+    ddb.on(GetCommand).resolves({ Item: { salt: Buffer.alloc(32, 3).toString('base64') } });
+    const seen: unknown[] = [];
+    const client = { send: (cmd: any, opts: any) => { seen.push(opts?.abortSignal); return (ddb as any).send(cmd); } };
+    const ds = new DynamoStore('snacks', client as unknown as DynamoDBDocumentClient);
+    expect((await ds.daySalt('2026-12-05', 0)).equals(Buffer.alloc(32, 3))).toBe(true);
+    expect(seen[0]).toBeInstanceOf(AbortSignal);
+    ddb.restore();
+  });
+
   it('after a failure the salt is asked for again, and once found it is cached for the day', async () => {
     let calls = 0;
     let fail = true;
@@ -792,13 +865,14 @@ describe('the daily salt in DynamoDB', () => {
     const a = new DynamoStore('snacks', t.client);
     const b = new DynamoStore('snacks', t.client);
     const dayStart = Date.parse('2026-12-05T00:00:00Z');
-    const [sa, sb] = await Promise.all([a.daySalt('2026-12-05', dayStart + SALT_TTL_MS), b.daySalt('2026-12-05', dayStart + SALT_TTL_MS)]);
+    const [sa, sb] = await Promise.all([a.daySalt('2026-12-05', dayStart + SALT_TTL_AFTER_DAY_MS), b.daySalt('2026-12-05', dayStart + SALT_TTL_AFTER_DAY_MS)]);
     expect(sa.length).toBe(32);
     expect(sb.equals(sa)).toBe(true);
     expect(t.calls.filter((c) => c instanceof PutCommand)).toHaveLength(2);
     const item = t.items.get('SALT#2026-12-05|SALT')!;
     expect(Object.keys(item).sort()).toEqual(['pk', 'salt', 'sk', 'ttl']);
-    expect(item.ttl).toBe((dayStart + 48 * 3600_000) / 1000);
+    // An hour after the UTC day ends.
+    expect(item.ttl).toBe(Date.parse('2026-12-06T01:00:00Z') / 1000);
     // ...so every instance's pseudonyms agree.
     const now = () => dayStart + 3600_000;
     expect(await new Pseudonyms(a, now).who('203.0.113.45')).toBe(await new Pseudonyms(b, now).who('203.0.113.45'));
