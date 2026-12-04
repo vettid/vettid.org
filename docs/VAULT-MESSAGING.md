@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.99.0
-date: 2026-12-03
+version: 0.100.0
+date: 2026-12-04
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,16 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.8, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.0: 2026-12-04, normative, owner decision of 2026-12-04 (the
+    LEASH demo dry run: an `ask` agent rule let an agent use the item
+    without a prompt). A minor version: a referral is added; nothing is
+    withdrawn. §10.11: an `ask` agent rule refers **every use** of an
+    item it includes (`item.get`, `item.use`, `item.run`,
+    `item.proxy`) to an app, within its rate limits and past them; the
+    owner decision of 2026-10-03 (an included item is read without a
+    further approval within the limits) now applies to `auto` rules
+    only. Inclusion is unchanged. No new message or field: the referral
+    is the one a reveal or a use past the limits already makes.
   - 0.99.0: 2026-12-03, **for the owner's approval** (owner decisions a,
     GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's
     decisions of 2026-12-04, GC #23178; VAULT-RELEASES
@@ -20171,12 +20181,20 @@ agent (§10.12) is that agent's grant of scope `items.read`:
   for it (as 0.6.0 required `auto` reads to name their secrets). Since
   0.23.0 an `ask` rule of the same agent that covers an item wins over
   an `auto` one (§10.12 Overlapping rules).
-- Owner decision (2026-10-03): an **included** item is read without a
-  further approval within the rule's `per_hour` and `per_day`; past
-  them, requests are referred to an app as for any grant (below), so that
-  `ask` means one prompt per item rather than one per read. (0.42.0)
-  A reveal (`item.get`) is the exception: every one is referred
-  (below, "Ways to use a secret").
+- Owner decision (2026-10-03), **for `auto` rules only since 0.100.0**:
+  an **included** item is read without a further approval within the
+  rule's `per_hour` and `per_day`; past them, requests are referred to an
+  app as for any grant (below). (0.42.0) A reveal (`item.get`) is the
+  exception: every one is referred (below, "Ways to use a secret").
+- **`ask` asks at every use** (0.100.0, owner decision of 2026-12-04,
+  replacing that of 2026-10-03 for `ask` rules): every `item.get`,
+  `item.use`, `item.run` and `item.proxy` of an item that an `ask` rule
+  of the agent includes is referred to an app, as a reveal is, within
+  the rule's `per_hour` and `per_day` (which still count it) and past
+  them alike. The member is still asked once when the item gains the
+  rule (inclusion, §10.12); then once per use. Where an `ask` and an
+  `auto` rule of the agent both include the item, `ask` wins (§10.12
+  Overlapping rules): the use is referred.
 - It never includes a `critical` item: critical items are never
   reachable by agents. `uses` counts the reads (`item.get` and
   `item.use`) of each included item; an item with no use left is no
