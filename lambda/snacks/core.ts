@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { SaltStore } from './request-log';
 
 /**
  * The LEASH snack demo (snacks.vettid.org; docs/SNACKS.md): the rules every
@@ -202,7 +203,7 @@ export class StoreBusy extends Error {
  * single use depends on is atomic in the DynamoDB implementation
  * (conditional writes), and in the in-memory one by construction.
  */
-export interface SnackStore {
+export interface SnackStore extends SaltStore {
   /** Counts one session start in this minute; false when over the per-minute cap. */
   countSessionStart(minute: number, cap: number, expiresMs: number): Promise<boolean>;
   createSession(s: SessionRecord): Promise<void>;

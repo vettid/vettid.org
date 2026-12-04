@@ -46,7 +46,17 @@ describe('VettidOrgSnacksStack', () => {
     expect(dist.Logging).toBeUndefined();
     expect(Object.keys(t.findResources('AWS::S3::Bucket'))).toHaveLength(1);
     const policy = Object.values<any>(t.findResources('AWS::CloudFront::OriginRequestPolicy'))[0].Properties.OriginRequestPolicyConfig;
-    expect(policy.HeadersConfig.Headers).toEqual(['Content-Type', 'Accept']);
+    // User-Agent for the log's coarse client class only; never the viewer's address header.
+    expect(policy.HeadersConfig.Headers).toEqual(['Content-Type', 'Accept', 'User-Agent']);
+    expect(policy.HeadersConfig.Headers).not.toContain('CloudFront-Viewer-Address');
+  });
+
+  test('the service may read and conditionally write the table (sessions and the daily log salt)', () => {
+    const tableId = Object.keys(t.findResources('AWS::DynamoDB::Table'))[0];
+    const policies = Object.values<any>(t.findResources('AWS::IAM::Policy')).flatMap((p) => p.Properties.PolicyDocument.Statement);
+    const onTable = policies.filter((st) => JSON.stringify(st.Resource).includes(tableId));
+    const actions = onTable.flatMap((st) => [].concat(st.Action));
+    expect(actions).toEqual(expect.arrayContaining(['dynamodb:GetItem', 'dynamodb:PutItem']));
   });
 
   test('/s/<id> is the session view (edge function)', () => {

@@ -1,15 +1,17 @@
+import { SaltStore, newSalt } from './request-log';
 import { Attempt, LIMITS, OUTCOMES, SessionRecord, Snack, SnackStore, WriteResult, outcomeCounter } from './core';
 
 /**
  * The snack store in memory: for the unit tests and the local dev server
  * (scripts/snacks/dev-server.ts). Same rules as dynamo-store.ts.
  */
-export class MemoryStore implements SnackStore {
+export class MemoryStore implements SnackStore, SaltStore {
   readonly sessions = new Map<string, SessionRecord>();
   readonly claims = new Map<string, string>();
   readonly challenges = new Map<string, { snack: Snack; expires_ms: number }>();
   readonly attempts = new Map<string, Attempt[]>();
   readonly minutes = new Map<number, number>();
+  readonly salts = new Map<string, Buffer>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -75,6 +77,15 @@ export class MemoryStore implements SnackStore {
     list.push({ ...a });
     this.attempts.set(sessionId, list);
     return 'ok';
+  }
+
+  async daySalt(day: string): Promise<Buffer> {
+    let s = this.salts.get(day);
+    if (!s) {
+      s = newSalt();
+      this.salts.set(day, s);
+    }
+    return s;
   }
 
   async history(sessionId: string, limit: number): Promise<Attempt[]> {

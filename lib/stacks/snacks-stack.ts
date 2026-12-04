@@ -37,8 +37,10 @@ export const SNACKS_RATE_LIMITS = {
  *
  * The table holds demo values only (two random keys per session, which
  * the HMAC check needs raw; encrypted at rest by DynamoDB's default) and
- * everything in it expires after 24 hours (it is retained on a stack
- * delete, as every table here, and then empties itself). The HTTP API's own URL is public, so
+ * the log's daily salt. Sessions expire after 24 hours, a salt an hour
+ * after its UTC day ends; DynamoDB deletes expired items usually within a
+ * few days. The table is retained on a stack delete, as every table
+ * here, and then empties itself. The HTTP API's own URL is public, so
  * the Lambda refuses requests without CloudFront's origin-verify header.
  *
  *   npx cdk deploy VettidOrgSnacksStack
@@ -86,6 +88,7 @@ export class VettidOrgSnacksStack extends cdk.Stack {
       },
       logRetention: logs.RetentionDays.TWO_WEEKS,
     }).fn;
+    // Sessions, challenges, attempts and the log's daily salt (SALT#<day>).
     table.grantReadWriteData(fn);
     originSecret.grantRead(fn);
 
@@ -136,10 +139,15 @@ export class VettidOrgSnacksStack extends cdk.Stack {
       webAclArn: webAcl.attrArn,
       apiOriginDomain: cdk.Fn.select(2, cdk.Fn.split('/', api.apiEndpoint)),
       apiOriginHeaders: { 'X-Origin-Verify': originSecret.secretValue.unsafeUnwrap() },
-      // All the service reads: the body's type, and Accept (the snack URLs
-      // answer browsers with a page, agents with JSON). CloudFront still
-      // adds X-Forwarded-For; the service ignores it and logs no address.
-      apiForwardHeaders: ['Content-Type', 'Accept'],
+      // All the service reads: the body's type, Accept (the snack URLs
+      // answer browsers with a page, agents with JSON) and User-Agent (only
+      // for the log's coarse client class; the string is never kept).
+      // Without User-Agent here CloudFront would send "Amazon CloudFront".
+      // CloudFront-Viewer-Address stays off. CloudFront always adds
+      // X-Forwarded-For; the service reads only its viewer entry, for the
+      // log's one-day pseudonym, and never logs or stores the address
+      // (lambda/snacks/request-log.ts).
+      apiForwardHeaders: ['Content-Type', 'Accept', 'User-Agent'],
       // No CloudFront access logs: no viewer address is logged or stored.
       accessLogs: false,
       // The scripts and styles keep their names between deploys, so they

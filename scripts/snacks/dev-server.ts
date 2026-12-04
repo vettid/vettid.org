@@ -43,7 +43,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   const body = await readBody(req);
   const event = {
     version: '2.0', routeKey: '$default', rawPath: path, rawQueryString: '', headers,
-    requestContext: { http: { method: req.method ?? 'GET', path } },
+    // No X-Forwarded-For here: the log's `who` is the TCP peer's pseudonym.
+    requestContext: { http: { method: req.method ?? 'GET', path, sourceIp: req.socket.remoteAddress ?? '' } },
     body: body || undefined, isBase64Encoded: false,
   } as unknown as APIGatewayProxyEventV2;
   const r = await app(event);
