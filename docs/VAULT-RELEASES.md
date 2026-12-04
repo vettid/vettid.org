@@ -338,6 +338,12 @@ changelog:
     through s+2; a backup of the served file; `replayed` matches
     `sig_sha256`; (d) narrows #8536 a; the synthetic test keys refused
     by `check:manifest`; W10-READINESS 0.1.15 follows the sign step.
+    The blind pair's round 3 fixes: a failed canary's `unserved` PR
+    deletes N's entry (with `failed_release` in the row), so no later
+    key admits N; the freeze covers rendered members only, with the
+    patched list validated at each commit; one unpublished row per
+    channel, and any unpublished row may be spent to lift the freeze;
+    §10.3 steps 2, 3 and 5 under the freeze (`null` drops an entry).
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1447,10 +1453,11 @@ earlier step:
    `deprecated`, any `retired` and `ends_at` changes). It is **scoped**:
    a JSON object keyed by release number (as a decimal string), each
    value an object holding only the new values of `status`, `ends_at`
-   and `published_at` for that release; `check:manifest` refuses a patch
-   that names a release the list lacks or any other member (so it can
-   never touch PCRs, `seal_key`, `admitted_pcr0s`, `host`, `log`,
-   `notes`, `signed_serial` or `signed`). For example
+   and `published_at` for that release, or `null` to drop a `removed`
+   entry that no live key admits (§10.3 step 5); `check:manifest`
+   refuses a patch that names a release the list lacks or any other
+   member (so it can never touch PCRs, `seal_key`, `admitted_pcr0s`,
+   `host`, `log`, `notes`, `signed_serial` or `signed`). For example
    `{"7": {"status": "active", "published_at": "2027-02-01T00:00:00Z"},
    "6": {"status": "deprecated"}}`. **The intent PR does not change
    `releases` itself**, so until publication the served document stays
@@ -1460,19 +1467,36 @@ earlier step:
    intent PR's merge commit), applies the row's `release_patch`, renders
    it with the row's `issued_at`, and requires the row's
    `manifest_sha256` to equal the hash of that render, so the owner
-   approves the bytes that will be signed, not only a hash. **While the
-   row is unpublished** (`pending`, or `logged` with neither `sig` nor
-   `unserved`), `releases`
-   changes on `master` only by that row's publication PR (§10.1 step
-   10), whose change to `releases` must equal, exactly, the row's
-   `release_patch` applied to `releases` as `master` holds it; any other
-   change to `releases` fails `check:manifest` until the row is
-   published or marked `unserved`. `releases` therefore cannot move
-   between the intent and the publication, nothing is silently undone
-   at publication, and the served bytes are again an exact render of
-   the list (chosen; not in the decisions). Adding a new candidate waits
-   for the publication. The owner approves and merges the intent PR
-   (**The record's approval**, below).
+   approves the bytes that will be signed, not only a hash.
+
+   **While the row is unpublished** (`pending`, or `logged` with
+   neither `sig` nor `unserved`), the **rendered members** of `releases`
+   are frozen: those the renderer copies into the manifest
+   (`renderManifest`, `lib/vault/release-list.ts`), namely which
+   non-candidate entries exist and, for each, its number, PCRs,
+   `seal_key`, status, dates and `notes`. They change on `master` only
+   by that row's publication PR (§10.1 step 10), whose rendered members
+   must equal, exactly, those of the row's `release_patch` applied to
+   `releases` as `master` holds it; any other change to them fails
+   `check:manifest` until the row is published, marked `unserved`, or
+   (before step 6) `abandoned`. Members that are not rendered (`host`,
+   `rescue`, `min_instances`, `ami_revision`, a candidate's entry and
+   its `seal_key` fill, `admitted_pcr0s` of a candidate) change freely,
+   through normal review. At every commit while the row is unpublished,
+   `master`'s list **with the patch applied** must pass the release-list
+   validation, so a patch that would leave, say, a `removed` entry with
+   `host` is refused at the intent PR, before signing, not at
+   publication. So nothing is silently undone at publication, and the
+   served bytes are again an exact render of the list (chosen; not in
+   the decisions).
+
+   **One unpublished row per channel**: `check:manifest` refuses a
+   second intent row while one is unpublished. An urgent change or a
+   hotfix that needs a rendered member first lifts the freeze: any
+   unpublished `logged` row may be marked `unserved` in its own PR, and
+   a `pending` row not yet submitted `abandoned`, both with the owner's
+   approval; its serial is spent. The owner approves and merges the
+   intent PR (**The record's approval**, below).
 3. **Check `master`, before every signing.** Fetch `origin/master` and
    confirm it holds the row with `state` `pending`, this `serial`, this
    `key_id` and this `manifest_sha256`. If it doesn't, stop. This check
@@ -1624,9 +1648,13 @@ never has both.)
   (§10.1 step 10), or `unserved: true` (choice 3 (d), which this text
   follows; under (a) to (c) `sig` is filled in with the row).
 - `unserved: true` marks a serial that is never published: step 7's
-  failure (added when the row completes), a lost `sig` (step 8), or,
-  under choice 3 (d), a failed canary (added in a PR of its own as soon
-  as the canary fails, §10.1 "If the canary fails"). Such a row has no served file and no `vault/manifests/`
+  failure (added when the row completes), a lost `sig` (step 8),
+  lifting the freeze for an urgent change or a hotfix (**Signing**,
+  step 2), or, under choice 3 (d), a failed canary (added in a PR of
+  its own as soon as the canary fails, which also deletes the failed
+  release's entry and records it in the row as `failed_release`,
+  `{"release": N, "pcr0": "<hex>"}`, for audit; §10.1 "If the canary
+  fails"). Such a row has no served file and no `vault/manifests/`
   file, never gets `sig`, and `check:manifest` refuses a served file or
   a `vault/manifests/` file for its serial. It is exempt from the 7-day
   publication rule and from the `unpublished` alarm (chosen; not in the
@@ -1648,9 +1676,15 @@ never has both.)
     release list at the commit that adds the row, with the row's
     `release_patch` applied and its `issued_at` (**Signing**, step 2);
   - a `release_patch` is scoped (a known release, `status`, `ends_at`
-    and `published_at` only), and while a row is unpublished,
-    `releases` changes only by its publication PR, by exactly its
-    `release_patch` (**Signing**, step 2);
+    and `published_at` only, or `null` for a droppable `removed` entry);
+    at most one unpublished row per channel; while it is unpublished,
+    the rendered members of `releases` change only by its publication
+    PR, by exactly its `release_patch`, and `master`'s list with the
+    patch applied passes the release-list validation (**Signing**,
+    step 2); and no later candidate's `seal_key` is filled while a
+    candidate that an unpublished row's patch makes `active` is still a
+    candidate (CDK synth likewise refuses to create that key; §10.1 "If
+    the canary fails");
   - rows are only added or moved forward across the file's git history:
     never removed, and a filled member never changed, and only the
     moves above;
@@ -2875,7 +2909,7 @@ job's vault deletion. Order (W4):
 | 6 | Deploy `VettidOrgVaultStack` (creates the key); `vaultctl keycheck` against the draft manifest | owner | key ARN in `vault/releases/prod.json` |
 | 7 | Deploy `VettidOrgVaultRelease<N>Stack` (AMI with EIF verified against measurements; group min 0, canary 1) | owner | instance |
 | 8 | Hardware self-test on the canary host (`vault-parent -selftest` against the host stack's deletable smoke key), then normal start | SSM | PASS report |
-| 9 | Canary: sign manifest `serial` s+1 with N `active` (§7.1: the owner first approves and merges its `pending` row, whose `release_patch` makes N `active` while the release list on `master` stays unchanged; the sign step then signs, logs it in Rekor, and the completed row, with `sig_sha256` and without `sig` (§7.1 choice 3 (d)), goes to `master` before the canary starts) but **do not publish**; the served document goes only to the test phone; the registry row is `canary`, routed only for flagged test members (W8 adds this to the member API); canary member enrolls into N, unlocks, locks; the oldest live release's canary vault moves into N (§11.3); soak 24 h | owner, test device | canary report |
+| 9 | Canary: sign manifest `serial` s+1 with N `active` (§7.1: the owner first approves and merges its `pending` row, whose `release_patch` makes N `active` while the rendered members of the release list on `master` stay unchanged; the sign step then signs, logs it in Rekor, and the completed row, with `sig_sha256` and without `sig` (§7.1 choice 3 (d)), goes to `master` before the canary starts) but **do not publish**; the served document goes only to the test phone; the registry row is `canary`, routed only for flagged test members (W8 adds this to the member API); canary member enrolls into N, unlocks, locks; the oldest live release's canary vault moves into N (§11.3); soak 24 h | owner, test device | canary report |
 | 10 | Publish: in one PR, apply the row's `release_patch` to the release list (N `active`, N−1 `deprecated`, any `retired`/`ends_at` changes), add the row's `sig`, and commit the signed manifest with its `tlog` (§7.1) and the release log entry; `deploy:site`; manifest sync updates routing | owner | live |
 | 11 | Previous release group to minimum 0; the always-on minimum moves to N (O7) | owner | |
 | 12 | In-app prompts follow from the manifest, with What's new from the log (ANDROID-PLAN §4); no email for a routine release | — | |
@@ -2932,24 +2966,31 @@ VAULT-MESSAGING §11.10.1, 0.14.0):
   canary copy.
 
 If the canary fails before step 10: the manifest s+1 is never published
-(the next one is s+2). At once, **a PR of its own** marks the s+1 row
-`unserved`, so its `sig` never reaches `master` (§7.1, choice 3 (d))
-and the 7-day `unpublished` alarm cannot fire for it; it does not wait
-for s+2. N's group is deleted (that PR, or a later one, drops N's
-`host`), and its key is scheduled for deletion at once. N stays
-`candidate` in `releases` until s+2: a `removed` release is rendered
-into the manifest and a `candidate` is not, so marking N `removed` on
-`master` earlier would break the rule that the served s is an exact
-render of the release list. N becomes `removed`, without `ends_at` (no
-member was ever on it, so there is nothing to rescue and no later key
-admits it, §3.5), through s+2's scoped `release_patch`, applied at
-s+2's publication. The fix ships as N+1. On the test phone the tester
-removes the canary manifest (Settings → Attestation). The phone has
-used serial s+1, so it refuses the published s: a vault on an older
-release that it unlocked during the canary opens again once s+2 is
-published (N `removed`). Publish s+2 within 2 days when such a vault
-exists (the bound of §7.1 choice 3 (b); under (d), the recommendation,
-only the test phone can hold s+1).
+(the next one is s+2). At once, **a PR of its own**:
+- marks the s+1 row `unserved`, so its `sig` never reaches `master`
+  (§7.1, choice 3 (d)) and the 7-day `unpublished` alarm cannot fire
+  for it;
+- **deletes N's entry** from the release list (with its `host`, so no
+  deploy can rebuild N's stack), and records N's number and PCR0 in the
+  row as `failed_release`, for audit. A candidate is not rendered, so
+  the served s stays an exact render of the list, and staging's list
+  already has such gaps.
+
+It does not wait for s+2. N's group goes with the next deploy, and N's
+key is scheduled for deletion at once, as the retirement role. **No
+later key admits N**: §6.2 admits every earlier release that is not
+`removed` when a key is created (`lib/vault/release-list.ts`), and N's
+entry is gone before N+1's key can be created, since no later
+candidate's key is created while N is a candidate that an unpublished
+row makes `active` (§7.1, the `check:manifest` rules). No member was
+ever on N, so there is nothing to rescue. The fix ships as N+1. On the
+test phone the tester removes the canary manifest (Settings →
+Attestation). The phone has used serial s+1, so it refuses the
+published s: a vault on an older release that it unlocked during the
+canary opens again once s+2 is published, a manifest that may list the
+same releases as s. Publish s+2 within 2 days when such a vault exists
+(the bound of §7.1 choice 3 (b); under (d), the recommendation, only
+the test phone can hold s+1).
 
 ### 10.2 Hotfix
 
@@ -2970,15 +3011,20 @@ with the notice job sending the emails of §3.5 automatically:
 2. At D: check that a rescue of N has a target (N's PCR0 is in the
    `admitted_pcr0s` of the newest `active` release; `vault:manifest
    sign` refuses the manifest otherwise, §3.5); set `removed`, keeping
-   `ends_at`; publish; delete the release stack (instances
-   stop; `available` false; API 410) and drop the entry's `host`; as the
-   retirement role,
+   `ends_at`, through the row's `release_patch`, and drop the entry's
+   `host` in the intent PR (not rendered; the validation refuses
+   `removed` with `host`, and §7.1 checks the patched list at the
+   intent PR, before signing); publish; deploy, which deletes the
+   release stack (instances stop; `available` false; API 410; a deploy
+   made between the intent PR and the publication deletes it early,
+   which is harmless once D has passed); as the retirement role,
    `aws kms schedule-key-deletion --key-id <arn> --pending-window-in-days 30`;
    the deadline email goes out.
 3. Rescue (D … D+30), on a member's request: as the retirement role,
    `cancel-key-deletion`, `enable-key`; give N's entry in the release
    list its `host` again together with `rescue: true` and deploy the
-   release stack (0.1.24: the entry stays `removed`, the manifest does
+   release stack (members that are not rendered, so this is allowed
+   while a manifest row is unpublished, §7.1; 0.1.24: the entry stays `removed`, the manifest does
    not change and nothing is signed; the validation allows `host` on a
    `removed` entry only with `rescue: true`, and that only while the
    key of the newest `active` release admits N); set
@@ -3001,7 +3047,10 @@ with the notice job sending the emails of §3.5 automatically:
    release.
 4. D+30: the key is deleted; the final email; D+37 the cleanup job deletes
    the stored objects and rows of vaults still sealed to N.
-5. Drop N from the manifest once no live key admits it.
+5. Drop N from the manifest once no live key admits it: a rendered
+   change, so it rides a manifest's `release_patch` as `"N": null`
+   (§7.1, **Signing**, step 2), applied at that manifest's publication.
+   Only a candidate's entry (never rendered) is dropped by a normal PR.
 
 ## 11. Testing
 
