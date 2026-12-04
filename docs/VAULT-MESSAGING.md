@@ -38,8 +38,11 @@ changelog:
     `item.proxy`) to an app, within its rate limits and past them; the
     owner decision of 2026-10-03 (an included item is read without a
     further approval within the limits) now applies to `auto` rules
-    only. Inclusion is unchanged. No new message or field: the referral
-    is the one a reveal or a use past the limits already makes.
+    only. An `ask` rule covers an item it matches whether the item is
+    included, pending or declined there (owner decision a). Decision
+    step 2, the windows, the referral cap, `each` and the referred-run
+    list say so. Inclusion is unchanged. No new message or field: the
+    referral is the one a reveal or a use past the limits already makes.
   - 0.99.0: 2026-12-03, **for the owner's approval** (owner decisions a,
     GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's
     decisions of 2026-12-04, GC #23178; VAULT-RELEASES
@@ -20154,7 +20157,8 @@ grant: { "grant_id": "<ULID>", "agent_id": "<device id>", "version": 1, "scope":
   grant allows without approval, in windows that start at the first such
   request; for an `auto` or `items.read` grant they default to 60 and
   1,000, and they are refused for any other `ask` grant. Requests an app
-  approved are not counted.
+  approved are not counted, except (0.100.0) a use under an `ask` agent
+  rule: it is counted when it is referred, within the windows (below).
 - `expires_at` is optional, in the future and at most 365 days ahead (an
   `items.read` grant: its rule's `expires_at`, §10.12); an expired grant
   matches nothing and is dropped. `status_ttl` (60–3,600 s,
@@ -20189,12 +20193,17 @@ agent (§10.12) is that agent's grant of scope `items.read`:
 - **`ask` asks at every use** (0.100.0, owner decision of 2026-12-04,
   replacing that of 2026-10-03 for `ask` rules): every `item.get`,
   `item.use`, `item.run` and `item.proxy` of an item that an `ask` rule
-  of the agent includes is referred to an app, as a reveal is, within
-  the rule's `per_hour` and `per_day` (which still count it) and past
-  them alike. The member is still asked once when the item gains the
-  rule (inclusion, §10.12); then once per use. Where an `ask` and an
-  `auto` rule of the agent both include the item, `ask` wins (§10.12
-  Overlapping rules): the use is referred.
+  of the agent **covers** is referred to an app, as a reveal is, within
+  the rule's `per_hour` and `per_day` (which count it but do not bound
+  it) and past them alike, up to the referral cap (below). An `ask` rule
+  covers an item while it is in force and the item matches it (§10.12),
+  whether the item is included, pending or declined there (owner
+  decision of 2026-12-04, a): so an item an `auto` rule includes is
+  referred too once an `ask` rule of the agent matches it, and `ask`
+  wins (§10.12 Overlapping rules). The member is still asked once when
+  the item gains the rule (inclusion, §10.12); then once per use. The
+  vault checks this again when it executes the request: a use the
+  member did not approve is refused (`forbidden`).
 - It never includes a `critical` item: critical items are never
   reachable by agents. `uses` counts the reads (`item.get` and
   `item.use`) of each included item; an item with no use left is no
@@ -20213,7 +20222,11 @@ request meets:
    starts or extends the scope's cooldown;
 2. an `auto` grant, or an `items.read` grant whose rule includes the
    item (for `catalog`, any `items.read` grant), within both of its
-   windows: it **allows** the request and counts it on that grant;
+   windows: it **allows** the request and counts it on that grant
+   (0.100.0: unless the request is an `item.get`, `item.use`, `item.run`
+   or `item.proxy` of an item an `ask` rule of the agent covers, below
+   "`ask` asks at every use": that one is counted as here and then
+   **referred**, step 3);
    since 0.23.0, for `item.get` and `item.use`, only if **every**
    `items.read` grant of the agent whose rule includes the item is
    within both of its windows, and it counts the read on each of them
@@ -20246,7 +20259,10 @@ bounded per agent:
   the hour the member gets a high-priority feed item
   (`leash.referrals_limited`). Twenty prompts an hour is already more
   than a person answers with care; more would train the member to
-  approve without reading.
+  approve without reading. (0.100.0) Every use under an `ask` agent rule
+  is a referral, so the cap, not the rule's `per_hour`, bounds such uses
+  in practice; uses past it are throttled and count toward suspension
+  (below).
 - **Suspension.** **30 refusals** (refused or throttled) **within an
   hour** suspend the agent: all of its grants are paused (its requests
   are throttled, and referred ones are not executed on approval), it is
@@ -20366,7 +20382,8 @@ item's settings allow for its task:
     without a final `.exe`, no two entries are equal, and no bare name
     equals an absolute entry's last path element (`bad_request`
     otherwise). Empty means unbound. `each` (default
-    `true`) refers every run to an app; it can be `false` only when
+    `true`) refers every run to an app (0.100.0: under an `ask` agent
+    rule every run is referred whatever `each` says, §10.11); it can be `false` only when
     `programs` is not empty, and even then a run of a shell or an
     interpreter is referred (below).
   - (0.91.0) **Program strings.** A `program` (an entry's or a run's)
@@ -20596,7 +20613,8 @@ item's settings allow for its task:
   - (0.85.3) **What approving a fingerprint means.** Approving a run
     flagged `program_unrecorded` or `program_changed` lets later runs of
     that exact file, at that path, go unasked when the item's settings
-    allow (`each: false`). The approval screen says so.
+    allow (`each: false`) and (0.100.0) no `ask` rule of the agent covers
+    the item. The approval screen says so.
   - (0.85.3) **Settings that change while a run waits.** When the
     approval of an `item.run` arrives and the item's settings'
     `version` is no longer the one the run was decided under, the vault
@@ -20750,7 +20768,10 @@ item's settings allow for its task:
   that may relax this are a later change, GC #15815); an `item.proxy` always; an
   `item.get` always, every reveal asked on its own (owner decision of
   2026-10-18; it replaces, for agents' reveals, the 2026-10-03 rule
-  that `ask` means one prompt per item, not per read).
+  that `ask` means one prompt per item, not per read); and (0.100.0)
+  every `item.get`, `item.use`, `item.run` and `item.proxy` of an item
+  an `ask` rule of the agent covers (the 2026-10-03 rule now holds for
+  `auto` rules only).
 - (0.91.0) **Pins, as built.**
   - Recording a pin needs no unlock window: the member's approval of
     the flagged run is the decision. The pin is exactly the approved
