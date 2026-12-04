@@ -142,6 +142,10 @@ export class VettidOrgSnacksStack extends cdk.Stack {
       apiForwardHeaders: ['Content-Type', 'Accept'],
       // No CloudFront access logs: no viewer address is logged or stored.
       accessLogs: false,
+      // The scripts and styles keep their names between deploys, so they
+      // revalidate on every visit: a cached session.js once drew a QR for a
+      // slot the service had renamed (cookie -> gpu, 2026-12-04).
+      revalidate: ['*.js', '*.css'],
     });
 
     new cdk.CfnOutput(this, 'Url', { value: `https://${host}/` });
