@@ -373,7 +373,10 @@ changelog:
     how `check:manifest` tells an entry added after a failed-release
     record (the first parent of the commit that adds it); the PR is
     green and approved before `cdk destroy`; §7's member list names
-    `signed` and `failed_releases`.
+    `signed` and `failed_releases`. Final pair: choice 4's start point
+    as a procedure (T = key creation − 24 h, S by a verified binary
+    search, recorded in the monitor's state); the sign step's account
+    defined and added to W12; two leftover sentences.
     Owner decisions #23178 folded in: §7.1 "Open choices" becomes
     "Owner decisions of 2026-12-04"; the v2 profile, v2 scans and v2
     text are removed; `vault/manifests/` (choice 3 (a) to (c)) is gone;
@@ -1627,8 +1630,8 @@ staging: its staging instance):
   ship, and the minimum app version moves past the builds that don't
   (§5.2; dropping a root, below, is the exit when a supported build
   can't move); (3) only then does the sign step log to the new key or
-  shard, and the served `tlog` moves. This works for v1, whose old key
-  keeps its `validFor.end`;
+  shard, and the served `tlog` moves. Step (1) relies on the new root
+  keeping the old key, with its `validFor.end`, which v1 roots do;
 - **dropping a root** (owner, 2026-12-04, GC #23178, choice 2 (a)): a build that
   cannot be updated would otherwise block publication for good, so the
   owner may drop a root from the supported set by a decision, recorded
@@ -1768,11 +1771,13 @@ the record alone:
   required check, **branches required to be up to date** before
   merging (so the merge commit's tree is the one CI checked), with no
   bypass, administrators included. GitHub does not let a pull request's
-  author approve it, so the sign step's account, which is not a code
-  owner, opens each PR to those paths (the intent PR, the completion PR,
+  author approve it, so the **sign step's account** opens each PR to those paths (the intent PR, the completion PR,
   the publication PR, a PR that marks a row `unserved`, and any other
   change to them), and the owner approves it (owner, 2026-12-04, GC #23178,
-  choice 7 (a)).
+  choice 7 (a)). That account is a GitHub account used only by the sign
+  step (`scripts/vault/manifest.ts`), never named in CODEOWNERS, with
+  write access to vettid.org and no admin; it cannot approve, so every
+  PR it opens needs the owner's approval.
 - **No automation holds repository admin.** Once an account only the owner
   uses exists (a setup action of the owner, GC #8558; not a choice, and
   nothing here waits for it), no automation or sign-step account holds
@@ -1798,8 +1803,9 @@ the record alone:
   published (a failed canary, step 7's failure) is marked `unserved`
   and never has its `sig` or document on `master`. Its manifest bytes
   can still be rebuilt from public data (the record, above), so anyone
-  can see what it listed, but nobody can feed it to an app. Anyone can
-  then see what a phone could have trusted. `check:manifest` checks that
+  can see what it listed, but nobody can feed it to an app. So every
+  manifest a phone could have trusted is public: a published one in the
+  served file's history, an unpublished one as its rebuildable bytes. `check:manifest` checks that
   each committed served file's manifest bytes hash to its row's
   `manifest_sha256`, that its entry is the row's, and that every PCR0
   and sealing key it lists is in the channel's release list.
@@ -1845,7 +1851,8 @@ The log protects members from the first production build.
   version), so an iOS-pinned key leaves the set by an owner decision,
   recorded in the PR that removes it.
 - **Logs.** Every log that a supported app build of the channel accepts
-  (**Which logs**, above): the channel's v1 log, all its shards.
+  (**Which logs**, above): the channel's v1 log, each shard from its
+  start point (*Its method*, "Where a scan starts").
 
 *Notices.* The owner gets a **notice for every new entry** under a
 manifest key (GC #8536), naming the channel, the log, the entry, its
@@ -1927,15 +1934,29 @@ as its known entries. Per log:
   choice 5 (a)): the possible miss is stated under "Not guaranteed",
   and a full scan of production v1, from the start point below, is
   added if the canary ever fails.
-- **Staging v1:** a full scan of every shard.
-- **Where a scan starts** (owner, 2026-12-04, GC #23178, choice 4 (b)): from a
-  verified checkpoint from before the key could first be used, bounded
-  by the key's creation date, not from index 0. Staging's scan is
-  bounded by the staging key's. A production scan, if one is added,
-  is bounded by key A's (its creation date and its CloudTrail Sign
-  events) and key B's (a YubiKey with no CloudTrail events, so only its
-  creation date; vaultctl's record of each signing shows what VettID
-  signed, not what a thief did).
+- **Staging v1:** a full scan of each shard from its start point
+  (below) onward.
+- **Where a scan starts** (owner, 2026-12-04, GC #23178, choice 4 (b)),
+  per key and per shard. Rekor v1 serves only its current checkpoint,
+  so the start is found by search, not read from an old checkpoint:
+  1. **T** = the key's creation time minus 24 hours: KMS `CreationDate`
+     for key A and the staging key; for key B (a YubiKey with no
+     CloudTrail events), the date the owner records in the PR that pins
+     it. A production scan, if one is added, uses the earlier of key A's
+     and key B's T. vaultctl's record of each signing shows what VettID
+     signed, not what a thief did, so it does not move T.
+  2. Take the shard's **current checkpoint**, verified under the pinned
+     log key and consistent with the stored checkpoint pin.
+  3. **S** = the lowest global index whose entry's `integratedTime` is
+     at or after T, found by binary search over entries fetched by
+     index; each probe's SET and inclusion proof are verified against
+     that checkpoint. `integratedTime` is only roughly in index order
+     (entries are integrated in batches), hence the 24-hour margin in T.
+  4. A shard that ended before T is skipped; a shard begun after T is
+     scanned from its index 0.
+  5. S, T, the tree ID, the probes' evidence (their entries, SETs and
+     proofs) and the checkpoint are recorded in the monitor's state, and
+     change only by a PR the owner approves.
 - **Caps:** each scanned log has its own cap per run, separate from the
   searches, so a busy log cannot starve the others. Work left over
   carries to the next run, and `scan lag` reports a scan that falls
@@ -2021,10 +2042,11 @@ section left open, and the text above follows them:
    record, **The bytes become public**; VAULT-MESSAGING §13.9). For
    such a serial the signed document is never published, only its
    manifest bytes (rebuildable from the record) and its log entry.
-4. **Where the monitor's scan starts** (choice 4 (b), GC #8593). From a
-   verified checkpoint from before the key could first be used, bounded
-   by the key's creation date, with the log's alarms degraded until the
-   backlog clears (*Its method*, *When*).
+4. **Where the monitor's scan starts** (choice 4 (b), GC #8593). From
+   the lowest index whose integrated time is at or after the key's
+   creation minus 24 hours, found by a verified binary search and
+   recorded with its evidence, with the log's alarms degraded until the
+   backlog clears (*Its method*, "Where a scan starts"; *When*).
 5. **How production's v1 log is watched** (choice 5 (a)). By the search
    of Rekor's index, with its canary; the possible miss is stated under
    "Not guaranteed", and a full scan is added if the canary fails.
@@ -3117,7 +3139,7 @@ release's method until its sealing key is deleted.
 | W9 | Staging stand-up, release S1/S2, hardware tests, capacity measurement, retirement drill (7 days wall time) | both | 3 d |
 | W10 | Production release 1 with the canary (blocked on the signed Android build and on W12's sign step, below), RUNBOOK "Vault" section | both | 2 d |
 | W11 | Release notes on every channel (§7, owner request 2026-10-10): `log` and log `notes` required in every channel; the staging log; check:manifest for both logs; notice email links (§3.5) and per-stage log URLs; the S1–S9 backfill; MEMBER-API "Vault release notices" and RUNBOOK ("Staging", "Adding a release") updated as built. The app's side is ANDROID-PLAN 0.1.31 | vettid.org, vettid-android | 1.5 d |
-| W12 | The release transparency log (§7.1, 0.1.37): the intent PR and the `master` check, the DSSE envelope, the timestamp, the `dsse` entry and the offline check against `vault/release-log/<channel>/`; `tlog` in the served document; `signed` (with the scoped `release_patch` and `sig_sha256`), and their `check:manifest` rules, including the refusal of the synthetic test keys; vectors (a served document, and each failure the apps must refuse; v1 only), live ones from the staging instance and mutation-only ones under a synthetic test log key, test manifest key and TrustedRoot (VAULT-MESSAGING §16), with the deliberate staging entries the monitor reports named as expected, kept in vettid.org `testdata/release-log/` with a SOURCE.md as the one source both apps copy (VAULT-MESSAGING §16); the monitor (staging scanned from its start point, production searched with its canary), its notices and alarms, and its second channel (push or SMS); CODEOWNERS and the branch protection as a repository ruleset with branches required to be up to date (the owner sets the latter), and a check of how the branch `protected` flag reads under rulesets alone; the update of W10-READINESS steps 9–12 to this flow (done in its 0.1.15); staging first, then production (production on the owner's go); RUNBOOK "Publishing a manifest" and the monitor's alarms. The apps' side is ANDROID-PLAN 0.1.151 and IOS-PLAN 0.1.93, shipped only after the channel's cutover serial is served | vettid.org, vettid-vault (`vaultctl manifest sign` makes the envelope and both signatures, key B's YubiKey path included, §7.1), votes, vettid-android, vettid-ios | 4–6 d |
+| W12 | The release transparency log (§7.1, 0.1.37): the intent PR and the `master` check, the DSSE envelope, the timestamp, the `dsse` entry and the offline check against `vault/release-log/<channel>/`; `tlog` in the served document; `signed` (with the scoped `release_patch` and `sig_sha256`), and their `check:manifest` rules, including the refusal of the synthetic test keys; vectors (a served document, and each failure the apps must refuse; v1 only), live ones from the staging instance and mutation-only ones under a synthetic test log key, test manifest key and TrustedRoot (VAULT-MESSAGING §16), with the deliberate staging entries the monitor reports named as expected, kept in vettid.org `testdata/release-log/` with a SOURCE.md as the one source both apps copy (VAULT-MESSAGING §16); the monitor (staging scanned from its start point, production searched with its canary), its notices and alarms, and its second channel (push or SMS); the sign step's account (a GitHub account used only by the sign step, not a code owner, no admin; the owner creates it); CODEOWNERS and the branch protection as a repository ruleset with branches required to be up to date (the owner sets the latter), and a check of how the branch `protected` flag reads under rulesets alone; the update of W10-READINESS steps 9–12 to this flow (done in its 0.1.15); staging first, then production (production on the owner's go); RUNBOOK "Publishing a manifest" and the monitor's alarms. The apps' side is ANDROID-PLAN 0.1.151 and IOS-PLAN 0.1.93, shipped only after the channel's cutover serial is served | vettid.org, vettid-vault (`vaultctl manifest sign` makes the envelope and both signatures, key B's YubiKey path included, §7.1), votes, vettid-android, vettid-ios | 4–6 d |
 
 About 25–30 engineering days, plus the Android dependency for W10.
 W4 can go any time; W2 and W3 can run beside W1; W5–W8 follow W3.
