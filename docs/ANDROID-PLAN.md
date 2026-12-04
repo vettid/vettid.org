@@ -4,7 +4,7 @@ status: draft
 version: 0.1.151
 date: 2026-12-03
 changelog:
-  - 0.1.151: 2026-12-03, **for the owner's approval** (owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560; VAULT-MESSAGING 0.99.0 §11.10.1 "The release log check", VAULT-RELEASES 0.1.37 §7.1; IOS-PLAN 0.1.93). The app trusts a release manifest only with a valid entry in the release transparency log: a DSSE envelope over the manifest and its Rekor `dsse` entry (v1; Ed25519 checkpoints for a v2 entry, through the app's existing Ed25519, only if it is built), checked offline against a trusted root built into the app, from the channel's cutover serial (production 1, from the first build). The RFC 3161 timestamp is not checked. The attestation screen gains check line 2, "Logged publicly" (the lines after it move down by one; a refusal now comes after line 10). New §4 "The release log check" covers the pinned values and their CI checks, the messages and the tests. No production build ships without it. The attestation screen and "What the phone keeps" show and hold the log, its index and, for v1, the integrated time. The v1 entry is built; a v2 entry only if VAULT-RELEASES §7.1 "Open choices", choice 1, keeps a v2 profile (the owner's #8538 a said every build accepts v2, and Rekor v2 accepts no `dsse` entry).
+  - 0.1.151: 2026-12-03, **for the owner's approval** (owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560; VAULT-MESSAGING 0.99.0 §11.10.1 "The release log check", VAULT-RELEASES 0.1.37 §7.1; IOS-PLAN 0.1.93). The app trusts a release manifest only with a valid entry in the release transparency log: a DSSE envelope over the manifest and its Rekor `dsse` entry (v1; Ed25519 checkpoints for a v2 entry, through the app's existing Ed25519, only if it is built), checked offline against a trusted root built into the app, from the channel's cutover serial (production 1, from the first build). The RFC 3161 timestamp is not checked. The attestation screen gains check line 2, "Logged publicly" (the lines after it move down by one; a refusal now comes after line 10). New §4 "The release log check" covers the pinned values and their CI checks, the messages and the tests. No production build ships without it. The attestation screen and "What the phone keeps" show and hold the log, its index and, for v1, the integrated time. The v1 entry is built; a v2 entry only if VAULT-RELEASES §7.1 "Open choices", choice 1, keeps a v2 profile (the owner's #8538 a said every build accepts v2, and Rekor v2 accepts no `dsse` entry). The blind pair's round 1 fixes (vettid/vettid.org#706): the test vectors are marked live or mutation-only, the latter under the synthetic test log key, test manifest key and TrustedRoot of `testdata/release-log/`; tests assert the check's own reason; the v2 `validFor.end` vector only with a v2 profile; the deliberate staging entries the monitor reports are named as expected.
   - 0.1.150: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; IOS-PLAN 0.1.92). §4 "The approvals indicator", 9, *The 1 s guard*: a request screen also takes no decision for 1 s when a notification tap had to wait for a screen to go away (the app lock, the daily owner check, the vault's unlock screen, a cold start, the release gate), and when it is already open as the app lock, the daily check or the vault's unlock lifts; everything else stays live. §4 "Access requests" and decision 6: the iPhone's length rule (the preselected length never exceeds the requested one, except a request under a minute, offered as 1 minute; any row may still be chosen; Allow sends the rounded-down length) is noted as a difference until Android matches it (card #21566). No new text.
   - 0.1.149: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21443; VAULT-MESSAGING 0.98.1; IOS-PLAN 0.1.91). §4 "Video in calls (C4)": **Voice only** takes effect at once and stays pending until an update carries it, and the call is not ended (the lead's ruling #21315); "Couldn't change the call. It's still going." is shown only for a change the member asked for, once per failed change (#21380 item 8); the app feeds black frames into the enabled track when the camera is off (#21242); the camera stops when the app goes to the background, not when a system dialog covers it (#21334); while video is on the call screen holds `SecureWindow()` (owner decision a, #21358); the SDP rules of VAULT-MESSAGING 0.98.1 "Sections" (codec preferences, so no `flexfec`; the reused video section; `port 0`; no direction attribute). No new text. #21355's camera text does not apply to Android (the lead's ruling #21467): Android has no app-wide camera usage text, since the system dialog carries none, and the per-use rationale "To show your face in a call…" stays.
   - 0.1.148: 2026-11-30, for the owner's approval (owner-approved card GC #21125; the owner's decisions of Ground Control #21162: video frames under video keys of their own, no one-way video in C4, no camera-off signal, CallKit's "video" accepted; VAULT-MESSAGING 0.98.0 §10.10 "Changing a call"; CALLS-PLAN 0.1.14; IOS-PLAN 0.1.90). Video frames are encrypted under the video direction keys of VAULT-MESSAGING "Video frames", not audio's; the app derives them against the vectors of §16. §4 "Video in calls (C4)": the app side of C4 and V7, written out. A video call starts with video, and the callee answers with or without video. Video is turned on or off in a call by `call.update`, and the other member is asked before video is turned on. The camera is switched between front and back. The camera permission is asked only when video is first used, never at install, and a refusal leaves a voice call. On a Wi-Fi to mobile data change, or back, the app sends an ICE-restart `call.update` with no action by the member. The in-call screen: the remote video, a small self-view and the buttons. NEW texts, for the owner's approval, are listed in the section; each choice the spec did not force is marked "(chosen; not in the spec)". Not built; the vault, the apps and the exit test are carded.
@@ -8687,28 +8687,44 @@ VAULT-MESSAGING §11.10.1 "The release log check". On Android:
   and each file's `sha256sum` (VAULT-MESSAGING §16): a staging served
   document with a v1 `tlog` and, only if VAULT-RELEASES §7.1 "Open
   choices", choice 1, keeps a v2 profile, one with a v2 `tlog` (Ed25519
-  checkpoint). They pass. Each of these fails:
-  - `tlog` missing, too large or malformed, or an envelope whose payload
-    isn't empty as served;
-  - another `payloadType`, two signatures, or an envelope signature that
-    doesn't verify over PAE;
-  - a high-s envelope signature or `sig`, or the envelope signature as
-    (r, n − s);
-  - a body whose `payloadHash` is of other bytes, or whose signature
-    isn't the envelope's;
-  - another key, or the right key inside a certificate;
-  - a `hashedrekord` entry;
-  - a broken inclusion proof, or a proof whose size or root isn't the
-    checkpoint's;
-  - a checkpoint signed by an unpinned key, under a wrong note key ID,
-    or with another origin;
-  - a bad signed entry timestamp (v1), or one whose index or time
-    differs from the bundle's;
-  - a v2 log with a `validFor.end`, a log the root doesn't list, or a
-    v1 entry from another host;
-  - a serial below the cutover.
+  checkpoint). They pass. `SOURCE.md` marks each failing vector
+  **live** (from the staging log, or a live bundle edited where the
+  edit is the first thing the check refuses) or **mutation-only**
+  (validly signed under the synthetic test log key, test manifest key
+  and TrustedRoot in the same directory, loaded by the test in place of
+  the pinned values; release builds have no such path). Each test
+  asserts the check's own reason, not only the message, so a vector
+  cannot pass by failing an earlier signature. Each of these fails:
+  - live: `tlog` missing, too large or malformed, or an envelope whose
+    payload isn't empty as served;
+  - live: two signatures, or an envelope signature that doesn't verify
+    over PAE; mutation-only: another `payloadType`;
+  - live: a high-s envelope signature or `sig`, or the envelope
+    signature as (r, n − s);
+  - live: a body whose `payloadHash` is of other bytes, or whose
+    signature isn't the envelope's;
+  - live: another key, or the right key inside a certificate;
+  - live: a `hashedrekord` entry;
+  - live: a broken inclusion proof; mutation-only: a proof whose size
+    or root isn't the checkpoint's;
+  - live: a wrong note key ID; mutation-only: a checkpoint signed by an
+    unpinned key, with another origin, or with two matching signature
+    lines;
+  - live: a bad signed entry timestamp (v1); mutation-only: one whose
+    index, time or another field differs from the bundle's;
+  - live: a log the root doesn't list; mutation-only: a v1 entry from
+    another host; only with a v2 profile: a v2 log with a
+    `validFor.end`;
+  - live: a serial below the cutover (a staging document from before
+    it).
 
-  A log, or a key, that the pinned root lacks gives the "Update the
+  The "right key inside a certificate" and `hashedrekord` vectors are
+  entries made deliberately under the staging key. The monitor reports
+  them as `replayed` or `forgeable` (VAULT-RELEASES §7.1), and
+  `SOURCE.md` and the RUNBOOK name them as expected.
+
+  A mutation-only checkpoint with extra note lines after the root hash
+  passes. A log, or a key, that the pinned root lacks gives the "Update the
   app" message. A bundle whose RFC 3161 timestamp is broken still
   passes.
 - A canary manifest without a valid `tlog` is not installed, and an

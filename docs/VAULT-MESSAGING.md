@@ -63,6 +63,13 @@ changelog:
       (VAULT-RELEASES §7.1 "Open choices"); the v2 text of the check
       below is as the owner's decision #8538 a states it, until that
       choice is made.
+    - The blind pair's round 1 fixes (vettid/vettid.org#706): §13.9
+      says the accepted risk holds only while a canary's `sig` stays
+      off `master` (VAULT-RELEASES §7.1 choice 3 (d), recommended);
+      check 4 compares with the key `key_id` selects; the v2 parts of
+      checks 4 and 5 are marked open; §16's vectors are live or
+      mutation-only, the latter under a synthetic test log key, test
+      manifest key and TrustedRoot.
   - 0.98.1: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21443). The C4 rulings and owner decisions made since 0.98.0, written into §10.10; no rule beyond them. **As built in V7** (vettid-vault#344): the vault keeps the peer's `device_ik` with the call; a peer's offer that arrives while an earlier offer of the peer is open is dropped and not recorded; a V→D `call.update` is durable with no envelope `exp` (its `exp` and `now` are in the body); a vault answers `busy` before it looks at a stale `seq`. **The lead's rulings.** "Sections": `flexfec` is never offered, because each device sets codec preferences on the video transceiver before the offer and the answer, and a re-added video section takes the same m-line position with a new `mid` and SSRC (#21242); a `port 0` video section may list payload types without `a=rtpmap`, and any it has must be allowed (#21286); `a=sendonly`, `a=recvonly` and `a=inactive` are refused at session level and in an open video section, matched as libwebrtc matches them (#21409, from the owner's "no one-way video", #21162; open sections only, the lead's ruling #21467: a rejected `port 0` section is exempt, since the stack's own rejection carries `a=inactive`). "Video frames": the clear bytes per codec, which are `aad`; H.264 frames take the audio layout plus emulation-prevention escaping; a camera that is off has the app feed black frames into the enabled track (#21242). "Changing a call": a dropped video applies at once and stays pending, the one exception to "a refused, dropped or unanswered update changes no media" (#21315); an offerer that rolls back an answer its peer applied sends a restoring offer (#21337); a callee answered `busy` waits until it has handled a peer offer, or 30 s; a peer offer that arrives while the call connects is held until the call is active; a call is form 2 for an update only if its offer and its answer both are; "could not be changed" is told only for a change the member asked for (the lead's ruling #21380 item 8), once per failed change (#21397 item 1, #21404 item 4). The lead's rulings of #21467: the direction refusal applies to open sections only; #21355's camera text does not apply to Android. The camera and screenshot decisions are in ANDROID-PLAN 0.1.149 and IOS-PLAN 0.1.91; CALLS-PLAN 0.1.15 marks V7 built. Sections: §10.10.
   - 0.98.0: normative, 2026-11-30, for the owner's approval (owner-approved card GC #21125; the owner's four decisions of Ground Control #21162: a separate video key per direction; no one-way video in C4; no camera-off signal, black frames are enough; CallKit's "video" on the lock screen is accepted). **§10.10: video in calls, phase C4 (CALLS-PLAN §7, V7), and a new message `call.update`.** (1) `call.update`: a new SDP offer or answer inside an `active` call, for an ICE restart after a network change and for adding or dropping video. Fields `call_id`, `seq`, `role`, `media`, `sdp`; signed under the call's own device and vault keys with the transcript of form 2, a new role label (`"update-offer"`, `"update-answer"`) and `seq` bound in: no new key and no new signature scheme. Only the call's device and its peer may send it; one offer open at a time; on a glare the caller's offer wins; at most 10 offers from each side in 10 minutes; each vault checks the call, the device, the signature and `seq` before it relays, and refuses with `not_found`, `bad_request`, `busy` or `limit`. It changes no key, peer or `call_id`. (2) The media table: an audio call becomes a video call only by an update offer with video that the other side answers with video; either side may drop video; the camera never turns on by itself. (3) The "one audio section" rule becomes "Sections": one audio section and at most one video section. (4) Frame encryption: a video track is encrypted by the same cryptor and suites as audio, under **video direction keys of its own**, `k_dir_video`, one per direction, derived from `k_call` with the same HKDF and a distinct salt, so audio and video never share a GCM key (owner decision a, Ground Control #21162); rules 2, 3 and 5 of "Rules for a device" cover the video section; test vectors for `k_dir_video` and for `call.update`'s `mu` in §16. (5) Video is sized under the relay's 3 Mbit/s per allocation (CALLING-SERVICE §7.2). Also: `call.update` is a durable type that does not wake the app, passes the owner-check hold and a desktop's expired session like `call.ice`, and the audit kind `drop.call_update`. Choices the spec did not force are marked "(chosen; not in the spec)" in §10.10 "Changing a call"; ANDROID-PLAN 0.1.148 and IOS-PLAN 0.1.90 carry the app side and its NEW texts; CALLS-PLAN 0.1.14 marks V7 specified. Not built; vault, apps and the exit test are carded. Revised after the blind pair (vettid/vettid.org#686): video keys in the provider under their own participant ids; a vault accepts an offer whose `seq` is greater than the highest accepted, with `{highest}` on a stale one; the timers and late answers (`{exp}`, a rollback at `exp` + 5 s, an answer only after the vault's `{}`); one video section for the whole call; a MUST to end a call that has carried video after 12 h and an SSRC check; `call.update` named in the §8.3 lists and the video label in the suite registry; negative vectors. Second round: every update timer on the vault's clock (`now` beside `exp`); the glare `seq` rule with `prior_highest`; a `seq` jump of at most 16; `call.update` is upkeep for §8.3; late answers and the grace.
   - 0.97.1: erratum, 2026-11-30, for the owner's approval. The lead's rulings made while relay-key rotation was built (vettid-vault #337 to #340, Ground Control thread #9441), written into the text; no rule beyond them. §3.4.1 S1: toward a device, a rekey's messages are on S1's list (#20412), its `hs.init` announcing the vault's key for that device (#20438); `relay.token.refresh` waits in S1, a blob upload and a notice with no peer id are not held (#20438, #20500); a recipient suspended when its S1 ends keeps its suspension and loses its record (#20719), and a resolve that keeps it marks it `stale` with the member told (#20787 item 3, #20889). S2: an own rekey held by S1 starts again with the new key, and a device rekey straddling S2 sends its later messages with the new key (#20500). §3.4.1 "The gate": the desktops' feed item is `relay.waiting`, shown to every device (#20657 E 3). §3.4.2 RK3: an open token never names "a key P does not hold" (#20811 item 1); a token naming a key P does not hold is not deposited on (#20787 item 2, #20811 item 2). RK6: each reconnect restart spends a deposit of the reconnect token (#20678). RK7: a kept fork answer is recorded before any pin check (#20657 E 18). RK8: a carried or update token naming Q's key for P is kept (#20678). RK9: no rotation before RK9 (#20438, #20678). RK10: `timestamp_stale` and `replay_detected` are not covered (#20889 item 3); its waits hold with or without a token (#20889 item 4). RK13: the clock pauses and resumes (#20660); what does not count as hearing the peer, and a locked interval (#20787); back-to-back rotations keep the first clock (#20657 D). New RK16, readings confirmed as built (#20657 E). §7.2: the hourly bound limits an update's answer, for a connection or a device (#20657 E 13). §8.3: case 9, `drop.undelivered_key_gone` (#20787 item 2). §10.9: the feed kind `relay.waiting` (#20657 E 3) and the audit kind `drop.undelivered_key_gone`. Rule U and rule T: the readings RK16 settles are no longer "to be confirmed". The suspension at S1's end is scoped by the lead's correction #21020: a fork suspension keeps its exit, a new invitation. Sections: §3.4.1, §3.4.2, §7.2, §8.3, §10.9.
@@ -25574,14 +25581,17 @@ key_id = hex(SHA-256(SubjectPublicKeyInfo DER of the public key)[0:8])
        `sha256` with the value SHA-256(manifest bytes); exactly one
        signature; its `verifier` decodes to a `PUBLIC KEY` block whose
        SubjectPublicKeyInfo DER is, byte for byte, the pinned manifest
-       key. Its `signature` is base64 in the body: the app compares the
+       key that `key_id` selects (the key of step 3). Its `signature` is base64 in the body: the app compares the
        **decoded bytes** with the envelope's signature bytes, byte for
        byte, and both must be strict ASN.1 DER (no other encoding of the
        same r and s). `envelopeHash` is not used.
-     - **v2** (`dsse` 0.0.2): `payloadHash` has algorithm `SHA2_256` and
-       the digest SHA-256(manifest bytes); exactly one signature, whose
-       `verifier` holds `publicKey.rawBytes` equal, byte for byte, to
-       the pinned key's SubjectPublicKeyInfo DER, with `keyDetails`
+     - **v2** (`dsse` 0.0.2; as decision #8538 a states it, open in
+       VAULT-RELEASES §7.1 "Open choices", choice 1, and built by no app
+       before that choice is made): `payloadHash` has algorithm
+       `SHA2_256` and the digest SHA-256(manifest bytes); exactly one
+       signature, whose `verifier` holds `publicKey.rawBytes` equal,
+       byte for byte, to the SubjectPublicKeyInfo DER of the pinned key
+       that `key_id` selects, with `keyDetails`
        `PKIX_ECDSA_P256_SHA_256` and no certificate; its `content` is
        byte for byte the envelope's signature.
   5. **The log.**
@@ -25606,7 +25616,8 @@ key_id = hex(SHA-256(SubjectPublicKeyInfo DER of the public key)[0:8])
          non-empty lines (Rekor's parser allows them); they are signed
          with the rest and the app ignores them. If **two** signature
          lines match the name and key ID, the check fails.
-       - **v2, Ed25519** (every v2 log in the live roots): the origin is
+       - **v2, Ed25519** (every v2 log in the live roots; open, as in
+         check 4): the origin is
          the log's host. The key ID is the first 4 bytes of SHA-256(name
          || 0x0A || 0x01 || the 32-byte Ed25519 key), as C2SP signed
          notes define it. The signature is Ed25519 over the note text.
@@ -32057,16 +32068,28 @@ is a possible later hardening, tied to the signing of the canary
 phone's build (W10-READINESS B8), and is not done now.
 
 **The release log** (0.99.0, VAULT-RELEASES §7.1) changes what a canary
-can hide, not the accepted risk above:
+can hide. Whether it changes the accepted risk above depends on
+VAULT-RELEASES §7.1 "Open choices", choice 3, whose recommendation (d)
+the text there follows:
 - the owner approves a canary's row before it is signed;
 - it is logged when it is signed, like any serial, so its hash is
   public at once and the owner gets a notice for its entry;
-- its bytes are reconstructible from public data as soon as it is
-  logged (VAULT-RELEASES §7.1), so a canary cannot be kept secret, and
-  they are published within 7 days, and in any case once a later serial
-  is published; a canary whose row is `unserved` (its check failed after
-  the submit) has no published file, and VAULT-RELEASES §7.1 "Open
-  choices", choice 3, says how it is dealt with;
+- its manifest bytes are reconstructible from public data as soon as it
+  is logged, so what a canary lists cannot be kept secret;
+- **under (d)**, its row carries only the hash of `sig` until the
+  canary is published, and a canary that is never published (it
+  failed, or its check failed after the submit) is marked `unserved` and
+  never has its `sig` made public. `sig` is over another message than
+  the logged envelope, and only the manifest key can make it, so nobody
+  else can build a served document an app accepts. The document still
+  never leaves the owner and the canary tester before publication, so
+  the accepted risk and its mitigation above hold as they were;
+- under choice 3 (a) or (b), the row carries `sig` on `master` before
+  the canary starts, so anyone could rebuild the canary's served
+  document during the soak and move their own vault into the canary
+  release: that would void the mitigation above, and the accepted risk
+  would need the owner's decision again. Under (c) the bytes stay
+  hidden by a nonce until publication, and the mitigation holds;
 - an app that requires the log refuses a canary without a valid entry.
 
 So a manifest signed under a manifest key for a few chosen phones
@@ -36031,7 +36054,7 @@ version 7, per_tx none, per_period 2000000
   payload_sha256 (hex)       : 7bcbbf3d027952bb1a7cbafba930b385732185b8f61d4b15218a8ee7a32d58ae
 ```
 
-**§11.10.1 the release log check (0.99.0).** The one source of the test vectors for the apps' check is vettid.org `testdata/release-log/` (a served document with its `tlog`, the trusted root it verifies under, and one file per failure the apps must refuse, with their expected results), kept with a `SOURCE.md` and generated by the sign step against the staging instance (VAULT-RELEASES §7.1, W12). Each app copies the directory with its own `SOURCE.md` naming the source commit and each file's `sha256sum`, and its test reproduces every result. A vector that stops matching is a stop-and-report item; none is edited or skipped. A v2 vector exists only if VAULT-RELEASES §7.1 "Open choices", choice 1, keeps a v2 profile.
+**§11.10.1 the release log check (0.99.0).** The one source of the test vectors for the apps' check is vettid.org `testdata/release-log/` (a served document with its `tlog`, the trusted root it verifies under, and one file per failure the apps must refuse, with their expected results), kept with a `SOURCE.md` (VAULT-RELEASES §7.1, W12). `SOURCE.md` marks each vector as one of two kinds. **Live** vectors are made by the sign step against the staging instance and verified under its real TrustedRoot: the positive served document, the failures made by editing a live bundle where the edited field is the first thing the check refuses (a missing, oversized or malformed `tlog`, a non-empty payload, an envelope signature that fails or is high s or (r, n − s), two envelope signatures, a body whose `payloadHash`, signature or key differs, a broken inclusion proof, a wrong note key ID, a broken SET, a root that lacks the log), and a staging document from before the cutover (a serial below `C`). The "right key inside a certificate" and `hashedrekord` vectors are live entries made deliberately under the staging key; the monitor reports them as `replayed` or `forgeable`, and `SOURCE.md` and the RUNBOOK name their entries as expected. **Mutation-only** vectors are signed under a **synthetic test log key and test manifest key**, with a synthetic TrustedRoot, all kept in the directory and described in `SOURCE.md` (never a Sigstore or VettID key). They cover what a live log cannot produce validly signed: a checkpoint with another origin or with two matching signature lines, and one with extra note lines, which passes; a SET whose index, time or other field differs from the bundle's; a proof whose size or root is not the checkpoint's; a checkpoint signed by an unpinned key; an entry with another `payloadType` or from another host. An app's test loads the synthetic root and keys in place of the pinned ones (a test-only path; release builds have none) and asserts the check's own reason, not only the member-facing message, so no vector passes by failing an earlier signature. Each app copies the directory with its own `SOURCE.md` naming the source commit and each file's `sha256sum`, and its test reproduces every result. A vector that stops matching is a stop-and-report item; none is edited or skipped. A v2 vector, a v2 log with `validFor.end` among them, exists only if VAULT-RELEASES §7.1 "Open choices", choice 1, keeps a v2 profile.
 
 **§10.19 votes (0.81.0).** Copied from vettid/service-vault `vote/testdata/vectors.json` at `1e68f04` (main, 2026-11-18; BALLOT-PROTOCOL 0.15.0 §11; 0.90.19, before which it was `be57292`, 0.14.1, and `dc6a4d2`, 0.11.1), where the reference implementation generates them and the file is authoritative. The values are for test use only. All signatures are Ed25519 over `label ‖ message`, the label ending in its own `0x00` byte (`suite.Sign`, §4.1); `lp(x)` is a 16-bit big-endian length and `x`; values shown as hex are raw bytes, and on the wire (§6.4) they are standard base64. **The anchor bundle** (0.81.1; BALLOT-PROTOCOL 0.12.3 §11 item 3) is not generated from seeds: service-vault `vote/testdata/anchor-vector.json` is a proposal captured from the staging site with its bundle, anchor key and certificate, the RFC 3161 `timestamp` and the Sigstore staging trusted root it verifies under; copy the file as it is. A vector that stops matching is a stop-and-report item (BALLOT-PROTOCOL §11). Checked independently against this text when it was copied: every line of the first block reproduces from its inputs.
 
