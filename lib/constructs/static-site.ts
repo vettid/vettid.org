@@ -50,6 +50,12 @@ export interface StaticSiteProps {
    */
   readonly pageRoutes?: Record<string, string>;
   /**
+   * More file patterns that revalidate on every visit, like the HTML. For a
+   * site whose scripts and styles keep their names between versions, so a
+   * browser never runs last week's script against today's service.
+   */
+  readonly revalidate?: string[];
+  /**
    * Page routes with a JSON twin, e.g. `{ '/s/': '/api/s/' }`: a request
    * under the prefix whose Accept does not contain text/html (agents and
    * curl: application/json, a wildcard, or no Accept; browser navigations
@@ -396,7 +402,7 @@ function handler(event) {
     // static assets cache for a week. Each pass's include/exclude filter also
     // scopes its pruning to its own files. config.json rides in the
     // revalidating pass so it is never stale and never pruned.
-    const revalidate = ['*.html', '*.json', '*.txt', '*.xml'];
+    const revalidate = ['*.html', '*.json', '*.txt', '*.xml', ...(props.revalidate ?? [])];
     const rawKeys = wellKnownRaw.map(([name]) => `.well-known/${name}`);
     const content = s3deploy.Source.asset(props.sourceDir, { exclude: SITE_EXCLUDE });
     new s3deploy.BucketDeployment(this, 'DeployAssets', {

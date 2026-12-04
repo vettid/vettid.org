@@ -33,6 +33,14 @@ describe('VettidOrgSnacksStack', () => {
     t.hasResourceProperties('AWS::Route53::RecordSet', { Name: 'snacks.vettid.org.', Type: 'A' });
   });
 
+  test('scripts and styles revalidate on every visit, like the pages (a cached script once drew a stale QR)', () => {
+    const deps = Object.values<any>(t.findResources('Custom::CDKBucketDeployment')).map((r) => r.Properties);
+    const week = deps.find((d) => d.SystemMetadata?.['cache-control'] === 'public, max-age=604800');
+    const fresh = deps.find((d) => d.SystemMetadata?.['cache-control'] === 'no-cache, must-revalidate' && (d.Include ?? []).includes('*.html'));
+    expect(week.Exclude).toEqual(expect.arrayContaining(['*.js', '*.css']));
+    expect(fresh.Include).toEqual(expect.arrayContaining(['*.js', '*.css']));
+  });
+
   test('no CloudFront access logs and no CloudFront-Viewer-Address forwarded (no viewer address is logged or stored)', () => {
     const dist = Object.values<any>(t.findResources('AWS::CloudFront::Distribution'))[0].Properties.DistributionConfig;
     expect(dist.Logging).toBeUndefined();
