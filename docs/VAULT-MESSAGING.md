@@ -20202,8 +20202,10 @@ agent (§10.12) is that agent's grant of scope `items.read`:
   referred too once an `ask` rule of the agent matches it, and `ask`
   wins (§10.12 Overlapping rules). The member is still asked once when
   the item gains the rule (inclusion, §10.12); then once per use. The
-  vault checks this again when it executes the request: a use the
-  member did not approve is refused (`forbidden`).
+  vault checks this again when it executes an `item.use`, `item.run` or
+  `item.proxy`: one the member did not approve is refused (`forbidden`).
+  (An `item.get` is always referred by the decision; its own check at
+  execution is a later change.)
 - It never includes a `critical` item: critical items are never
   reachable by agents. `uses` counts the reads (`item.get` and
   `item.use`) of each included item; an item with no use left is no
