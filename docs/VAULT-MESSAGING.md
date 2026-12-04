@@ -20194,8 +20194,9 @@ agent (§10.12) is that agent's grant of scope `items.read`:
   replacing that of 2026-10-03 for `ask` rules): every `item.get`,
   `item.use`, `item.run` and `item.proxy` of an item that an `ask` rule
   of the agent **covers** is referred to an app, as a reveal is, within
-  the rule's `per_hour` and `per_day` (which count it but do not bound
-  it) and past them alike, up to the referral cap (below). An `ask` rule
+  the `per_hour` and `per_day` of the rules that include the item (which
+  count it but do not bound it; an `ask` rule where the item is pending
+  or declined counts nothing) and past them alike, up to the referral cap (below). An `ask` rule
   covers an item while it is in force and the item matches it (§10.12),
   whether the item is included, pending or declined there (owner
   decision of 2026-12-04, a): so an item an `auto` rule includes is
