@@ -13,7 +13,7 @@ import { LOG_FIELDS, LogLine, Pseudonyms, REASONS, Reason, bodyBucket, clientCla
  *   POST /api/sessions                      start a session
  *   GET  /api/s/{id}                        what the session is and how to get a snack (JSON)
  *   GET  /api/s/{id}/history                the last 50 attempts and the counters
- *   POST /api/s/{id}/{snack}/challenge      a single-use challenge (120 s)
+ *   POST /api/s/{id}/{snack}/challenge      a single-use challenge (300 s)
  *   GET  /api/s/{id}/{snack}                no proof: "No snack"
  *   POST /api/s/{id}/{snack}                {challenge, proof}: the snack, or "Wrong token"
  *   POST /api/claim/{claimId}               {k}: the two keys as a vault item bundle, once (the vault QR's page)

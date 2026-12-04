@@ -74,7 +74,7 @@ export const LIMITS = {
   /** Everything about a session is gone after this. */
   sessionTtlMs: 24 * 3600_000,
   /** A challenge is good for this long, once. */
-  challengeTtlMs: 120_000,
+  challengeTtlMs: 300_000,
   /** The vault QR's claim works once, within this time of the session's start. */
   claimTtlMs: 10 * 60_000,
   /**
@@ -85,7 +85,7 @@ export const LIMITS = {
   attempts: 5_000,
   /**
    * A storage backstop only: challenges a session hands out. Each is one
-   * item with a 120 s TTL. With no per-session cap, one visitor's
+   * item with a 300 s TTL. With no per-session cap, one visitor's
    * challenges cannot use up the agent's; the WAF holds each address to
    * 1,500 requests per 5 minutes (5 a second), well under the API's
    * 100 a second. Many addresses at once could still reach the API

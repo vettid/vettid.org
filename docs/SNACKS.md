@@ -45,8 +45,8 @@ claim page (Copy, Copy name).
 
 1. `POST /api/s/<session_id>/<snack>/challenge` (no body) →
    `{challenge, data, expires_at, ...}`. 128 random bits, base64url
-   (22 characters). Works **once**, within **120 seconds**, for that snack
-   only.
+   (22 characters). Works **once**, within **300 seconds** (5 minutes),
+   for that snack only.
 2. The data to sign is exactly:
 
    ```
@@ -151,7 +151,7 @@ Item names are at most 64 characters (the address's id is 22).
   always served and recorded. The vault's contract decides how many snacks
   an agent may get.
 - Challenges: no real per-session cap (a 100,000 backstop for storage);
-  each is one item that expires in 120 s. So one visitor cannot use up the
+  each is one item that expires in 300 s. So one visitor cannot use up the
   agent's challenges; many addresses at once could still reach the API
   throttle below (429s for everyone until it eases).
 - Concurrent writes on one session that conflict are retried (5 times,

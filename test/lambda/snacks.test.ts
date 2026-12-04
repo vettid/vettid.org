@@ -206,7 +206,7 @@ describe('vending', () => {
     expect(right.body.outcome).toBe('Wrong token');
   });
 
-  it('a challenge expires after 120 s', async () => {
+  it('a challenge expires after 300 s', async () => {
     const { id, gpu } = await startAndClaim();
     const ch = await call('POST', `/api/s/${id}/gpu/challenge`);
     clock += LIMITS.challengeTtlMs;
