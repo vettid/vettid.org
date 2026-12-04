@@ -175,16 +175,60 @@ Item names are at most 64 characters (the address's id is 22).
   SHA-256, whether and when it was claimed, the counters, the open
   challenges, and each recorded attempt's time, snack and outcome.
   Everything expires 24 hours after the session starts (DynamoDB TTL, and
-  the service checks the age itself).
-- **The service's log** (CloudWatch, 2 weeks): one line per request with
-  its route, status and outcome, plus Lambda's own start/end lines. No key,
-  proof, claim secret, body, header or address; the tests check it.
+  the service checks the age itself). Besides the sessions, one item per
+  UTC day: the log's salt (below), deleted about 48 hours after the day
+  starts.
+- **The service's log** (CloudWatch, 2 weeks), to see whether and how
+  people try to abuse the machine: one JSON line per request, plus
+  Lambda's own start/end lines. Its fields (`LogLine` in
+  `lambda/snacks/request-log.ts`), each a fixed code or a shape:
+  - `method` (`GET`, `POST`, ... or `other`);
+  - `path`, the path's shape: `/api/s/:id/gpu`, `/api/claim/:id`. Every
+    22-character id-like segment becomes `:id` and every longer token-like
+    one (16+ characters, as a key or proof would be) `:tok`; non-printable
+    characters are dropped and it is cut to 64 characters. Never the query
+    string;
+  - `route`, `status` and `outcome` (as before);
+  - `reason`, why a request was refused: `method`, `not_found`,
+    `body_too_large`, `body_not_json`, `body_not_object`, `no_session`,
+    `no_proof`, `challenge_malformed`, `challenge_bad` (unknown, used,
+    expired or for another snack: one conditional delete decides, so these
+    are one code), `proof_malformed`, `proof_mismatch`, `challenge_limit`,
+    `sessions_per_minute`, `claim_invalid`, `claim_used`, `claim_expired`,
+    `origin`;
+  - `client`, a coarse class from the User-Agent: `browser`, `curl`,
+    `python`, `node`, `go`, `agent-mcp` (an agent or MCP client that names
+    itself: Claude, OpenAI/ChatGPT, MCP, LangChain, ...), `other` or `none`.
+    Never the User-Agent itself;
+  - `body_bytes`: `0`, `<=256`, `<=1k`, `<=4k` or `>4k`;
+  - `accept`: `html` or `json`;
+  - `who`, a one-day pseudonym of the sender's address: the first 12 hex
+    characters of HMAC-SHA-256(the day's salt, the address). The same
+    address has the same `who` all day (UTC) on every Lambda instance, and
+    an unrelated one the next day. The salt is 32 random bytes per UTC day
+    in the table (`SALT#<day>`, created by a conditional put, deleted by
+    TTL about 48 hours after the day starts), cached per instance; it is
+    never logged. If it cannot be read or created within 250 ms, `who` is
+    `?` and the request goes on.
+  - `error`, the error's name, on a 500.
+
+  Never a key, proof, claim secret, challenge, body, header value, salt or
+  address; the tests check the serialized lines.
+- **Which address `who` is of.** CloudFront appends the viewer's address
+  (from the TCP connection) to the end of `X-Forwarded-For`, after
+  anything the client sent; API Gateway appends the CloudFront edge's,
+  which is also the HTTP API's `sourceIp`. The service drops a last entry
+  equal to `sourceIp` and takes the right-most remaining one, so entries a
+  client put in the header are ignored (`viewerAddress` in
+  `request-log.ts`, with the AWS doc links). A request refused by the
+  origin check did not come through CloudFront: its `who` is of `sourceIp`.
+  The address is used only to compute `who`, in memory.
 - **Nothing else.** No CloudFront access logs (`accessLogs: false`), no
   HTTP API access log, and no WAF log or sampled requests. No viewer
-  address is logged or stored: CloudFront's `X-Forwarded-For` still reaches
-  the service, which ignores it (it never reads or logs a header but
-  `Accept`, `Content-Type` and the origin check). No cookies, no analytics, no
-  third-party scripts or fonts.
+  address is logged or stored. CloudFront forwards only `Content-Type`,
+  `Accept` and `User-Agent` (for `client`) to the service, never
+  `CloudFront-Viewer-Address`; it adds `X-Forwarded-For` itself. No
+  cookies, no analytics, no third-party scripts or fonts.
 - The claim id and secret ride in the URL fragment, which browsers never
   send; the claim page clears it from the address bar and never shows the
   keys (masked, Copy buttons). **Open in VettID** hands the same fragment

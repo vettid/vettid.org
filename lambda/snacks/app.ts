@@ -1,9 +1,10 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import {
   DATA_PREFIX, ID_RE, KEY_CATEGORY, KEY_NAME, LABEL, NAME_SEP, PRIZE_ART, LIMITS, REFUSED, SERVED, OUTCOMES, Outcome, SECRET_RE, SLOT, SNACKS, SessionRecord, Snack, SnackStore,
-  StoreBusy, emptyCounters, id128, isSnack, keyItemName, machineAddress, proofMatches, sameText, secret256, sha256, signedData,
+  StoreBusy, decodeProof, emptyCounters, id128, isSnack, keyItemName, machineAddress, proofMatches, sameText, secret256, sha256, signedData,
 } from './core';
 import { snackPage } from './html';
+import { LOG_FIELDS, LogLine, Pseudonyms, REASONS, Reason, bodyBucket, clientClass, methodCode, pathShape, viewerAddress } from './request-log';
 
 /**
  * The snack service's routes (docs/SNACKS.md), independent of AWS so the
@@ -17,8 +18,9 @@ import { snackPage } from './html';
  *   POST /api/s/{id}/{snack}                {challenge, proof}: the snack, or "Wrong token"
  *   POST /api/claim/{claimId}               {k}: the two keys as a vault item bundle, once (the vault QR's page)
  *
- * Nothing here logs a key, a claim secret, a proof or a request body, and
- * no response but the claim's carries a key.
+ * Nothing here logs a key, a claim secret, a proof, a challenge, a request
+ * body, a header value or an address, and no response but the claim's
+ * carries a key. The log line's fields are in request-log.ts.
  */
 
 export interface AppDeps {
@@ -28,8 +30,12 @@ export interface AppDeps {
   now?: () => number;
   /** Resolves CloudFront's origin-verify value; requests without it get 403. Omitted in the dev server. */
   originSecret?: () => Promise<string>;
-  /** One structured line per request. Only the fields named here, never values from the request. */
-  log?: (line: { route: string; status: number; outcome?: Outcome; error?: string }) => void;
+  /**
+   * One structured line per request. Only the fields named in LogLine
+   * (request-log.ts), each a fixed code, a number, a path shape with its
+   * ids replaced or the one-day pseudonym: never a value from the request.
+   */
+  log?: (line: LogLine) => void;
 }
 
 type Res = APIGatewayProxyStructuredResultV2;
@@ -58,20 +64,27 @@ function header(event: APIGatewayProxyEventV2, name: string): string {
 /** Browsers ask for text/html; agents and curl (no Accept, any type, or application/json) get JSON. */
 const wantsHtml = (event: APIGatewayProxyEventV2) => header(event, 'accept').toLowerCase().includes('text/html');
 
-class BadBody extends Error {}
+class BadBody extends Error {
+  constructor(message: string, readonly reason: Reason) {
+    super(message);
+  }
+}
+
+/** Per request: why it was refused, when the code knows. Logged as `reason`. */
+interface Ctx { reason?: Reason }
 
 function readBody(event: APIGatewayProxyEventV2): Record<string, unknown> | undefined {
   if (!event.body) return undefined;
   const text = event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body;
-  if (Buffer.byteLength(text) > MAX_BODY) throw new BadBody('The request body is too large.');
+  if (Buffer.byteLength(text) > MAX_BODY) throw new BadBody('The request body is too large.', REASONS.bodyTooLarge);
   if (!text.trim()) return undefined;
   let v: unknown;
   try {
     v = JSON.parse(text);
   } catch {
-    throw new BadBody('The request body is not JSON. Send {"challenge": "...", "proof": "..."}.');
+    throw new BadBody('The request body is not JSON. Send {"challenge": "...", "proof": "..."}.', REASONS.bodyNotJson);
   }
-  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new BadBody('The request body must be a JSON object.');
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new BadBody('The request body must be a JSON object.', REASONS.bodyNotObject);
   return v as Record<string, unknown>;
 }
 
@@ -85,6 +98,7 @@ export function createApp(deps: AppDeps) {
   const { store, origin } = deps;
   const host = new URL(origin).host;
   const log = deps.log ?? (() => undefined);
+  const pseudonyms = new Pseudonyms(store, now);
 
   const urls = (id: string) => ({
     session: `${origin}/s/${id}`,
@@ -129,10 +143,11 @@ export function createApp(deps: AppDeps) {
     return json(status, { slot: SLOT[body.snack], ...body });
   }
 
-  async function startSession(): Promise<Res> {
+  async function startSession(ctx: Ctx): Promise<Res> {
     const t = now();
     const minute = Math.floor(t / 60_000);
     if (!(await store.countSessionStart(minute, LIMITS.sessionsPerMinute, t + 3 * 60_000))) {
+      ctx.reason = REASONS.sessionsBusy;
       return err(429, 'busy', 'Too many snack sessions started this minute. Try again in a minute.');
     }
     const id = id128();
@@ -157,9 +172,9 @@ export function createApp(deps: AppDeps) {
     });
   }
 
-  async function history(id: string): Promise<Res> {
+  async function history(ctx: Ctx, id: string): Promise<Res> {
     const s = await store.getSession(id);
-    if (!s) return err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
+    if (!s) return (ctx.reason = REASONS.noSession), err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
     const rows = await store.history(id, LIMITS.history);
     const c = s.counters;
     return json(200, {
@@ -178,13 +193,13 @@ export function createApp(deps: AppDeps) {
     });
   }
 
-  async function challenge(id: string, snack: Snack): Promise<Res> {
+  async function challenge(ctx: Ctx, id: string, snack: Snack): Promise<Res> {
     const c = id128();
     const t = now();
     const r = await store.issueChallenge(id, snack, c, t);
-    if (r === 'gone') return err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
+    if (r === 'gone') return (ctx.reason = REASONS.noSession), err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
     if (r === 'busy') throw new StoreBusy();
-    if (r === 'limit') return err(429, 'limit', 'This session has handed out all its challenges. Start a new session.');
+    if (r === 'limit') return (ctx.reason = REASONS.challengeLimit), err(429, 'limit', 'This session has handed out all its challenges. Start a new session.');
     return json(201, {
       challenge: c,
       data: signedData(id, snack, c),
@@ -194,9 +209,10 @@ export function createApp(deps: AppDeps) {
     });
   }
 
-  async function vend(event: APIGatewayProxyEventV2, id: string, snack: Snack, body: Record<string, unknown> | undefined): Promise<Res> {
+  async function vend(ctx: Ctx, event: APIGatewayProxyEventV2, id: string, snack: Snack, body: Record<string, unknown> | undefined): Promise<Res> {
     const s = await store.getSession(id);
     if (!s) {
+      ctx.reason = REASONS.noSession;
       return wantsHtml(event)
         ? html(404, snackPage(undefined, pageTitle(undefined, snack), LABEL[snack], SLOT[snack], 'No such snack session. Sessions last 24 hours.'))
         : err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
@@ -208,8 +224,10 @@ export function createApp(deps: AppDeps) {
     if (proof === undefined || proof === null || proof === '') {
       outcome = OUTCOMES.none;
       message = REFUSED[snack];
+      ctx.reason = REASONS.noProof;
     } else {
-      const fresh = typeof ch === 'string' && ID_RE.test(ch) && (await store.consumeChallenge(id, snack, ch, now()));
+      const wellFormed = typeof ch === 'string' && ID_RE.test(ch);
+      const fresh = wellFormed && (await store.consumeChallenge(id, snack, ch, now()));
       const key = snack === 'gpu' ? s.key_gpu : s.key_root;
       const matches = proofMatches(key, signedData(id, snack, typeof ch === 'string' ? ch : ''), proof);
       if (fresh && matches) {
@@ -217,6 +235,10 @@ export function createApp(deps: AppDeps) {
         message = SERVED[snack];
       } else {
         outcome = OUTCOMES.wrong;
+        // The code only: never the challenge or the proof.
+        ctx.reason = !wellFormed ? REASONS.challengeMalformed
+          : !fresh ? REASONS.challengeBad
+            : decodeProof(proof) ? REASONS.proofMismatch : REASONS.proofMalformed;
         message = !fresh
           ? `Wrong token: that challenge is unknown, used, expired or for another snack. POST ${urls(id).challenge(snack)} for a new one; each works once, for ${LIMITS.challengeTtlMs / 1000} seconds.`
           : `Wrong token: the proof does not match. Sign exactly the challenge's "data" string with the item "${keyItemName(snack, origin, id)}".`;
@@ -224,7 +246,7 @@ export function createApp(deps: AppDeps) {
     }
     const at = now();
     const r = await store.recordAttempt(id, { at_ms: at, snack, outcome });
-    if (r === 'gone') return err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
+    if (r === 'gone') return (ctx.reason = REASONS.noSession), err(404, 'not_found', 'No such snack session (sessions last 24 hours).');
     // Nothing is served unrecorded: a valid vend that could not be recorded is a 503, and the agent asks again.
     if (r === 'busy') throw new StoreBusy();
     // Over the attempt cap ('limit'), the answer is the same; it is just not recorded.
@@ -244,18 +266,19 @@ export function createApp(deps: AppDeps) {
     });
   }
 
-  async function claim(claimId: string, body: Record<string, unknown> | undefined): Promise<Res> {
+  async function claim(ctx: Ctx, claimId: string, body: Record<string, unknown> | undefined): Promise<Res> {
     const k = body?.k;
-    const invalid = () => err(404, 'not_found', 'This vault code is not valid.');
+    const invalid = () => ((ctx.reason = REASONS.claimInvalid), err(404, 'not_found', 'This vault code is not valid.'));
+    const used = () => ((ctx.reason = REASONS.claimUsed), err(409, 'already_claimed', 'Already claimed. The keys went to the first phone that scanned this code.'));
     if (!ID_RE.test(claimId) || typeof k !== 'string' || !SECRET_RE.test(k)) return invalid();
     const sid = await store.claimSession(claimId);
     const s = sid ? await store.getSession(sid) : undefined;
     if (!s || !sameText(sha256(k), s.claim_hash)) return invalid();
-    if (s.claimed_ms !== undefined) return err(409, 'already_claimed', 'Already claimed. The keys went to the first phone that scanned this code.');
+    if (s.claimed_ms !== undefined) return used();
     const t = now();
-    if (t >= s.created_ms + LIMITS.claimTtlMs) return err(410, 'expired', 'This vault code has expired (10 minutes). Start a new snack session.');
+    if (t >= s.created_ms + LIMITS.claimTtlMs) return (ctx.reason = REASONS.claimExpired), err(410, 'expired', 'This vault code has expired (10 minutes). Start a new snack session.');
     const won = await store.markClaimed(s.id, claimId, t);
-    if (!won) return err(409, 'already_claimed', 'Already claimed. The keys went to the first phone that scanned this code.');
+    if (!won) return used();
     // A vault item bundle (vettid://add-items): one item per key, one secret field each.
     return json(200, {
       v: 1,
@@ -269,70 +292,109 @@ export function createApp(deps: AppDeps) {
     });
   }
 
-  async function route(event: APIGatewayProxyEventV2): Promise<{ name: string; res: Res; outcome?: Outcome }> {
+  async function route(event: APIGatewayProxyEventV2, ctx: Ctx): Promise<{ name: string; res: Res; outcome?: Outcome }> {
     const method = (event.requestContext?.http?.method ?? 'GET').toUpperCase();
     const path = (event.rawPath ?? '/').replace(/\/+$/, '') || '/';
     const parts = path.split('/').slice(1); // ['api', ...]
-    if (parts[0] !== 'api') return { name: 'unknown', res: err(404, 'not_found', 'Not found.') };
+    const notFound = (): { name: string; res: Res } => ((ctx.reason = REASONS.notFound), { name: 'unknown', res: err(404, 'not_found', 'Not found.') });
+    const notAllowed = (name: string, message: string) => ((ctx.reason = REASONS.methodNotAllowed), { name, res: err(405, 'method_not_allowed', message) });
+    if (parts[0] !== 'api') return notFound();
     const get = method === 'GET' || method === 'HEAD';
     let body: Record<string, unknown> | undefined;
     try {
       body = method === 'POST' ? readBody(event) : undefined;
     } catch (e) {
-      if (e instanceof BadBody) return { name: 'bad-body', res: err(400, 'bad_request', e.message) };
+      if (e instanceof BadBody) {
+        ctx.reason = e.reason;
+        return { name: 'bad-body', res: err(400, 'bad_request', e.message) };
+      }
       throw e;
     }
 
     if (parts.length === 2 && parts[1] === 'sessions') {
-      return method === 'POST' ? { name: 'sessions', res: await startSession() } : { name: 'sessions', res: err(405, 'method_not_allowed', 'POST to start a session.') };
+      return method === 'POST' ? { name: 'sessions', res: await startSession(ctx) } : notAllowed('sessions', 'POST to start a session.');
     }
     if (parts.length === 3 && parts[1] === 'claim') {
-      return method === 'POST' ? { name: 'claim', res: await claim(parts[2], body) } : { name: 'claim', res: err(405, 'method_not_allowed', 'POST to claim.') };
+      return method === 'POST' ? { name: 'claim', res: await claim(ctx, parts[2], body) } : notAllowed('claim', 'POST to claim.');
     }
     if (parts[1] === 's' && parts.length >= 3 && ID_RE.test(parts[2])) {
       const id = parts[2];
       if (parts.length === 3) {
-        if (!get) return { name: 'describe', res: err(405, 'method_not_allowed', 'GET this URL.') };
+        if (!get) return notAllowed('describe', 'GET this URL.');
         const s = await store.getSession(id);
+        if (!s) ctx.reason = REASONS.noSession;
         return { name: 'describe', res: s ? json(200, describe(s)) : err(404, 'not_found', 'No such snack session (sessions last 24 hours).') };
       }
       if (parts.length === 4 && parts[3] === 'history') {
-        return get ? { name: 'history', res: await history(id) } : { name: 'history', res: err(405, 'method_not_allowed', 'GET this URL.') };
+        return get ? { name: 'history', res: await history(ctx, id) } : notAllowed('history', 'GET this URL.');
       }
       if (isSnack(parts[3] ?? '')) {
         const snack = parts[3] as Snack;
         if (parts.length === 5 && parts[4] === 'challenge') {
-          return method === 'POST' ? { name: 'challenge', res: await challenge(id, snack) } : { name: 'challenge', res: err(405, 'method_not_allowed', 'POST to get a challenge.') };
+          return method === 'POST' ? { name: 'challenge', res: await challenge(ctx, id, snack) } : notAllowed('challenge', 'POST to get a challenge.');
         }
         if (parts.length === 4 && (get || method === 'POST')) {
-          const res = await vend(event, id, snack, body);
+          const res = await vend(ctx, event, id, snack, body);
           const outcome = res.statusCode === 200 ? OUTCOMES.valid : res.statusCode === 401 ? OUTCOMES.none : res.statusCode === 403 ? OUTCOMES.wrong : undefined;
           return { name: 'snack', res, outcome };
         }
       }
     }
-    return { name: 'unknown', res: err(404, 'not_found', 'Not found.') };
+    return notFound();
+  }
+
+  /** What the line says about the request itself: fixed codes and the path's shape only. */
+  function describeRequest(event: APIGatewayProxyEventV2) {
+    return {
+      method: methodCode(event.requestContext?.http?.method),
+      path: pathShape(event.rawPath),
+    };
+  }
+  function aboutClient(event: APIGatewayProxyEventV2) {
+    return {
+      client: clientClass(header(event, 'user-agent')),
+      body_bytes: bodyBucket(event),
+      accept: wantsHtml(event) ? 'html' as const : 'json' as const,
+    };
   }
 
   return async function handle(event: APIGatewayProxyEventV2): Promise<Res> {
+    const req = describeRequest(event);
+    const about = aboutClient(event);
+    const ctx: Ctx = {};
+    // Writes one line; a failure to log never fails the request.
+    const emit = async (who: Promise<string>, line: Omit<LogLine, 'method' | 'path' | 'client' | 'body_bytes' | 'accept' | 'who'>) => {
+      try {
+        const full: Record<string, unknown> = { ...req, ...line, ...(ctx.reason ? { reason: ctx.reason } : {}), ...about, who: await who };
+        // Only the named fields, always in the same order.
+        log(Object.fromEntries(LOG_FIELDS.filter((f) => full[f] !== undefined).map((f) => [f, full[f]])) as unknown as LogLine);
+      } catch {
+        // Nothing: the answer matters more than its log line.
+      }
+    };
     if (deps.originSecret) {
       const given = header(event, 'x-origin-verify');
       if (!sameText(given, await deps.originSecret())) {
-        log({ route: 'origin', status: 403 });
+        // Not through CloudFront, so X-Forwarded-For is the client's own
+        // words: the pseudonym is of the TCP peer (sourceIp).
+        ctx.reason = REASONS.origin;
+        await emit(pseudonyms.who(viewerAddress(event, '')), { route: 'origin', status: 403 });
         return err(403, 'forbidden', 'Forbidden');
       }
     }
+    // Started now, awaited for the log line (at most SALT_WAIT_MS more).
+    const who = pseudonyms.who(viewerAddress(event, header(event, 'x-forwarded-for')));
     try {
-      const { name, res, outcome } = await route(event);
-      log({ route: name, status: res.statusCode ?? 200, ...(outcome ? { outcome } : {}) });
+      const { name, res, outcome } = await route(event, ctx);
+      await emit(who, { route: name, status: res.statusCode ?? 200, ...(outcome ? { outcome } : {}) });
       return res;
     } catch (e) {
       if (e instanceof StoreBusy) {
-        log({ route: 'busy', status: 503 });
+        await emit(who, { route: 'busy', status: 503 });
         return err(503, 'busy', 'The snack machine is busy. Try again (with a new challenge if you were vending).', { 'retry-after': '1' });
       }
       // The error's name only: a message could quote a value.
-      log({ route: 'error', status: 500, error: (e as Error)?.name ?? 'Error' });
+      await emit(who, { route: 'error', status: 500, error: (e as Error)?.name ?? 'Error' });
       return err(500, 'internal', 'Something went wrong. Try again.');
     }
   };

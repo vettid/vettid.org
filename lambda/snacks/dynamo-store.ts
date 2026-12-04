@@ -4,11 +4,13 @@ import {
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
+  PutCommand,
   QueryCommand,
   TransactWriteCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
 import { Attempt, Counters, LIMITS, OUTCOMES, SessionRecord, Snack, SnackStore, StoreBusy, WriteResult, emptyCounters, outcomeCounter } from './core';
+import { SALT_BYTES, SaltStore, newSalt } from './request-log';
 
 /**
  * The snack store in one DynamoDB table (pk, sk; TTL attribute `ttl`, in
@@ -19,9 +21,12 @@ import { Attempt, Counters, LIMITS, OUTCOMES, SessionRecord, Snack, SnackStore, 
  *   S#<session>  A#<ms>#<rand>  an attempt (at_ms, snack, outcome)
  *   C#<claim>    C             claim id -> session id
  *   RATE#<min>   R             sessions started in that minute
+ *   SALT#<day>   SALT          the log's daily salt (32 random bytes, UTC day)
  *
- * Every item expires with its session (24 h); DynamoDB's TTL can lag, so
- * every read and write also checks the session's age itself.
+ * Every session item expires with its session (24 h); DynamoDB's TTL can
+ * lag, so every read and write also checks the session's age itself. A
+ * day's salt expires about 48 h after the day starts; it is only ever
+ * looked up by today's date.
  *
  * A failed condition (a cap, a used challenge, a gone session) and a
  * conflict with a concurrent write on the same item are told apart: a
@@ -41,7 +46,7 @@ export interface DynamoStoreOptions {
 
 /** Retries after a conflict before the store reports busy. */
 export const CONFLICT_RETRIES = 5;
-export class DynamoStore implements SnackStore {
+export class DynamoStore implements SnackStore, SaltStore {
   constructor(
     private readonly tableName: string,
     private readonly ddb: DynamoDBDocumentClient = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
@@ -242,6 +247,37 @@ export class DynamoStore implements SnackStore {
     if (w.kind === 'ok') return 'ok';
     if (w.kind === 'busy') return 'busy';
     return this.limitOrGone(sessionId);
+  }
+
+  /**
+   * The day's log salt, shared by every instance: read it; if missing, put
+   * a new one only if still missing; if that put lost a race, read the
+   * winner's. Never logged.
+   */
+  async daySalt(day: string, expiresMs: number): Promise<Buffer> {
+    const key = { pk: `SALT#${day}`, sk: 'SALT' };
+    const read = async () => {
+      const r = await this.ddb.send(new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true }));
+      const v = r.Item?.salt;
+      const b = typeof v === 'string' ? Buffer.from(v, 'base64') : undefined;
+      return b && b.length === SALT_BYTES ? b : undefined;
+    };
+    const have = await read();
+    if (have) return have;
+    const salt = newSalt();
+    try {
+      await this.ddb.send(new PutCommand({
+        TableName: this.tableName,
+        Item: { ...key, salt: salt.toString('base64'), ttl: DynamoStore.ttl(expiresMs) },
+        ConditionExpression: 'attribute_not_exists(pk)',
+      }));
+      return salt;
+    } catch (e) {
+      if (DynamoStore.classify(e) !== 'condition') throw e;
+      const won = await read();
+      if (!won) throw new Error('day salt missing after a conflict');
+      return won;
+    }
   }
 
   async history(sessionId: string, limit: number): Promise<Attempt[]> {

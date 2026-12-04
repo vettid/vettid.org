@@ -18,7 +18,8 @@ const app = createApp({
   store: new DynamoStore(env('SNACKS_TABLE')),
   origin: `https://${env('SNACKS_HOST')}`,
   originSecret: () => secret(env('ORIGIN_VERIFY_SECRET_ARN')),
-  // Route, status and outcome only: never a header, body, key or proof.
+  // The LogLine fields only (request-log.ts): never a header value, body,
+  // key, proof, challenge, salt or address.
   log: (line) => console.log(JSON.stringify(line)),
 });
 
