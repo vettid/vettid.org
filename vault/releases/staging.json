@@ -1217,6 +1217,42 @@
         ]
       },
       "published_at": "2026-11-28T23:40:03Z"
+    },
+    {
+      "release": 36,
+      "status": "candidate",
+      "pcr0": "9f25afa20758ebd3668020b4e028c2990379d77a489158faabbba139fdb8460868d78852d6c0798f845df790ceeeece8",
+      "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
+      "pcr2": "78e98d9137bf9aa7529be51e786d8c080d525dff9a6c6465b72963cc7c5a6c8b733aa77d4c44ac2abbca872075f683aa",
+      "seal_key": "",
+      "admitted_pcr0s": [
+        "d820a8f3d3887ae300d42e396b2aa550e70a91ad4180cbb2b30d5120c575786a1a251b56c8e4092938736ab6e3633219",
+        "a65e9238633989f59af1d163fb6616c9f6a9391cbb7130b55676733047ce1618ffd638829f447997e0b3139ce14ea99a",
+        "7d9c299db485f6addb44087b30d7c50195d27749278fbc2b65241c1532c0ee7392780db0b11d5ba81c09a59247b19168",
+        "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b"
+      ],
+      "notes": "https://staging.vettid.org/security/releases/36/",
+      "host": {
+        "tag": "release/staging/36",
+        "source_commit": "d778554dcfadfa2038a2037570cf10e6147e3ae7",
+        "measurements_sha256": "dbfa0d61da343ca99b62412f16fe5411e577a8345caf70f98e00191b5c2a65ca",
+        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
+        "nitro_cli_version": "1.5.0",
+        "base_ami": "ami-04048e843b318bc37",
+        "ami_revision": 0,
+        "min_instances": 0,
+        "max_instances": 2
+      },
+      "log": {
+        "summary": "Release 36 lets your app offer automatic sharing rules for agents.",
+        "changes": [
+          "Your vault now tells your app that it never gives an agent a secret's value unless you allow that for the item. Your app can then offer \"Share automatically\" in an agent's sharing rule. Before, it offered only \"Ask me each time\", because it couldn't tell.",
+          "Nothing else changes from release 35.",
+          "Time scale: 1 day = 1 hour (staging)",
+          "Built from vettid-vault commit d778554 (tag release/staging/36) and independently rebuilt on 2026-12-04 with a matching PCR0."
+        ],
+        "security": "none"
+      }
     }
   ]
 }
