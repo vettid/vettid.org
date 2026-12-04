@@ -339,7 +339,7 @@ changelog:
     `sig_sha256`; (d) narrows #8536 a; the synthetic test keys refused
     by `check:manifest`; W10-READINESS 0.1.15 follows the sign step.
     The blind pair's round 3 fixes: a failed canary's `unserved` PR
-    deletes N's entry (with `failed_release` in the row), so no later
+    deletes N's entry (recorded as a failed release), so no later
     key admits N; the freeze covers rendered members only, with the
     patched list validated at each commit; one unpublished row per
     channel, and any unpublished row may be spent to lift the freeze;
@@ -351,6 +351,12 @@ changelog:
     entry; the patched render must hash to `manifest_sha256` at every
     commit; the missing-release check only while a row is unpublished;
     `failed_release` in the row example and the moves.
+    The blind pair's round 5 fixes: failed releases are recorded in a
+    `failed_releases` list in the release list (with or without a row);
+    a failed number is never reused, and only entries added later must
+    be numbered above it; no later candidate's entry while an earlier
+    candidate exists; the PR merges right after `cdk destroy`, with no
+    deploy in between.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1508,7 +1514,7 @@ earlier step:
    a `pending` row not yet submitted `abandoned`, both with the owner's
    approval; its serial is spent. If the row's patch makes a candidate
    N `active` (a hotfix H during N's canary, say), that PR also deletes
-   N's entry and records it as `failed_release`, as for a failed canary
+   N's entry and records it in `failed_releases`, as for a failed canary
    (§10.1), before H's key is created: H's key may not admit N, and
    while N is a candidate no later key may be created at all (below). The owner approves and merges the
    intent PR (**The record's approval**, below).
@@ -1644,8 +1650,19 @@ in serial order (a row's `issued_at` is the render's, RFC 3339):
  "dsse_sig": "<b64 DER, low s>",
  "log": "<the log's baseUrl>", "entry_id": "<the entry's ID in that log>",
  "log_index": 123456789, "integrated_time": "<RFC 3339, whole seconds>",
- "unserved": true, "failed_release": {"release": 7, "pcr0": "<96 hex>"}}
+ "unserved": true}
 ```
+
+The release list also gains `failed_releases`, one entry per failed
+release whose entry was deleted, wherever the failure happened (a
+failed canary, a hotfix that spends a canary's row, or a failure before
+any row exists, such as a failed keycheck at §10.1 step 6):
+
+```json
+"failed_releases": [{"release": 7, "pcr0": "<96 hex>", "serial": 41}]
+```
+
+(`serial` is the row whose patch made it `active`, when one exists.)
 
 (`sig` is present only from the serial's publication, and `unserved`
 only on the row of a serial that is never published, below; a row
@@ -1660,18 +1677,15 @@ never has both.)
   `log_index` is the global index in a v1 log, or the index in a v2
   log. `integrated_time` is present for v1 only (v2 entries have none).
   Later, once, a `logged` row adds either `sig`, in its publication PR
-  (§10.1 step 10), or `unserved: true`, with `failed_release` when the
-  same commit deletes the release the row's patch made `active`
-  (choice 3 (d), which this text
+  (§10.1 step 10), or `unserved: true` (choice 3 (d), which this text
   follows; under (a) to (c) `sig` is filled in with the row).
 - `unserved: true` marks a serial that is never published: step 7's
   failure (added when the row completes), a lost `sig` (step 8),
   lifting the freeze for an urgent change or a hotfix (**Signing**,
   step 2), or, under choice 3 (d), a failed canary (added in a PR of
   its own as soon as the canary fails, which also deletes the failed
-  release's entry and records it in the row as `failed_release`,
-  `{"release": N, "pcr0": "<hex>"}`, for audit; §10.1 "If the canary
-  fails"). Such a row has no served file and no `vault/manifests/`
+  release's entry and records it in `failed_releases`, for audit;
+  §10.1 "If the canary fails"). Such a row has no served file and no `vault/manifests/`
   file, never gets `sig`, and `check:manifest` refuses a served file or
   a `vault/manifests/` file for its serial. It is exempt from the 7-day
   publication rule and from the `unpublished` alarm (chosen; not in the
@@ -1699,14 +1713,17 @@ never has both.)
     PR, by exactly its `release_patch`, and `master`'s list with the
     patch applied renders to the row's `manifest_sha256` and passes the
     release-list validation (**Signing**, step 2);
-  - **no later key while an earlier candidate exists**: no candidate's
-    `seal_key` is filled while any release with a lower number is still
-    a `candidate`, and CDK synth refuses to create such a key (§10.1 "If
-    the canary fails"; this holds before the cutover too, W10-READINESS
-    steps 6–8);
-  - no entry's number is at or below a `failed_release`'s number, and
-    no entry has a `failed_release`'s PCR0; each `failed_release` names
-    the number and PCR0 of an entry that its own commit deletes;
+  - **no later candidate while an earlier one exists**: no entry for a
+    new candidate is added while any release with a lower number is
+    still a `candidate`, so no later key can be created and CDK synth
+    never fails for the whole app over one (§10.1 "If the canary
+    fails"; this holds before the cutover too, W10-READINESS steps
+    6–8);
+  - `failed_releases` only grows; each entry names the number and PCR0
+    of an entry that the same commit deletes, and its `serial`, when
+    given, names a row that is `unserved` or `abandoned`; no entry has
+    a failed release's number or PCR0, and no entry **added after** that
+    record has a lower number (entries that already exist keep theirs);
   - rows are only added or moved forward across the file's git history:
     never removed, and a filled member never changed, and only the
     moves above;
@@ -2993,16 +3010,17 @@ If the canary fails before step 10: the manifest s+1 is never published
   (§7.1, choice 3 (d)) and the 7-day `unpublished` alarm cannot fire
   for it;
 - **deletes N's entry** from the release list (with its `host`), and
-  records N's number and PCR0 in the row as `failed_release`, for
+  records N's number, PCR0 and the s+1 serial in `failed_releases`, for
   audit. A candidate is not rendered, so the served s stays an exact
   render of the list, and staging's list already has such gaps. N's
-  number is never used again (`check:manifest` refuses any entry
-  numbered at or below a `failed_release`): its tag, log page and
-  Rekor-logged s+1 belong to the failed image.
+  number is never used again (`check:manifest` refuses an entry with a
+  failed release's number, or a new entry numbered below it): its tag,
+  log page and Rekor-logged s+1 belong to the failed image.
 
-Before that PR merges, `npx cdk destroy VettidOrgVaultRelease<N>Stack`
-(RUNBOOK "Retirement"): `cdk deploy` does not delete a stack that has
-left the app. The PR does not wait for s+2. N's key is scheduled for
+`npx cdk destroy VettidOrgVaultRelease<N>Stack` runs first (RUNBOOK
+"Retirement": `cdk deploy` does not delete a stack that has left the
+app), and the PR is merged right after it; between the destroy and the
+merge, no other deploy of the app runs, so nothing rebuilds the stack. The PR does not wait for s+2. N's key is scheduled for
 deletion at once, as the retirement role. **No later key admits N**:
 §6.2 admits every earlier release that is not `removed` when a key is
 created (`lib/vault/release-list.ts`), and no later key can be created
@@ -3039,9 +3057,11 @@ with the notice job sending the emails of §3.5 automatically:
    `ends_at`, through the row's `release_patch`, and drop the entry's
    `host` in the intent PR (not rendered; the validation refuses
    `removed` with `host`, and §7.1 checks the patched list at the
-   intent PR, before signing). Before that PR merges, `npx cdk destroy
-   VettidOrgVaultRelease<N>Stack` (RUNBOOK "Retirement"; `cdk deploy`
-   does not delete a stack that has left the app): instances stop;
+   intent PR, before signing). `npx cdk destroy
+   VettidOrgVaultRelease<N>Stack` runs first (RUNBOOK "Retirement";
+   `cdk deploy` does not delete a stack that has left the app), the
+   intent PR is merged right after it, and no other deploy of the app
+   runs in between: instances stop;
    `available` false; API 410, which is harmless once D has passed.
    Publish; as the retirement role,
    `aws kms schedule-key-deletion --key-id <arn> --pending-window-in-days 30`;
