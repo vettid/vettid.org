@@ -16,7 +16,7 @@ export function snackPage(outcome: Outcome | undefined, title: string, label: st
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>${esc(title)} | VettID snacks</title>
+<title>${esc(title)} | Brawndoh! Snack Machine</title>
 <link rel="stylesheet" href="/assets/fonts.css">
 <link rel="stylesheet" href="/assets/snacks.css">
 </head>
