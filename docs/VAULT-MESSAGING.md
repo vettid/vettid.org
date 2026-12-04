@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.98.1
-date: 2026-12-01
+version: 0.99.0
+date: 2026-12-03
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -23,13 +23,68 @@ related:
   - AGENT-SEPARATE-ACCOUNT.md (0.1.5; §6, §9 Q1 a and Q9 a)
   - BALLOT-PROTOCOL.md (0.14.1; vettid/service-vault `docs/BALLOT-PROTOCOL.md` at be57292, not in this repository: the vote protocol §10.19 follows; the vectors of §16 are those of 0.14.1)
   - VAULT-ITEMS.md (0.1.2; 0.1.0 approved 2026-10-03)
-  - VAULT-RELEASES.md (0.1.34; 0.1.6 approved 2026-10-04)
+  - VAULT-RELEASES.md (0.1.37 §7.1, the release transparency log; 0.1.6 approved 2026-10-04)
   - RELEASE-UPDATES.md (0.2.0)
   - STAGING-DEVELOPMENT-PLAN.md (0.1.6; D3, D4, D5; §4 the automation CA)
   - VAULT-HOST-PROTOCOL.md (0.1.16; the enclave ↔ parent protocol as built)
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.8, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.99.0: 2026-12-03, **for the owner's approval** (owner decisions a,
+    GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's
+    decisions of 2026-12-04, GC #23178; VAULT-RELEASES
+    0.1.37 §7.1, ANDROID-PLAN 0.1.151, IOS-PLAN 0.1.93). A minor
+    version: a member is added and a check is added; nothing is
+    withdrawn.
+    §11.10.1:
+    - the served document gains `tlog`, the Sigstore bundle of the
+      manifest's Rekor `dsse` entry. Its DSSE envelope over the
+      manifest is signed by the same manifest key (payload type
+      `application/vnd.vettid.pcr-manifest+json`), and it is carried
+      with its payload left empty. The 90,112-byte limit is unchanged:
+      from the cutover, a publisher's manifest is at most 49,152 bytes.
+    - New "The release log check": the apps verify `tlog` offline
+      against a pinned trusted root, after the signature, format and
+      serial and before anything uses the manifest (any request that
+      carries `manifest_sha256`, an attestation check, a canary
+      installation).
+      - They check the envelope's signature over PAE, the entry's body
+        against the envelope and the pinned key, and inclusion under a
+        signed-note checkpoint: ECDSA, Rekor v1 only, with its signed
+        entry timestamp.
+      - Exactly one rule says which logs are accepted. The RFC 3161
+        timestamp is not checked.
+      - They refuse a manifest without a valid entry. Builds pin a
+        cutover serial per channel (production 1) and refuse manifests
+        below it. `sig` is low s.
+    - The vault, the parent and the manifest sync ignore `tlog`.
+      Additive for every parser that ignores unknown members.
+    - §13.5's manifest key row and §13.9 note what the log changes.
+    - Rekor v1 only (owner, 2026-12-04, GC #23178, revising #8538 a):
+      no v2 profile and no v2 vectors; adding a v2 profile later is an
+      app update plus a spec change.
+    - The blind pair's round 1 fixes (vettid/vettid.org#706): §13.9
+      says the accepted risk holds only while a canary's `sig` stays
+      off `master` (VAULT-RELEASES §7.1 choice 3 (d), then recommended);
+      check 4 compares with the key `key_id` selects; the v2 parts of
+      checks 4 and 5 are marked open; §16's vectors are live or
+      mutation-only, the latter under a synthetic test log key, test
+      manifest key and TrustedRoot.
+    - The blind pair's round 2 fixes: §13.9 says the canary's bucket
+      copy is named by the public `manifest_sha256`, so only the stock
+      app's check, resting on §11.7, gates a move; §16's synthetic keys
+      (private keys committed, test-only) live in test sources only and
+      are refused by `check:manifest` and by each app's CI.
+    - The blind pair's round 3 fixes: §16 names the encodings the
+      apps' CI scans for, and that the positive pins are the real
+      control.
+    - Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1
+      only, so the v2 parts of "Which logs" and checks 4 and 5 and the
+      v2 vectors are removed; §13.9 follows choice 3 (d), `sig` kept off
+      `master` until publication, as the rule.
+    - The final pair's fix: "Update the app" is only for a `dsse`
+      entry of another `apiVersion`; any other entry kind, such as
+      `hashedrekord`, gives "could not be checked", as before.
   - 0.98.1: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21443). The C4 rulings and owner decisions made since 0.98.0, written into §10.10; no rule beyond them. **As built in V7** (vettid-vault#344): the vault keeps the peer's `device_ik` with the call; a peer's offer that arrives while an earlier offer of the peer is open is dropped and not recorded; a V→D `call.update` is durable with no envelope `exp` (its `exp` and `now` are in the body); a vault answers `busy` before it looks at a stale `seq`. **The lead's rulings.** "Sections": `flexfec` is never offered, because each device sets codec preferences on the video transceiver before the offer and the answer, and a re-added video section takes the same m-line position with a new `mid` and SSRC (#21242); a `port 0` video section may list payload types without `a=rtpmap`, and any it has must be allowed (#21286); `a=sendonly`, `a=recvonly` and `a=inactive` are refused at session level and in an open video section, matched as libwebrtc matches them (#21409, from the owner's "no one-way video", #21162; open sections only, the lead's ruling #21467: a rejected `port 0` section is exempt, since the stack's own rejection carries `a=inactive`). "Video frames": the clear bytes per codec, which are `aad`; H.264 frames take the audio layout plus emulation-prevention escaping; a camera that is off has the app feed black frames into the enabled track (#21242). "Changing a call": a dropped video applies at once and stays pending, the one exception to "a refused, dropped or unanswered update changes no media" (#21315); an offerer that rolls back an answer its peer applied sends a restoring offer (#21337); a callee answered `busy` waits until it has handled a peer offer, or 30 s; a peer offer that arrives while the call connects is held until the call is active; a call is form 2 for an update only if its offer and its answer both are; "could not be changed" is told only for a change the member asked for (the lead's ruling #21380 item 8), once per failed change (#21397 item 1, #21404 item 4). The lead's rulings of #21467: the direction refusal applies to open sections only; #21355's camera text does not apply to Android. The camera and screenshot decisions are in ANDROID-PLAN 0.1.149 and IOS-PLAN 0.1.91; CALLS-PLAN 0.1.15 marks V7 built. Sections: §10.10.
   - 0.98.0: normative, 2026-11-30, for the owner's approval (owner-approved card GC #21125; the owner's four decisions of Ground Control #21162: a separate video key per direction; no one-way video in C4; no camera-off signal, black frames are enough; CallKit's "video" on the lock screen is accepted). **§10.10: video in calls, phase C4 (CALLS-PLAN §7, V7), and a new message `call.update`.** (1) `call.update`: a new SDP offer or answer inside an `active` call, for an ICE restart after a network change and for adding or dropping video. Fields `call_id`, `seq`, `role`, `media`, `sdp`; signed under the call's own device and vault keys with the transcript of form 2, a new role label (`"update-offer"`, `"update-answer"`) and `seq` bound in: no new key and no new signature scheme. Only the call's device and its peer may send it; one offer open at a time; on a glare the caller's offer wins; at most 10 offers from each side in 10 minutes; each vault checks the call, the device, the signature and `seq` before it relays, and refuses with `not_found`, `bad_request`, `busy` or `limit`. It changes no key, peer or `call_id`. (2) The media table: an audio call becomes a video call only by an update offer with video that the other side answers with video; either side may drop video; the camera never turns on by itself. (3) The "one audio section" rule becomes "Sections": one audio section and at most one video section. (4) Frame encryption: a video track is encrypted by the same cryptor and suites as audio, under **video direction keys of its own**, `k_dir_video`, one per direction, derived from `k_call` with the same HKDF and a distinct salt, so audio and video never share a GCM key (owner decision a, Ground Control #21162); rules 2, 3 and 5 of "Rules for a device" cover the video section; test vectors for `k_dir_video` and for `call.update`'s `mu` in §16. (5) Video is sized under the relay's 3 Mbit/s per allocation (CALLING-SERVICE §7.2). Also: `call.update` is a durable type that does not wake the app, passes the owner-check hold and a desktop's expired session like `call.ice`, and the audit kind `drop.call_update`. Choices the spec did not force are marked "(chosen; not in the spec)" in §10.10 "Changing a call"; ANDROID-PLAN 0.1.148 and IOS-PLAN 0.1.90 carry the app side and its NEW texts; CALLS-PLAN 0.1.14 marks V7 specified. Not built; vault, apps and the exit test are carded. Revised after the blind pair (vettid/vettid.org#686): video keys in the provider under their own participant ids; a vault accepts an offer whose `seq` is greater than the highest accepted, with `{highest}` on a stale one; the timers and late answers (`{exp}`, a rollback at `exp` + 5 s, an answer only after the vault's `{}`); one video section for the whole call; a MUST to end a call that has carried video after 12 h and an SSRC check; `call.update` named in the §8.3 lists and the video label in the suite registry; negative vectors. Second round: every update timer on the vault's clock (`now` beside `exp`); the glare `seq` rule with `prior_highest`; a `seq` jump of at most 16; `call.update` is upkeep for §8.3; late answers and the grace.
   - 0.97.1: erratum, 2026-11-30, for the owner's approval. The lead's rulings made while relay-key rotation was built (vettid-vault #337 to #340, Ground Control thread #9441), written into the text; no rule beyond them. §3.4.1 S1: toward a device, a rekey's messages are on S1's list (#20412), its `hs.init` announcing the vault's key for that device (#20438); `relay.token.refresh` waits in S1, a blob upload and a notice with no peer id are not held (#20438, #20500); a recipient suspended when its S1 ends keeps its suspension and loses its record (#20719), and a resolve that keeps it marks it `stale` with the member told (#20787 item 3, #20889). S2: an own rekey held by S1 starts again with the new key, and a device rekey straddling S2 sends its later messages with the new key (#20500). §3.4.1 "The gate": the desktops' feed item is `relay.waiting`, shown to every device (#20657 E 3). §3.4.2 RK3: an open token never names "a key P does not hold" (#20811 item 1); a token naming a key P does not hold is not deposited on (#20787 item 2, #20811 item 2). RK6: each reconnect restart spends a deposit of the reconnect token (#20678). RK7: a kept fork answer is recorded before any pin check (#20657 E 18). RK8: a carried or update token naming Q's key for P is kept (#20678). RK9: no rotation before RK9 (#20438, #20678). RK10: `timestamp_stale` and `replay_detected` are not covered (#20889 item 3); its waits hold with or without a token (#20889 item 4). RK13: the clock pauses and resumes (#20660); what does not count as hearing the peer, and a locked interval (#20787); back-to-back rotations keep the first clock (#20657 D). New RK16, readings confirmed as built (#20657 E). §7.2: the hourly bound limits an update's answer, for a connection or a device (#20657 E 13). §8.3: case 9, `drop.undelivered_key_gone` (#20787 item 2). §10.9: the feed kind `relay.waiting` (#20657 E 3) and the audit kind `drop.undelivered_key_gone`. Rule U and rule T: the readings RK16 settles are no longer "to be confirmed". The suspension at S1's end is scoped by the lead's correction #21020: a fork suspension keeps its exit, a new invitation. Sections: §3.4.1, §3.4.2, §7.2, §8.3, §10.9.
@@ -25392,8 +25447,19 @@ they carry its hash (§11.5, "Manifest by hash").
 **The served document** wraps the exact manifest bytes:
 
 ```json
-{ "manifest": "<b64 exact manifest bytes>", "sig": "<b64 64 bytes>", "key_id": "<16 hex>" }
+{ "manifest": "<b64 exact manifest bytes>", "sig": "<b64 64 bytes>", "key_id": "<16 hex>",
+  "tlog": "<b64 Sigstore bundle bytes, envelope payload empty>" }
 ```
+
+`tlog` (0.99.0) is the Sigstore bundle of the manifest's entry in the
+release transparency log: a DSSE envelope over the manifest bytes,
+signed by the same manifest key, and its Rekor `dsse` entry ("The
+release log check", below; VAULT-RELEASES §7.1). It is base64 of the
+bundle's bytes with the envelope's `payload` left empty, since the
+payload is `manifest`. `sig` doesn't cover it, and neither signature
+covers the other's message: `sig` is over `"vettid/pcr-manifest/1"` ||
+0x00 || bytes, the envelope over PAE, which begins `"DSSEv1 "`.
+Documents signed before a channel's cutover serial have no `tlog`.
 
 ```
 sig    = ECDSA-P256-SHA256(manifest_key, "vettid/pcr-manifest/1" || 0x00 || manifest_bytes)
@@ -25403,10 +25469,15 @@ key_id = hex(SHA-256(SubjectPublicKeyInfo DER of the public key)[0:8])
 
 - Signatures are verified over the exact bytes, so no JSON
   canonicalization is needed.
-- The served document is at most **90,112 bytes**.
+- The served document is at most **90,112 bytes**, unchanged by 0.99.0.
+  From a channel's cutover serial, a publisher's manifest bytes are at
+  most 49,152 and a decoded `tlog` at most 16,384, so the document fits
+  (VAULT-RELEASES §7.1 "`tlog` and size"). The vault, the parent and the manifest
+  sync ignore `tlog`.
 - **How apps learn the manifest** (unchanged by 0.10.0): before each
   enroll and unlock they fetch the served document from the URL above,
-  verify it (signature, strict format, the serial rule), store the
+  verify it (signature, strict format, the serial rule and, from 0.99.0,
+  the release log check below), store the
   highest `serial` seen and send `manifest_sha256` = hex(SHA-256(manifest
   bytes)) and `manifest_serial` in the request. On a `manifest` result
   they refetch and retry once. The one exception is a canary manifest
@@ -25457,6 +25528,148 @@ key_id = hex(SHA-256(SubjectPublicKeyInfo DER of the public key)[0:8])
   s+1, §13.2). If the canary fails, the vault unlocks again once VettID
   publishes s+2 (VAULT-RELEASES §10.1, "If the canary fails"). §13.9
   describes the risk this path leaves.
+- **The release log check** (0.99.0; VAULT-RELEASES §7.1; owner
+  decisions a, GC #8494, #8537 and #8559, and the owner's decision of
+  2026-12-04, GC #23178: Rekor v1 only, revising #8538 a).
+
+  **What is pinned.** Each app build pins, per channel:
+  - `release_log_trusted_root`, a Sigstore TrustedRoot JSON document.
+    The app uses its `tlogs[]` only, and ignores the timestamp
+    authorities and the certificate authorities.
+  - `release_log_from_serial`, the channel's cutover serial `C`
+    (production: 1).
+
+  Both are built in, never fetched, and change only with an app release.
+
+  **Which logs** (VAULT-RELEASES §7.1, the one rule):
+  - **v1** is every `tlogs[]` entry whose `baseUrl` is exactly the
+    channel's host (`https://rekor.sigstore.dev`; staging
+    `https://rekor.sigstage.dev`), any shard, under that entry's key;
+  - every other `tlogs[]` entry is not accepted.
+
+  Rekor v2 accepts no `dsse` entry, so no v2 profile is defined; adding
+  one later is an app update plus a spec change.
+
+  **When.** A build that pins these values checks every manifest it
+  would use, served or canary, in this order:
+  1. the signature, the strict format and the serial rule (the
+     attestation screen's line 1);
+  2. then this check (line 2).
+
+  It all happens before the serial is stored, before any attestation is
+  checked against the manifest or anything is sealed to an enclave key,
+  before **any request that carries `manifest_sha256`** (enroll, unlock,
+  a recovery register or open, anything later that names the manifest),
+  and before a canary installation.
+
+  **The check:**
+  1. **The serial.** A manifest with a serial below `C` is refused, and
+     so is a `sig` whose s is above n/2 (low s, VAULT-RELEASES §7.1). The
+     first fails line 2 and the second line 1 of the attestation screen,
+     whatever the order of these steps.
+  2. **The bundle.** `tlog` is present. Decoded, it is at most 16,384
+     bytes and parses strictly as a Sigstore bundle whose `mediaType` is
+     `application/vnd.dev.sigstore.bundle.v0.3+json`, with a
+     `dsseEnvelope` whose `payload` is empty or absent. The app sets the
+     payload to the manifest bytes before anything below. The bundle
+     holds exactly one transparency-log entry and no certificates. The
+     RFC 3161 timestamp is neither required nor read by the apps (owner
+     decision a, GC #8537): present, absent or broken, the result is the
+     same.
+  3. **The envelope.**
+     - `payloadType` is exactly `application/vnd.vettid.pcr-manifest+json`.
+     - It has exactly one signature, low s, which verifies as ECDSA
+       P-256 SHA-256 over PAE(payloadType, payload) under the pinned
+       manifest key that `key_id` selects. The signature's `keyid` and
+       any `hint` are ignored (the sign step writes `keyid` empty and no
+       `hint`).
+     - PAE is `"DSSEv1"` SP LEN(type) SP type SP LEN(body) SP body,
+       where LEN is the length in bytes as ASCII decimal and SP a single
+       space.
+  4. **The entry is this envelope.** These fields are read from the
+     entry's canonicalized body, the bytes the log's leaf hashes:
+     - **v1** (`kind` `dsse`, `apiVersion` `0.0.1`): `payloadHash` is
+       `sha256` with the value SHA-256(manifest bytes); exactly one
+       signature; its `verifier` decodes to a `PUBLIC KEY` block whose
+       SubjectPublicKeyInfo DER is, byte for byte, the pinned manifest
+       key that `key_id` selects (the key of step 3). Its `signature` is base64 in the body: the app compares the
+       **decoded bytes** with the envelope's signature bytes, byte for
+       byte, and both must be strict ASN.1 DER (no other encoding of the
+       same r and s). `envelopeHash` is not used.
+     - An entry of any other kind or `apiVersion` is refused.
+  5. **The log.**
+     - The leaf hash is SHA-256(0x00 || the canonicalized body). The
+       inclusion proof (RFC 9162) verifies from that leaf, at the
+       proof's index, to a root hash at the proof's tree size.
+     - That root hash and tree size are the checkpoint's. The
+       checkpoint is a signed note: its first lines are the origin, the
+       tree size in decimal and the root hash in base64. Then comes a
+       blank line, then signature lines of the form `— <name>
+       <base64(4-byte key ID || signature)>`.
+     - The app verifies the one signature line whose name and key ID
+       match the log's key (the root's `keyDetails` for that log must be
+       ECDSA P-256):
+       - **ECDSA P-256:** the origin is `<host> - ` followed by the
+         tree ID in decimal digits, any tree ID (the host is the
+         `baseUrl`'s). The signature line's **name is the bare host**
+         (`rekor.sigstore.dev`), not the origin. The key ID is the first 4
+         bytes of SHA-256(the key's SPKI DER). The signature is DER ECDSA
+         over the note text, the lines above the blank line, each ending
+         in a newline. After the root hash the note may hold further
+         non-empty lines (Rekor's parser allows them); they are signed
+         with the rest and the app ignores them. If **two** signature
+         lines match the name and key ID, the check fails.
+       - Other signature lines (witnesses, say) are ignored.
+     - The signed entry timestamp (SET) is ECDSA P-256
+       over SHA-256 in DER, under the same log key, over the RFC 8785
+       canonical JSON of exactly `{"body": <the canonicalized body, in
+       standard base64 with padding, as a string>, "integratedTime":
+       <integer>, "logID": <lowercase hex>, "logIndex": <integer, the
+       global index>}`. The bundle's values for all four must be those,
+       and `logID` must equal the selected `tlogs[]` entry's
+       `logId.keyId` (the SHA-256 of the key's SPKI DER) read as
+       lowercase hex. The log key must be valid, per the root, at
+       `integratedTime`.
+
+     The phone's clock is not used, so a wrong phone clock cannot fail
+     the check.
+
+  **A failure** means the manifest is **not trusted**. It is handled as
+  a manifest whose signature fails: the app refetches once and does not
+  proceed. The request does not start (no PIN is sent), and a canary
+  manifest is not installed, or is removed, as above. The app never
+  falls back to a manifest without a valid entry, and a canary manifest
+  never masks a failed served one. The member is told plainly, and the
+  app keeps trying:
+  - a log that the pinned root does not accept, or a key it lacks
+    (Sigstore rotated a key, or the log moved), meaning a `logId`, a
+    `baseUrl` or a key ID the root does not list (a TrustedRoot lists no
+    tree IDs, and any shard of a listed host is accepted), or a `dsse`
+    entry of an `apiVersion` this build does not accept: **"Update the
+    app to continue"**. This build cannot check the release list, and a newer
+    build can. Both apps use this text for these cases and no other;
+  - every other failure, namely a missing `tlog`, a malformed or oversized
+    bundle, a bad envelope, body, proof, checkpoint or SET, an entry of
+    any kind other than `dsse` (a `hashedrekord` entry, say), and a serial
+    below `C`: **"VettID's release list could not be checked against the
+    public log"**, with a retry. Both apps use this text for all of
+    them.
+
+  The bundle is not covered by `sig`, so whoever can alter the served
+  document can make an app show "Update the app" by naming an unknown
+  log in `tlog`. That is a denial of service only: no manifest is
+  trusted, and the member is told to update an app that needs none.
+
+  On the attestation screen, a serial below `C` fails line 2 ("Logged
+  publicly"), and a `sig` with a high s fails line 1; every other
+  failure above fails line 2 too.
+
+  Neither is shown as the vault being unsafe or locked.
+
+  **What is kept.** The app keeps the verified entry's log, index and
+  integrated time, **with the manifest that verification used**,
+  for the attestation screen. Builds that do not pin these values
+  ignore `tlog`.
 - The **manifest key** is an ECDSA P-256 key held by VettID in a hardware
   key store and used for nothing else. Its public key is **pinned in every
   app and in every release image**. Apps and images MAY pin two keys to
@@ -31618,7 +31831,7 @@ it can read and write only its own objects and use only its own relay key
 | Decrypted vault state (DEK) | Everything in it (`data` and `secret` items included), plus offline guessing of the credential password against the current CEK and the latest blob (§3.5.8); critical items' values stay encrypted under item keys that only the credential, sealed under the password, holds (§10.7). (0.33.0, release R) Getting the DEK without the enclave needs a broken sealing and then either the phone's secret and the PIN, or the PIN and the password together through the recovery wrap at the heavy parameters (§11.14.12's table) | Rotate the relay key and the credential; change the password |
 | A critical item key (from an old blob with its CEK and the password, or from a compromised release during an operation) | That item's ciphertext of that generation only; nothing after the item's next use, which re-keys it (§10.7) | Use the item, or `credential.rotate` (re-keys every item) |
 | An old release, after members moved away | Vaults still sealed to it. A moved vault only if the host serves it a stale header and state **and** an app sends it the PIN; apps never send a PIN to an older release than they last unlocked into (§11.10.6). Residual: an owner device that never learned of the move. | Members move forward; the app warns about `deprecated` and `retired` releases; the release ends at its `ends_at` (§11.10.5) |
-| Manifest key | Listing a release as `active`, or marking one `removed` (routing only: the API stops routing it). A vault still moves only with the member's approval, and only to a sealing key in the pinned namespace. A manifest the host supplies must match the hash in the sealed request (§11.5). | Rotate the key in a release; apps pin two keys |
+| Manifest key | Listing a release as `active`, or marking one `removed` (routing only: the API stops routing it). A vault still moves only with the member's approval, and only to a sealing key in the pinned namespace. A manifest the host supplies must match the hash in the sealed request (§11.5). (0.99.0) From the cutover, apps that require the release log accept a manifest only with a DSSE entry in a log the monitor watches. A thief's manifest is therefore public and reaches the owner as an alarm within about an hour: detection, not prevention (VAULT-RELEASES §7.1). The alarm has three limits: production's v1 log is watched by a best-effort index search only; a split view (a log that shows phones one tree and the monitor another) is not detected; and while the owner's approval is by convention (GC #8558), a thief who holds the account that approves can approve the row and get a notice, not an alarm. | Rotate the key in a release; apps pin two keys |
 | Sealing-key policy (VettID's AWS account) | A key whose policy let anything other than its release decrypt, or could be changed later, would expose the pepper and allow offline PIN guessing against stored state (0.33.0, release R: guessing as in §11.14.12's table, which without the member's phone means the PIN and the password together at the heavy parameters). The enclave refuses to seal to such a key: before sealing it reads the policy, metadata and grants from KMS over TLS it terminates and checks them (§11.10.7). | Nothing to recover: the check runs before any seal, and a passing policy can never change, unless AWS restores the account owner's control of the key (0.33.0: AWS documents a support path for keys nobody can manage, §11.14.12); only the pinned retirement principal can delete the key, after notice (below) |
 | Retirement principal (0.10.0) | Scheduling the deletion of a release key, always with the pinned window: 30 days later every vault still sealed to that release is permanently unopenable. Availability only, never confidentiality: it cannot read, open, move or re-key anything, change the policy or add grants. | Cancel the deletion within the 30 days (`CancelKeyDeletion`, `EnableKey`); a CloudTrail alarm on every `ScheduleKeyDeletion` (VAULT-RELEASES §8.7) |
 
@@ -31852,6 +32065,38 @@ phone"). A canary-only app build would close this risk: a build signed
 with its own key, and the only build that accepts canary manifests. That
 is a possible later hardening, tied to the signing of the canary
 phone's build (W10-READINESS B8), and is not done now.
+
+**The release log** (0.99.0, VAULT-RELEASES §7.1) changes what a canary
+can hide. Its row keeps `sig` off `master` until publication (owner,
+2026-12-04, GC #23178; VAULT-RELEASES §7.1 "Owner decisions of
+2026-12-04", choice 3 (d)):
+- the owner approves a canary's row before it is signed;
+- it is logged when it is signed, like any serial, so its hash is
+  public at once and the owner gets a notice for its entry;
+- its manifest bytes are reconstructible from public data as soon as it
+  is logged, so what a canary lists cannot be kept secret;
+- its row carries only the hash of `sig` until the
+  canary is published, and a canary that is never published (it
+  failed, or its check failed after the submit) is marked `unserved` and
+  never has its `sig` made public. `sig` is over another message than
+  the logged envelope, and only the manifest key can make it, so nobody
+  else can build a served document an app accepts. The document still
+  never leaves the owner and the canary tester before publication, so
+  the accepted risk and its mitigation above hold as they were, with
+  one condition stated: the canary's bucket copy is named by its
+  `manifest_sha256` (§11.5 "Manifest by hash"), which is public from
+  the intent PR on, and the host hands that copy to the enclave for any
+  request that names it. So the enclave does not gate a move into the
+  canary release; only the stock app's check of the served document
+  (its `sig` and `tlog`) does, and that rests on §11.7's device
+  attestation keeping other clients out. Were `sig` on `master` before
+  the canary starts, anyone could rebuild the canary's served document
+  during the soak, which would void the mitigation above;
+- an app that requires the log refuses a canary without a valid entry.
+
+So a manifest signed under a manifest key for a few chosen phones
+becomes public. If the owner didn't approve it, it is an alarm. It
+cannot stay a private variant.
 
 ## 14. Push (0.24.0)
 
@@ -35810,6 +36055,8 @@ version 7, per_tx 500000, per_period 2000000
 version 7, per_tx none, per_period 2000000
   payload_sha256 (hex)       : 7bcbbf3d027952bb1a7cbafba930b385732185b8f61d4b15218a8ee7a32d58ae
 ```
+
+**§11.10.1 the release log check (0.99.0).** The one source of the test vectors for the apps' check is vettid.org `testdata/release-log/` (a served document with its `tlog`, the trusted root it verifies under, and one file per failure the apps must refuse, with their expected results), kept with a `SOURCE.md` (VAULT-RELEASES §7.1, W12). `SOURCE.md` marks each vector as one of two kinds. **Live** vectors are made by the sign step against the staging instance and verified under its real TrustedRoot: the positive served document, the failures made by editing a live bundle where the edited field is the first thing the check refuses (a missing, oversized or malformed `tlog`, a non-empty payload, an envelope signature that fails or is high s or (r, n − s), two envelope signatures, a body whose `payloadHash`, signature or key differs, a broken inclusion proof, a wrong note key ID, a broken SET, a root that lacks the log), and a staging document from before the cutover (a serial below `C`). The "right key inside a certificate" and `hashedrekord` vectors are live entries made deliberately under the staging key; the monitor reports them as `replayed` or `forgeable`, and `SOURCE.md` and the RUNBOOK name their entries as expected. **Mutation-only** vectors are signed under a **synthetic test log key and test manifest key**, with a synthetic TrustedRoot, all kept in the directory and described in `SOURCE.md` (never a Sigstore or VettID key). Their private keys are committed there too, marked test-only in `SOURCE.md`, so the vectors can be regenerated; they protect nothing. The synthetic keys and root exist in test sources only: `check:manifest` refuses them under `vault/release-log/` and in `manifestKeys` (VAULT-RELEASES §7.1), and each app's CI fails if any shipped build, release or staging, contains any of them, scanning for each public key as raw bytes, as SubjectPublicKeyInfo DER, and in base64 and hex, and for the root's bytes. That scan is a backstop: the real control is the positive pins, which require each build's root to be a file of `vault/release-log/<channel>/` and its manifest keys to be `manifestKeys`. They cover what a live log cannot produce validly signed: a checkpoint with another origin or with two matching signature lines, and one with extra note lines, which passes; a SET whose index, time or other field differs from the bundle's; a proof whose size or root is not the checkpoint's; a checkpoint signed by an unpinned key; an entry with another `payloadType` or from another host. An app's test loads the synthetic root and keys in place of the pinned ones (a path in test sources only; no shipped build, release or staging, has it) and asserts the check's own reason, not only the member-facing message, so no vector passes by failing an earlier signature. Each app copies the directory with its own `SOURCE.md` naming the source commit and each file's `sha256sum`, and its test reproduces every result. A vector that stops matching is a stop-and-report item; none is edited or skipped. There are no v2 vectors: the apps accept Rekor v1 only (VAULT-RELEASES §7.1; owner, 2026-12-04, GC #23178).
 
 **§10.19 votes (0.81.0).** Copied from vettid/service-vault `vote/testdata/vectors.json` at `1e68f04` (main, 2026-11-18; BALLOT-PROTOCOL 0.15.0 §11; 0.90.19, before which it was `be57292`, 0.14.1, and `dc6a4d2`, 0.11.1), where the reference implementation generates them and the file is authoritative. The values are for test use only. All signatures are Ed25519 over `label ‖ message`, the label ending in its own `0x00` byte (`suite.Sign`, §4.1); `lp(x)` is a 16-bit big-endian length and `x`; values shown as hex are raw bytes, and on the wire (§6.4) they are standard base64. **The anchor bundle** (0.81.1; BALLOT-PROTOCOL 0.12.3 §11 item 3) is not generated from seeds: service-vault `vote/testdata/anchor-vector.json` is a proposal captured from the staging site with its bundle, anchor key and certificate, the RFC 3161 `timestamp` and the Sigstore staging trusted root it verifies under; copy the file as it is. A vector that stops matching is a stop-and-report item (BALLOT-PROTOCOL §11). Checked independently against this text when it was copied: every line of the first block reproduces from its inputs.
 

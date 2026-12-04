@@ -1,8 +1,8 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.36
-date: 2026-11-17
+version: 0.1.37
+date: 2026-12-03
 owner: Al Liebl (Mesmer)
 changelog:
   - 0.1.0: V5 plan. Release pipeline, keys, infrastructure, release
@@ -280,16 +280,122 @@ changelog:
     that first gives production a `calls_url`, and Control 1 now lists
     everything that changes then (CALLS-PLAN D25, erratum 0.1.12). §5.2
     points to it; no other rule changes
+  - 0.1.37: 2026-12-03, **for the owner's approval** (owner decision a,
+    GC #8494, 2026-11-11, and the choices below, with the owner's
+    decisions of 2026-12-04, GC #23178; with VAULT-MESSAGING
+    0.99.0, ANDROID-PLAN 0.1.151 and IOS-PLAN 0.1.93). New §7.1, **the release transparency log**:
+    - every manifest serial signed, in every channel, is logged in Rekor
+      as a DSSE envelope over the manifest, signed by the manifest key;
+    - the served document carries the entry's bundle (`tlog`);
+    - the apps verify it offline against a pinned trusted root before
+      trusting a manifest, and refuse a manifest without a valid one,
+      from a cutover serial per channel (production 1);
+    - the release list keeps a record of every signed serial, which the
+      owner approves before each signing;
+    - a monitor alarms to the owner on any entry under a manifest key
+      that the record doesn't hold.
+
+    The owner's choices of 2026-11-11:
+    - #8536 a: a notice for every entry, the owner's approval of the
+      record, and the signed bytes published;
+    - #8537 a: the apps don't check the RFC 3161 timestamp;
+    - #8538 a (revised 2026-12-04 by GC #23178: Rekor v1 only): Rekor
+      v1 now, and the apps accept v2 (Ed25519 signed
+      notes) from their first build, with the monitor scanning the v2
+      logs;
+    - #8559 a: DSSE entries, the one new message under the manifest key,
+      so a key-use alarm cannot be forged;
+    - #8560 a: the owner approves each signing's row before it is
+      signed and logged, with no grace;
+    - #8558 b: CODEOWNERS approval by convention for now, with no
+      account only the owner uses.
+
+    Also defined: the sign step's order, retries and low-s signatures,
+    the rule for which logs are accepted, the replay and forgeable
+    classes, the row states (`logged` and `abandoned` are final) and the
+    alarms on abandoned and stale `pending` rows, the check of a pending
+    row's hash against a render, the trusted roots' procedure, adoption
+    order and invariant, the ordering of W12 before production's first
+    signing, and the size rule. §10.1 steps 9 and 10, §13 W12 and §14 risk 13 follow.
+
+    The owner's choices of 2026-12-04 (GC #23178, all recommendations
+    of #23177; §7.1 "Owner decisions of 2026-12-04"):
+    - 1 (a): Rekor v1 only, revising #8538 a: no v2 acceptance, scans
+      or vectors;
+    - 2 (a): the owner may drop a root from the supported set by
+      decision, in the removing PR;
+    - 3 (d): only `sig_sha256` is public until publication;
+    - 4 (b): the monitor's scan starts from a verified checkpoint from
+      before the key could first be used;
+    - 5 (a): production's v1 log is watched by index search with its
+      canary, a full scan added if the canary fails;
+    - 6 (b): the second channel is push or SMS;
+    - 7 (a): the sign step's non-code-owner account opens each PR, and
+      the owner approves;
+    - 8: the `stale pending` window is 3 days.
+
+    The blind pair's round 1 fixes (vettid/vettid.org#706): choice 3
+    gains (d), keeping `sig` off `master` until publication
+    (`sig_sha256` in the row), recommended, with the text, §10.1 and
+    VAULT-MESSAGING §13.9 following it; the intent PR carries
+    `release_patch` and leaves the release list unchanged, and
+    `check:manifest` renders at the commit that adds the row; the
+    adoption order puts the root file first and notes the v2 deadlock;
+    the v2 search, choice 1 (a)'s update latency, choice 4's key scope
+    and degraded alarms, the 2-day bound for s+2, branch protection as a
+    ruleset, the v2 text marked as #8538 a's, and the `related:` list.
+    The blind pair's round 2 fixes: `release_patch` scoped to `releases`
+    by release number (`status`, `ends_at`, `published_at` only) and
+    `releases` frozen while a row is unpublished; branches up to date in
+    the ruleset; a failed canary's `unserved` in its own PR, N `removed`
+    through s+2; a backup of the served file; `replayed` matches
+    `sig_sha256`; (d) narrows #8536 a; the synthetic test keys refused
+    by `check:manifest`; W10-READINESS 0.1.15 follows the sign step.
+    The blind pair's round 3 fixes: a failed canary's `unserved` PR
+    deletes N's entry (recorded as a failed release), so no later
+    key admits N; the freeze covers rendered members only, with the
+    patched list validated at each commit; one unpublished row per
+    channel, and any unpublished row may be spent to lift the freeze;
+    §10.3 steps 2, 3 and 5 under the freeze (`null` drops an entry).
+    The blind pair's round 4 fixes: `cdk destroy` before an entry or
+    `host` is dropped; no later key while any earlier candidate exists,
+    and a hotfix during a canary deletes N as a failed canary does; a
+    `failed_release` number is never reused and is tied to the deleted
+    entry; the patched render must hash to `manifest_sha256` at every
+    commit; the missing-release check only while a row is unpublished;
+    `failed_release` in the row example and the moves.
+    The blind pair's round 5 fixes: failed releases are recorded in a
+    `failed_releases` list in the release list (with or without a row);
+    a failed number is never reused, and only entries added later must
+    be numbered above it; no later candidate's entry while an earlier
+    candidate exists; the PR merges right after `cdk destroy`, with no
+    deploy in between. Round 6: at most one `candidate` per channel;
+    how `check:manifest` tells an entry added after a failed-release
+    record (the first parent of the commit that adds it); the PR is
+    green and approved before `cdk destroy`; §7's member list names
+    `signed` and `failed_releases`. Final pair: choice 4's start point
+    as a procedure (T = key creation − 24 h, S by a verified binary
+    search, recorded in the monitor's state); the sign step's account
+    defined and added to W12; two leftover sentences.
+    Owner decisions #23178 folded in: §7.1 "Open choices" becomes
+    "Owner decisions of 2026-12-04"; the v2 profile, v2 scans and v2
+    text are removed; `vault/manifests/` (choice 3 (a) to (c)) is gone;
+    the scan start, the production search with its canary, the second
+    channel, who opens the PRs and the 3-day window are the rule; §10.1,
+    §13 W12 and §14 risk 13 follow.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
-  - VAULT-MESSAGING.md (0.37.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
+  - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
   - RELEASE-UPDATES.md (0.3.3) — member-facing; §3 changes with this plan; §5 the release log
-  - ANDROID-PLAN.md (0.1.37) — the app's "What's new" from the log
+  - ANDROID-PLAN.md (0.1.151) — the app's "What's new" from the log; §4 the release log check
+  - IOS-PLAN.md (0.1.93) — §4.22 the release log check
+  - PQC-MIGRATION.md (0.4.3) — §4 row 26, the Rekor roots the apps pin
   - STAGING-DEVELOPMENT-PLAN.md (0.1.2) — staging as the development channel; D1–D11
   - CALLS-PLAN.md (0.1.3) §13, CALLING-SERVICE.md (0.2.0) §5.5, §8 — the calling service's issuer in the egress controls; `calls_url`
   - MEMBER-API.md "Vault", RUNBOOK.md, ARCHITECTURE.md
   - VAULT-HOST-PROTOCOL.md (0.1.6) — the enclave ↔ parent (vsock) protocol as built; §10 what happens if versions meet
   - vettid-vault docs/SMOKE.md (hardware smoke test, 2026-10-02)
+  - votes docs/VOTES-SITE.md §7 "The Rekor check" — the monitor §7.1 reuses
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -1147,7 +1253,9 @@ role (trust, `PassRole`) to CloudFormation's deploy role.
   a rescue in progress, §10.3 step 3, which like `host` is never in the
   manifest) and, in production, `log` (summary, changes, `security`: `none`,
   `recommended` or `urgent`, `security_text`, `affects`). Plus
-  `signed_serial`, the highest serial ever signed. CDK builds one release
+  `signed_serial`, the highest serial ever signed; from 0.1.37 also
+  `signed`, the record of signed manifests, and `failed_releases`, the
+  failed releases whose entries were deleted (§7.1). CDK builds one release
   key per entry and one release stack per entry with `host`; synth fails on
   an invalid file. The files are also valid `vaultctl manifest render
   -releases` input (it ignores the extra members). The window is not a
@@ -1259,6 +1367,698 @@ production carries `log`):
   change) keep their GitHub URLs in git history; nothing is re-signed or
   rewritten. Production has nothing to backfill: release 1 is not
   published and its entry already needs `log` (W10-READINESS step 5).
+
+### 7.1 The release transparency log (0.1.37)
+
+**Why** (owner decision a, GC #8494, 2026-11-11). A phone trusts an
+enclave when its attestation matches an entry of a manifest signed under
+a key the app pins (VAULT-MESSAGING §11.2, §11.10.1). Whoever holds a
+manifest key could therefore list a release, serve that manifest to some
+phones, and have them trust it without the release ever being public.
+From the cutover (below), a manifest is trusted only if it is also in a
+public transparency log, and VettID watches that log for manifests it
+did not approve. The log does not stop a key holder; it makes every use
+of the key public, and the monitor makes the owner see it.
+
+**What is logged: a DSSE envelope over the manifest** (owner decision a,
+GC #8559). Every manifest serial signed, in every channel (a canary that
+is never published included), gets one Rekor **`dsse`** entry. The
+manifest key signs one defined DSSE envelope (DSSE v1.0):
+
+- `payload`: the exact manifest bytes, the same bytes as the served
+  document's `manifest`;
+- `payloadType`: **`application/vnd.vettid.pcr-manifest+json`**;
+- one signature by the manifest key that `key_id` names: ECDSA P-256
+  with SHA-256 over **PAE**(payloadType, payload) = `"DSSEv1"` SP
+  LEN(payloadType) SP payloadType SP LEN(payload) SP payload, as DSSE
+  defines it, encoded as ASN.1 DER and **low s** (s ≤ n/2). Its `keyid`
+  is empty.
+
+This is the one new message under a manifest key. PAE starts with
+`"DSSEv1 "`, and the served `sig`'s message starts with
+`"vettid/pcr-manifest/1"` and 0x00 (VAULT-MESSAGING §11.10.1), so
+neither can be read as the other. Each serial is therefore signed twice:
+`sig` as today, for every parser, and the envelope, for the log.
+
+**Why DSSE and not `hashedrekord`.** A `hashedrekord` entry carries a
+digest that the submitter supplies. With ECDSA, anyone can build a
+signature that verifies under a public key over *some* digest, without
+the key. So a `hashedrekord` entry under a manifest key proves nothing.
+A `dsse` entry is checked by Rekor against the envelope itself: Rekor
+computes PAE from the payload it was given, verifies the signature over
+it, and records the payload's hash. A valid `dsse` entry under a
+manifest key therefore proves that the key signed that exact manifest.
+
+The manifest bytes hold each listed release's number, PCR0–2, sealing
+key, status and dates, so the entry commits to all of them. A release's
+tag and commit are not in the manifest. They are in the release list
+and the release log (§7), and the reproducible build binds them to PCR0
+(§5).
+
+**Profile and instances.** The bundle is a Sigstore bundle of media
+type `application/vnd.dev.sigstore.bundle.v0.3+json` holding the
+envelope (`dsseEnvelope`) and exactly one entry: a Rekor v1 `dsse`
+0.0.1 entry with its inclusion proof, signed checkpoint and signed entry
+timestamp (SET).
+
+The sign step writes exactly one RFC 3161 timestamp into the bundle,
+whose message imprint is SHA-256 of the envelope signature's DER bytes
+(the votes profile's rule, VAULT-MESSAGING §10.19.4). The bundle holds
+no certificates. The log keys and the timestamp authority's chain come
+from a pinned Sigstore TrustedRoot. **The apps neither require nor read
+the timestamp** (owner decision a, GC #8537): a bundle with it, without
+it or with a broken one gives the same result. The sign step and the
+monitor do check it.
+
+Production logs in Sigstore's public instance (`rekor.sigstore.dev` and
+its timestamp authority); staging logs in its staging instance
+(`rekor.sigstage.dev`), as votes does (VOTES-SITE §7), so the whole
+path is tested on staging first.
+
+**Rekor v1 only** (owner, 2026-12-04, GC #23178, choice 1 (a) of GC #8590;
+revises owner decision a, GC #8538, which had the apps accept v2 from
+their first build). Rekor v2 (rekor-tiles) accepts no `dsse` entry, so
+the apps accept only a Rekor v1 `dsse` 0.0.1 entry, and the monitor
+watches only v1 logs. Adding a v2 profile later is an app update plus a
+spec change. Until then a v1 freeze, which Sigstore says it will
+announce a year ahead, or a restriction of `dsse` on public v1, needs an
+app update before VettID can publish again (§14 risk 13). Before
+production's go, Sigstore's v1 timeline is checked again.
+
+**Which logs** (the one rule, in VAULT-MESSAGING §11.10.1 "The release
+log check"; used by the apps, the sign step and the monitor). In the
+channel's pinned root:
+- **v1** is every `tlogs[]` entry whose `baseUrl` is exactly the
+  channel's host (`https://rekor.sigstore.dev`; staging
+  `https://rekor.sigstage.dev`). Any of its shards (tree IDs) is
+  accepted, under that entry's key.
+- Every other `tlogs[]` entry is not accepted. This keeps the set small
+  and fully watched.
+- **The invariant:** every log that any supported app build accepts is
+  a log the monitor watches.
+
+**Signing: the owner approves first, then sign and log** (owner decision
+a, GC #8560). `vault:manifest sign` (§6.1, §7 "As built") works in this
+order. Each step's output is written under `local/vault/<channel>/`
+before the next step starts, so a retry resumes and never repeats an
+earlier step:
+
+1. **Render** the manifest from the release list on `master` with the
+   changes the publication will make (§10.1 step 10) applied (its
+   `issued_at` is fixed here), and compute `manifest_sha256`.
+2. **Intent PR.** Raise `signed_serial` and add the serial's `pending`
+   row (`serial`, `key_id`, `manifest_sha256`, the `issued_at` the
+   render used and `release_patch`) to `signed` (below), and open that
+   change as a pull request. `release_patch` is the change to the
+   `releases` array that the publication will make (N `active`, N−1
+   `deprecated`, any `retired` and `ends_at` changes). It is **scoped**:
+   a JSON object keyed by release number (as a decimal string), each
+   value an object holding only the new values of `status`, `ends_at`
+   and `published_at` for that release, or `null` to drop a `removed`
+   entry that no live key admits (§10.3 step 5); `check:manifest`
+   refuses, while the row is unpublished, a patch that names a release
+   the list lacks, and at all times one that names any other
+   member (so it can never touch PCRs, `seal_key`, `admitted_pcr0s`,
+   `host`, `log`, `notes`, `signed_serial` or `signed`). For example
+   `{"7": {"status": "active", "published_at": "2027-02-01T00:00:00Z"},
+   "6": {"status": "deprecated"}}`. **The intent PR does not change
+   `releases` itself**, so until publication the served document stays
+   an exact render of the release list on `master` (§7 "As built"), and
+   nothing the site generates from it shows N `active`. `check:manifest`
+   takes the release list at **the commit that adds the row** (the
+   intent PR's merge commit), applies the row's `release_patch`, renders
+   it with the row's `issued_at`, and requires the row's
+   `manifest_sha256` to equal the hash of that render, so the owner
+   approves the bytes that will be signed, not only a hash.
+
+   **While the row is unpublished** (`pending`, or `logged` with
+   neither `sig` nor `unserved`), the **rendered members** of `releases`
+   are frozen: those the renderer copies into the manifest
+   (`renderManifest`, `lib/vault/release-list.ts`), namely which
+   non-candidate entries exist and, for each, its number, PCRs,
+   `seal_key`, status, dates and `notes`. They change on `master` only
+   by that row's publication PR (§10.1 step 10), whose rendered members
+   must equal, exactly, those of the row's `release_patch` applied to
+   `releases` as `master` holds it; any other change to them fails
+   `check:manifest` until the row is published, marked `unserved`, or
+   (before step 6) `abandoned`. At every commit while the row is
+   unpublished, `master`'s list **with the patch applied** must render,
+   with the row's `issued_at`, to bytes whose hash is the row's
+   `manifest_sha256`, and must pass the release-list validation. So an
+   edit to the PCRs, `seal_key` or `notes` of a candidate the patch
+   makes `active` is refused when it is made, and a patch that would
+   leave, say, a `removed` entry with `host` is refused at the intent
+   PR, before signing, not at publication. Members that are rendered
+   neither now nor once patched (`host`, `rescue`, `min_instances`,
+   `ami_revision`, other candidates' entries) change through normal
+   review. So nothing is silently undone at publication, and the
+   served bytes are again an exact render of the list (chosen; not in
+   the decisions).
+
+   **One unpublished row per channel**: `check:manifest` refuses a
+   second intent row while one is unpublished. An urgent change or a
+   hotfix that needs a rendered member first lifts the freeze: any
+   unpublished `logged` row may be marked `unserved` in its own PR, and
+   a `pending` row not yet submitted `abandoned`, both with the owner's
+   approval; its serial is spent. If the row's patch makes a candidate
+   N `active` (a hotfix H during N's canary, say), that PR also deletes
+   N's entry and records it in `failed_releases`, as for a failed canary
+   (§10.1), before H's entry is added: H's key may not admit N, and a
+   channel has at most one `candidate` at a time (below). The owner approves and merges the
+   intent PR (**The record's approval**, below).
+3. **Check `master`, before every signing.** Fetch `origin/master` and
+   confirm it holds the row with `state` `pending`, this `serial`, this
+   `key_id` and this `manifest_sha256`. If it doesn't, stop. This check
+   runs again immediately before each signing operation (the served
+   `sig` and the envelope), including when a retry resumes at step 4.
+4. **Sign** with the manifest key: the served `sig`, as today, and the
+   envelope, both normalized to low s. Write the unlogged served
+   document (`sig`, `key_id`, no `tlog`) and the envelope.
+5. **Timestamp.** Get one RFC 3161 timestamp from the instance's
+   timestamp authority, and write it. A retry reuses it and never asks
+   again.
+6. **Submit** the `dsse` entry (the envelope, with the manifest key as
+   its verifier). Rekor answers `409` when the same entry already exists
+   (a retry after a lost answer); the existing entry is fetched. If no
+   answer arrived at all, the entry is looked up before any second
+   submit, by the payload's hash in Rekor's index.
+7. **Check the bundle offline**, as an app does, against **each**
+   trusted root that a supported app build in that channel pins
+   (`vault/release-log/<channel>/`, below), and check its timestamp. If
+   any of them would refuse it, stop: a member's app must never be the
+   first to find out that a log key changed (§14 risk 13). The entry
+   exists by now, so the row is completed as `logged` (step 8), no
+   served document with this `tlog` is ever written or published, and
+   the serial is spent: the next attempt signs the next serial after a
+   new intent PR. The row carries `unserved: true`, a bookkeeping state:
+   the document is not served and no file is kept. **The entry is not
+   served, not untrusted**: a build whose root accepts the entry would
+   trust that manifest if it were fed the served document. Its manifest
+   bytes are reconstructible by anyone, but a served document also needs
+   `sig`, which never reaches `master` for an `unserved` row (owner, 2026-12-04, GC #23178,
+   choice 3 (d); the `unserved` bullet of the record, below).
+8. **Complete.** Fill in the row (below), with `sig_sha256` and without
+   `sig`, and write the served document with `tlog` (VAULT-MESSAGING
+   §11.10.1). Before the publication, that file is the only copy of
+   `sig`, so the step also writes a **backup** of it at once, off the
+   signing machine's disk (an encrypted medium the owner keeps, never a
+   public place; the RUNBOOK names it). If both are lost, the serial is
+   spent: its row is marked `unserved` in its own PR, and the next
+   attempt signs the next serial after a new intent PR.
+
+The completed row goes to `master` in the publication's PR (§10.1 step
+10), or for a canary in a PR before the canary starts (§10.1 step 9).
+Both need the owner's approval. **`sig` itself reaches `master` only at
+publication** (owner, 2026-12-04, GC #23178, choice 3 (d)): until then the row
+carries `sig_sha256`, the SHA-256 of the 64-byte `sig`, and the served
+document stays with the owner and, for a canary, the tester. The
+publication PR adds `sig` to the row and commits the served document.
+A serial that is never published (a failed canary, an `unserved` row)
+never has its `sig` on `master`.
+
+**Abandoning a row.** A row may be marked `abandoned` only before step
+6, and the serial is then spent: the next attempt signs the next serial
+after a new intent PR, leaving a gap in `signed`, as for any serial
+never published (§7). **Abandoned means not approved**: the unlogged
+served document and the envelope written in step 4 are destroyed, and
+any entry that later matches an `abandoned` row's hash is the `unknown
+manifest` alarm. After a submit, the step retries or looks the entry up
+until the row is `logged`. An entry, once made, is never left
+unrecorded.
+
+**Low s, and who signs.** `vaultctl manifest sign` (vettid-vault)
+produces both signatures, the served `sig` and the envelope, in low s,
+including key B's YubiKey path; `scripts/vault/manifest.ts` drives it, as
+it does today (chosen; not in the spec: the alternative, letting
+`manifest.ts` sign the envelope, would put a second signing code path
+for key B outside vaultctl). W12 therefore includes vettid-vault.
+
+`upload` (the bucket copy, a canary) and `publish` take the served
+document with its `tlog`, so the canary tester's file carries it too
+(§10.1 "The canary manifest on the test phone").
+
+**`tlog` and size.** `tlog` is the base64 of the bundle's bytes, with
+the envelope's `payload` left empty (`""`). The payload is the
+`manifest` beside it, and the app puts it back before checking. So the
+manifest is carried once, not twice. The served document stays within
+**90,112 bytes** for every parser:
+- from the cutover, a publisher's manifest bytes are at most **49,152**
+  (65,536 as base64), and a decoded `tlog` at most 16,384 (21,848 as
+  base64), so the whole document, with its JSON, stays under the limit;
+- `check:manifest` and the sign step refuse anything larger;
+- a manifest is about 530 bytes per release entry, so 49,152 holds about
+  90 entries, well above the 15–30 that VAULT-MESSAGING §11.10.1 plans
+  for;
+- older parsers need no change.
+
+**The trusted roots.** The files in `vault/release-log/<channel>/` are
+Sigstore TrustedRoot JSON documents, one per root that a supported app
+build of that channel pins (production: Sigstore's public instance;
+staging: its staging instance):
+- they are obtained and checked as the release's `vote_trust_roots` are
+  (VAULT-MESSAGING §11.10.8): through the instance's TUF repository,
+  with a second person checking the PR that adds one;
+- they are added and removed only by PR, with the owner's approval;
+- `check:manifest` verifies every committed served document's `tlog`
+  against **every** root file of its channel, so a root file cannot land
+  before publication has moved to a log it covers;
+- **adoption order** for a new log key or shard: (1) the root file is
+  added by PR first, because each app's CI requires the root it bundles
+  to be a file on `master` (below); it passes `check:manifest` because
+  the served `tlog` still verifies under it, a TrustedRoot keeping the
+  old key with its end date; (2) the app builds that pin the new root
+  ship, and the minimum app version moves past the builds that don't
+  (§5.2; dropping a root, below, is the exit when a supported build
+  can't move); (3) only then does the sign step log to the new key or
+  shard, and the served `tlog` moves. Step (1) relies on the new root
+  keeping the old key, with its `validFor.end`, which v1 roots do;
+- **dropping a root** (owner, 2026-12-04, GC #23178, choice 2 (a)): a build that
+  cannot be updated would otherwise block publication for good, so the
+  owner may drop a root from the supported set by a decision, recorded
+  in the PR that removes the root file; builds that pin only that root
+  then refuse new manifests and tell the member to update;
+- each app's CI checks that the root it bundles is, byte for byte, one
+  of these files **on `master`**, and that a release or staging build
+  carries its own environment's root, never the other's (ANDROID-PLAN,
+  IOS-PLAN).
+
+**The record of signed manifests.** Each channel's release list gains
+`signed`, an array with one row per serial signed from the cutover on,
+in serial order (a row's `issued_at` is the render's, RFC 3339):
+
+```json
+{"serial": 41, "state": "logged", "key_id": "<16 hex>",
+ "manifest_sha256": "<64 hex>", "issued_at": "<RFC 3339>",
+ "release_patch": {"<release number>": {"status": "active",
+                   "published_at": "<RFC 3339>"}},
+ "sig_sha256": "<64 hex>", "sig": "<b64 64 bytes, r || s, low s>",
+ "dsse_sig": "<b64 DER, low s>",
+ "log": "<the log's baseUrl>", "entry_id": "<the entry's ID in that log>",
+ "log_index": 123456789, "integrated_time": "<RFC 3339, whole seconds>",
+ "unserved": true}
+```
+
+The release list also gains `failed_releases`, one entry per failed
+release whose entry was deleted, wherever the failure happened (a
+failed canary, a hotfix that spends a canary's row, or a failure before
+any row exists, such as a failed keycheck at §10.1 step 6):
+
+```json
+"failed_releases": [{"release": 7, "pcr0": "<96 hex>", "serial": 41}]
+```
+
+(`serial` is the row whose patch made it `active`, when one exists.)
+
+(`sig` is present only from the serial's publication, and `unserved`
+only on the row of a serial that is never published, below; a row
+never has both.)
+
+- `state` is `pending`, `logged` or `abandoned`. A row starts
+  `pending` and moves to `logged` or to `abandoned`, once; **`logged`
+  and `abandoned` are final**, and a `logged` row never becomes
+  `abandoned`. A `pending` row has `serial`, `key_id`,
+  `manifest_sha256`, `issued_at` and `release_patch` only.
+- A `logged` row adds `sig_sha256`, `dsse_sig` and the entry.
+  `log_index` is the entry's global index in the v1 log.
+  Later, once, a `logged` row adds either `sig`, in its publication PR
+  (§10.1 step 10), or `unserved: true` (owner, 2026-12-04, GC #23178, choice 3 (d)).
+- `unserved: true` marks a serial that is never published: step 7's
+  failure (added when the row completes), a lost `sig` (step 8),
+  lifting the freeze for an urgent change or a hotfix (**Signing**,
+  step 2), or a failed canary (added in a PR of
+  its own as soon as the canary fails, which also deletes the failed
+  release's entry and records it in `failed_releases`, for audit;
+  §10.1 "If the canary fails"). Such a row has no served file, never gets `sig`, and
+  `check:manifest` refuses a served file for its serial. It is exempt
+  from the `unpublished` alarm (chosen; not in the decisions). **Its manifest bytes are not secret; its served document
+  is.** Anyone can rebuild the manifest bytes of any logged serial from
+  public data: the row's `issued_at` and `release_patch`, the public
+  release list and the renderer give them exactly (as `check:manifest`
+  does), and the bundle (entry, proof, checkpoint, SET, and so
+  `dsse_sig`) comes from Rekor's API, the apps ignoring the RFC 3161
+  timestamp. A served document that an app accepts also needs `sig`,
+  which is over another message (`"vettid/pcr-manifest/1"` || 0x00 ||
+  the bytes, not PAE), which only the key can make, and which Rekor does
+  not hold. While the row carries only `sig_sha256`, nobody can build
+  that document.
+- `check:manifest` checks:
+  - a `pending` row's `manifest_sha256` is the hash of a render of the
+    release list at the commit that adds the row, with the row's
+    `release_patch` applied and its `issued_at` (**Signing**, step 2);
+  - a `release_patch` is scoped (a known release, `status`, `ends_at`
+    and `published_at` only, or `null` for a droppable `removed` entry);
+    at most one unpublished row per channel; while it is unpublished,
+    the rendered members of `releases` change only by its publication
+    PR, by exactly its `release_patch`, and `master`'s list with the
+    patch applied renders to the row's `manifest_sha256` and passes the
+    release-list validation (**Signing**, step 2);
+  - **at most one `candidate` per channel**, so no key is ever created
+    while another release is a candidate that it would have to admit,
+    whatever their numbers, and CDK synth never fails for the whole app
+    over one (§10.1 "If the canary fails"; this holds before the cutover
+    too, W10-READINESS steps 6–8);
+  - `failed_releases` only grows (a record is never removed or
+    changed); each record names the number and PCR0 of an entry that
+    the same commit deletes, and its `serial`, when given, names a row
+    that is `unserved` or `abandoned`; no entry has a failed release's
+    number or PCR0; and no entry **added after** a record has a lower
+    number than it. An entry counts as added after a record if it is
+    absent from the release-list file in the first parent of the commit
+    that adds the record, or is added in that same commit or later;
+    `check:manifest` reads the release-list file's git history for this
+    (CI fetches the full depth). An existing entry never changes its
+    number;
+  - rows are only added or moved forward across the file's git history:
+    never removed, and a filled member never changed, and only the
+    moves above;
+  - serials strictly increase, with gaps allowed, and the last is at
+    most `signed_serial`;
+  - a row's `sig` hashes to its `sig_sha256`, and is added in the same
+    commit as the serial's served file;
+  - from the cutover on, every committed version of the served file has
+    a `tlog` whose entry is its serial's `logged` row, and the same
+    `sig` as that row;
+  - the served `tlog` verifies under every root file of the channel;
+  - no file under `vault/release-log/` and no key in `lib/config.ts`
+    `manifestKeys` is, or contains, the synthetic test TrustedRoot, test
+    log key or test manifest key of `testdata/release-log/` (compared as
+    SubjectPublicKeyInfo DER and by the root's bytes; VAULT-MESSAGING
+    §16).
+
+This record is public in this repository, and it is what the monitor
+compares the log with. The monitor reads it from `master` only.
+
+**The record's approval** (owner decisions a, GC #8536, and b, GC #8558). The
+monitor alarms on what is not in the record, so no key holder may write
+the record alone:
+- **The owner's approval is by convention** (owner decision b, GC
+  #8558). There is no GitHub account that only the owner uses, so
+  anyone holding the account that is the code owner could approve.
+  The notice per entry still reaches the owner, and an entry with no
+  approved row is an alarm. An account only the owner uses is a later
+  hardening, not a condition of this section.
+- **CODEOWNERS.** `.github/CODEOWNERS` names the owner for:
+  - `vault/releases/` and `vault/release-log/`;
+  - `lib/config.ts` (the manifest keys);
+  - the monitor's workflow, code and acknowledged list;
+  - `.github/CODEOWNERS` itself.
+- **Branch protection on `master`**, set as a GitHub **repository
+  ruleset**, not as classic branch protection: anyone with read access
+  can read a repository's rulesets through the API, while classic
+  protection can be read only with admin, which the monitor must not
+  hold (W12 confirms that its read-only token reads them). It requires a
+  pull request, the code owners' approval, and `check:manifest` as a
+  required check, **branches required to be up to date** before
+  merging (so the merge commit's tree is the one CI checked), with no
+  bypass, administrators included. GitHub does not let a pull request's
+  author approve it, so the **sign step's account** opens each PR to those paths (the intent PR, the completion PR,
+  the publication PR, a PR that marks a row `unserved`, and any other
+  change to them), and the owner approves it (owner, 2026-12-04, GC #23178,
+  choice 7 (a)). That account is a GitHub account used only by the sign
+  step (`scripts/vault/manifest.ts`), never named in CODEOWNERS, with
+  write access to vettid.org and no admin; it cannot approve, so every
+  PR it opens needs the owner's approval.
+- **No automation holds repository admin.** Once an account only the owner
+  uses exists (a setup action of the owner, GC #8558; not a choice, and
+  nothing here waits for it), no automation or sign-step account holds
+  repository admin on vettid.org, or on the repository where the
+  monitor and its second channel live. If the monitor lives in
+  vettid/votes, that repository carries the same CODEOWNERS entries for
+  its workflow, code and acknowledged list.
+- **Alarm on a change of the rules.** The monitor alarms on any change
+  to the rulesets of those repositories, and on any classic branch
+  protection appearing on them (read through the branch's
+  `protected` flag, which needs no admin; that flag may also read true
+  when only rulesets apply, and W12 confirms how it reads before relying
+  on it).
+  **Until the owner's account exists, the notice per entry is the only
+  control**: a thief who holds the shared account can approve a row and
+  get a notice instead of an alarm.
+- **Notices.** The monitor sends the owner a notice for every new entry
+  under a manifest key, so each signing reaches the owner even when its
+  row is approved.
+- **The bytes become public** (owner, 2026-12-04, GC #23178, choice 3 (d)). A
+  serial's served document, with its `tlog`, is committed when it is
+  published (the served file, §10.1 step 10), and a serial that is never
+  published (a failed canary, step 7's failure) is marked `unserved`
+  and never has its `sig` or document on `master`. Its manifest bytes
+  can still be rebuilt from public data (the record, above), so anyone
+  can see what it listed, but nobody can feed it to an app. So every
+  manifest a phone could have trusted is public: a published one in the
+  served file's history, an unpublished one as its rebuildable bytes. `check:manifest` checks that
+  each committed served file's manifest bytes hash to its row's
+  `manifest_sha256`, that its entry is the row's, and that every PCR0
+  and sealing key it lists is in the channel's release list.
+
+**Cutover, per channel.** Releases already published keep working. They
+are listed in every later manifest, and each later manifest is logged.
+What changes is which **manifests** an app accepts:
+
+1. The sign step built by W12 logs every serial signed from then on. The
+   first such serial of a channel is that channel's **cutover serial**
+   `C`. The served document gains `tlog` at that channel's next
+   publication. App builds without the check ignore the new member, so
+   nothing breaks.
+2. **Production: `C` = 1.** Production has signed nothing (its
+   `signed_serial` is 0), so every production manifest is logged,
+   production release 1's canary included. Production app builds pin
+   `C` = 1 now. **No production app build ships without the check.**
+3. **Staging:** `C` is its first serial signed after step 1. Staging app
+   builds pin it once it is known, and ship with the check only after
+   a serial ≥ `C` is served in that channel.
+4. App builds that require the log pin `C` per channel
+   (`release_log_from_serial`) and refuse a manifest with a serial
+   below `C`. It was never logged, and accepting one would let an old
+   signature skip the log. Every manifest with a serial ≥ `C` needs a
+   valid `tlog`.
+
+Staging app builds from before the check still accept any manifest that
+verifies as today. So do `dev` builds, which never pin the check (§3.1).
+The log protects members from the first production build.
+
+**The monitor.**
+
+*What it watches:*
+- **Keys.** Every manifest key that a supported app build of the
+  channel pins (production: keys A and B; staging: the staging key).
+  They are read from one source, `lib/config.ts` `manifestKeys`, the
+  same values the apps' CI compares with, and compared as
+  SubjectPublicKeyInfo DER, never as PEM bytes. A key leaves the set
+  only when no supported build pins it any more, which needs the
+  minimum app version the vaults enforce (`android_min_version_code`,
+  §5.2) to be past every Android build that does. The iPhone has no such
+  minimum in the enclave (IOS-PLAN VA6: App Attest carries no app
+  version), so an iOS-pinned key leaves the set by an owner decision,
+  recorded in the PR that removes it.
+- **Logs.** Every log that a supported app build of the channel accepts
+  (**Which logs**, above): the channel's v1 log, each shard from its
+  start point (*Its method*, "Where a scan starts").
+
+*Notices.* The owner gets a **notice for every new entry** under a
+manifest key (GC #8536), naming the channel, the log, the entry, its
+kind, its payload hash and the serial of its row when one exists.
+Replays and forgeable entries (below) are batched into one notice per
+run.
+
+*Alarms* go to the owner at once:
+- **`unknown manifest`:** a verified `dsse` entry under a manifest key
+  whose payload hash is no approved row's `manifest_sha256` on
+  `master`; or that matches an `abandoned` row. The key signed a manifest the owner
+  didn't approve. There is no grace (GC #8560): every honest signing has
+  its row on `master` before it is logged. *Verified* here means what
+  Rekor checked at admission: a v1 `dsse` body holds no payload and no
+  payload type, only the payload's hash and the signature, so for an
+  unknown hash the monitor cannot see what the key signed, and an entry
+  with another payload type lands here too.
+- **`second signature`:** a verified `dsse` entry over an approved
+  row's manifest whose signature is neither the row's `dsse_sig` nor
+  the first entry's for that row, in either form, (r, s) or (r, n − s), whatever its payload type.
+  Only the key can make one.
+- **`key used elsewhere`:** a verified entry of a kind for which Rekor
+  computed the signed message itself (`rekord`, `intoto` and the like),
+  whose signature verifies under a manifest key and is not a replay. The key signed something other than
+  a manifest.
+- **`stale pending`** (lower severity than the alarms above; the 3-day
+  window is the owner's, 2026-12-04, GC #23178, choice 8): an entry that
+  matches a `pending` row, still unrecorded **3 days** after the entry's
+  integrated time. It is
+  the owner's approved manifest, so it is not `unknown manifest`. It is
+  measured from the entry, so a sign step run days after the intent PR
+  merged does not trip it, and the completion PR (step 8) is expected
+  within the window.
+- **`missing entry`:** a `logged` row whose entry the log no longer
+  returns, or that no longer verifies.
+- **`unpublished`:** a `logged` row (not an `unserved` one) older than
+  **7 days** whose served
+  document is not the served file on `master`, that is, a row with
+  neither `sig` nor `unserved` (for example a canary neither published nor marked failed; a failed
+  canary is marked `unserved` at once, §10.1, so it does not trip it).
+- **`scan lag`:** a scanned log whose `scanned_to` stays more than a
+  stated number of entries (W12 sets it, at about a day's growth) below
+  the verified checkpoint's size for 3 runs in a row.
+- The votes check's search, freshness, shard, unavailability and state
+  alarms.
+
+*Reports, not alarms:*
+- **`replayed`:** any entry, of any kind, digest, hash algorithm or
+  digest length, whose signature in either form, (r, s) or (r, n − s),
+  equals a known signature of a manifest key. The known signatures are
+  each row's `sig` (from its publication), and, for a row that has only
+  `sig_sha256` (unpublished or `unserved`), any signature whose low-s
+  form, as r || s, hashes to `sig_sha256` (so a leaked canary or
+  `unserved` `sig` is classed as a replay, not as `key used elsewhere`;
+  the owner still gets its notice), and
+  `dsse_sig`, the first `dsse` entry's signature
+  for each approved row, and **every `sig` in the full git history of
+  the served files of both channels**, so an outsider cannot raise `key
+  used elsewhere` by submitting a signature made before the cutover as
+  a v1 `rekord` entry. The list may also be reconciled against the KMS
+  Sign counts in CloudTrail. Signatures are public once
+  published, and ECDSA's (r, n − s) is valid too, so anyone can submit
+  these. Such an entry proves nothing about the key, and the apps
+  refuse it, because they require the exact low-s envelope signature.
+  This also covers a `hashedrekord` entry that pairs a known signature
+  with a SHA-384 or SHA-512 digest of the signed message.
+- **`forgeable`:** a `hashedrekord` entry under a manifest key that is
+  not a replay. Anyone can make one without the key (above), so it is
+  reported as noise, never as key use.
+
+*Its method* is the votes monitor's Rekor check (VOTES-SITE §7 "The
+Rekor check"), with the manifest keys as its keys and the `signed` rows
+as its known entries. Per log:
+- **Production v1:** a search of Rekor's index by key (best effort,
+  with its canary: each row's entry must be among the results), and by
+  each row's payload hash. The search by key finds only entries whose
+  verifier is the bare public key, so it cannot find an entry that
+  carries the key inside a certificate. This is the rule (owner, 2026-12-04, GC #23178,
+  choice 5 (a)): the possible miss is stated under "Not guaranteed",
+  and a full scan of production v1, from the start point below, is
+  added if the canary ever fails.
+- **Staging v1:** a full scan of each shard from its start point
+  (below) onward.
+- **Where a scan starts** (owner, 2026-12-04, GC #23178, choice 4 (b)),
+  per key and per shard. Rekor v1 serves only its current checkpoint,
+  so the start is found by search, not read from an old checkpoint:
+  1. **T** = the key's creation time minus 24 hours: KMS `CreationDate`
+     for key A and the staging key; for key B (a YubiKey with no
+     CloudTrail events), the date the owner records in the PR that pins
+     it. A production scan, if one is added, uses the earlier of key A's
+     and key B's T. vaultctl's record of each signing shows what VettID
+     signed, not what a thief did, so it does not move T.
+  2. Take the shard's **current checkpoint**, verified under the pinned
+     log key and consistent with the stored checkpoint pin.
+  3. **S** = the lowest global index whose entry's `integratedTime` is
+     at or after T, found by binary search over entries fetched by
+     index; each probe's SET and inclusion proof are verified against
+     that checkpoint. `integratedTime` is only roughly in index order
+     (entries are integrated in batches), hence the 24-hour margin in T.
+  4. A shard that ended before T is skipped; a shard begun after T is
+     scanned from its index 0.
+  5. S, T, the tree ID, the probes' evidence (their entries, SETs and
+     proofs) and the checkpoint are recorded in the monitor's state, and
+     change only by a PR the owner approves.
+- **Caps:** each scanned log has its own cap per run, separate from the
+  searches, so a busy log cannot starve the others. Work left over
+  carries to the next run, and `scan lag` reports a scan that falls
+  behind.
+- **Budget:** production v1 grows by hundreds of thousands of entries a
+  day (VOTES-SITE §7), which is why it is searched and not scanned. W12
+  measures the staging scan and states the figures in the RUNBOOK; a
+  production scan, if its canary fails, is measured when it is added.
+- **For all:** the verified store, the checkpoint pin, pacing, the
+  heartbeat alarm, an acknowledged list the owner approves, and
+  clearing by owner-run jobs.
+
+*When.* It runs at least hourly. An entry reaches the owner within
+about an hour; while Rekor is degraded, up to about 3 hours, when the
+unavailability alarm fires instead. While a scan's backlog clears
+(from its start point, above), that log's alarms are **degraded**: an entry in the
+backlog reaches the owner only when the scan reaches it, and `scan lag`
+stays raised until then. Every alarm also goes by a **second
+channel that reaches the owner directly**: a push or SMS to the
+owner's phone, which shares no outage with email (owner, 2026-12-04, GC #23178,
+choice 6 (b)). GitHub's failed-run mail doesn't count, because it
+goes to whoever last edited the schedule. The runbook section is
+RUNBOOK "Release log monitor", written as built.
+
+*Who builds it:* W12, either beside the votes monitor's Rekor check or
+as its own job. Either way, it reads only public data and never assumes
+a role in the account that holds key A.
+
+What the monitor can and cannot see follows from what the apps accept:
+
+- **What an app accepts is findable.** An app accepts only a `dsse`
+  entry whose verifier is a pinned manifest key, in a log the monitor
+  watches. On production v1, Rekor's index holds such an entry under
+  that key and its payload hash. Staging is scanned in full from its
+  start point.
+- **Not guaranteed (VOTES-SITE §7 "Not guaranteed"):**
+  - the index is best effort, so production v1's search could miss a
+    single entry;
+  - Rekor v1 has no witnesses, so a split view (a log that shows phones
+    one tree and the monitor another) is not detected;
+  - an entry in another log is not seen, but the apps trust no other
+    log.
+- **Detection, not prevention.** A phone that has been served a manifest
+  logged by a key thief accepts it. The theft becomes public, and the
+  owner hears of it within about an hour (about 3 while Rekor is
+  degraded).
+- **A Rekor outage delays signing**, an urgent manifest included (one
+  that marks a bad release `removed`). It never delays an unlock,
+  because the apps check offline.
+
+**What the enclave does.** Nothing new. The vault takes the manifest by
+hash from the app's request (VAULT-MESSAGING §11.5), and the app has
+already required the log entry before it checks an attestation against
+that manifest or seals anything to an enclave key. Checking the log in
+the enclave would need trusted roots in every release image, kept
+current for the life of each release, and would add no protection
+beyond the app's check.
+
+**Owner decisions of 2026-12-04** (owner, 2026-12-04, GC #23178: all
+recommendations of GC #23177). They decide the eight choices this
+section left open, and the text above follows them:
+
+1. **Rekor v1 only** (choice 1 (a), GC #8590; revises #8538 a). Rekor
+   v2 (rekor-tiles) dropped the `dsse` entry type in v2.3.0 (June 2026)
+   and accepts only `hashedrekord`, so a `dsse` 0.0.2 entry cannot be
+   made on a current v2 log. The apps accept only the v1 `dsse` 0.0.1
+   entry; the v2 acceptance, the v2 scans and the v2 vectors are
+   dropped, and DSSE's unforgeable key-use alarm (#8559 a) is kept.
+   Adding a v2 profile later is an app update plus a spec change. The
+   accepted costs are in §14 risk 13: a v1 freeze, which Sigstore says
+   it will announce a year ahead, or a restriction of `dsse` on public
+   v1 needs an app update first, and while the apps must move before
+   VettID can publish (an update reaches members through F-Droid days
+   at best), no manifest can be published, an urgent `removed` manifest
+   included.
+2. **The shard handover** (choice 2 (a), GC #8591). The owner may drop
+   a root from the supported set by a decision, recorded in the PR that
+   removes the root file (**The trusted roots**).
+3. **The canary's exposure** (choice 3 (d), GC #8592; narrows #8536 a).
+   Only `sig_sha256` is public until publication: `sig` reaches
+   `master` only in the publication PR, and a serial never published is
+   marked `unserved` and never has its `sig` there (**Signing**, the
+   record, **The bytes become public**; VAULT-MESSAGING §13.9). For
+   such a serial the signed document is never published, only its
+   manifest bytes (rebuildable from the record) and its log entry.
+4. **Where the monitor's scan starts** (choice 4 (b), GC #8593). From
+   the lowest index whose integrated time is at or after the key's
+   creation minus 24 hours, found by a verified binary search and
+   recorded with its evidence, with the log's alarms degraded until the
+   backlog clears (*Its method*, "Where a scan starts"; *When*).
+5. **How production's v1 log is watched** (choice 5 (a)). By the search
+   of Rekor's index, with its canary; the possible miss is stated under
+   "Not guaranteed", and a full scan is added if the canary fails.
+6. **The second channel** (choice 6 (b)). A push or SMS to the owner's
+   phone, which shares no outage with email (*When*).
+7. **Who opens the PRs to the code-owned paths** (choice 7 (a)). The
+   sign step's account, which is not a code owner, opens each, and the
+   owner approves (**The record's approval**).
+8. **The `stale pending` window** (choice 8): **3 days** from the entry.
+
+The owner's account that only the owner uses (GC #8558) is a setup action,
+not a choice: nothing in this section waits for it.
 
 ## 8. Infrastructure
 
@@ -2012,8 +2812,8 @@ job's vault deletion. Order (W4):
 | 6 | Deploy `VettidOrgVaultStack` (creates the key); `vaultctl keycheck` against the draft manifest | owner | key ARN in `vault/releases/prod.json` |
 | 7 | Deploy `VettidOrgVaultRelease<N>Stack` (AMI with EIF verified against measurements; group min 0, canary 1) | owner | instance |
 | 8 | Hardware self-test on the canary host (`vault-parent -selftest` against the host stack's deletable smoke key), then normal start | SSM | PASS report |
-| 9 | Canary: sign manifest `serial` s+1 with N `active` but **do not publish**; the registry row is `canary`, routed only for flagged test members (W8 adds this to the member API); canary member enrolls into N, unlocks, locks; the oldest live release's canary vault moves into N (§11.3); soak 24 h | owner, test device | canary report |
-| 10 | Publish: commit the signed manifest (N `active`, N−1 `deprecated`, any `retired`/`ends_at` changes), the release log entry, `deploy:site`; manifest sync updates routing | owner | live |
+| 9 | Canary: sign manifest `serial` s+1 with N `active` (§7.1: the owner first approves and merges its `pending` row, whose `release_patch` makes N `active` while the rendered members of the release list on `master` stay unchanged; the sign step then signs, logs it in Rekor, and the completed row, with `sig_sha256` and without `sig` (§7.1; owner, 2026-12-04, GC #23178, choice 3 (d)), goes to `master` before the canary starts) but **do not publish**; the served document goes only to the test phone; the registry row is `canary`, routed only for flagged test members (W8 adds this to the member API); canary member enrolls into N, unlocks, locks; the oldest live release's canary vault moves into N (§11.3); soak 24 h | owner, test device | canary report |
+| 10 | Publish: in one PR, apply the row's `release_patch` to the release list (N `active`, N−1 `deprecated`, any `retired`/`ends_at` changes), add the row's `sig`, and commit the signed manifest with its `tlog` (§7.1) and the release log entry; `deploy:site`; manifest sync updates routing | owner | live |
 | 11 | Previous release group to minimum 0; the always-on minimum moves to N (O7) | owner | |
 | 12 | In-app prompts follow from the manifest, with What's new from the log (ANDROID-PLAN §4); no email for a routine release | — | |
 
@@ -2069,15 +2869,36 @@ VAULT-MESSAGING §11.10.1, 0.14.0):
   canary copy.
 
 If the canary fails before step 10: the manifest s+1 is never published
-(the next one is s+2); N's group is deleted; N becomes `removed` in
-the release list, without `ends_at` (no member was ever on it, so there
-is nothing to rescue and no later key admits it, §3.5), and its
-key is scheduled for deletion at once. The
-fix ships as N+1. On the test phone the tester removes the canary
-manifest (Settings → Attestation). The phone has used serial s+1, so it
-refuses the published s: a vault on an older release that it unlocked
-during the canary opens again once s+2 is published (N `removed`).
-Publish s+2 promptly when such a vault exists.
+(the next one is s+2). At once, **a PR of its own**:
+- marks the s+1 row `unserved`, so its `sig` never reaches `master`
+  (§7.1; owner, 2026-12-04, GC #23178, choice 3 (d)) and the 7-day `unpublished` alarm cannot fire
+  for it;
+- **deletes N's entry** from the release list (with its `host`), and
+  records N's number, PCR0 and the s+1 serial in `failed_releases`, for
+  audit. A candidate is not rendered, so the served s stays an exact
+  render of the list, and staging's list already has such gaps. N's
+  number is never used again (`check:manifest` refuses an entry with a
+  failed release's number, or a new entry numbered below it): its tag,
+  log page and Rekor-logged s+1 belong to the failed image.
+
+The PR is green and approved first. Then `npx cdk destroy
+VettidOrgVaultRelease<N>Stack` runs (RUNBOOK "Retirement": `cdk deploy`
+does not delete a stack that has left the app), and the PR is merged at
+once; between the destroy and the merge, no other deploy of the app
+runs, so nothing rebuilds the stack. The PR does not wait for s+2. N's key is scheduled for
+deletion at once, as the retirement role. **No later key admits N**:
+§6.2 admits every earlier release that is not `removed` when a key is
+created (`lib/vault/release-list.ts`), and a channel has at most one
+`candidate` (§7.1, the `check:manifest` rules), so N+1's entry, and
+with it N+1's key, can exist only after N's entry is gone. No member was
+ever on N, so there is nothing to rescue. The fix ships as N+1. On the
+test phone the tester removes the canary manifest (Settings →
+Attestation). The phone has used serial s+1, so it refuses the
+published s: a vault on an older release that it unlocked during the
+canary opens again once s+2 is published, a manifest that may list the
+same releases as s. Publish s+2 within 2 days when such a vault exists
+(chosen; not in the decisions: `sig` stays off `master`, so only the
+test phone can hold s+1).
 
 ### 10.2 Hotfix
 
@@ -2098,15 +2919,23 @@ with the notice job sending the emails of §3.5 automatically:
 2. At D: check that a rescue of N has a target (N's PCR0 is in the
    `admitted_pcr0s` of the newest `active` release; `vault:manifest
    sign` refuses the manifest otherwise, §3.5); set `removed`, keeping
-   `ends_at`; publish; delete the release stack (instances
-   stop; `available` false; API 410) and drop the entry's `host`; as the
-   retirement role,
+   `ends_at`, through the row's `release_patch`, and drop the entry's
+   `host` in the intent PR (not rendered; the validation refuses
+   `removed` with `host`, and §7.1 checks the patched list at the
+   intent PR, before signing). Once the intent PR is green and
+   approved, `npx cdk destroy VettidOrgVaultRelease<N>Stack` runs
+   (RUNBOOK "Retirement"; `cdk deploy` does not delete a stack that has
+   left the app), the intent PR is merged at once, and no other deploy
+   of the app runs in between: instances stop;
+   `available` false; API 410, which is harmless once D has passed.
+   Publish; as the retirement role,
    `aws kms schedule-key-deletion --key-id <arn> --pending-window-in-days 30`;
    the deadline email goes out.
 3. Rescue (D … D+30), on a member's request: as the retirement role,
    `cancel-key-deletion`, `enable-key`; give N's entry in the release
    list its `host` again together with `rescue: true` and deploy the
-   release stack (0.1.24: the entry stays `removed`, the manifest does
+   release stack (members that are not rendered, so this is allowed
+   while a manifest row is unpublished, §7.1; 0.1.24: the entry stays `removed`, the manifest does
    not change and nothing is signed; the validation allows `host` on a
    `removed` entry only with `rescue: true`, and that only while the
    key of the newest `active` release admits N); set
@@ -2129,7 +2958,10 @@ with the notice job sending the emails of §3.5 automatically:
    release.
 4. D+30: the key is deleted; the final email; D+37 the cleanup job deletes
    the stored objects and rows of vaults still sealed to N.
-5. Drop N from the manifest once no live key admits it.
+5. Drop N from the manifest once no live key admits it: a rendered
+   change, so it rides a manifest's `release_patch` as `"N": null`
+   (§7.1, **Signing**, step 2), applied at that manifest's publication.
+   Only a candidate's entry (never rendered) is dropped by a normal PR.
 
 ## 11. Testing
 
@@ -2305,11 +3137,15 @@ release's method until its sealing key is deleted.
 | W7 | `vault/releases/<channel>.json`, `scripts/vault/manifest.ts`, `check:manifest`, `.well-known` path, release log pages | vettid.org | 2 d |
 | W8 | Member API: canary routing for flagged members; notice job (retirement and hotfix emails); `removed` → 410 | vettid.org | 2 d |
 | W9 | Staging stand-up, release S1/S2, hardware tests, capacity measurement, retirement drill (7 days wall time) | both | 3 d |
-| W10 | Production release 1 with the canary (blocked on the signed Android build), RUNBOOK "Vault" section | both | 2 d |
+| W10 | Production release 1 with the canary (blocked on the signed Android build and on W12's sign step, below), RUNBOOK "Vault" section | both | 2 d |
 | W11 | Release notes on every channel (§7, owner request 2026-10-10): `log` and log `notes` required in every channel; the staging log; check:manifest for both logs; notice email links (§3.5) and per-stage log URLs; the S1–S9 backfill; MEMBER-API "Vault release notices" and RUNBOOK ("Staging", "Adding a release") updated as built. The app's side is ANDROID-PLAN 0.1.31 | vettid.org, vettid-android | 1.5 d |
+| W12 | The release transparency log (§7.1, 0.1.37): the intent PR and the `master` check, the DSSE envelope, the timestamp, the `dsse` entry and the offline check against `vault/release-log/<channel>/`; `tlog` in the served document; `signed` (with the scoped `release_patch` and `sig_sha256`), and their `check:manifest` rules, including the refusal of the synthetic test keys; vectors (a served document, and each failure the apps must refuse; v1 only), live ones from the staging instance and mutation-only ones under a synthetic test log key, test manifest key and TrustedRoot (VAULT-MESSAGING §16), with the deliberate staging entries the monitor reports named as expected, kept in vettid.org `testdata/release-log/` with a SOURCE.md as the one source both apps copy (VAULT-MESSAGING §16); the monitor (staging scanned from its start point, production searched with its canary), its notices and alarms, and its second channel (push or SMS); the sign step's account (a GitHub account used only by the sign step, not a code owner, no admin; the owner creates it); CODEOWNERS and the branch protection as a repository ruleset with branches required to be up to date (the owner sets the latter), and a check of how the branch `protected` flag reads under rulesets alone; the update of W10-READINESS steps 9–12 to this flow (done in its 0.1.15); staging first, then production (production on the owner's go); RUNBOOK "Publishing a manifest" and the monitor's alarms. The apps' side is ANDROID-PLAN 0.1.151 and IOS-PLAN 0.1.93, shipped only after the channel's cutover serial is served | vettid.org, vettid-vault (`vaultctl manifest sign` makes the envelope and both signatures, key B's YubiKey path included, §7.1), votes, vettid-android, vettid-ios | 4–6 d |
 
 About 25–30 engineering days, plus the Android dependency for W10.
 W4 can go any time; W2 and W3 can run beside W1; W5–W8 follow W3.
+**W12's sign step comes before W10's first production signing:** production's
+cutover serial is 1 (§7.1), so no production manifest, the canary's
+included, is signed until the sign step that logs it is in place.
 
 ## 14. Risks
 
@@ -2355,6 +3191,45 @@ W4 can go any time; W2 and W3 can run beside W1; W5–W8 follow W3.
     VettID builds its own from kernel.org source (§5.1, once the lock
     adopts it); that kernel is tested on Nitro only by VettID's
     hardware runs, so every kernel change needs one.
+13. **The release log is a dependency the apps fail closed on** (0.1.37,
+    §7.1). The apps check the log offline, so a Rekor outage only delays
+    signing, never an unlock. The risk is the trusted roots changing.
+    - **A new log key or shard.** The roots pinned in a build don't
+      cover it, so that build refuses every new manifest. The sign step
+      catches this before anything is served: it checks each new bundle
+      against every root a supported build pins.
+    - **Rekor v1 freezing or dropping `dsse`.** Rekor v2 accepts no
+      `dsse` entry, and Sigstore says it will announce a v1 freeze a year
+      ahead. An app build accepts only the v1 entry (§7.1; owner, 2026-12-04, GC #23178,
+      choice 1 (a)), so a v1 freeze needs an app update first (a v2
+      profile is an app update plus a spec change), and a build that is
+      not updated by then can verify no new manifest. The sign step's
+      check against every supported root (§7.1) finds a stranded build
+      before anything is served.
+    - **Public v1 may restrict or drop `dsse` before any freeze.** The
+      reason Rekor v2 dropped it was that large DSSE requests crash the
+      log, and Sigstore's SDKs now upload `hashedrekord`. A manifest
+      envelope is small, but the instance's policy is Sigstore's.
+      If it happens, no manifest can be logged or published until the
+      app update that adds a new profile ships and reaches members;
+      members already served keep working.
+    - **A Rekor outage** delays signing, an urgent manifest included,
+      never an unlock.
+    - **Before production's go**, Sigstore's v1 timeline is checked
+      again (§7.1 "Rekor v1 only").
+    - **The record's approval** is by convention (owner decision b, GC
+      #8558, §7.1): it is only as strong as the account that is the code
+      owner, until an account only the owner uses exists. The notice
+      per entry and the alarm on an entry with no approved row do not
+      depend on it.
+    - **Builds without the check:** `dev` builds never pin it, and
+      staging builds from before it don't require it. Production has
+      none (§7.1).
+
+    Until a build that pins the new key or shard is installed, a build
+    that can't verify a new manifest's log key tells the member to update
+    the app (VAULT-MESSAGING §11.10.1). It never falls back to an
+    unlogged manifest.
 
 ## 15. Owner decisions
 
