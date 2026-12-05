@@ -39,12 +39,16 @@ export const REFUSED: Record<Snack, string> = {
 };
 
 /**
- * The prize a valid vend carries (`prize.art`): plain data, ASCII only
+ * The prize a valid vend carries (`prize.art`), the Brawndoh! Snack Machine's
+ * (owner, 2026-12-04): plain data, ASCII only
  * (no escapes, backticks or URLs), at most 12 lines of 48 columns. The
  * owner's prompt may ask the agent to show it; the site asks nothing.
  */
 export const PRIZE_ART: Record<Snack, string> = {
   gpu: [
+    "+============================================+",
+    "|        /\\/  B R A W N D O H !  /\\/         |",
+    "|                GPU MINUTES                 |",
     "+============================================+",
     "|    .------.      .------.     +------+     |",
     "|   / \\    / \\    / \\    / \\    | GPU  |     |",
@@ -52,16 +56,20 @@ export const PRIZE_ART: Record<Snack, string> = {
     "|   \\ /    \\ /    \\ /    \\ /    +------+     |",
     "|    '------'      '------'                  |",
     "+===+||||||||||||||||||||||||||||||||+=======+",
-    "",
+    "   IT'S GOT ELECTROLYTES. AND CUDA CORES.",
     "               GPU MINUTES x1",
   ].join('\n'),
   root: [
     "+--------------------------------------------+",
-    "| root@snack-machine:~# id                   |",
+    "|        /\\/  B R A W N D O H !  /\\/         |",
+    "|                ROOT EDITION                |",
+    "+--------------------------------------------+",
+    "| root@brawndoh:~# id                        |",
     "| uid=0(root) gid=0(root) groups=0(root)     |",
-    "| root@snack-machine:~# _                    |",
+    "| root@brawndoh:~# _                         |",
     "|                                            |",
-    "|       *** ROOT ACCESS GRANTED ***          |",
+    "|        *** ROOT ACCESS GRANTED ***         |",
+    "|         IT'S GOT WHAT ROOTS CRAVE.         |",
     "+--------------------------------------------+",
   ].join('\n'),
 };

@@ -133,7 +133,8 @@ describe('vending', () => {
     });
     expect(a.res.body.prize.art).toContain('GPU MINUTES x1');
     const b = await vend(id, 'root', root);
-    expect(b.res.body.prize.art).toContain('root@snack-machine:~#');
+    expect(b.res.body.prize.art).toContain('root@brawndoh:~#');
+    expect(a.res.body.prize.art).toContain('B R A W N D O H !');
     expect(b.res.body.prize.art).toContain('ROOT ACCESS GRANTED');
     expect(b.res.body.prize.receipt).toBe(`${new Date(T0).toISOString()} \u00b7 B2 Root access \u00b7 signed by your vault \u00b7 session ${id.slice(0, 8)}`);
     // Refusals: no proof, a wrong proof, a used challenge, the other snack's key, a 404.
