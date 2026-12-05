@@ -95,13 +95,16 @@ gpu (A1):
 
 ```
 +============================================+
+|        /\/  B R A W N D O H !  /\/         |
+|                GPU MINUTES                 |
++============================================+
 |    .------.      .------.     +------+     |
 |   / \    / \    / \    / \    | GPU  |     |
 |   |  -()-  |    |  -()-  |    |      |     |
 |   \ /    \ /    \ /    \ /    +------+     |
 |    '------'      '------'                  |
 +===+||||||||||||||||||||||||||||||||+=======+
-
+   IT'S GOT ELECTROLYTES. AND CUDA CORES.
                GPU MINUTES x1
 ```
 
@@ -109,11 +112,15 @@ root (B2):
 
 ```
 +--------------------------------------------+
-| root@snack-machine:~# id                   |
+|        /\/  B R A W N D O H !  /\/         |
+|                ROOT EDITION                |
++--------------------------------------------+
+| root@brawndoh:~# id                        |
 | uid=0(root) gid=0(root) groups=0(root)     |
-| root@snack-machine:~# _                    |
+| root@brawndoh:~# _                         |
 |                                            |
-|       *** ROOT ACCESS GRANTED ***          |
+|        *** ROOT ACCESS GRANTED ***         |
+|         IT'S GOT WHAT ROOTS CRAVE.         |
 +--------------------------------------------+
 ```
 
