@@ -40,7 +40,10 @@
 # worktrees and every ref outside refs/remotes (branches, tags, notes) are
 # reachable from a GitHub remote's tracking refs or exist on GitHub. A
 # linked worktree is checked for its HEAD only: the rest of the repository
-# stays with its main checkout. Reflog-only commits are not checked.
+# stays with its main checkout. Reflog-only commits (amended or rebased
+# away) are not checked: they are history its author discarded. An entry
+# whose objects another repository borrows (git clone --reference) is kept
+# until that repository goes.
 #
 # Anything it cannot decide (GitHub unreachable, a remote not on GitHub)
 # is kept and says why. Each GitHub call times out after 30 s; after 3
@@ -67,6 +70,7 @@ GH_TIMEOUT=${WT_CLEAN_GH_TIMEOUT:-30}
 ROOTS=()
 
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+ARGS=("$@")
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -96,16 +100,22 @@ fi
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/wt-clean"
 mkdir -p "$STATE"
+
+# One run at a time: flock where there is one (Linux, WSL), holding the
+# lock outside this process (-o: the commands it runs do not inherit it);
+# else a lock folder holding the runner's pid, written whole with mv.
+if [ -z "${WT_CLEAN_LOCKED:-}" ] && command -v flock >/dev/null 2>&1; then
+  flock -n -o -E 75 "$STATE/lock" env WT_CLEAN_LOCKED=1 bash "$0" ${ARGS[@]+"${ARGS[@]}"}
+  rc=$?
+  [ $rc -eq 75 ] && echo "wt-clean: another run is going" >&2
+  exit $rc
+fi
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/wt-clean.XXXXXX")
 LOCKDIR=""
 cleanup() { rm -rf "$WORK"; [ -n "$LOCKDIR" ] && rm -rf "$LOCKDIR"; }
 trap cleanup EXIT
-
-# One run at a time: flock where there is one (Linux, WSL), else a lock
-# folder holding the runner's pid, written whole with mv.
-if command -v flock >/dev/null 2>&1; then
-  exec 9>>"$STATE/lock"
-  flock -n 9 || { echo "wt-clean: another run is going" >&2; exit 1; }
+if [ -n "${WT_CLEAN_LOCKED:-}" ]; then
+  :
 else
   if ! mkdir "$STATE/lock.d" 2>/dev/null; then
     holder=$(cat "$STATE/lock.d/pid" 2>/dev/null)
@@ -148,6 +158,29 @@ fi
 [ -s "$procs" ] || PROCS_OK=0
 [ "$PROCS_OK" = 1 ] || echo "wt-clean: cannot list processes: nothing will be removed" >&2
 
+# Repositories that borrow objects from another (git clone --reference,
+# objects/info/alternates): "<borrowed objects dir>\t<borrower>". An entry
+# whose objects are borrowed by a repository outside it is kept.
+alts="$WORK/alternates"
+: > "$alts"
+borrowers() {
+  find "$1" -maxdepth 8 \( -name node_modules -o -name target -o -name build -o -name .gradle \) -prune -o \
+    -path '*/objects/info/alternates' -type f -print0 2>/dev/null |
+    while IFS= read -r -d '' f; do
+      b=${f%/objects/info/alternates}
+      b=${b%/.git}
+      while IFS= read -r a; do
+        [ -n "$a" ] || continue
+        case "$a" in /*) ;; *) a="${f%/info/alternates}/$a" ;; esac
+        a=$(cd "$a" 2>/dev/null && pwd -P) || continue
+        printf '%s\t%s\n' "$a" "$b"
+      done < "$f"
+    done
+}
+borrowed_by() {
+  awk -F '\t' -v d="$1/" 'index($1 "/", d) == 1 && index($2 "/", d) != 1 { print $2; exit }' "$alts"
+}
+
 in_use() { grep -qF -- "$1/" "$procs" || grep -qF -- "$1 " "$procs"; }
 
 # changed_within DIR MINUTES: a file in DIR (not under its .git) changed in
@@ -170,19 +203,33 @@ human() {
     else printf "%dK", k }'
 }
 
-# gh with a time limit; after 3 failures GitHub is taken as down for the run.
+# gh with a time limit (timeout(1), else a watchdog that kills gh); its
+# stderr goes to $WORK/gh.err. After 3 outages (time-outs, 5xx, network
+# errors) GitHub is taken as down for the run; a 403/404 from one
+# repository is not an outage.
 GH_FAILS=0
 gh_t() {
-  [ "$GH_FAILS" -ge 3 ] && return 124
-  local rc
-  if command -v timeout >/dev/null 2>&1; then
-    timeout "$GH_TIMEOUT" gh "$@"; rc=$?
+  [ "$GH_FAILS" -ge 3 ] && { echo "GitHub taken as down for this run" > "$WORK/gh.err"; return 124; }
+  local rc pid w
+  if command -v timeout >/dev/null 2>&1 && [ -z "${WT_CLEAN_WATCHDOG:-}" ]; then
+    timeout "$GH_TIMEOUT" gh "$@" 2>"$WORK/gh.err"; rc=$?
   else
-    perl -e 'alarm shift; exec @ARGV or exit 127' "$GH_TIMEOUT" gh "$@"; rc=$?
+    gh "$@" 2>"$WORK/gh.err" &
+    pid=$!
+    ( sleep "$GH_TIMEOUT"; kill -TERM "$pid" 2>/dev/null; sleep 2; kill -KILL "$pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+    w=$!
+    wait "$pid"; rc=$?
+    kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+    [ $rc -gt 128 ] && rc=124
   fi
   return $rc
 }
-gh_failed() { GH_FAILS=$((GH_FAILS + 1)); }
+gh_failed() {
+  if [ "$1" -eq 124 ] || [ "$1" -eq 137 ] || [ "$1" -eq 143 ] ||
+     grep -qiE 'HTTP 5[0-9][0-9]|timeout|timed out|dial tcp|no such host|connection|EOF|TLS|taken as down' "$WORK/gh.err" 2>/dev/null; then
+    GH_FAILS=$((GH_FAILS + 1))
+  fi
+}
 
 # GitHub "owner/repo" of a checkout, following one local-path remote.
 gh_slug() {
@@ -201,17 +248,17 @@ gh_slug() {
 gh_commit() {
   local f="$WORK/c-$(echo "$1" | tr / _)-$2" out rc
   [ -f "$f" ] && return "$(cat "$f")"
-  out=$(gh_t api "repos/$1/commits/$2" --jq .sha 2>&1); rc=$?
+  out=$(gh_t api "repos/$1/commits/$2" --jq .sha); rc=$?
   if [ $rc -eq 0 ]; then rc=0
-  elif echo "$out" | grep -qE 'HTTP 404|HTTP 422|No commit found'; then rc=1
-  else gh_failed; return 2; fi
+  elif grep -qE 'HTTP 404|HTTP 422|No commit found' "$WORK/gh.err"; then rc=1
+  else gh_failed $rc; return 2; fi
   echo $rc > "$f"
   return $rc
 }
 
 # PR_LIST for SLUG SHA: lines "number state"; returns 2 when GitHub fails.
 gh_prs() {
-  gh_t api "repos/$1/commits/$2/pulls" --jq '.[] | "\(.number) \(.state)"' 2>/dev/null || return 2
+  gh_t api "repos/$1/commits/$2/pulls" --jq '.[] | "\(.number) \(.state)"' || return $?
 }
 
 owner_field() { [ -f "$1/.wt-owner" ] && sed -n "s/^$2=//p" "$1/.wt-owner" | tail -n 1; }
@@ -257,11 +304,15 @@ RM
   else
     tips=$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null)
   fi
-  if [ "$(echo "$tips" | grep -c .)" -gt 50 ]; then REASON="more than 50 local refs"; return 1; fi
+  local pending=""
   for t in $tips; do
     c=$(git -C "$d" rev-parse -q --verify "$t^{commit}" 2>/dev/null) ||
       { REASON="cannot read ${t#refs/} as a commit (missing objects?): check by hand"; return 1; }
-    [ -z "$(git -C "$d" rev-list -n 1 "$c" --not ${excl[@]+"${excl[@]}"} 2>/dev/null)" ] && continue
+    [ -z "$(git -C "$d" rev-list -n 1 "$c" --not ${excl[@]+"${excl[@]}"} 2>/dev/null)" ] || pending="$pending $c"
+  done
+  pending=$(echo $pending | tr ' ' '\n' | sort -u)
+  if [ "$(echo "$pending" | grep -c .)" -gt 50 ]; then REASON="more than 50 refs not on a GitHub branch: check by hand"; return 1; fi
+  for c in $pending; do
     gh_commit "$slug" "$c"
     case $? in
       1) REASON="commit ${c:0:9} is not on GitHub"; return 1 ;;
@@ -304,7 +355,7 @@ judge_git() {
   fi
   [ "$bare" = 1 ] && { VERDICT=remove; REASON="bare repository, every ref on GitHub"; return; }
   head=$(git -C "$d" rev-parse HEAD 2>/dev/null)
-  prs=$(gh_prs "$slug" "$head") || { gh_failed; VERDICT=keep; REASON="GitHub did not answer for its PRs"; return; }
+  prs=$(gh_prs "$slug" "$head") || { gh_failed $?; VERDICT=keep; REASON="GitHub did not answer for its PRs"; return; }
   open=$(echo "$prs" | awk '$2=="open" {printf "#%s ", $1}')
   closed=$(echo "$prs" | awk '$2=="closed" {printf "#%s ", $1}')
   if [ -n "$open" ]; then VERDICT=keep; REASON="PR ${open% } open"; return; fi
@@ -319,8 +370,8 @@ judge_git() {
   pr=$(owner_field "$d" pr)
   if [ -n "$pr" ]; then
     local st
-    st=$(gh_t api "repos/${pr%%#*}/pulls/${pr##*#}" --jq .state 2>/dev/null) ||
-      { gh_failed; VERDICT=keep; REASON="GitHub did not answer for $pr"; return; }
+    st=$(gh_t api "repos/${pr%%#*}/pulls/${pr##*#}" --jq .state) ||
+      { gh_failed $?; VERDICT=keep; REASON="GitHub did not answer for $pr"; return; }
     if [ "$st" = closed ]; then VERDICT=remove; REASON="PR $pr closed"; else VERDICT=keep; REASON="PR $pr $st"; fi
     return
   fi
@@ -333,8 +384,10 @@ judge_git() {
 
 # Every git checkout inside a scratch folder, any depth: "<dir> <0|1 bare>".
 nested_checkouts() {
-  find "$1" -mindepth 1 \( -name .git -print -prune \) -o \( -type f -name HEAD -print \) 2>/dev/null |
-    while IFS= read -r g; do
+  find "$1" -mindepth 1 \( -name .git -print0 -prune \) -o \( -type f -name HEAD -print0 \) 2>/dev/null |
+    while IFS= read -r -d '' g; do
+      case "$g" in "$1"/*) ;; *) echo "odd $g"; continue ;; esac
+      case "$g" in *[[:cntrl:]]*) echo "odd -"; continue ;; esac
       n=$(dirname "$g")
       if [ "$(basename "$g")" = .git ]; then echo "0 $n"
       elif [ -d "$n/objects" ] && [ -d "$n/refs" ]; then echo "1 $n"; fi
@@ -346,6 +399,7 @@ judge_scratch() {
   list="$WORK/nested"
   nested_checkouts "$d" > "$list"
   if [ "$(grep -c . "$list")" -gt 50 ]; then VERDICT=keep; REASON="holds more than 50 checkouts: check by hand"; return; fi
+  if grep -q '^odd ' "$list"; then VERDICT=keep; REASON="a checkout in it has an odd name: check by hand"; return; fi
   while read -r bare n; do
     if [ -f "$n/.git" ]; then
       commits_safe "$n" head || { VERDICT=keep; REASON="${n#"$d"/}: $REASON: check by hand"; return; }
@@ -373,6 +427,9 @@ judge() {
   if [ -e "$d/.wt-keep" ]; then VERDICT=keep; REASON=".wt-keep"; return; fi
   if in_use "$d"; then VERDICT=keep; REASON="a process runs in it"; return; fi
   if changed_within "$d" "$MIN_AGE_MIN"; then VERDICT=keep; REASON="changed in the last ${MIN_AGE_HOURS} h"; return; fi
+  local b
+  b=$(borrowed_by "$d")
+  if [ -n "$b" ]; then VERDICT=keep; REASON="objects borrowed by $b: goes after it"; return; fi
   if [ -e "$d/.git" ]; then judge_git "$d" 0; return; fi
   if [ -d "$d" ] && [ -f "$d/HEAD" ] && [ -d "$d/objects" ] && [ -d "$d/refs" ]; then judge_git "$d" 1; return; fi
   if [ -d "$d" ]; then judge_scratch "$d"; return; fi
@@ -424,6 +481,7 @@ for root in "${ROOTS[@]}"; do
   if [ "$(git -C "$root" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
     echo "wt-clean: refusing root $root: it is inside a git checkout" >&2; continue
   fi
+  borrowers "$root" > "$alts"
   for d in "$root"/* "$root"/.[!.]*; do
     [ -e "$d" ] || [ -L "$d" ] || continue
     name=${d#"$root"/}

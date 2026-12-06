@@ -13,11 +13,12 @@ const FAKE_GH = `#!/usr/bin/env bash
 [ "$1" = api ] || exit 1
 p=$2
 fail() { echo "HTTP 500: boom" >&2; exit 1; }
-[ -f "$FAKE_GH/hang" ] && { echo x >> "$FAKE_GH/calls"; sleep 30; }
+[ -f "$FAKE_GH/hang" ] && { echo x >> "$FAKE_GH/calls"; exec sleep 30; }
 case "$p" in
   repos/*/commits/*/pulls)
     [ -f "$FAKE_GH/fail" ] && fail
     s=\${p%/pulls}; s=\${s##*/}
+    [ -f "$FAKE_GH/pulls404-$s" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     [ -f "$FAKE_GH/pulls-$s" ] && cat "$FAKE_GH/pulls-$s"
     exit 0 ;;
   repos/*/commits/*)
@@ -511,4 +512,64 @@ test('a detached commit of a linked worktree whose folder is gone keeps the main
   fs.rmSync(gone, { recursive: true, force: true });
   age(root, 3);
   expect(run('--apply').verdict('r24-opus')).toMatch(/^keep .*is not on GitHub/);
+});
+
+test('a clone other clones borrow objects from stays until they go', () => {
+  const lender = clone('r30-fable');
+  const a = commit(lender, 'a');
+  onGitHub(a);
+  prs(a, '30 closed');
+  const borrower = path.join(root, 'r31-fable');
+  git(base, 'clone', '-q', '--reference', lender, upstream, borrower);
+  git(borrower, 'remote', 'set-url', 'origin', SLUG_URL);
+  const b = commit(borrower, 'b');
+  prs(b, '31 open');
+  age(root, 3);
+  const r = run('--apply');
+  expect(r.verdict('r30-fable')).toMatch(/^keep .*objects borrowed by .*r31-fable/);
+  expect(fs.existsSync(lender)).toBe(true);
+});
+
+test('without timeout(1) the watchdog stops a hanging gh', () => {
+  for (const n of ['w1-opus', 'w2-opus', 'w3-opus', 'w4-opus']) commit(clone(n), n);
+  fs.writeFileSync(path.join(fake, 'hang'), '');
+  age(root, 3);
+  env.WT_CLEAN_WATCHDOG = '1';
+  const t0 = Date.now();
+  const r = run('--apply');
+  expect(Date.now() - t0).toBeLessThan(30000);
+  expect(r.verdict('w4-opus')).toMatch(/^keep .*GitHub did not answer/);
+  expect(fs.readFileSync(path.join(fake, 'calls'), 'utf8').split('\n').filter(Boolean).length).toBe(3);
+}, 60000);
+
+test('many tags on GitHub branches do not hit the ref cap', () => {
+  const d = clone('r32-opus');
+  for (let i = 0; i < 60; i++) git(d, 'tag', `v0.0.${i}`, 'origin/master');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  prs(a, '32 closed');
+  age(root, 3);
+  expect(run('--apply').verdict('r32-opus')).toMatch(/^remove .*PR #32 closed/);
+});
+
+test('a checkout with a newline in its path inside a scratch folder keeps it', () => {
+  const s = path.join(root, 's6-scratch');
+  const n = path.join(s, 'x\nb', 'repo');
+  fs.mkdirSync(path.dirname(n), { recursive: true });
+  git(base, 'clone', '-q', upstream, n);
+  age(root, 10);
+  expect(run('--apply').verdict('s6-scratch')).toMatch(/^keep .*odd name: check by hand/);
+});
+
+test('a 404 from one repository does not stop GitHub checks for the rest', () => {
+  for (const n of ['e1-opus', 'e2-opus', 'e3-opus', 'e4-opus']) {
+    const a = commit(clone(n), n);
+    onGitHub(a);
+    if (n === 'e4-opus') prs(a, '40 closed');
+    else fs.writeFileSync(path.join(fake, `pulls404-${a}`), '');
+  }
+  age(root, 3);
+  const r = run('--apply');
+  expect(r.verdict('e1-opus')).toMatch(/^keep .*GitHub did not answer for its PRs/);
+  expect(r.verdict('e4-opus')).toMatch(/^remove .*PR #40 closed/);
 });
