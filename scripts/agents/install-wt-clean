@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# install-wt-clean ROOT[:ROOT...]: install wt-clean for this user and run it
+# daily (systemd user timer on Linux and WSL, launchd agent on macOS).
+#
+#   scripts/agents/install-wt-clean ~/VettID/wt
+#
+# Copies wt-clean to ~/.local/bin, writes ROOTS= to
+# ~/.config/wt-clean/config (replacing an earlier ROOTS line), installs and
+# starts the timer, then prints a dry run so you see what the first run will
+# do. Run it again after pulling a new wt-clean.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+[ $# -eq 1 ] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+roots=$1
+for r in ${roots//:/ }; do
+  case "$r" in /*) ;; *) echo "install-wt-clean: roots must be absolute: $r" >&2; exit 1 ;; esac
+done
+
+mkdir -p "$HOME/.local/bin" "$HOME/.local/state/wt-clean"
+install -m 0755 "$here/wt-clean" "$HOME/.local/bin/wt-clean"
+
+conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/wt-clean"
+mkdir -p "$conf_dir"
+{ [ -f "$conf_dir/config" ] && grep -v '^ROOTS=' "$conf_dir/config" || true; echo "ROOTS=$roots"; } > "$conf_dir/config.new"
+mv "$conf_dir/config.new" "$conf_dir/config"
+
+case "$(uname -s)" in
+  Darwin)
+    plist="$HOME/Library/LaunchAgents/org.vettid.wt-clean.plist"
+    mkdir -p "$(dirname "$plist")"
+    sed "s#@HOME@#$HOME#g" "$here/org.vettid.wt-clean.plist" > "$plist"
+    launchctl bootout "gui/$(id -u)" "$plist" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$plist"
+    echo "launchd agent org.vettid.wt-clean installed (daily 05:00)"
+    ;;
+  *)
+    unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    mkdir -p "$unit_dir"
+    install -m 0644 "$here/wt-clean.service" "$here/wt-clean.timer" "$unit_dir/"
+    systemctl --user daemon-reload
+    systemctl --user enable --now wt-clean.timer
+    systemctl --user list-timers wt-clean.timer --no-pager
+    if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]; then
+      echo "note: lingering is off, so the timer runs only while $USER is logged in"
+    fi
+    ;;
+esac
+
+echo "--- dry run (nothing removed) ---"
+"$HOME/.local/bin/wt-clean"

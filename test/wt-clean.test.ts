@@ -1,0 +1,345 @@
+// scripts/agents/wt-clean against throwaway git repositories and a fake
+// `gh` that answers from files: which commits GitHub has, which PRs hold a
+// commit, and whether GitHub is failing.
+import { execFileSync, spawn, ChildProcess } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
+const SCRIPT = path.join(__dirname, '..', 'scripts', 'agents', 'wt-clean');
+const SLUG_URL = 'https://github.com/test/repo.git';
+
+const FAKE_GH = `#!/usr/bin/env bash
+[ "$1" = api ] || exit 1
+p=$2
+fail() { echo "HTTP 500: boom" >&2; exit 1; }
+case "$p" in
+  repos/*/commits/*/pulls)
+    [ -f "$FAKE_GH/fail" ] && fail
+    s=\${p%/pulls}; s=\${s##*/}
+    [ -f "$FAKE_GH/pulls-$s" ] && cat "$FAKE_GH/pulls-$s"
+    exit 0 ;;
+  repos/*/commits/*)
+    [ -f "$FAKE_GH/fail" ] && fail
+    s=\${p##*/}
+    if grep -qx "$s" "$FAKE_GH/commits" 2>/dev/null; then echo "$s"; exit 0; fi
+    echo "gh: No commit found for SHA: $s (HTTP 422)" >&2; exit 1 ;;
+  repos/*/pulls/*)
+    [ -f "$FAKE_GH/pr-\${p##*/}" ] && { cat "$FAKE_GH/pr-\${p##*/}"; exit 0; }
+    exit 1 ;;
+esac
+exit 1
+`;
+
+let base: string;
+let root: string;
+let upstream: string;
+let fake: string;
+let env: NodeJS.ProcessEnv;
+const children: ChildProcess[] = [];
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+}
+
+function age(p: string, days: number): void {
+  execFileSync('find', [p, '-exec', 'touch', '-h', '-d', `${days} days ago`, '{}', '+'], { env });
+}
+
+/** A clone of the upstream, its origin pointed at GitHub. */
+function clone(name: string): string {
+  const d = path.join(root, name);
+  git(base, 'clone', '-q', upstream, d);
+  git(d, 'remote', 'set-url', 'origin', SLUG_URL);
+  return d;
+}
+
+function commit(d: string, file: string): string {
+  fs.writeFileSync(path.join(d, file), `${file}\n`);
+  git(d, 'add', file);
+  git(d, 'commit', '-q', '-m', file);
+  return git(d, 'rev-parse', 'HEAD');
+}
+
+function onGitHub(sha: string): void {
+  fs.appendFileSync(path.join(fake, 'commits'), `${sha}\n`);
+}
+
+function prs(sha: string, ...lines: string[]): void {
+  fs.writeFileSync(path.join(fake, `pulls-${sha}`), lines.map((l) => `${l}\n`).join(''));
+}
+
+function run(...args: string[]): { out: string; verdict: (name: string) => string } {
+  const out = execFileSync('bash', [SCRIPT, '--root', root, ...args], { env, encoding: 'utf8' });
+  return {
+    out,
+    verdict: (name: string) => {
+      const line = out.split('\n').find((l) => l.includes(`${root}/${name}  (`));
+      if (!line) throw new Error(`no line for ${name} in:\n${out}`);
+      return line;
+    },
+  };
+}
+
+beforeEach(() => {
+  base = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-clean-'));
+  root = path.join(base, 'wt');
+  upstream = path.join(base, 'upstream.git');
+  fake = path.join(base, 'fake-gh');
+  fs.mkdirSync(root);
+  fs.mkdirSync(fake);
+  fs.mkdirSync(path.join(base, 'bin'));
+  fs.writeFileSync(path.join(base, 'bin', 'gh'), FAKE_GH, { mode: 0o755 });
+  env = {
+    PATH: `${path.join(base, 'bin')}:${process.env.PATH}`,
+    HOME: base,
+    XDG_STATE_HOME: path.join(base, 'state'),
+    XDG_CONFIG_HOME: path.join(base, 'config'),
+    TMPDIR: base,
+    FAKE_GH: fake,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com',
+    GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
+  };
+  // The upstream: one commit on master.
+  const seed = path.join(base, 'seed');
+  fs.mkdirSync(seed);
+  git(seed, 'init', '-q', '-b', 'master');
+  commit(seed, 'README');
+  git(base, 'clone', '-q', '--bare', seed, upstream);
+});
+
+afterEach(() => {
+  for (const c of children) c.kill('SIGKILL');
+  children.length = 0;
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('a clone whose PR is merged goes; one whose PR is open stays', () => {
+  const merged = clone('r1-opus');
+  const a = commit(merged, 'a');
+  onGitHub(a);
+  prs(a, '1 closed');
+  const open = clone('r2-opus');
+  const b = commit(open, 'b');
+  onGitHub(b);
+  prs(b, '2 open');
+  age(root, 3);
+
+  const r = run('--apply');
+  expect(r.verdict('r1-opus')).toMatch(/^remove .*PR #1 closed/);
+  expect(r.verdict('r2-opus')).toMatch(/^keep .*PR #2 open/);
+  expect(fs.existsSync(merged)).toBe(false);
+  expect(fs.existsSync(open)).toBe(true);
+  expect(fs.readFileSync(path.join(base, 'state', 'wt-clean', 'last'), 'utf8')).toMatch(/removed 1 .*kept 1/);
+});
+
+test('without --apply nothing is removed', () => {
+  const d = clone('r3-opus');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  prs(a, '3 closed');
+  age(root, 3);
+  const r = run();
+  expect(r.verdict('r3-opus')).toMatch(/^remove/);
+  expect(r.out).toMatch(/would remove 1/);
+  expect(fs.existsSync(d)).toBe(true);
+  expect(fs.existsSync(path.join(base, 'state', 'wt-clean', 'last'))).toBe(false);
+});
+
+test('a commit GitHub does not have keeps the clone, whatever its PR', () => {
+  const d = clone('r4-opus');
+  const a = commit(d, 'a');
+  prs(a, '4 closed');
+  age(root, 3);
+  expect(run('--apply').verdict('r4-opus')).toMatch(/^keep .*is not on GitHub/);
+  expect(fs.existsSync(d)).toBe(true);
+});
+
+test('a local branch other than HEAD is checked too', () => {
+  const d = clone('r5-opus');
+  git(d, 'checkout', '-q', '-b', 'side');
+  commit(d, 'side');
+  git(d, 'checkout', '-q', 'master');
+  age(root, 3);
+  expect(run('--apply').verdict('r5-opus')).toMatch(/^keep .*is not on GitHub/);
+});
+
+test('GitHub failing keeps everything it would have to ask about', () => {
+  const d = clone('r6-opus');
+  commit(d, 'a');
+  fs.writeFileSync(path.join(fake, 'fail'), '');
+  age(root, 3);
+  expect(run('--apply').verdict('r6-opus')).toMatch(/^keep .*GitHub did not answer for [0-9a-f]{9}/);
+  expect(fs.existsSync(d)).toBe(true);
+});
+
+test('GitHub failing keeps an idle scratch folder with a local commit', () => {
+  const s = path.join(root, 'r15-opus-scratch');
+  fs.mkdirSync(s);
+  git(base, 'clone', '-q', upstream, path.join(s, 'mut'));
+  git(path.join(s, 'mut'), 'remote', 'set-url', 'origin', SLUG_URL);
+  commit(path.join(s, 'mut'), 'local');
+  fs.writeFileSync(path.join(fake, 'fail'), '');
+  age(root, 10);
+  expect(run('--apply').verdict('r15-opus-scratch')).toMatch(/^keep .*GitHub did not answer/);
+  expect(fs.existsSync(s)).toBe(true);
+});
+
+test('uncommitted changes keep a work clone but not a review clone', () => {
+  for (const name of ['work1', 'r7-fable']) {
+    const d = clone(name);
+    const a = commit(d, 'a');
+    onGitHub(a);
+    prs(a, '7 closed');
+    fs.writeFileSync(path.join(d, 'probe_test.go'), 'x\n');
+  }
+  fs.writeFileSync(path.join(root, 'work1', '.wt-owner'), 'kind=work\n');
+  age(root, 3);
+  const r = run('--apply');
+  expect(r.verdict('work1')).toMatch(/^keep .*uncommitted changes/);
+  expect(r.verdict('r7-fable')).toMatch(/^remove/);
+});
+
+test('a stash keeps a clone', () => {
+  const d = clone('r8-opus');
+  fs.writeFileSync(path.join(d, 'README'), 'changed\n');
+  git(d, 'stash', '-q');
+  age(root, 3);
+  expect(run('--apply').verdict('r8-opus')).toMatch(/^keep .*has a stash/);
+});
+
+test('recent changes, .wt-keep and a running process keep a folder', () => {
+  const recent = clone('r9-opus');
+  const kept = clone('r10-opus');
+  const busy = clone('r11-opus');
+  for (const d of [kept, busy]) age(d, 3);
+  fs.writeFileSync(path.join(kept, '.wt-keep'), '');
+  age(path.join(kept, '.wt-keep'), 3);
+  const sleeper = spawn('sleep', ['60'], { cwd: busy, stdio: 'ignore' });
+  children.push(sleeper);
+  const r = run('--apply');
+  expect(r.verdict('r9-opus')).toMatch(/^keep .*changed in the last 24 h/);
+  expect(r.verdict('r10-opus')).toMatch(/^keep .*\.wt-keep/);
+  expect(r.verdict('r11-opus')).toMatch(/^keep .*a process runs in it/);
+  expect(fs.existsSync(recent) && fs.existsSync(kept) && fs.existsSync(busy)).toBe(true);
+});
+
+test('a clone on master with no PR goes; one off master with no PR waits for the scratch age', () => {
+  clone('deploy');
+  const side = clone('side');
+  const a = commit(side, 'a');
+  onGitHub(a);
+  age(root, 3);
+  let r = run('--apply');
+  expect(r.verdict('deploy')).toMatch(/^remove .*on the default branch/);
+  expect(r.verdict('side')).toMatch(/^keep .*no PR for HEAD/);
+  age(root, 10);
+  r = run('--apply');
+  expect(r.verdict('side')).toMatch(/^remove .*idle 7\+ days/);
+});
+
+test('the PR named in .wt-owner decides when no PR holds HEAD', () => {
+  const d = clone('named');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  fs.writeFileSync(path.join(d, '.wt-owner'), 'kind=work\npr=test/repo#12\n');
+  fs.writeFileSync(path.join(fake, 'pr-12'), 'open\n');
+  age(root, 3);
+  expect(run('--apply').verdict('named')).toMatch(/^keep .*PR test\/repo#12 open/);
+  fs.writeFileSync(path.join(fake, 'pr-12'), 'closed\n');
+  expect(run('--apply').verdict('named')).toMatch(/^remove .*PR test\/repo#12 closed/);
+});
+
+test('a linked worktree is removed through git and its branch deleted', () => {
+  const main = path.join(base, 'main');
+  git(base, 'clone', '-q', upstream, main);
+  git(main, 'remote', 'set-url', 'origin', SLUG_URL);
+  const wt = path.join(root, 'feature');
+  git(main, 'worktree', 'add', '-q', '-b', 'feature', wt);
+  const a = commit(wt, 'f');
+  onGitHub(a);
+  prs(a, '9 closed');
+  age(root, 3);
+  expect(run('--apply').verdict('feature')).toMatch(/^remove/);
+  expect(fs.existsSync(wt)).toBe(false);
+  expect(git(main, 'worktree', 'list')).not.toContain(wt);
+  expect(git(main, 'branch', '--list', 'feature')).toBe('');
+});
+
+test('a main checkout with linked worktrees elsewhere is kept', () => {
+  const main = clone('main-repo');
+  git(main, 'worktree', 'add', '-q', '-b', 'x', path.join(base, 'elsewhere'));
+  age(root, 3);
+  expect(run('--apply').verdict('main-repo')).toMatch(/^keep .*has 1 linked worktrees/);
+});
+
+test('a clone whose linked worktree is in the root goes after it, on the next run', () => {
+  const main = clone('r16-opus');
+  const a = commit(main, 'a');
+  onGitHub(a);
+  prs(a, '16 closed');
+  const linked = path.join(root, 'r16-opus-scratch', 'mut');
+  fs.mkdirSync(path.dirname(linked));
+  git(main, 'worktree', 'add', '-q', '--detach', linked);
+  fs.writeFileSync(path.join(linked, 'mutant.go'), 'x\n');
+  age(root, 10);
+  let r = run('--apply');
+  expect(r.verdict('r16-opus')).toMatch(/^keep .*has 1 linked worktrees/);
+  expect(r.verdict('r16-opus-scratch')).toMatch(/^remove/);
+  r = run('--apply');
+  expect(r.verdict('r16-opus')).toMatch(/^remove .*PR #16 closed/);
+});
+
+test('a linked worktree record whose folder is gone does not keep its clone', () => {
+  const main = clone('r17-opus');
+  const a = commit(main, 'a');
+  onGitHub(a);
+  prs(a, '17 closed');
+  const gone = path.join(base, 'gone-wt');
+  git(main, 'worktree', 'add', '-q', '--detach', gone);
+  fs.rmSync(gone, { recursive: true, force: true });
+  age(root, 3);
+  expect(run('--apply').verdict('r17-opus')).toMatch(/^remove/);
+});
+
+test('scratch: idle 7 days goes, a nested commit GitHub lacks keeps it', () => {
+  const s1 = path.join(root, 'r12-opus-scratch');
+  fs.mkdirSync(s1);
+  fs.writeFileSync(path.join(s1, 'mut.log'), 'x\n');
+  fs.writeFileSync(path.join(root, 'brief-12.md'), 'x\n');
+  const s2 = path.join(root, 'r13-opus-scratch');
+  fs.mkdirSync(s2);
+  git(base, 'clone', '-q', upstream, path.join(s2, 'mut'));
+  git(path.join(s2, 'mut'), 'remote', 'set-url', 'origin', SLUG_URL);
+  commit(path.join(s2, 'mut'), 'local');
+  const s3 = path.join(root, 'r14-opus-scratch');
+  fs.mkdirSync(s3);
+  age(root, 3);
+  let r = run('--apply');
+  expect(r.verdict('r12-opus-scratch')).toMatch(/^keep .*used in the last 7 days/);
+  age(root, 10);
+  fs.writeFileSync(path.join(s3, 'new.log'), 'x\n');
+  r = run('--apply');
+  expect(r.verdict('r12-opus-scratch')).toMatch(/^remove .*idle 7\+ days/);
+  expect(r.verdict('brief-12.md')).toMatch(/^remove/);
+  expect(r.verdict('r13-opus-scratch')).toMatch(/^keep .*mut: commit .* is not on GitHub: check by hand/);
+  expect(r.verdict('r14-opus-scratch')).toMatch(/^keep .*changed in the last 24 h/);
+  expect(fs.existsSync(s1)).toBe(false);
+  expect(fs.existsSync(s2)).toBe(true);
+});
+
+test('a broken symlink goes, a working one stays', () => {
+  fs.symlinkSync(path.join(base, 'gone'), path.join(root, 'dead'));
+  fs.symlinkSync(base, path.join(root, 'alive'));
+  const r = run('--apply');
+  expect(r.verdict('dead')).toMatch(/^remove .*broken symlink/);
+  expect(r.verdict('alive')).toMatch(/^keep .*symlink/);
+  expect(fs.existsSync(path.join(root, 'alive'))).toBe(true);
+});
+
+test('the home folder and relative roots are refused', () => {
+  const out = execFileSync('bash', [SCRIPT, '--root', base, '--root', 'wt'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  expect(out).toMatch(/would remove 0 .*kept 0/);
+});
