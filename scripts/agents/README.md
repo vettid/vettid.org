@@ -26,10 +26,20 @@ them out and how they are removed.
   the agent that made the folder removes it in the same session
   (`git worktree remove` for a worktree).
 - **wt-clean, daily at 05:00:** removes what was missed. It removes an entry
-  only when nothing runs in it, nothing in it changed for 24 h, every commit
-  is on GitHub, and its PR is merged or closed (or, with no PR, it is on the
-  default branch or idle for 7 days). Everything else is kept with a reason;
-  see the head of `wt-clean` for the full rules.
+  only when nothing runs in it, nothing in it changed for 24 h, no commit
+  would be lost (stash, branches, tags and every worktree's HEAD are checked
+  against GitHub, also in checkouts nested in scratch folders), a work
+  clone holds no uncommitted change or gitignored work file (`local/`,
+  `.env*`, keys), and its PR is merged or closed (or, with no PR, it is on
+  the default branch or idle for 7 days). Everything else is kept with a
+  reason; see the head of `wt-clean` for the full rules.
+- A worktree under the root whose main checkout is elsewhere (for example
+  `~/VettID/vettid-android`) is removed with `git worktree remove`, and its
+  branch is deleted from that main checkout once the branch tip is on
+  GitHub (never `main` or `master`).
+- A root must hold a `.wt-root` file (the installer writes it) and must not
+  be inside a git checkout, so a wrong ROOTS line cannot reach your main
+  checkouts.
 
 `wt-clean` alone lists what it would do; `wt-clean --apply` does it. The last
 applied run's summary is in `~/.local/state/wt-clean/last` and every run is

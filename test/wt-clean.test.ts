@@ -13,6 +13,7 @@ const FAKE_GH = `#!/usr/bin/env bash
 [ "$1" = api ] || exit 1
 p=$2
 fail() { echo "HTTP 500: boom" >&2; exit 1; }
+[ -f "$FAKE_GH/hang" ] && { echo x >> "$FAKE_GH/calls"; sleep 30; }
 case "$p" in
   repos/*/commits/*/pulls)
     [ -f "$FAKE_GH/fail" ] && fail
@@ -87,6 +88,7 @@ beforeEach(() => {
   upstream = path.join(base, 'upstream.git');
   fake = path.join(base, 'fake-gh');
   fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, '.wt-root'), '');
   fs.mkdirSync(fake);
   fs.mkdirSync(path.join(base, 'bin'));
   fs.writeFileSync(path.join(base, 'bin', 'gh'), FAKE_GH, { mode: 0o755 });
@@ -97,6 +99,7 @@ beforeEach(() => {
     XDG_CONFIG_HOME: path.join(base, 'config'),
     TMPDIR: base,
     FAKE_GH: fake,
+    WT_CLEAN_GH_TIMEOUT: '2',
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com',
@@ -342,4 +345,170 @@ test('a broken symlink goes, a working one stays', () => {
 test('the home folder and relative roots are refused', () => {
   const out = execFileSync('bash', [SCRIPT, '--root', base, '--root', 'wt'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   expect(out).toMatch(/would remove 0 .*kept 0/);
+});
+
+function scratchWithClone(name: string, sub: string): string {
+  const s = path.join(root, name);
+  const n = path.join(s, sub);
+  fs.mkdirSync(path.dirname(n), { recursive: true });
+  git(base, 'clone', '-q', upstream, n);
+  git(n, 'remote', 'set-url', 'origin', SLUG_URL);
+  return n;
+}
+
+test('scratch: a stash in a nested checkout keeps the folder', () => {
+  const n = scratchWithClone('s1-scratch', 'mut');
+  fs.writeFileSync(path.join(n, 'README'), 'changed\n');
+  git(n, 'stash', '-q');
+  age(root, 10);
+  expect(run('--apply').verdict('s1-scratch')).toMatch(/^keep .*mut: has a stash: check by hand/);
+});
+
+test('scratch: a checkout six levels down is checked', () => {
+  const n = scratchWithClone('s2-scratch', 'a/b/c/d/e/repo');
+  commit(n, 'deep');
+  age(root, 10);
+  expect(run('--apply').verdict('s2-scratch')).toMatch(/^keep .*repo: commit .* is not on GitHub/);
+});
+
+test('scratch: a bare repository with a local-only commit keeps the folder', () => {
+  const n = scratchWithClone('s3-scratch', 'work');
+  const a = commit(n, 'x');
+  const bare = path.join(root, 's3-scratch', 'x.git');
+  git(base, 'clone', '-q', '--bare', n, bare);
+  git(bare, 'remote', 'set-url', 'origin', SLUG_URL);
+  onGitHub(a);
+  fs.rmSync(n, { recursive: true, force: true });
+  git(bare, 'update-ref', 'refs/heads/only-here', git(bare, 'commit-tree', '-p', a, '-m', 'z', `${a}^{tree}`));
+  age(root, 10);
+  expect(run('--apply').verdict('s3-scratch')).toMatch(/^keep .*x\.git: commit .* is not on GitHub/);
+});
+
+test('scratch: a repository with a linked worktree outside the folder is kept', () => {
+  const n = scratchWithClone('s4-scratch', 'main');
+  git(n, 'worktree', 'add', '-q', '--detach', path.join(base, 'outside'));
+  age(root, 10);
+  expect(run('--apply').verdict('s4-scratch')).toMatch(/^keep .*main has a linked worktree outside/);
+});
+
+test('scratch: a linked worktree\'s detached commit is checked through its main repository', () => {
+  const n = scratchWithClone('s5-scratch', 'main');
+  const wt = path.join(root, 's5-scratch', 'wt');
+  git(n, 'worktree', 'add', '-q', '--detach', wt);
+  commit(wt, 'detached');
+  age(root, 10);
+  expect(run('--apply').verdict('s5-scratch')).toMatch(/^keep .*commit .* is not on GitHub/);
+});
+
+test('a commit reachable only from a local tag keeps the clone', () => {
+  const d = clone('t1-opus');
+  git(d, 'checkout', '-q', '--detach');
+  commit(d, 'tagged');
+  git(d, 'tag', 'v-local');
+  git(d, 'checkout', '-q', 'master');
+  age(root, 3);
+  expect(run('--apply').verdict('t1-opus')).toMatch(/^keep .*is not on GitHub/);
+});
+
+test('a tracking ref of a remote that is not GitHub does not count as on GitHub', () => {
+  const h1 = clone('h1-opus');
+  const a = commit(h1, 'feat');
+  const h2 = clone('h2-opus');
+  git(h2, 'remote', 'add', 'peer', h1);
+  git(h2, 'fetch', '-q', 'peer');
+  git(h2, 'checkout', '-q', '--detach', a);
+  prs(a, '20 closed');
+  age(root, 3);
+  expect(run('--apply').verdict('h2-opus')).toMatch(/^keep .*is not on GitHub/);
+});
+
+test('ignored work files keep a work clone, not a review clone', () => {
+  for (const name of ['work2', 'r21-opus']) {
+    const d = clone(name);
+    fs.writeFileSync(path.join(d, '.gitignore'), 'local/\n');
+    git(d, 'add', '.gitignore');
+    git(d, 'commit', '-q', '-m', 'ignore local');
+    const a = git(d, 'rev-parse', 'HEAD');
+    onGitHub(a);
+    prs(a, '21 closed');
+    fs.mkdirSync(path.join(d, 'local'));
+    fs.writeFileSync(path.join(d, 'local', 'OWNER-NOTES.md'), 'notes\n');
+  }
+  age(root, 3);
+  const r = run('--apply');
+  expect(r.verdict('work2')).toMatch(/^keep .*ignored work file local/);
+  expect(r.verdict('r21-opus')).toMatch(/^remove/);
+});
+
+test('a name with -opus- in the middle is not a review clone', () => {
+  const d = clone('foo-opus-port');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  prs(a, '22 closed');
+  fs.writeFileSync(path.join(d, 'wip.txt'), 'x\n');
+  age(root, 3);
+  expect(run('--apply').verdict('foo-opus-port')).toMatch(/^keep .*uncommitted changes/);
+});
+
+test('names with a newline are kept, run nothing and do not stop the run', () => {
+  fs.mkdirSync(path.join(root, 'nl\nx'));
+  fs.mkdirSync(path.join(root, 'z\nn_rm[$(touch PWNED)]'));
+  fs.mkdirSync(path.join(root, 'zz-after'));
+  age(root, 10);
+  const out = execFileSync('bash', [SCRIPT, '--root', root], { env, encoding: 'utf8', cwd: base });
+  expect(out).toMatch(/keep .*odd name: check by hand/);
+  expect(out).toMatch(/remove .*zz-after/);
+  expect(out).toMatch(/would remove 1 .*kept 2/);
+  expect(fs.existsSync(path.join(base, 'PWNED'))).toBe(false);
+});
+
+test('a hanging GitHub is given up on: the run ends and keeps what it could not check', () => {
+  for (const n of ['g1-opus', 'g2-opus', 'g3-opus', 'g4-opus', 'g5-opus']) commit(clone(n), n);
+  fs.writeFileSync(path.join(fake, 'hang'), '');
+  age(root, 3);
+  const t0 = Date.now();
+  const r = run('--apply');
+  expect(Date.now() - t0).toBeLessThan(25000);
+  for (const n of ['g1-opus', 'g5-opus']) expect(r.verdict(n)).toMatch(/^keep .*GitHub did not answer/);
+  expect(fs.readFileSync(path.join(fake, 'calls'), 'utf8').split('\n').filter(Boolean).length).toBe(3);
+}, 60000);
+
+test('a root without .wt-root, or inside a git checkout, is refused', () => {
+  const d = clone('x-opus');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  prs(a, '23 closed');
+  age(root, 3);
+  fs.rmSync(path.join(root, '.wt-root'));
+  expect(run('--apply').out).toMatch(/would remove 0|removed 0/);
+  expect(fs.existsSync(d)).toBe(true);
+  const inRepo = path.join(d, 'sub');
+  fs.mkdirSync(path.join(inRepo, 'old-scratch'), { recursive: true });
+  fs.writeFileSync(path.join(inRepo, '.wt-root'), '');
+  age(inRepo, 10);
+  const out = execFileSync('bash', [SCRIPT, '--root', inRepo, '--apply'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  expect(out).toMatch(/removed 0 .*kept 0/);
+  expect(fs.existsSync(path.join(inRepo, 'old-scratch'))).toBe(true);
+});
+
+test('a second run waits for the first', () => {
+  const lock = path.join(base, 'state', 'wt-clean', 'lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const holder = spawn('flock', [lock, 'sleep', '30'], { stdio: 'ignore' });
+  children.push(holder);
+  execFileSync('sleep', ['0.5']);
+  expect(() => execFileSync('bash', [SCRIPT, '--root', root], { env, stdio: 'pipe' })).toThrow(/another run is going/);
+});
+
+test('a detached commit of a linked worktree whose folder is gone keeps the main clone', () => {
+  const main = clone('r24-opus');
+  const a = commit(main, 'a');
+  onGitHub(a);
+  prs(a, '24 closed');
+  const gone = path.join(base, 'gone-wt2');
+  git(main, 'worktree', 'add', '-q', '--detach', gone);
+  commit(gone, 'only-in-worktree');
+  fs.rmSync(gone, { recursive: true, force: true });
+  age(root, 3);
+  expect(run('--apply').verdict('r24-opus')).toMatch(/^keep .*is not on GitHub/);
 });

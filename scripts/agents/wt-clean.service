@@ -9,3 +9,4 @@ ExecStart=%h/.local/bin/wt-clean --apply
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Nice=19
 IOSchedulingClass=idle
+TimeoutStartSec=2h
