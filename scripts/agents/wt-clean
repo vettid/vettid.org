@@ -42,8 +42,9 @@
 # linked worktree is checked for its HEAD only: the rest of the repository
 # stays with its main checkout. Reflog-only commits (amended or rebased
 # away) are not checked: they are history its author discarded. An entry
-# whose objects another repository borrows (git clone --reference) is kept
-# until that repository goes.
+# whose objects another repository in a root borrows (git clone
+# --reference) is kept until that repository goes; never use a folder in a
+# root as --reference for a clone outside the roots.
 #
 # Anything it cannot decide (GitHub unreachable, a remote not on GitHub)
 # is kept and says why. Each GitHub call times out after 30 s; after 3
@@ -104,7 +105,16 @@ mkdir -p "$STATE"
 # One run at a time: flock where there is one (Linux, WSL), holding the
 # lock outside this process (-o: the commands it runs do not inherit it);
 # else a lock folder holding the runner's pid, written whole with mv.
+# A flock without -o/-E (not util-linux) falls back to the lock folder.
 if [ -z "${WT_CLEAN_LOCKED:-}" ] && command -v flock >/dev/null 2>&1; then
+  flock -n -o -E 75 "$STATE/lock" true 2>/dev/null
+  case $? in
+    0) ;;
+    75) echo "wt-clean: another run is going" >&2; exit 75 ;;
+    *) WT_CLEAN_NO_FLOCK=1 ;;
+  esac
+fi
+if [ -z "${WT_CLEAN_LOCKED:-}" ] && [ -z "${WT_CLEAN_NO_FLOCK:-}" ] && command -v flock >/dev/null 2>&1; then
   flock -n -o -E 75 "$STATE/lock" env WT_CLEAN_LOCKED=1 bash "$0" ${ARGS[@]+"${ARGS[@]}"}
   rc=$?
   [ $rc -eq 75 ] && echo "wt-clean: another run is going" >&2
@@ -164,8 +174,7 @@ fi
 alts="$WORK/alternates"
 : > "$alts"
 borrowers() {
-  find "$1" -maxdepth 8 \( -name node_modules -o -name target -o -name build -o -name .gradle \) -prune -o \
-    -path '*/objects/info/alternates' -type f -print0 2>/dev/null |
+  find "$1" -maxdepth 8 -path '*/objects/info/alternates' -type f -print0 2>/dev/null |
     while IFS= read -r -d '' f; do
       b=${f%/objects/info/alternates}
       b=${b%/.git}
@@ -400,7 +409,9 @@ judge_scratch() {
   nested_checkouts "$d" > "$list"
   if [ "$(grep -c . "$list")" -gt 50 ]; then VERDICT=keep; REASON="holds more than 50 checkouts: check by hand"; return; fi
   if grep -q '^odd ' "$list"; then VERDICT=keep; REASON="a checkout in it has an odd name: check by hand"; return; fi
-  while read -r bare n; do
+  local line
+  while IFS= read -r line; do
+    bare=${line%% *}; n=${line#* }
     if [ -f "$n/.git" ]; then
       commits_safe "$n" head || { VERDICT=keep; REASON="${n#"$d"/}: $REASON: check by hand"; return; }
     else
@@ -467,6 +478,11 @@ remove() {
   done < "$WORK/commons"
 }
 
+# Borrowers across every root, before anything is removed.
+for root in "${ROOTS[@]}"; do
+  [ -d "$root" ] && borrowers "$(cd "$root" && pwd -P)" >> "$alts"
+done
+
 n_rm=0; k_rm=0; n_keep=0; k_keep=0; n_unsure=0
 for root in "${ROOTS[@]}"; do
   case "$root" in /*) ;; *) echo "wt-clean: root must be absolute: $root" >&2; continue ;; esac
@@ -481,7 +497,6 @@ for root in "${ROOTS[@]}"; do
   if [ "$(git -C "$root" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
     echo "wt-clean: refusing root $root: it is inside a git checkout" >&2; continue
   fi
-  borrowers "$root" > "$alts"
   for d in "$root"/* "$root"/.[!.]*; do
     [ -e "$d" ] || [ -L "$d" ] || continue
     name=${d#"$root"/}

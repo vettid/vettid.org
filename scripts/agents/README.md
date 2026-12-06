@@ -16,6 +16,8 @@ them out and how they are removed.
 - Optionally write `.wt-owner` in the folder, `key=value` lines:
   `kind=review|work`, `pr=owner/repo#N`, `by=<agent>`, `for=<what>`. Give
   `pr=` for a branch whose head is not yet in a PR.
+- Never use a folder under the root as `git clone --reference` for a clone
+  outside it: wt-clean sees only borrowers inside its roots.
 - Put `.wt-keep` in a folder to keep it until you remove that file.
 - Build output (cargo `target/`, Gradle caches) goes inside the folder or
   under `~/.cache`, never on the `/tmp` tmpfs.

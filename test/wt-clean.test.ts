@@ -573,3 +573,42 @@ test('a 404 from one repository does not stop GitHub checks for the rest', () =>
   expect(r.verdict('e1-opus')).toMatch(/^keep .*GitHub did not answer for its PRs/);
   expect(r.verdict('e4-opus')).toMatch(/^remove .*PR #40 closed/);
 });
+
+test('a nested checkout whose name ends in a space is judged as itself', () => {
+  const s = path.join(root, 's7-scratch');
+  const odd = path.join(s, 'a ');
+  fs.mkdirSync(s);
+  git(base, 'clone', '-q', upstream, odd);
+  git(odd, 'remote', 'set-url', 'origin', SLUG_URL);
+  commit(odd, 'local');
+  git(base, 'clone', '-q', upstream, path.join(s, 'a'));
+  git(path.join(s, 'a'), 'remote', 'set-url', 'origin', SLUG_URL);
+  age(root, 10);
+  expect(run('--apply').verdict('s7-scratch')).toMatch(/^keep .*is not on GitHub/);
+});
+
+test('a borrower under a folder named build in another root keeps the lender', () => {
+  const lender = clone('r33-fable');
+  const a = commit(lender, 'a');
+  onGitHub(a);
+  prs(a, '33 closed');
+  const root2 = path.join(base, 'wt2');
+  fs.mkdirSync(path.join(root2, 'x', 'build'), { recursive: true });
+  fs.writeFileSync(path.join(root2, '.wt-root'), '');
+  git(base, 'clone', '-q', '--reference', lender, upstream, path.join(root2, 'x', 'build', 'b'));
+  age(root, 3);
+  const r = run('--root', root2, '--apply');
+  expect(r.verdict('r33-fable')).toMatch(/^keep .*objects borrowed by/);
+});
+
+test('a flock without -o falls back to the lock folder and still runs', () => {
+  fs.writeFileSync(path.join(base, 'bin', 'flock'), '#!/usr/bin/env bash\necho "flock: unknown option -o" >&2\nexit 64\n', { mode: 0o755 });
+  const d = clone('r34-opus');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  prs(a, '34 closed');
+  age(root, 3);
+  expect(run('--apply').verdict('r34-opus')).toMatch(/^remove/);
+  expect(fs.existsSync(d)).toBe(false);
+  expect(fs.existsSync(path.join(base, 'state', 'wt-clean', 'lock.d'))).toBe(false);
+});
