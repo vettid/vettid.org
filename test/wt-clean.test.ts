@@ -335,10 +335,12 @@ test('scratch: idle 7 days goes, a nested commit GitHub lacks keeps it', () => {
 });
 
 test('a broken symlink goes, a working one stays', () => {
-  fs.symlinkSync(path.join(base, 'gone'), path.join(root, 'dead'));
+  fs.symlinkSync(path.join(base, 'gone'), path.join(root, 'dead-scratch'));
+  fs.symlinkSync(path.join(base, 'gone'), path.join(root, 'data'));
   fs.symlinkSync(base, path.join(root, 'alive'));
   const r = run('--apply');
-  expect(r.verdict('dead')).toMatch(/^remove .*broken symlink/);
+  expect(r.verdict('dead-scratch')).toMatch(/^remove .*broken symlink/);
+  expect(r.verdict('data')).toMatch(/^keep .*not a work folder: a broken symlink/);
   expect(r.verdict('alive')).toMatch(/^keep .*symlink/);
   expect(fs.existsSync(path.join(root, 'alive'))).toBe(true);
 });
@@ -697,17 +699,72 @@ describe('on Windows (Git Bash)', () => {
     expect(fs.existsSync(d)).toBe(true);
   });
 
-  test('a native program running from a folder keeps it, case and slashes aside', () => {
-    const busy = done('r72-opus');
-    const idle = done('r73-opus');
-    const win = busy.replace(/^\/([a-z])\//, '$1:/').replace(/\//g, '\\').toUpperCase();
+  // A fake cygpath maps the folder to C:/W<path>, as MSYS2 maps /home to
+  // C:/msys64/home; PowerShell then reports native Windows forms of it.
+  function nativeForms(...lines: string[]): void {
+    fs.writeFileSync(path.join(base, 'bin', 'cygpath'), '#!/usr/bin/env bash\nprintf "C:/W%s\\n" "${@: -1}"\n', { mode: 0o755 });
     fs.writeFileSync(path.join(base, 'bin', 'powershell.exe'),
-      `#!/usr/bin/env bash\nprintf '%s\\r\\n' 'C:\\Windows\\explorer.exe\\' '"${win}\\target\\debug\\probe.exe" --x '\n`, { mode: 0o755 });
+      `#!/usr/bin/env bash\ncat <<'PS'\nC:\\Windows\\explorer.exe\\\r\n${lines.join('\r\n')}\r\nPS\n`, { mode: 0o755 });
+  }
+  const win = (d: string) => `C:\\W${d.replace(/\//g, '\\')}`.toUpperCase();
+
+  test('native programs are matched through drive letters, quotes, ; & and the \\\\?\\ prefix', () => {
+    const ds = ['r72-opus', 'r73-opus', 'r74-opus', 'r75-opus', 'r76-opus'].map(done);
+    const idle = done('r77-opus');
+    nativeForms(
+      `powershell -c Set-Location '${win(ds[0])}'`,
+      `cmd /c cd /d ${win(ds[1])}&&make`,
+      `java -cp a.jar;${win(ds[2])}\\lib\\b.jar Main`,
+      `\\\\?\\${win(ds[3])}\\target\\x.exe\\`,
+      `"${win(ds[4])}\\target\\debug\\probe.exe" --x`,
+    );
     age(root, 3);
     const out = winRun();
-    expect(out).toMatch(/keep .*r72-opus.*a process runs in it/);
-    expect(out).toMatch(/remove .*r73-opus/);
-    expect(fs.existsSync(busy)).toBe(true);
+    for (let i = 72; i <= 76; i++) expect(out).toMatch(new RegExp(`keep .*r${i}-opus.*a process runs in it`));
+    expect(out).toMatch(/remove .*r77-opus/);
+    expect(ds.every((d) => fs.existsSync(d))).toBe(true);
     expect(fs.existsSync(idle)).toBe(false);
   });
+
+  test('a folder Windows will not rename is kept; a dry run says "unless in use"', () => {
+    const busy = done('r78-opus');
+    const free = done('r79-opus');
+    nativeForms();
+    // Windows refuses the rename of a folder a process works in.
+    fs.writeFileSync(path.join(base, 'bin', 'mv'),
+      `#!/usr/bin/env bash\nfor a; do case "$a" in */r78-opus) echo "mv: Permission denied" >&2; exit 1 ;; esac; done\nexec /usr/bin/mv "$@"\n`, { mode: 0o755 });
+    age(root, 3);
+    const dry = execFileSync('bash', [SCRIPT, '--root', root], {
+      env: { ...env, WT_CLEAN_OS: 'MINGW64_NT-10.0' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    expect(dry).toMatch(/remove .*r78-opus.*unless in use/);
+    const out = winRun();
+    expect(out).toMatch(/keep .*r78-opus.*in use: Windows refused to rename it/);
+    expect(out).toMatch(/remove .*r79-opus/);
+    expect(out).toMatch(/1 need a look/);
+    expect(fs.existsSync(busy)).toBe(true);
+    expect(fs.existsSync(free)).toBe(false);
+    expect(fs.readdirSync(root).filter((n) => n.startsWith('.wt-clean-probe'))).toEqual([]);
+  });
+});
+
+test('a work folder keeps a nested checkout\'s uncommitted changes; a review scratch folder does not', () => {
+  for (const name of ['80-work', 'r80-opus-scratch']) {
+    const n = scratchWithClone(name, 'vettid-android');
+    const a = commit(n, 'a');
+    onGitHub(a);
+    fs.writeFileSync(path.join(n, 'wip.kt'), 'x\n');
+  }
+  age(root, 10);
+  const r = run('--apply');
+  expect(r.verdict('80-work')).toMatch(/^keep .*vettid-android: uncommitted changes/);
+  expect(r.verdict('r80-opus-scratch')).toMatch(/^remove/);
+});
+
+test('main checkouts in a root are kept with a warning', () => {
+  clone('vettid-vault');
+  age(root, 3);
+  const res = require('node:child_process').spawnSync('bash', [SCRIPT, '--root', root], { env, encoding: 'utf8' });
+  expect(res.stdout).toMatch(/keep .*vettid-vault .*not a work folder/);
+  expect(res.stderr).toMatch(/warning: 1 main checkouts sit in a work root/);
 });

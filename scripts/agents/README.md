@@ -9,7 +9,11 @@ them out and how they are removed.
 - Every review clone, scratch folder and worktree goes directly under the
   machine's work root (billie: `~/VettID/wt`), one folder per use:
   `<handle>-<role>`, for example `r482-opus`, `r482-opus-scratch`,
-  `a447-fable`, `s37-deploy`.
+  `a447-fable`, `s37-deploy-work`.
+- **One work root per machine, holding only work folders:** billie
+  `~/VettID/wt`, cal `~/Projects/wt`, josie `~/Projects/wt`, tyler
+  `C:\Users\windo\VettID\wt`. Main checkouts live elsewhere; one found
+  in a root is kept, with a warning.
 - **Only work folders are ever removed:** a linked worktree, a folder named
   `<handle>-<role>` with the role `opus`, `fable`, `scratch` or `work`, or
   a folder holding `.wt-owner`. Anything else under the root, a main
@@ -72,4 +76,14 @@ On Windows (Git Bash) there is no timer: run `wt-clean` by hand, and
 `wt-clean --apply` once its list looks right. It lists native processes
 through PowerShell (`Get-CimInstance Win32_Process`), their programs and
 command lines but not their working folders; if PowerShell cannot list
-them, nothing is removed.
+them, nothing is removed. A native process holding a folder only as its
+working folder is not in that list, so just before removing a folder
+wt-clean asks Windows to rename it and back: Windows refuses while any
+process has its working folder or a file open anywhere inside (measured on
+tyler, #23569), and the folder is kept as "in use". A dry run cannot try
+this, so on Windows it says "unless in use". Processes of other users and
+elevated ones show no command line without elevation; the rename covers
+them too.
+
+Under WSL, worktrees whose gitdir is a `C:/` path cannot be checked by
+Linux git and are kept: clean tyler from Git Bash.
