@@ -25697,10 +25697,11 @@ key_id = hex(SHA-256(SubjectPublicKeyInfo DER of the public key)[0:8])
     tree IDs, and any shard of a listed host is accepted; the key ID is
     that of a log's key named by the entry's `logId`, not a checkpoint
     note's key ID under a `logId` the root lists, which is a bad
-    checkpoint below; erratum 0.100.1, owner, 2026-12-07, GC #23671), or a `dsse`
-    entry of an `apiVersion` this build does not accept: **"Update the
-    app to continue"**. This build cannot check the release list, and a newer
-    build can. Both apps use this text for these cases and no other;
+    checkpoint below; erratum 0.100.1, owner, 2026-12-07, GC #23671),
+    or a `dsse` entry of an `apiVersion` this build does not accept:
+    **"Update the app to continue"**. This build cannot check the
+    release list, and a newer build can. Both apps use this text for
+    these cases and no other;
   - every other failure, namely a missing `tlog`, a malformed or oversized
     bundle, a bad envelope, body, proof, checkpoint or SET, an entry of
     any kind other than `dsse` (a `hashedrekord` entry, say), and a serial

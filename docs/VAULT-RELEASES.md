@@ -1,8 +1,8 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.37
-date: 2026-12-03
+version: 0.1.38
+date: 2026-12-07
 owner: Al Liebl (Mesmer)
 changelog:
   - 0.1.0: V5 plan. Release pipeline, keys, infrastructure, release
@@ -383,6 +383,16 @@ changelog:
     the scan start, the production search with its canary, the second
     channel, who opens the PRs and the 3-day window are the rule; §10.1,
     §13 W12 and §14 risk 13 follow.
+  - 0.1.38: erratum, 2026-12-07 (GC #23501; from the blind review of
+    vettid/vettid.org#723, the release log vectors). §7.1, the
+    `check:manifest` list: the synthetic-material rule says how it is
+    checked as built. Every entry under `vault/release-log/` is a
+    regular file or a folder (no symlinks); every file there but its
+    `SOURCE.md` is JSON without a backslash or a duplicate member name;
+    and every string value is decoded (base64, base64url, hex, PEM) and
+    compared with the synthetic keys as SPKI DER, raw EC point and x
+    coordinate, the root also after canonicalizing. No rule beyond the
+    synthetic material's exclusion.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1743,7 +1753,16 @@ never has both.)
     `manifestKeys` is, or contains, the synthetic test TrustedRoot, test
     log key or test manifest key of `testdata/release-log/` (compared as
     SubjectPublicKeyInfo DER and by the root's bytes; VAULT-MESSAGING
-    §16).
+    §16);
+  - every entry under `vault/release-log/` is a regular file or a
+    folder (no symlinks), and every file there but
+    `vault/release-log/SOURCE.md` is JSON with no backslash and no
+    duplicate member name; every string value is scanned as it is and
+    decoded (base64, base64url, hex, PEM, with stray characters
+    removed), for each synthetic key as SubjectPublicKeyInfo DER, raw
+    EC point or x coordinate, and the whole document is compared with
+    the synthetic root after canonicalizing (erratum 0.1.38, GC
+    #23501).
 
 This record is public in this repository, and it is what the monitor
 compares the log with. The monitor reads it from `master` only.
