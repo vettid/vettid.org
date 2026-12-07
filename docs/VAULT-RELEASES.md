@@ -386,20 +386,16 @@ changelog:
   - 0.1.38: erratum, 2026-12-07 (GC #23501; from the blind review of
     vettid/vettid.org#723, the release log vectors). §7.1, the
     `check:manifest` list: the synthetic-material rule says how it is
-    checked as built. Every entry under `vault/release-log/` is a
-    regular file or a folder (no symlinks); every file there but its
-    `SOURCE.md` is JSON without a backslash or a member name repeated in
-    one object; every string literal of a file, and every
-    `manifestKeys` value, is scanned for each synthetic key (SPKI DER,
-    raw EC point and x coordinate, as bytes and in padded or unpadded
-    base64, base64url and hex) as it is, after decoding any base64, hex
-    or PEM in it, and in four alphabet-filtered variants (only
-    `[A-Za-z0-9+/]`, only `[A-Za-z0-9_-]`, only `[A-Za-z0-9+/_-]`, only
-    hex digits lowercased, the last also without `0x`), each variant as
-    text, the base64 ones decoded at each of the 4 starting offsets and
-    the hex ones at both nibble offsets; and the whole file is compared
-    with the synthetic root after canonicalizing. Each rule serves only
-    that exclusion.
+    checked as built, in full: no symlinks under `vault/release-log/`;
+    every file there but its `SOURCE.md` is JSON without a backslash or
+    a member name repeated in one object; the raw-bytes scan; every
+    string literal and every `manifestKeys` value scanned as it is, in
+    four alphabet-filtered variants (base64, base64url, both, hex digits
+    with and without token-start `0x`) as text and decoded at every
+    starting offset, one level deeper, and as padded chunks split at
+    `=`; the JWK `x` compare; the minimum lengths; the canonicalized
+    root compare; and the scan's limits, with the positive pins as the
+    control. Each rule serves only that exclusion.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1758,23 +1754,47 @@ never has both.)
   - the served `tlog` verifies under every root file of the channel;
   - no file under `vault/release-log/` and no key in `lib/config.ts`
     `manifestKeys` is, or contains, the synthetic test TrustedRoot, test
-    log key or test manifest key of `testdata/release-log/` (compared as
-    SubjectPublicKeyInfo DER and by the root's bytes; VAULT-MESSAGING
-    §16);
-  - every entry under `vault/release-log/` is a regular file or a
-    folder (no symlinks), and every file there but
-    `vault/release-log/SOURCE.md` is JSON with no backslash and no
-    member name repeated in one object. Every string literal of such a
-    file, and every `manifestKeys` value, is scanned for each synthetic
-    key as SubjectPublicKeyInfo DER, raw EC point or x coordinate (as
-    bytes, padded or unpadded base64, base64url or hex): as it is,
-    after decoding any base64, hex or PEM in it, and in its four
-    alphabet-filtered variants (only `[A-Za-z0-9+/]`, only
-    `[A-Za-z0-9_-]`, only `[A-Za-z0-9+/_-]`, only hex digits lowercased,
-    also without `0x`), each as text, the base64 variants decoded at
-    each of the 4 starting offsets and the hex one at both nibble
-    offsets. The whole file is also compared with the synthetic root
-    after canonicalizing (erratum 0.1.38, GC #23501).
+    log key or test manifest key of `testdata/release-log/` (each key
+    compared as its SubjectPublicKeyInfo DER, raw EC point and x
+    coordinate, in the encodings below; the root by its bytes and by
+    its canonicalized JSON; VAULT-MESSAGING §16; erratum 0.1.38);
+  - how that is checked (erratum 0.1.38, GC #23501):
+    - every entry under `vault/release-log/` is a regular file or a
+      folder (no symlinks), and every file there but
+      `vault/release-log/SOURCE.md` is JSON with no backslash and no
+      member name repeated in one object;
+    - a key is looked for as bytes and in padded or unpadded base64,
+      base64url, lowercase and uppercase hex;
+    - the raw bytes of each file are scanned as they are, without
+      whitespace, and with each base64 run of 16 or more characters,
+      each hex run of 32 or more digits and each PEM decoded, two levels
+      deep;
+    - every string literal of a JSON file (the dropped values of
+      repeated members included) and every `manifestKeys` value is
+      scanned the same way, and also in four alphabet-filtered variants
+      of 16 or more characters: only `[A-Za-z0-9+/]`, only
+      `[A-Za-z0-9_-]`, only `[A-Za-z0-9+/_-]`, and only hex digits,
+      lowercased, once as they are and once with each `0x` or `0X` that
+      starts a token (at the start or after a non-hex character)
+      removed. Each variant is scanned as text; the base64 variants are
+      decoded at each of the 4 starting offsets and the hex variants
+      (32 or more digits) at both nibble offsets, and the decoded bytes
+      are scanned one level deeper;
+    - a string holding `=` mid-string is also split at its runs of `=`
+      (padded chunks); each piece is filtered in each base64 alphabet
+      and decoded on its own, the first at each of the 4 offsets, and
+      the joined bytes are scanned one level deeper;
+    - every JSON object's string `x` is decoded as base64url and
+      compared with each key's x coordinate (a JWK);
+    - the whole of each JSON file is compared with the synthetic root
+      after canonicalizing (members sorted, no whitespace).
+
+    The scan's limits: an encoding that needs more than one lenient
+    decode (junk filtered at two levels, say), or a key split across
+    several strings, is out of scope. The control is the positive pins:
+    each app's CI requires its bundled root to be a file of
+    `vault/release-log/<channel>/` and its keys to be `manifestKeys`,
+    and a second person checks the PR that adds a root.
 
 This record is public in this repository, and it is what the monitor
 compares the log with. The monitor reads it from `master` only.

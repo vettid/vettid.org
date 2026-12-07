@@ -597,6 +597,14 @@ func TestCheckpointMalformedSizeAndOtherRoot(t *testing.T) {
 	if strings.Join(got, ",") != "checkpoint_malformed,proof_checkpoint_mismatch" {
 		t.Errorf("malformed size and another root: %q", got)
 	}
+	// A malformed root with another size reports both too.
+	got = nil
+	text = testHost + " - 7\n7\nnot-a-root\n"
+	line = "\u2014 " + testHost + " " + b64(append(append([]byte{}, logIDOf(k.log)[:4]...), signDER(k.log, []byte(text))...)) + "\n"
+	checkpoint(text+"\n"+line, testHost, logIDOf(k.log)[:4], &k.log.PublicKey, treeSize, root[:], func(r string) { got = append(got, r) })
+	if strings.Join(got, ",") != "checkpoint_malformed,proof_checkpoint_mismatch" {
+		t.Errorf("malformed root and another size: %q", got)
+	}
 	// And the size alone: malformed only.
 	got = nil
 	text = testHost + " - 7\neight\n" + b64(root[:]) + "\n"

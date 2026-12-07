@@ -285,6 +285,48 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
       expect(inString('a' + every(Buffer.from(b64).toString('hex'), 8, '.'))).toEqual(want);
     });
 
+    test.each(['AB', 'ABC'])('0x0000 || SPKI in base64 behind %j: offsets 2 and 3 are needed', (prefix) => {
+      const wrapped = Buffer.concat([Buffer.from([0, 0]), spki]).toString('base64');
+      expect(inString(prefix + every(wrapped, 9, '.'))).toEqual(want);
+    });
+
+    test('the decoded variant is scanned one level deeper: base64 and hex outer layers with junk', () => {
+      // The inner layer: base64 of 0x0000 || SPKI after "k:", which only a decode of that run finds.
+      const inner = Buffer.from('k:' + Buffer.concat([Buffer.from([0, 0]), spki]).toString('base64'));
+      expect(inString(every(inner.toString('base64'), 9, '.'))).toEqual(want);
+      expect(inString(every(inner.toString('hex'), 8, 'g'))).toEqual(want);
+    });
+
+    const chunked = (n: number) => {
+      const out: string[] = [];
+      for (let i = 0; i < spki.length; i += n) out.push(spki.subarray(i, i + n).toString('base64'));
+      return out.join('');
+    };
+    const split40 = spki.subarray(0, 40).toString('base64') + spki.subarray(40).toString('base64');
+
+    test.each([
+      ['10-byte chunks', chunked(10)],
+      ['a split at 40', split40],
+    ])('padded chunks (%s) are caught, in a file string and in manifestKeys', (_, str) => {
+      expect(str).toMatch(/=[A-Za-z0-9]/); // padding mid-string
+      expect(inString(str)).toEqual(want);
+      expect(syntheticProblems([], [{ channel: 'prod', keys: [str] }], m)).toEqual([
+        'lib/config.ts prod manifestKeys[0] is the synthetic key test-log.pub.pem (test-only, testdata/release-log/): it must never be pinned',
+      ]);
+    });
+
+    test.each(['A', 'AB', 'ABC'])('padded chunks behind the prefix %j: the first piece at every offset', (prefix) => {
+      expect(inString(prefix + chunked(10))).toEqual(want);
+      expect(inString(prefix + split40)).toEqual(want);
+    });
+
+    test.each([
+      ['0x', (b: number) => `0x${b.toString(16).padStart(2, '0')}x, `],
+      ['0X', (b: number) => `0X${b.toString(16).padStart(2, '0').toUpperCase()}x, `],
+    ])('a %s list with junk after each byte is caught', (_, f) => {
+      expect(inString([...spki].map(f).join(''))).toEqual(want);
+    });
+
     test('_ and - junk in standard base64, + and / junk in base64url', () => {
       expect(inString(every(b64, 7, '_-'))).toEqual(want);
       expect(inString(every(b64url, 7, '+/'))).toEqual(want);

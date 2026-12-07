@@ -13,7 +13,9 @@
  * hex, in the raw text and in every JSON string literal after unescaping,
  * inside any base64, hex or PEM it holds (two levels deep), in every
  * string's alphabet-filtered variants (as text, and decoded at every
- * offset: `filteredVariants`, `scanString`; each manifestKeys value too),
+ * offset, and as padded chunks split at `=`: `filteredVariants`,
+ * `scanString`; each manifestKeys value too; the scan in full and its
+ * limits are VAULT-RELEASES §7.1, erratum 0.1.38),
  * and as a JWK `x`; the root by its
  * bytes and by its canonicalized JSON. Every entry under
  * `vault/release-log/` is a regular file or a folder, and every file there
@@ -103,12 +105,14 @@ function scanBytes(b: Buffer, m: SyntheticMaterial, found: Set<string>, depth: n
 /**
  * The alphabet-filtered variants of a string (VAULT-RELEASES §7.1, erratum
  * 0.1.38): only the standard base64 alphabet, only base64url's, both, and
- * only hex digits (lowercased; also after dropping `0x` prefixes).
+ * only hex digits (lowercased; also after dropping each `0x` that starts
+ * a token).
  */
 export function filteredVariants(s: string): { base64: string[]; hex: string[] } {
   return {
     base64: [s.replace(/[^A-Za-z0-9+/]/g, ''), s.replace(/[^A-Za-z0-9_-]/g, ''), s.replace(/[^A-Za-z0-9+/_-]/g, '')],
-    hex: [s.replace(/[^0-9A-Fa-f]/g, '').toLowerCase(), s.replace(/0x/gi, '').replace(/[^0-9A-Fa-f]/g, '').toLowerCase()],
+    // `0x` is dropped only where it starts a token, so "0x30x, 0x59x" keeps its digits.
+    hex: [s.replace(/[^0-9A-Fa-f]/g, '').toLowerCase(), s.replace(/(^|[^0-9A-Fa-f])0x/gi, '$1').replace(/[^0-9A-Fa-f]/g, '').toLowerCase()],
   };
 }
 
@@ -116,8 +120,9 @@ export function filteredVariants(s: string): { base64: string[]; hex: string[] }
  * Scans one string by its filtered variants: each variant as text, each
  * base64 variant decoded at each of the 4 starting offsets, and each hex
  * variant at both nibble offsets, the decoded bytes scanned one level
- * deep (a PEM or a base64 inside). So junk characters, a prefix of any
- * length or mixed separators hide no key.
+ * deep (a PEM or a base64 inside); and base64 pieces split at runs of
+ * `=`, each decoded on its own and the bytes joined. So junk characters,
+ * a prefix of any length, padded chunks or mixed separators hide no key.
  */
 function scanString(str: string, m: SyntheticMaterial, found: Set<string>): void {
   const { base64, hex } = filteredVariants(str);
@@ -134,6 +139,20 @@ function scanString(str: string, m: SyntheticMaterial, found: Set<string>): void
   for (const v of new Set(hex)) {
     if (v.length < 32) continue;
     for (let o = 0; o < 2; o++) scanBytes(Buffer.from(v.slice(o), 'hex'), m, found, 1);
+  }
+  // Padded chunks: base64 pieces each with its own '=' padding, decoded
+  // piece by piece and concatenated (as GNU base64 -d reads them), the
+  // first piece at each of the 4 offsets.
+  const pieces = str.split(/=+/);
+  if (pieces.filter((p) => p.length).length > 1) {
+    for (const alphabet of [/[^A-Za-z0-9+/]/g, /[^A-Za-z0-9_-]/g, /[^A-Za-z0-9+/_-]/g]) {
+      const filtered = pieces.map((p) => p.replace(alphabet, ''));
+      const rest = Buffer.concat(filtered.slice(1).map((p) => Buffer.from(p, 'base64')));
+      for (let o = 0; o < 4; o++) {
+        const bytes = Buffer.concat([Buffer.from(filtered[0].slice(o), 'base64'), rest]);
+        if (bytes.length >= 16) scanBytes(bytes, m, found, 1);
+      }
+    }
   }
 }
 
