@@ -12,11 +12,32 @@
 # A root must hold a .wt-root file (install-wt-clean writes it) and must not
 # be inside a git checkout; other roots are refused.
 #
-# Each direct child of a root is one entry. It is removed only when all of
-# these hold:
+# A root that holds a CLAUDE.md, CLAUDE-*.md, .mcp.json or .claude at its
+# top is a working area, not a work root: it is refused and nothing in it
+# is judged.
+#
+# Each direct child of a root is one entry. Only work folders are ever
+# removed: a linked worktree (its .git is a file), a folder named
+# <handle>-<role> with the role opus, fable, scratch or work (r482-opus,
+# r482-opus-scratch, 23527-work), or a folder holding a .wt-owner file.
+# Anything else, a main checkout or a loose file included, is kept as "not
+# a work folder". A work folder is removed only when all of these hold:
 #   - it holds no .wt-keep file, and its name has no control characters
 #   - no process runs in it (working directory, program or command line);
-#     if the processes cannot be listed, nothing is removed
+#     if the processes cannot be listed, nothing is removed. On Windows (Git
+#     Bash, MSYS, Cygwin) native processes are listed through PowerShell's
+#     Get-CimInstance Win32_Process: their programs and command lines, not
+#     their working folders; if PowerShell cannot list them, nothing is
+#     removed. Then, to remove a folder, it is first renamed to
+#     .wt-removing.<name>.<pid>.<n> in the root, and that is removed:
+#     Windows refuses the rename while any process has its working folder
+#     or a file open anywhere inside, and a refused rename keeps the
+#     folder ("in use: Windows refused to rename it"). A
+#     .wt-removing.<name>.<pid>.<n> left by a run that could not finish is
+#     removed by the next run unless it holds .wt-keep, a process runs in
+#     it, or it changed in the last --min-age-hours (its other checks were
+#     made before it was renamed). Under WSL
+#     a root on a Windows drive (/mnt/<x>) is refused: run it from Git Bash
 #   - nothing in it changed in the last --min-age-hours (default 24; a
 #     checkout's .git is not counted, git itself touches it)
 #   - no commit would be lost (see "Commits" below)
@@ -32,9 +53,11 @@
 # and for anything else (scratch folder, log, brief):
 #   - nothing in it changed in --scratch-days (default 7)
 #   - it holds at most 50 git checkouts, at any depth; none of them loses a
-#     commit, and none has a linked worktree outside the folder. Their
-#     uncommitted changes are not kept.
-# A symlink is removed only when it is broken.
+#     commit, and none has a linked worktree outside the folder. In a
+#     review's scratch folder (-opus-scratch, -fable-scratch or .wt-owner
+#     kind=review) their uncommitted changes are not kept; in any other
+#     work folder uncommitted changes and gitignored work files keep it.
+# A symlink is removed only when it is broken and named as a work folder.
 #
 # Commits: a checkout has no stash, and HEAD, the HEAD of each of its
 # worktrees and every ref outside refs/remotes (branches, tags, notes) are
@@ -59,7 +82,7 @@
 # by=<agent>, for=<what>. Agents write it when they make a folder.
 #
 # Needs: bash 3.2+, git, gh (signed in), find, du, and timeout or perl.
-# Linux, macOS or WSL.
+# Linux, macOS, WSL, or Git Bash on Windows (by hand: see the README).
 
 set -u
 PATH="$PATH:/usr/sbin:/sbin"
@@ -151,7 +174,36 @@ SCRATCH_MIN=$((SCRATCH_DAYS * 24 * 60))
 # PROCS_OK=0 when they cannot be listed: then nothing is removed.
 procs="$WORK/procs"
 PROCS_OK=1
-if [ -d /proc/self ]; then
+WIN=0
+[ -n "${WT_CLEAN_OS:-}" ] && echo "wt-clean: WT_CLEAN_OS is set ($WT_CLEAN_OS): for tests only" >&2
+case "${WT_CLEAN_OS:-$(uname -s 2>/dev/null)}" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; esac
+
+# win_norm: lower-case, \ as /, the \\?\ prefix dropped, a drive letter
+# anywhere (C:/) as /c/, and quotes, ; & | ( ) as spaces.
+win_norm() {
+  tr -d '\r' | tr "\"';&|()" '       ' | tr '\\' / | tr '[:upper:]' '[:lower:]' |
+    sed -E 's#//[?.]/#/#g; s#/?([a-z]):/#/\1/#g'
+}
+if [ "$WIN" = 1 ]; then
+  # Native Windows processes are not in an MSYS /proc. Their programs and
+  # command lines, lower-cased, \ as /, C:/ as /c/, quotes as spaces (paths
+  # compare case-insensitively there). Their working folders are not
+  # listed. No PowerShell, or an error, means nothing is removed.
+  if command -v powershell.exe >/dev/null 2>&1 &&
+     powershell.exe -NoProfile -NonInteractive -Command \
+       '$ErrorActionPreference = "Stop"; [Console]::OutputEncoding = (New-Object System.Text.UTF8Encoding $false); Get-CimInstance Win32_Process | ForEach-Object { if ($_.ExecutablePath) { $_.ExecutablePath + "\" }; if ($_.CommandLine) { $_.CommandLine + " " } }' \
+       > "$WORK/winprocs" 2>/dev/null && [ -s "$WORK/winprocs" ]; then
+    win_norm < "$WORK/winprocs" > "$procs"
+  else
+    PROCS_OK=0
+  fi
+  if [ "$PROCS_OK" = 1 ] && [ -d /proc/self ]; then
+    for p in /proc/[0-9]*; do
+      c=$(readlink "$p/cwd" 2>/dev/null) && printf '%s/\n' "$c"
+      [ -r "$p/cmdline" ] && { tr '\0' ' ' < "$p/cmdline"; echo; }
+    done 2>/dev/null | tr '[:upper:]' '[:lower:]' >> "$procs"
+  fi
+elif [ -d /proc/self ]; then
   for p in /proc/[0-9]*; do
     [ "${p#/proc/}" = "$$" ] && continue
     c=$(readlink "$p/cwd" 2>/dev/null) && printf '%s/\n' "$c"
@@ -190,7 +242,63 @@ borrowed_by() {
   awk -F '\t' -v d="$1/" 'index($1 "/", d) == 1 && index($2 "/", d) != 1 { print $2; exit }' "$alts"
 }
 
-in_use() { grep -qF -- "$1/" "$procs" || grep -qF -- "$1 " "$procs"; }
+in_use() {
+  local d=$1 n
+  if [ "$WIN" = 1 ]; then
+    # Its native form too (MSYS2, Cygwin: /home/al is C:/msys64/home/al).
+    if command -v cygpath >/dev/null 2>&1; then
+      n=$(cygpath -m -- "$d" 2>/dev/null | win_norm)
+      if [ -n "$n" ] && { grep -qF -- "$n/" "$procs" || grep -qF -- "$n " "$procs"; }; then return 0; fi
+    fi
+    d=$(printf '%s' "$d" | tr '[:upper:]' '[:lower:]')
+    case "$d" in /cygdrive/?/*) d=${d#/cygdrive} ;; esac
+  fi
+  grep -qF -- "$d/" "$procs" || grep -qF -- "$d " "$procs"
+}
+
+# win_take DIR: on Windows, move DIR out of reach before it is removed:
+# rename it to an unused .wt-removing.<name>.<pid>.<n> in the same root
+# (a linked worktree through `git worktree move`). Windows refuses the
+# rename while any process has its working folder or a file open
+# anywhere inside: then 1, and DIR stays. On success TOMB names the new
+# path; nothing can reach the old one, so nothing starts in it before
+# the removal.
+# is_tomb NAME: a name win_take makes, .wt-removing.<name>.<pid>.<n>; only
+# on Windows, where wt-clean makes them.
+is_tomb() {
+  [ "$WIN" = 1 ] || return 1
+  printf '%s\n' "$1" | grep -qE '^\.wt-removing\..+\.[0-9]+\.[0-9]+$'
+}
+
+# On failure TAKE_WHY says why: Windows refused the rename, git would not
+# move the worktree, or a move that failed partway left it at $t.
+TOMB=""
+TAKE_WHY=""
+win_take() {
+  local d=$1 n=0 t common base
+  base=$(basename -- "$d")
+  # A tombstone keeps its own name stem, so retries don't grow it.
+  is_tomb "$base" && base=$(printf '%s\n' "$base" | sed -E 's/^\.wt-removing\.//; s/\.[0-9]+\.[0-9]+$//')
+  while :; do
+    t="$(dirname -- "$d")/.wt-removing.$base.$$.$n"
+    [ -e "$t" ] || [ -L "$t" ] || break
+    n=$((n + 1))
+  done
+  if [ -f "$d/.git" ]; then
+    common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+      { TAKE_WHY="git cannot read its repository: check by hand"; return 1; }
+    if ! git --git-dir="$common" worktree move "$d" "$t" 2>/dev/null; then
+      if [ -e "$t" ]; then TAKE_WHY="git moved it to $(basename -- "$t") but did not finish: check by hand"
+      elif [ -e "$d" ]; then TAKE_WHY="git would not move this worktree (locked, submodules, or in use): check by hand"
+      else TAKE_WHY="git's move left neither path: check by hand"; fi
+      return 1
+    fi
+  else
+    mv -T -- "$d" "$t" 2>/dev/null || { TAKE_WHY="in use: Windows refused to rename it"; return 1; }
+  fi
+  TOMB=$t
+  return 0
+}
 
 # changed_within DIR MINUTES: a file in DIR (not under its .git) changed in
 # the last MINUTES minutes.
@@ -364,7 +472,16 @@ judge_git() {
   fi
   [ "$bare" = 1 ] && { VERDICT=remove; REASON="bare repository, every ref on GitHub"; return; }
   head=$(git -C "$d" rev-parse HEAD 2>/dev/null)
-  prs=$(gh_prs "$slug" "$head") || { gh_failed $?; VERDICT=keep; REASON="GitHub did not answer for its PRs"; return; }
+  prs=$(gh_prs "$slug" "$head") || {
+    local rc=$?
+    VERDICT=keep
+    if grep -q 'HTTP 404' "$WORK/gh.err" 2>/dev/null; then
+      REASON="repository $slug not found on GitHub (HTTP 404): check by hand"
+    else
+      gh_failed $rc; REASON="GitHub did not answer for its PRs"
+    fi
+    return
+  }
   open=$(echo "$prs" | awk '$2=="open" {printf "#%s ", $1}')
   closed=$(echo "$prs" | awk '$2=="closed" {printf "#%s ", $1}')
   if [ -n "$open" ]; then VERDICT=keep; REASON="PR ${open% } open"; return; fi
@@ -403,6 +520,13 @@ nested_checkouts() {
     done
 }
 
+# A review's scratch folder (r482-opus-scratch, or .wt-owner kind=review):
+# its nested checkouts are mutants and probes, not kept for their changes.
+is_review_scratch() {
+  case "$(basename "$1")" in *-opus-scratch|*-fable-scratch) return 0 ;; esac
+  [ "$(owner_field "$1" kind)" = review ]
+}
+
 judge_scratch() {
   local d=$1 list bare n
   list="$WORK/nested"
@@ -420,6 +544,16 @@ judge_scratch() {
       fi
       commits_safe "$n" all || { VERDICT=keep; REASON="${n#"$d"/}: $REASON: check by hand"; return; }
     fi
+    # A work folder's (not a review's) nested checkouts keep their
+    # uncommitted changes and ignored work files too.
+    if [ "$bare" = 0 ] && ! is_review_scratch "$d"; then
+      if [ -n "$(git -C "$n" --no-optional-locks status --porcelain --untracked-files=all 2>/dev/null | head -n 1)" ]; then
+        VERDICT=keep; REASON="${n#"$d"/}: uncommitted changes"; return
+      fi
+      local iw
+      iw=$(ignored_work "$n")
+      if [ -n "$iw" ]; then VERDICT=keep; REASON="${n#"$d"/}: ignored work file $iw"; return; fi
+    fi
   done < "$list"
   if changed_within "$d" "$SCRATCH_MIN"; then
     VERDICT=keep; REASON="scratch, used in the last ${SCRATCH_DAYS} days"
@@ -428,11 +562,39 @@ judge_scratch() {
   fi
 }
 
+# A work folder: a linked worktree, a folder named <handle>-<role> (opus,
+# fable, scratch, work), or one holding .wt-owner. Nothing else is removed.
+is_work_folder() {
+  [ -f "$1/.git" ] && return 0
+  [ -f "$1/.wt-owner" ] && return 0
+  case "$(basename "$1")" in ?*-opus|?*-fable|?*-scratch|?*-work) return 0 ;; esac
+  return 1
+}
+
 judge() {
   local d=$1
   if [ -L "$d" ]; then
-    if [ -e "$d" ]; then VERDICT=keep; REASON="symlink"; else VERDICT=remove; REASON="broken symlink"; fi
+    if [ -e "$d" ]; then VERDICT=keep; REASON="symlink"
+    else
+      case "$(basename "$d")" in
+        ?*-opus|?*-fable|?*-scratch|?*-work) VERDICT=remove; REASON="broken symlink" ;;
+        *) VERDICT=keep; REASON="not a work folder: a broken symlink" ;;
+      esac
+    fi
     return
+  fi
+  if [ ! -d "$d" ]; then VERDICT=keep; REASON="not a work folder: a loose file"; return; fi
+  if is_tomb "$(basename -- "$d")"; then
+    # Judged removable by an earlier run, which could not finish.
+    if [ "$PROCS_OK" != 1 ]; then VERDICT=keep; REASON="cannot list processes"
+    elif [ -e "$d/.wt-keep" ]; then VERDICT=keep; REASON=".wt-keep"
+    elif in_use "$d"; then VERDICT=keep; REASON="a process runs in it"
+    elif changed_within "$d" "$MIN_AGE_MIN"; then VERDICT=keep; REASON="changed in the last ${MIN_AGE_HOURS} h: someone works in it: check by hand"
+    else VERDICT=remove; REASON="a removal an earlier run did not finish"; fi
+    return
+  fi
+  if ! is_work_folder "$d"; then
+    VERDICT=keep; REASON="not a work folder: name it <handle>-<role> or add .wt-owner"; return
   fi
   if [ "$PROCS_OK" != 1 ]; then VERDICT=keep; REASON="cannot list processes"; return; fi
   if [ -e "$d/.wt-keep" ]; then VERDICT=keep; REASON=".wt-keep"; return; fi
@@ -442,13 +604,8 @@ judge() {
   b=$(borrowed_by "$d")
   if [ -n "$b" ]; then VERDICT=keep; REASON="objects borrowed by $b: goes after it"; return; fi
   if [ -e "$d/.git" ]; then judge_git "$d" 0; return; fi
-  if [ -d "$d" ] && [ -f "$d/HEAD" ] && [ -d "$d/objects" ] && [ -d "$d/refs" ]; then judge_git "$d" 1; return; fi
-  if [ -d "$d" ]; then judge_scratch "$d"; return; fi
-  if changed_within "$d" "$SCRATCH_MIN"; then
-    VERDICT=keep; REASON="scratch, used in the last ${SCRATCH_DAYS} days"
-  else
-    VERDICT=remove; REASON="scratch, idle ${SCRATCH_DAYS}+ days"
-  fi
+  if [ -f "$d/HEAD" ] && [ -d "$d/objects" ] && [ -d "$d/refs" ]; then judge_git "$d" 1; return; fi
+  judge_scratch "$d"
 }
 
 remove() {
@@ -483,7 +640,7 @@ for root in "${ROOTS[@]}"; do
   [ -d "$root" ] && borrowers "$(cd "$root" && pwd -P)" >> "$alts"
 done
 
-n_rm=0; k_rm=0; n_keep=0; k_keep=0; n_unsure=0
+n_rm=0; k_rm=0; n_keep=0; k_keep=0; n_unsure=0; n_main=0
 for root in "${ROOTS[@]}"; do
   case "$root" in /*) ;; *) echo "wt-clean: root must be absolute: $root" >&2; continue ;; esac
   [ -d "$root" ] || { echo "wt-clean: no such root: $root" >&2; continue; }
@@ -497,6 +654,22 @@ for root in "${ROOTS[@]}"; do
   if [ "$(git -C "$root" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
     echo "wt-clean: refusing root $root: it is inside a git checkout" >&2; continue
   fi
+  case "$root" in
+    /mnt/[a-z]|/mnt/[a-z]/*)
+      if grep -qi microsoft /proc/version 2>/dev/null; then
+        echo "wt-clean: refusing root $root: a Windows drive under WSL, where Windows processes cannot be seen; run wt-clean from Git Bash there" >&2
+        n_unsure=$((n_unsure + 1)); continue
+      fi ;;
+  esac
+  bad=""
+  for f in CLAUDE.md .mcp.json .claude "$root"/CLAUDE-*.md; do
+    f=${f#"$root"/}
+    [ -e "$root/$f" ] && { bad=$f; break; }
+  done
+  if [ -n "$bad" ]; then
+    echo "wt-clean: refusing root $root: it holds $bad, so it is a working area, not a work root (move the work folders into a folder of their own)" >&2
+    n_unsure=$((n_unsure + 1)); continue
+  fi
   for d in "$root"/* "$root"/.[!.]*; do
     [ -e "$d" ] || [ -L "$d" ] || continue
     name=${d#"$root"/}
@@ -505,17 +678,36 @@ for root in "${ROOTS[@]}"; do
       *[[:cntrl:]]*) VERDICT=keep; REASON="odd name: check by hand" ;;
       *) judge "$d" ;;
     esac
+    case "$REASON" in "not a work folder: name it"*) [ -d "$d/.git" ] && n_main=$((n_main + 1)) ;; esac
     k=$(size_k "$d")
+    target=$d
+    if [ "$VERDICT" = remove ] && [ "$WIN" = 1 ] && [ ! -L "$d" ]; then
+      if [ "$APPLY" = 1 ]; then
+        if win_take "$d"; then target=$TOMB
+        else VERDICT=keep; REASON=$TAKE_WHY; fi
+      else
+        REASON="$REASON; unless in use"
+      fi
+    fi
+    if [ "$VERDICT" = remove ] && [ "$APPLY" = 1 ]; then
+      remove "$target"
+      if [ -e "$target" ] || [ -L "$target" ]; then
+        VERDICT=keep; REASON="$REASON, but removing it did not finish"
+        [ "$target" != "$d" ] && REASON="$REASON (now $(basename "$target"); the next run retries)"
+        REASON="$REASON: check by hand"
+      fi
+    fi
     if [ "$VERDICT" = remove ]; then
       n_rm=$((n_rm + 1)); k_rm=$((k_rm + k))
-      [ "$APPLY" = 1 ] && remove "$d"
     else
       n_keep=$((n_keep + 1)); k_keep=$((k_keep + k))
-      case "$REASON" in *GitHub*|*"by hand"*|*processes*) n_unsure=$((n_unsure + 1)) ;; esac
+      case "$REASON" in *GitHub*|*"by hand"*|*processes*|*"refused to rename"*) n_unsure=$((n_unsure + 1)) ;; esac
     fi
     printf '%-6s %7s  %q  (%s)\n' "$VERDICT" "$(human "$k")" "$d" "$REASON"
   done
 done
+
+[ "$n_main" -gt 0 ] && echo "wt-clean: warning: $n_main main checkouts sit in a work root; they are kept, but move them out so the root holds only work folders" >&2
 
 host=$(hostname -s 2>/dev/null || hostname)
 if [ "$APPLY" = 1 ]; then did="removed"; else did="would remove"; fi
