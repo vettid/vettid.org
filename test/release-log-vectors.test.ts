@@ -321,6 +321,39 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
     });
 
     test.each([
+      ['=A + a split at 40', () => '=A' + split40],
+      ['k=A + a split at 40', () => 'k=A' + split40],
+      ['chunk 1 + A + the other 10-byte chunks', () => chunked(10).slice(0, 16) + 'A' + chunked(10).slice(16)],
+    ])('every = piece at every offset: %s', (_, f) => {
+      expect(inString(f())).toEqual(want);
+    });
+
+    test('padded base64url chunks with - and _', () => {
+      const url = chunked(10).replace(/\+/g, '-').replace(/\//g, '_');
+      expect(url).toMatch(/[-_]/);
+      expect(url).toMatch(/=[A-Za-z0-9_-]/);
+      expect(inString(url)).toEqual(want);
+    });
+
+    test('padded chunks whose joined bytes need the deeper scan', () => {
+      const inner = Buffer.from('k:' + Buffer.concat([Buffer.from([0, 0]), spki]).toString('base64'));
+      const out: string[] = [];
+      for (let i = 0; i < inner.length; i += 10) out.push(inner.subarray(i, i + 10).toString('base64'));
+      expect(inString(out.join(''))).toEqual(want);
+    });
+
+    test.each([
+      ['0x', (b: number) => `0x${b.toString(16).padStart(2, '0')}`],
+      ['0X', (b: number) => `0X${b.toString(16).padStart(2, '0').toUpperCase()}`],
+    ])('a %s list without separators is caught, in a file string and in manifestKeys', (_, f) => {
+      const str = [...spki].map(f).join('');
+      expect(inString(str)).toEqual(want);
+      expect(syntheticProblems([], [{ channel: 'prod', keys: [str] }], m)).toEqual([
+        'lib/config.ts prod manifestKeys[0] is the synthetic key test-log.pub.pem (test-only, testdata/release-log/): it must never be pinned',
+      ]);
+    });
+
+    test.each([
       ['0x', (b: number) => `0x${b.toString(16).padStart(2, '0')}x, `],
       ['0X', (b: number) => `0X${b.toString(16).padStart(2, '0').toUpperCase()}x, `],
     ])('a %s list with junk after each byte is caught', (_, f) => {
@@ -359,7 +392,7 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
     });
 
     test('the variants are the four alphabets (and hex without 0x)', () => {
-      expect(filteredVariants('a+b/c_d-e=F:0x1G')).toEqual({ base64: ['a+b/cdeF0x1G', 'abc_d-eF0x1G', 'a+b/c_d-eF0x1G'], hex: ['abcdef01', 'abcdef1'] });
+      expect(filteredVariants('a+b/c_d-e=F:0x1G')).toEqual({ base64: ['a+b/cdeF0x1G', 'abc_d-eF0x1G', 'a+b/c_d-eF0x1G'], hex: ['abcdef01', 'abcdef1', 'abcdef1'] });
     });
 
     const prod = fs.readFileSync(path.join(ROOT, 'test/fixtures/release-log/sigstore-production-trusted_root.json'));

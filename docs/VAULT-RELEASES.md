@@ -390,10 +390,10 @@ changelog:
     every file there but its `SOURCE.md` is JSON without a backslash or
     a member name repeated in one object; the raw-bytes scan; every
     string literal and every `manifestKeys` value scanned as it is, in
-    four alphabet-filtered variants (base64, base64url, both, hex digits
-    with and without token-start `0x`) as text and decoded at every
-    starting offset, one level deeper, and as padded chunks split at
-    `=`; the JWK `x` compare; the minimum lengths; the canonicalized
+    alphabet-filtered variants (three base64: base64, base64url, both;
+    three hex: as is, every `0x` removed, token-start `0x` removed) as
+    text and decoded at every starting offset, one level deeper, and as
+    padded chunks split at `=`, every piece at every offset; the JWK `x` compare; the minimum lengths; the canonicalized
     root compare; and the scan's limits, with the positive pins as the
     control. Each rule serves only that exclusion.
 related:
@@ -1771,19 +1771,22 @@ never has both.)
       deep;
     - every string literal of a JSON file (the dropped values of
       repeated members included) and every `manifestKeys` value is
-      scanned the same way, and also in four alphabet-filtered variants
-      of 16 or more characters: only `[A-Za-z0-9+/]`, only
-      `[A-Za-z0-9_-]`, only `[A-Za-z0-9+/_-]`, and only hex digits,
-      lowercased, once as they are and once with each `0x` or `0X` that
-      starts a token (at the start or after a non-hex character)
-      removed. Each variant is scanned as text; the base64 variants are
+      scanned the same way, and also in alphabet-filtered variants of
+      16 or more characters: three base64 ones (only `[A-Za-z0-9+/]`,
+      only `[A-Za-z0-9_-]`, only `[A-Za-z0-9+/_-]`) and three hex ones
+      (only hex digits, lowercased: as they are, with every `0x` or `0X`
+      removed, and with each `0x` or `0X` that starts a token, at the
+      start or after a non-hex character, removed). Each variant is
+      scanned as text; the base64 variants are
       decoded at each of the 4 starting offsets and the hex variants
       (32 or more digits) at both nibble offsets, and the decoded bytes
       are scanned one level deeper;
     - a string holding `=` mid-string is also split at its runs of `=`
       (padded chunks); each piece is filtered in each base64 alphabet
-      and decoded on its own, the first at each of the 4 offsets, and
-      the joined bytes are scanned one level deeper;
+      and decoded on its own, and every piece, decoded at each of the
+      4 offsets, is joined with the decoded pieces after it; joined
+      bytes of 16 or more bytes are scanned one level deeper. The split
+      applies to the string itself, not to decoded layers;
     - every JSON object's string `x` is decoded as base64url and
       compared with each key's x coordinate (a JWK);
     - the whole of each JSON file is compared with the synthetic root

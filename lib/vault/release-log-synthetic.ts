@@ -105,14 +105,19 @@ function scanBytes(b: Buffer, m: SyntheticMaterial, found: Set<string>, depth: n
 /**
  * The alphabet-filtered variants of a string (VAULT-RELEASES §7.1, erratum
  * 0.1.38): only the standard base64 alphabet, only base64url's, both, and
- * only hex digits (lowercased; also after dropping each `0x` that starts
- * a token).
+ * only hex digits (lowercased: as is, with every `0x` dropped, and with
+ * each `0x` that starts a token dropped).
  */
 export function filteredVariants(s: string): { base64: string[]; hex: string[] } {
   return {
     base64: [s.replace(/[^A-Za-z0-9+/]/g, ''), s.replace(/[^A-Za-z0-9_-]/g, ''), s.replace(/[^A-Za-z0-9+/_-]/g, '')],
-    // `0x` is dropped only where it starts a token, so "0x30x, 0x59x" keeps its digits.
-    hex: [s.replace(/[^0-9A-Fa-f]/g, '').toLowerCase(), s.replace(/(^|[^0-9A-Fa-f])0x/gi, '$1').replace(/[^0-9A-Fa-f]/g, '').toLowerCase()],
+    // Three hex variants: as is, every `0x` dropped ("0x300x59…"), and only
+    // a token-start `0x` dropped ("0x30x, 0x59x" keeps its digits).
+    hex: [
+      s.replace(/[^0-9A-Fa-f]/g, '').toLowerCase(),
+      s.replace(/0x/gi, '').replace(/[^0-9A-Fa-f]/g, '').toLowerCase(),
+      s.replace(/(^|[^0-9A-Fa-f])0x/gi, '$1').replace(/[^0-9A-Fa-f]/g, '').toLowerCase(),
+    ],
   };
 }
 
@@ -121,7 +126,10 @@ export function filteredVariants(s: string): { base64: string[]; hex: string[] }
  * base64 variant decoded at each of the 4 starting offsets, and each hex
  * variant at both nibble offsets, the decoded bytes scanned one level
  * deep (a PEM or a base64 inside); and base64 pieces split at runs of
- * `=`, each decoded on its own and the bytes joined. So junk characters,
+ * `=` in the string itself (not in decoded layers), each decoded on its
+ * own: every piece at each of the 4 offsets, joined with the decoded
+ * pieces after it, and the joined bytes (16 or more) scanned one level
+ * deeper. So junk characters,
  * a prefix of any length, padded chunks or mixed separators hide no key.
  */
 function scanString(str: string, m: SyntheticMaterial, found: Set<string>): void {
@@ -141,16 +149,21 @@ function scanString(str: string, m: SyntheticMaterial, found: Set<string>): void
     for (let o = 0; o < 2; o++) scanBytes(Buffer.from(v.slice(o), 'hex'), m, found, 1);
   }
   // Padded chunks: base64 pieces each with its own '=' padding, decoded
-  // piece by piece and concatenated (as GNU base64 -d reads them), the
-  // first piece at each of the 4 offsets.
+  // piece by piece and joined (as GNU base64 -d reads them). Every piece
+  // is decoded at each of the 4 offsets, joined with the decoded pieces
+  // after it. The split applies to the string itself, not to decoded
+  // layers.
   const pieces = str.split(/=+/);
   if (pieces.filter((p) => p.length).length > 1) {
     for (const alphabet of [/[^A-Za-z0-9+/]/g, /[^A-Za-z0-9_-]/g, /[^A-Za-z0-9+/_-]/g]) {
+      const decoded = pieces.map((p) => Buffer.from(p.replace(alphabet, ''), 'base64'));
       const filtered = pieces.map((p) => p.replace(alphabet, ''));
-      const rest = Buffer.concat(filtered.slice(1).map((p) => Buffer.from(p, 'base64')));
-      for (let o = 0; o < 4; o++) {
-        const bytes = Buffer.concat([Buffer.from(filtered[0].slice(o), 'base64'), rest]);
-        if (bytes.length >= 16) scanBytes(bytes, m, found, 1);
+      for (let i = 0; i < pieces.length; i++) {
+        const rest = Buffer.concat(decoded.slice(i + 1));
+        for (let o = 0; o < 4; o++) {
+          const bytes = Buffer.concat([Buffer.from(filtered[i].slice(o), 'base64'), rest]);
+          if (bytes.length >= 16) scanBytes(bytes, m, found, 1);
+        }
       }
     }
   }
