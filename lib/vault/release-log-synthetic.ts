@@ -121,6 +121,14 @@ export function filteredVariants(s: string): { base64: string[]; hex: string[] }
   };
 }
 
+/** The most runs of `=` a scanned string may hold (real roots have 1). */
+export const MAX_EQUALS_RUNS = 64;
+
+/** How many runs of `=` a string holds. */
+export function equalsRuns(s: string): number {
+  return s.match(/=+/g)?.length ?? 0;
+}
+
 /**
  * Scans one string by its filtered variants: each variant as text, each
  * base64 variant decoded at each of the 4 starting offsets, and each hex
@@ -129,8 +137,11 @@ export function filteredVariants(s: string): { base64: string[]; hex: string[] }
  * `=` in the string itself (not in decoded layers), each decoded on its
  * own: every piece at each of the 4 offsets, joined with the decoded
  * pieces after it, and the joined bytes (16 or more) scanned one level
- * deeper. So junk characters,
- * a prefix of any length, padded chunks or mixed separators hide no key.
+ * deeper. It finds a key behind junk characters, a prefix of any length
+ * or mixed separators, and in padded chunks; junk inside a padded chunk
+ * only when the key lies wholly in that piece and the pieces after it.
+ * A string with more than MAX_EQUALS_RUNS runs of `=` skips the chunk
+ * path (it would be quadratic) and is refused by syntheticProblems.
  */
 function scanString(str: string, m: SyntheticMaterial, found: Set<string>): void {
   const { base64, hex } = filteredVariants(str);
@@ -154,7 +165,7 @@ function scanString(str: string, m: SyntheticMaterial, found: Set<string>): void
   // after it. The split applies to the string itself, not to decoded
   // layers.
   const pieces = str.split(/=+/);
-  if (pieces.filter((p) => p.length).length > 1) {
+  if (pieces.filter((p) => p.length).length > 1 && equalsRuns(str) <= MAX_EQUALS_RUNS) {
     for (const alphabet of [/[^A-Za-z0-9+/]/g, /[^A-Za-z0-9_-]/g, /[^A-Za-z0-9+/_-]/g]) {
       const decoded = pieces.map((p) => Buffer.from(p.replace(alphabet, ''), 'base64'));
       const filtered = pieces.map((p) => p.replace(alphabet, ''));
@@ -295,12 +306,16 @@ export function syntheticProblems(
         // A TrustedRoot needs neither an escape nor a repeated member; either could hide synthetic material from a reader.
         if (f.bytes.includes(0x5c)) out.push(`${f.path} contains a backslash: a TrustedRoot under vault/release-log/ has no JSON escapes`);
         for (const d of duplicateMembers(f.bytes.toString('utf8'))) out.push(`${f.path} repeats the member "${d}" in one object`);
+        // Fail closed on strings too costly to scan for padded chunks.
+        const over = scanJSONText(f.bytes.toString('utf8')).literals.filter((l) => equalsRuns(l) > MAX_EQUALS_RUNS);
+        if (over.length) out.push(`${f.path} has ${over.length} string(s) with more than ${MAX_EQUALS_RUNS} runs of "=": refused, as such a string cannot be scanned for synthetic keys in reasonable time`);
       }
     }
     for (const what of syntheticIn(f.bytes, m)) out.push(`${f.path} contains ${what} (test-only, testdata/release-log/): it must never be a pinned root`);
   }
   for (const c of manifestKeys) {
     c.keys.forEach((k, i) => {
+      if (equalsRuns(k) > MAX_EQUALS_RUNS) out.push(`lib/config.ts ${c.channel} manifestKeys[${i}] has more than ${MAX_EQUALS_RUNS} runs of "=": refused, as it cannot be scanned for synthetic keys in reasonable time`);
       const der = Buffer.from(k, 'base64');
       const f = new Set<string>();
       scanString(k, m, f);

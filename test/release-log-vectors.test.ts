@@ -10,7 +10,7 @@ import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { CHANNELS } from '../lib/vault/release-list';
 import { channelVault } from '../lib/config';
 import { verifyServed, keyId } from '../lambda/shared/manifest';
-import { Entry, duplicateMembers, filesUnder, filteredVariants, readSyntheticMaterial, syntheticIn, syntheticProblems } from '../lib/vault/release-log-synthetic';
+import { Entry, MAX_EQUALS_RUNS, duplicateMembers, filesUnder, filteredVariants, readSyntheticMaterial, syntheticIn, syntheticProblems } from '../lib/vault/release-log-synthetic';
 import * as os from 'os';
 
 const ROOT = path.join(__dirname, '..');
@@ -302,6 +302,11 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
       for (let i = 0; i < spki.length; i += n) out.push(spki.subarray(i, i + n).toString('base64'));
       return out.join('');
     };
+    // 24 filler bytes as padded chunks, then the key split at 40 behind one
+    // junk character: the key lies wholly in the junked piece and the one
+    // after it, and the later piece alone holds neither the point nor x, so
+    // only the junked piece decoded at offset 1 finds it (mutant M2).
+    const fillerChunks = [0, 10, 20].map((i) => Buffer.alloc(24, 0x55).subarray(i, i + 10)).map((b) => b.toString('base64')).join('');
     const split40 = spki.subarray(0, 40).toString('base64') + spki.subarray(40).toString('base64');
 
     test.each([
@@ -323,7 +328,7 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
     test.each([
       ['=A + a split at 40', () => '=A' + split40],
       ['k=A + a split at 40', () => 'k=A' + split40],
-      ['chunk 1 + A + the other 10-byte chunks', () => chunked(10).slice(0, 16) + 'A' + chunked(10).slice(16)],
+      ['24 filler bytes in padded chunks, then A + the key split at 40', () => fillerChunks + 'A' + split40],
     ])('every = piece at every offset: %s', (_, f) => {
       expect(inString(f())).toEqual(want);
     });
@@ -404,6 +409,25 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
       const t0 = Date.now();
       expect(syntheticProblems(fileEntry(bytes), pinned, m)).toEqual([]);
       expect(Date.now() - t0).toBeLessThan(5000);
+    });
+  });
+  describe('the cap on runs of = (the padded-chunk path is quadratic)', () => {
+    const big = 'AAAA='.repeat(20000);
+    test('a file string with 20000 runs is refused quickly', () => {
+      const t0 = Date.now();
+      const p = syntheticProblems(fileEntry(Buffer.from(JSON.stringify({ tlogs: [{ x: big }] }))), [], m);
+      expect(Date.now() - t0).toBeLessThan(1000);
+      expect(p).toEqual([`vault/release-log/staging/x.json has 1 string(s) with more than ${MAX_EQUALS_RUNS} runs of "=": refused, as such a string cannot be scanned for synthetic keys in reasonable time`]);
+    });
+    test('a manifestKeys value with 20000 runs is refused quickly', () => {
+      const t0 = Date.now();
+      const p = syntheticProblems([], [{ channel: 'prod', keys: [big] }], m);
+      expect(Date.now() - t0).toBeLessThan(1000);
+      expect(p).toEqual([`lib/config.ts prod manifestKeys[0] has more than ${MAX_EQUALS_RUNS} runs of "=": refused, as it cannot be scanned for synthetic keys in reasonable time`]);
+    });
+    test('64 runs pass the cap; 65 do not', () => {
+      expect(syntheticProblems([], [{ channel: 'prod', keys: ['AAAA='.repeat(64)] }], m)).toEqual([]);
+      expect(syntheticProblems([], [{ channel: 'prod', keys: ['AAAA='.repeat(65)] }], m)).toHaveLength(1);
     });
   });
 });

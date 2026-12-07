@@ -393,9 +393,11 @@ changelog:
     alphabet-filtered variants (three base64: base64, base64url, both;
     three hex: as is, every `0x` removed, token-start `0x` removed) as
     text and decoded at every starting offset, one level deeper, and as
-    padded chunks split at `=`, every piece at every offset; the JWK `x` compare; the minimum lengths; the canonicalized
-    root compare; and the scan's limits, with the positive pins as the
-    control. Each rule serves only that exclusion.
+    padded chunks split at `=`, every piece at every offset, with a
+    string of more than 64 runs of `=` refused; the JWK `x` compare;
+    the minimum lengths; the canonicalized root compare; and the scan's
+    limits, with the positive pins as the control. Each rule serves only
+    that exclusion.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1786,7 +1788,10 @@ never has both.)
       and decoded on its own, and every piece, decoded at each of the
       4 offsets, is joined with the decoded pieces after it; joined
       bytes of 16 or more bytes are scanned one level deeper. The split
-      applies to the string itself, not to decoded layers;
+      applies to the string itself, not to decoded layers. A string
+      under `vault/release-log/`, or a `manifestKeys` value, with more
+      than 64 runs of `=` is refused (fail closed: the split is
+      quadratic, and a real root has one);
     - every JSON object's string `x` is decoded as base64url and
       compared with each key's x coordinate (a JWK);
     - the whole of each JSON file is compared with the synthetic root
@@ -1794,7 +1799,9 @@ never has both.)
 
     The scan's limits: an encoding that needs more than one lenient
     decode (junk filtered at two levels, say), or a key split across
-    several strings, is out of scope. The control is the positive pins:
+    several strings, is out of scope, and junk inside a padded chunk is
+    found only when the key lies wholly in that piece and the pieces
+    after it. The control is the positive pins:
     each app's CI requires its bundled root to be a file of
     `vault/release-log/<channel>/` and its keys to be `manifestKeys`,
     and a second person checks the PR that adds a root.
