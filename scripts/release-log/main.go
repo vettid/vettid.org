@@ -101,7 +101,7 @@ func loadKeys(dir string) (keySet, map[string][]byte, error) {
 		}
 		priv[keyPath(n)], keys[n] = b, k
 	}
-	return keySet{log: keys["test-log"], manifest: keys["test-manifest"], otherLog: keys["other-host-log"], unpinned: keys["unpinned-log"]}, priv, nil
+	return keySet{log: keys["test-log"], manifest: keys["test-manifest"], otherLog: keys["other-host-log"], unpinned: keys["unpinned-log"], expiredLog: keys["expired-log"]}, priv, nil
 }
 
 // verifyDir checks that the directory holds exactly the generated files

@@ -17,8 +17,8 @@ import (
 // signs deterministically (RFC 6979) when its random source is nil, so the
 // vectors are byte-identical on every run. Every signature is normalized
 // to low s (s ≤ n/2), as VAULT-RELEASES §7.1 requires of the envelope and
-// `sig`; the checkpoint and SET signatures are normalized too, so no
-// vector depends on an app accepting a high s there.
+// `sig`; the checkpoint and SET signatures are normalized too, except in
+// the one vector that gives them a high s (an app must accept it there).
 
 var p256 = elliptic.P256()
 
@@ -27,6 +27,22 @@ type ecdsaSig struct{ R, S *big.Int }
 // signDER signs SHA-256(msg) and returns a low-s ASN.1 DER signature.
 func signDER(k *ecdsa.PrivateKey, msg []byte) []byte {
 	r, s := signRS(k, msg)
+	der, err := asn1.Marshal(ecdsaSig{r, s})
+	if err != nil {
+		panic(err)
+	}
+	return der
+}
+
+// signDERHighS is signDER with s replaced by n − s (a high s): the same
+// signature in its other valid form, for the log's signatures only.
+func signDERHighS(k *ecdsa.PrivateKey, msg []byte) []byte {
+	r, s := signRS(k, msg)
+	s = new(big.Int).Sub(p256.Params().N, s)
+	d := sha256.Sum256(msg)
+	if !ecdsa.Verify(&k.PublicKey, d[:], r, s) {
+		panic("ecdsa: high-s signature does not verify")
+	}
 	der, err := asn1.Marshal(ecdsaSig{r, s})
 	if err != nil {
 		panic(err)

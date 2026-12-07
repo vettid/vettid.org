@@ -45,15 +45,19 @@ const (
 
 // The test keys, PKCS#8 PEM under synthetic/keys/ (TEST-ONLY: committed,
 // protecting nothing).
-var keyNames = []string{"test-log", "test-manifest", "other-host-log", "unpinned-log"}
+var keyNames = []string{"test-log", "test-manifest", "other-host-log", "unpinned-log", "expired-log"}
 
 type keySet struct {
-	log, manifest, otherLog, unpinned *ecdsa.PrivateKey
+	log, manifest, otherLog, unpinned, expiredLog *ecdsa.PrivateKey
 }
 
 func (k keySet) byName() map[string]*ecdsa.PrivateKey {
-	return map[string]*ecdsa.PrivateKey{"test-log": k.log, "test-manifest": k.manifest, "other-host-log": k.otherLog, "unpinned-log": k.unpinned}
+	return map[string]*ecdsa.PrivateKey{"test-log": k.log, "test-manifest": k.manifest, "other-host-log": k.otherLog, "unpinned-log": k.unpinned, "expired-log": k.expiredLog}
 }
+
+// The expired log's key: listed at the channel's host, valid only until
+// before every entry's integratedTime.
+const expiredLogEnd = "2025-06-01T00:00:00Z"
 
 // The synthetic manifest: well formed under VAULT-MESSAGING §11.10.1, one
 // active release with dummy PCRs and a dummy key ARN.
@@ -156,6 +160,11 @@ type mutation struct {
 	setTimeDelta  int64             // the SET is over another integratedTime
 	setLogID      []byte            // the SET is over another logID
 	setBody       []byte            // the SET is over another body
+	apiVersion    string            // the body's (and kindVersion's) apiVersion
+	highSLog      bool              // the checkpoint and SET signatures with a high s
+	keyid, hint   string            // the envelope signature's keyid; the publicKey hint
+	expiredLog    bool              // logged in the expired log
+	cpSizeText    string            // the checkpoint's size line, as text
 }
 
 // Bundle JSON in the protobuf JSON mapping (camelCase names, int64 as
@@ -167,8 +176,12 @@ type bundleJSON struct {
 }
 
 type verificationMaterial struct {
-	PublicKey   struct{}    `json:"publicKey"` // a key, not a certificate; no hint
+	PublicKey   publicKeyID `json:"publicKey"` // a key, not a certificate
 	TlogEntries []tlogEntry `json:"tlogEntries"`
+}
+
+type publicKeyID struct {
+	Hint string `json:"hint,omitempty"`
 }
 
 type tlogEntry struct {
@@ -247,13 +260,21 @@ func served(k keySet, m mutation) []byte {
 		pt = m.payloadType
 	}
 	dsseSig := signDER(k.manifest, pae(pt, manifest))
+	apiVersion := "0.0.1"
+	if m.apiVersion != "" {
+		apiVersion = m.apiVersion
+	}
+	logSign := signDER
+	if m.highSLog {
+		logSign = signDERHighS
+	}
 
 	// The Rekor v1 dsse 0.0.1 canonicalized body, as Rekor writes it
 	// (RFC 8785). envelopeHash is of the envelope as submitted (with its
 	// payload); the apps do not use it.
-	submitted := compact(envelopeJSON{Payload: b64(manifest), PayloadType: pt, Signatures: []envelopeSig{{Sig: b64(dsseSig)}}})
+	submitted := compact(envelopeJSON{Payload: b64(manifest), PayloadType: pt, Signatures: []envelopeSig{{Sig: b64(dsseSig), KeyID: m.keyid}}})
 	body := jcs(map[string]any{
-		"apiVersion": "0.0.1",
+		"apiVersion": apiVersion,
 		"kind":       "dsse",
 		"spec": map[string]any{
 			"envelopeHash": map[string]any{"algorithm": "sha256", "value": hexSHA256(submitted)},
@@ -268,6 +289,9 @@ func served(k keySet, m mutation) []byte {
 	logKey, host := k.log, testHost
 	if m.otherHostLog {
 		logKey, host = k.otherLog, otherHost
+	}
+	if m.expiredLog {
+		logKey = k.expiredLog
 	}
 	root, path := tree(body, filler)
 
@@ -284,7 +308,11 @@ func served(k keySet, m mutation) []byte {
 	if m.cpOtherRoot {
 		cpRoot, _ = tree(body, otherFiller)
 	}
-	text := origin + "\n" + strconv.FormatUint(size, 10) + "\n" + b64(cpRoot) + "\n"
+	sizeText := strconv.FormatUint(size, 10)
+	if m.cpSizeText != "" {
+		sizeText = m.cpSizeText
+	}
+	text := origin + "\n" + sizeText + "\n" + b64(cpRoot) + "\n"
 	for _, l := range m.cpExtra {
 		text += l + "\n"
 	}
@@ -293,7 +321,7 @@ func served(k keySet, m mutation) []byte {
 		signer = m.cpSigner
 	}
 	noteKeyID := logIDOf(signer)[:4]
-	line := "— " + host + " " + b64(append(append([]byte{}, noteKeyID...), signDER(signer, []byte(text))...)) + "\n"
+	line := "— " + host + " " + b64(append(append([]byte{}, noteKeyID...), logSign(signer, []byte(text))...)) + "\n"
 	note := text + "\n" + line
 	if m.cpTwice {
 		note += line
@@ -309,7 +337,7 @@ func served(k keySet, m mutation) []byte {
 	if m.setBody != nil {
 		setBody = m.setBody
 	}
-	set := signDER(logKey, jcs(map[string]any{
+	set := logSign(logKey, jcs(map[string]any{
 		"body":           b64(setBody),
 		"integratedTime": integratedTime + m.setTimeDelta,
 		"logID":          hex.EncodeToString(setID),
@@ -319,7 +347,7 @@ func served(k keySet, m mutation) []byte {
 	var e tlogEntry
 	e.LogIndex = strconv.FormatInt(globalIndex, 10)
 	e.LogID = keyID{b64(logID)}
-	e.KindVersion.Kind, e.KindVersion.Version = "dsse", "0.0.1"
+	e.KindVersion.Kind, e.KindVersion.Version = "dsse", apiVersion
 	e.IntegratedTime = strconv.FormatInt(integratedTime, 10)
 	e.InclusionPromise.SignedEntryTimestamp = b64(set)
 	e.InclusionProof.LogIndex = strconv.Itoa(leafIndex)
@@ -333,8 +361,8 @@ func served(k keySet, m mutation) []byte {
 
 	bundle := compact(bundleJSON{
 		MediaType:            bundleMediaType,
-		VerificationMaterial: verificationMaterial{TlogEntries: []tlogEntry{e}},
-		DSSEEnvelope:         envelopeJSON{Payload: "", PayloadType: pt, Signatures: []envelopeSig{{Sig: b64(dsseSig)}}},
+		VerificationMaterial: verificationMaterial{PublicKey: publicKeyID{m.hint}, TlogEntries: []tlogEntry{e}},
+		DSSEEnvelope:         envelopeJSON{Payload: "", PayloadType: pt, Signatures: []envelopeSig{{Sig: b64(dsseSig), KeyID: m.keyid}}},
 	})
 	if len(bundle) > 16384 {
 		panic("bundle over 16,384 bytes")
@@ -362,8 +390,9 @@ var messageText = map[string]string{
 type vector struct {
 	Name    string
 	Tests   string
-	Reason  string // "" when it passes
-	Message string // "" when it passes
+	Reason  string   // "" when it passes
+	Also    []string // other reasons an app may give, where the spec does not order the rules
+	Message string   // "" when it passes
 	mut     func(k keySet) mutation
 }
 
@@ -397,7 +426,23 @@ var vectors = []vector{
 	{Name: "envelope-other-payload-type", Tests: "an envelope (and entry) with payloadType " + otherPayloadType + ", validly signed over PAE with that type and validly logged", Reason: "envelope_payload_type", Message: msgFailed,
 		mut: func(keySet) mutation { return mutation{payloadType: otherPayloadType} }},
 	{Name: "entry-other-host", Tests: "a valid v1 entry from a log the root lists at another host (https://" + otherHost + "), not the channel's", Reason: "log_not_accepted", Message: msgUpdateApp,
-		mut: func(keySet) mutation { return mutation{otherHostLog: true} }},
+		mut: func(keySet) mutation { return mutation{otherHostLog: true} }, Also: []string{"log_unknown"}},
+	{Name: "log-signatures-high-s", Tests: "the checkpoint's and the SET's signatures with a high s (valid ECDSA; the spec requires low s only of `sig` and the envelope, and live log signatures can be high s): passes",
+		mut: func(keySet) mutation { return mutation{highSLog: true} }},
+	{Name: "envelope-keyid-and-hint", Tests: "an envelope signature with a non-empty `keyid` and a bundle `publicKey.hint`, both of which the check ignores: passes",
+		mut: func(keySet) mutation { return mutation{keyid: "vectors-keyid", hint: "vectors-hint"} }},
+	{Name: "entry-api-version", Tests: "a valid dsse entry whose body (and kindVersion) has apiVersion 0.0.2", Reason: "entry_api_version", Message: msgUpdateApp,
+		mut: func(keySet) mutation { return mutation{apiVersion: "0.0.2"} }},
+	{Name: "log-key-expired", Tests: "a valid entry from a log the root lists at the channel's host, whose key's validFor.end (" + expiredLogEnd + ") is before the entry's integratedTime", Reason: "log_key_not_valid", Message: msgFailed,
+		mut: func(keySet) mutation { return mutation{expiredLog: true} }},
+	{Name: "checkpoint-origin-host-prefix", Tests: "a checkpoint whose origin has the log's host only as a prefix (\"" + testHost + ".evil - 7\"), validly signed by the log key", Reason: "checkpoint_origin", Message: msgFailed,
+		mut: func(keySet) mutation { return mutation{origin: testHost + ".evil - " + strconv.Itoa(treeID)} }},
+	{Name: "checkpoint-origin-tree-id-not-decimal", Tests: "a checkpoint whose origin's tree ID is not decimal (\"" + testHost + " - abc\"), validly signed by the log key", Reason: "checkpoint_origin", Message: msgFailed,
+		mut: func(keySet) mutation { return mutation{origin: testHost + " - abc"} }},
+	{Name: "checkpoint-origin-no-tree-id", Tests: "a checkpoint whose origin is the bare host (\"" + testHost + "\"), validly signed by the log key", Reason: "checkpoint_origin", Message: msgFailed,
+		mut: func(keySet) mutation { return mutation{origin: testHost} }},
+	{Name: "checkpoint-size-not-decimal", Tests: "a checkpoint whose tree size line is not decimal (\"eight\"), validly signed by the log key; an app that compares the size line with the proof's size before parsing it gives proof_checkpoint_mismatch", Reason: "checkpoint_malformed", Also: []string{"proof_checkpoint_mismatch"}, Message: msgFailed,
+		mut: func(keySet) mutation { return mutation{cpSizeText: "eight"} }},
 }
 
 func trustedRoot(k keySet) []byte {
@@ -409,6 +454,7 @@ func trustedRoot(k keySet) []byte {
 			KeyDetails string `json:"keyDetails"`
 			ValidFor   struct {
 				Start string `json:"start"`
+				End   string `json:"end,omitempty"`
 			} `json:"validFor"`
 		} `json:"publicKey"`
 		LogID keyID `json:"logId"`
@@ -423,13 +469,15 @@ func trustedRoot(k keySet) []byte {
 		t.LogID = keyID{b64(logIDOf(key))}
 		return t
 	}
+	expired := mk(testHost, k.expiredLog)
+	expired.PublicKey.ValidFor.End = expiredLogEnd
 	return indented(struct {
 		MediaType              string `json:"mediaType"`
 		Tlogs                  []tlog `json:"tlogs"`
 		CertificateAuthorities []any  `json:"certificateAuthorities"`
 		Ctlogs                 []any  `json:"ctlogs"`
 		TimestampAuthorities   []any  `json:"timestampAuthorities"`
-	}{rootMediaType, []tlog{mk(testHost, k.log), mk(otherHost, k.otherLog)}, []any{}, []any{}, []any{}})
+	}{rootMediaType, []tlog{mk(testHost, k.log), mk(otherHost, k.otherLog), expired}, []any{}, []any{}, []any{}})
 }
 
 type manifestKeyJSON struct {
@@ -455,21 +503,23 @@ func configJSON(k keySet) []byte {
 }
 
 type expectedJSON struct {
-	File        string  `json:"file"`
-	Kind        string  `json:"kind"`
-	Tests       string  `json:"tests"`
-	Result      string  `json:"result"`
-	Reason      *string `json:"reason"`
-	Message     *string `json:"message"`
-	MessageText *string `json:"message_text"`
-	Line        *int    `json:"attestation_line"`
+	File        string   `json:"file"`
+	Kind        string   `json:"kind"`
+	Tests       string   `json:"tests"`
+	Result      string   `json:"result"`
+	Reason      *string  `json:"reason"`
+	Acceptable  []string `json:"acceptable_reasons"`
+	Message     *string  `json:"message"`
+	MessageText *string  `json:"message_text"`
+	Line        *int     `json:"attestation_line"`
 }
 
 func expected() []byte {
 	out := []expectedJSON{}
 	for _, v := range vectors {
-		e := expectedJSON{File: "mutation/" + v.Name + ".json", Kind: "mutation-only", Tests: v.Tests, Result: "pass"}
+		e := expectedJSON{File: "mutation/" + v.Name + ".json", Kind: "mutation-only", Tests: v.Tests, Result: "pass", Acceptable: []string{}}
 		if v.Reason != "" {
+			e.Acceptable = append([]string{v.Reason}, v.Also...)
 			reason, msg, text, line := v.Reason, v.Message, messageText[v.Message], 2
 			e.Result, e.Reason, e.Message, e.MessageText, e.Line = "fail", &reason, &msg, &text, &line
 		}
