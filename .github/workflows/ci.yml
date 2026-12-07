@@ -24,3 +24,10 @@ jobs:
       - run: npm test
       - run: npm run check:site
       - run: npm run check:manifest
+      # The release log check's vectors (testdata/release-log/): every file
+      # parses and the generator rebuilds them byte for byte (Go).
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: scripts/release-log/go.mod
+          cache-dependency-path: scripts/release-log/go.sum
+      - run: npm run check:release-log

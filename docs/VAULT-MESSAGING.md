@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.0
-date: 2026-12-04
+version: 0.100.1
+date: 2026-12-07
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,14 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.8, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.1: erratum, 2026-12-07 (owner, GC #23671, choice a; from the
+    blind review of vettid/vettid.org#723, the release log vectors).
+    §11.10.1 "The release log check", "A failure": "a key ID the root
+    does not list" means a log's key named by the entry's `logId`. A
+    checkpoint note signed under a key ID the pinned root does not
+    list, for an entry whose `logId` the root does list, is a bad
+    checkpoint: "VettID's release list could not be checked against the
+    public log", not "Update the app to continue". No rule beyond that.
   - 0.100.0: 2026-12-04, normative, owner decision of 2026-12-04 (the
     LEASH demo dry run: an `ask` agent rule let an agent use the item
     without a prompt). A minor version: a referral is added; nothing is
@@ -25686,10 +25694,14 @@ key_id = hex(SHA-256(SubjectPublicKeyInfo DER of the public key)[0:8])
   - a log that the pinned root does not accept, or a key it lacks
     (Sigstore rotated a key, or the log moved), meaning a `logId`, a
     `baseUrl` or a key ID the root does not list (a TrustedRoot lists no
-    tree IDs, and any shard of a listed host is accepted), or a `dsse`
-    entry of an `apiVersion` this build does not accept: **"Update the
-    app to continue"**. This build cannot check the release list, and a newer
-    build can. Both apps use this text for these cases and no other;
+    tree IDs, and any shard of a listed host is accepted; the key ID is
+    that of a log's key named by the entry's `logId`, not a checkpoint
+    note's key ID under a `logId` the root lists, which is a bad
+    checkpoint below; erratum 0.100.1, owner, 2026-12-07, GC #23671),
+    or a `dsse` entry of an `apiVersion` this build does not accept:
+    **"Update the app to continue"**. This build cannot check the
+    release list, and a newer build can. Both apps use this text for
+    these cases and no other;
   - every other failure, namely a missing `tlog`, a malformed or oversized
     bundle, a bad envelope, body, proof, checkpoint or SET, an entry of
     any kind other than `dsse` (a `hashedrekord` entry, say), and a serial

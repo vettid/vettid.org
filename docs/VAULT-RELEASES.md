@@ -1,8 +1,8 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.37
-date: 2026-12-03
+version: 0.1.38
+date: 2026-12-07
 owner: Al Liebl (Mesmer)
 changelog:
   - 0.1.0: V5 plan. Release pipeline, keys, infrastructure, release
@@ -383,6 +383,21 @@ changelog:
     the scan start, the production search with its canary, the second
     channel, who opens the PRs and the 3-day window are the rule; §10.1,
     §13 W12 and §14 risk 13 follow.
+  - 0.1.38: erratum, 2026-12-07 (GC #23501; from the blind review of
+    vettid/vettid.org#723, the release log vectors). §7.1, the
+    `check:manifest` list: the synthetic-material rule says how it is
+    checked as built, in full: no symlinks under `vault/release-log/`;
+    every file there but its `SOURCE.md` is JSON without a backslash or
+    a member name repeated in one object; the raw-bytes scan; every
+    string literal and every `manifestKeys` value scanned as it is, in
+    alphabet-filtered variants (three base64: base64, base64url, both;
+    three hex: as is, every `0x` removed, token-start `0x` removed) as
+    text and decoded at every starting offset, one level deeper, and as
+    padded chunks split at `=`, every piece at every offset, with a
+    string of more than 64 runs of `=` refused; the JWK `x` compare;
+    the minimum lengths; the canonicalized root compare; and the scan's
+    limits, with the positive pins as the control. Each rule serves only
+    that exclusion.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1741,9 +1756,55 @@ never has both.)
   - the served `tlog` verifies under every root file of the channel;
   - no file under `vault/release-log/` and no key in `lib/config.ts`
     `manifestKeys` is, or contains, the synthetic test TrustedRoot, test
-    log key or test manifest key of `testdata/release-log/` (compared as
-    SubjectPublicKeyInfo DER and by the root's bytes; VAULT-MESSAGING
-    §16).
+    log key or test manifest key of `testdata/release-log/` (each key
+    compared as its SubjectPublicKeyInfo DER, raw EC point and x
+    coordinate, in the encodings below; the root by its bytes and by
+    its canonicalized JSON; VAULT-MESSAGING §16; erratum 0.1.38);
+  - how that is checked (erratum 0.1.38, GC #23501):
+    - every entry under `vault/release-log/` is a regular file or a
+      folder (no symlinks), and every file there but
+      `vault/release-log/SOURCE.md` is JSON with no backslash and no
+      member name repeated in one object;
+    - a key is looked for as bytes and in padded or unpadded base64,
+      base64url, lowercase and uppercase hex;
+    - the raw bytes of each file are scanned as they are, without
+      whitespace, and with each base64 run of 16 or more characters,
+      each hex run of 32 or more digits and each PEM decoded, two levels
+      deep;
+    - every string literal of a JSON file (the dropped values of
+      repeated members included) and every `manifestKeys` value is
+      scanned the same way, and also in alphabet-filtered variants of
+      16 or more characters: three base64 ones (only `[A-Za-z0-9+/]`,
+      only `[A-Za-z0-9_-]`, only `[A-Za-z0-9+/_-]`) and three hex ones
+      (only hex digits, lowercased: as they are, with every `0x` or `0X`
+      removed, and with each `0x` or `0X` that starts a token, at the
+      start or after a non-hex character, removed). Each variant is
+      scanned as text; the base64 variants are
+      decoded at each of the 4 starting offsets and the hex variants
+      (32 or more digits) at both nibble offsets, and the decoded bytes
+      are scanned one level deeper;
+    - a string holding `=` mid-string is also split at its runs of `=`
+      (padded chunks); each piece is filtered in each base64 alphabet
+      and decoded on its own, and every piece, decoded at each of the
+      4 offsets, is joined with the decoded pieces after it; joined
+      bytes of 16 or more bytes are scanned one level deeper. The split
+      applies to the string itself, not to decoded layers. A string
+      under `vault/release-log/`, or a `manifestKeys` value, with more
+      than 64 runs of `=` is refused (fail closed: the split is
+      quadratic, and a real root has one);
+    - every JSON object's string `x` is decoded as base64url and
+      compared with each key's x coordinate (a JWK);
+    - the whole of each JSON file is compared with the synthetic root
+      after canonicalizing (members sorted, no whitespace).
+
+    The scan's limits: an encoding that needs more than one lenient
+    decode (junk filtered at two levels, say), or a key split across
+    several strings, is out of scope, and junk inside a padded chunk is
+    found only when the key lies wholly in that piece and the pieces
+    after it. The control is the positive pins:
+    each app's CI requires its bundled root to be a file of
+    `vault/release-log/<channel>/` and its keys to be `manifestKeys`,
+    and a second person checks the PR that adds a root.
 
 This record is public in this repository, and it is what the monitor
 compares the log with. The monitor reads it from `master` only.
