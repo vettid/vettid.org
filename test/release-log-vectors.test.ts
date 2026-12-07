@@ -1,0 +1,149 @@
+/**
+ * The release log check's vectors (testdata/release-log/, VAULT-MESSAGING
+ * §11.10.1 0.99.0) and check:manifest's refusal of their synthetic
+ * material (VAULT-RELEASES §7.1). The generator's byte-for-byte rebuild is
+ * `npm run check:release-log` (Go, scripts/release-log).
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
+import { CHANNELS } from '../lib/vault/release-list';
+import { channelVault } from '../lib/config';
+import { verifyServed, keyId } from '../lambda/shared/manifest';
+import { filesUnder, readSyntheticMaterial, syntheticIn, syntheticProblems } from '../lib/vault/release-log-synthetic';
+
+const ROOT = path.join(__dirname, '..');
+const DIR = 'testdata/release-log';
+const files = filesUnder(ROOT, DIR);
+const rel = (p: string) => p.slice(DIR.length + 1);
+const read = (p: string) => fs.readFileSync(path.join(ROOT, DIR, p));
+const config = JSON.parse(read('synthetic/config.json').toString('utf8'));
+const expected = JSON.parse(read('mutation/expected.json').toString('utf8'));
+
+describe('testdata/release-log', () => {
+  test('has the vectors, the synthetic root and keys, and SOURCE.md', () => {
+    const names = files.map((f) => rel(f.path));
+    for (const n of ['SOURCE.md', 'synthetic/config.json', 'synthetic/trusted_root.json', 'mutation/expected.json', 'mutation/positive.json']) {
+      expect(names).toContain(n);
+    }
+  });
+
+  test.each(files.map((f) => [rel(f.path), f.bytes] as const))('%s parses', (name, bytes) => {
+    if (name.endsWith('.key.pem')) {
+      const k = createPrivateKey(bytes.toString('utf8'));
+      expect(k.asymmetricKeyDetails?.namedCurve).toBe('prime256v1');
+    } else if (name.endsWith('.pub.pem')) {
+      expect(createPublicKey(bytes.toString('utf8')).asymmetricKeyDetails?.namedCurve).toBe('prime256v1');
+    } else if (name.endsWith('.md')) {
+      expect(bytes.toString('utf8').length).toBeGreaterThan(0);
+    } else if (name.endsWith('.json')) {
+      const doc = JSON.parse(bytes.toString('utf8'));
+      if (name.startsWith('mutation/') && name !== 'mutation/expected.json') {
+        // Line 1 passes under the synthetic manifest key: every vector fails, if at all, in the release log check.
+        const m = verifyServed(bytes, config.manifest_keys.map((k: { spki: string }) => k.spki));
+        expect(m.serial).toBeGreaterThanOrEqual(config.from_serial);
+        const bundle = JSON.parse(Buffer.from(doc.tlog, 'base64').toString('utf8'));
+        expect(bundle.mediaType).toBe('application/vnd.dev.sigstore.bundle.v0.3+json');
+        expect(bundle.dsseEnvelope.payload).toBe('');
+        expect(bundle.verificationMaterial.tlogEntries).toHaveLength(1);
+        expect(Buffer.from(doc.tlog, 'base64').length).toBeLessThanOrEqual(16384);
+      }
+    } else {
+      throw new Error(`unknown kind of file ${name}`);
+    }
+  });
+
+  test('the config names the synthetic manifest key by its key_id', () => {
+    for (const k of config.manifest_keys) expect(keyId(k.spki)).toBe(k.key_id);
+    expect(config.log_base_url).toMatch(/^https:\/\/[a-z.]+\.test$/);
+  });
+
+  test('expected.json lists every vector, and each failure has a reason and a message', () => {
+    const vectorsOnDisk = files.map((f) => rel(f.path)).filter((n) => n.startsWith('mutation/') && n !== 'mutation/expected.json').sort();
+    expect(expected.vectors.map((v: { file: string }) => v.file).sort()).toEqual(vectorsOnDisk);
+    for (const v of expected.vectors) {
+      expect(v.kind).toBe('mutation-only');
+      if (v.result === 'pass') {
+        expect(v.reason).toBeNull();
+        expect(v.message).toBeNull();
+      } else {
+        expect(v.result).toBe('fail');
+        expect(v.reason).toMatch(/^[a-z_]+$/);
+        expect(['release_log_update_app', 'release_log_failed']).toContain(v.message);
+      }
+    }
+    expect(expected.vectors.filter((v: { result: string }) => v.result === 'pass').map((v: { file: string }) => v.file)).toContain('mutation/positive.json');
+  });
+
+  test("SOURCE.md lists every other file with its sha256 and marks the private keys TEST-ONLY", () => {
+    const md = read('SOURCE.md').toString('utf8');
+    for (const f of files) {
+      const n = rel(f.path);
+      if (n === 'SOURCE.md') continue;
+      const sha = createHash('sha256').update(f.bytes).digest('hex');
+      expect(md).toContain(`| \`${n}\` |`);
+      expect(md).toContain(`\`${sha}\``);
+    }
+    expect(md).toMatch(/private keys in `synthetic\/keys\/` are TEST-ONLY/);
+    expect(md).toContain('## Live vectors: not yet');
+  });
+});
+
+describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)', () => {
+  const m = readSyntheticMaterial(ROOT);
+  const key = (name: string) => m.keys.find((k) => k.name === `${name}.pub.pem`)!.spki;
+  const stagingRoot = fs.readFileSync(path.join(ROOT, 'vault/release-log/staging/trusted_root.json'));
+  const pinned = CHANNELS.map((c) => ({ channel: c, keys: channelVault(c).vault.manifestKeys }));
+
+  test('the repository is clean: vault/release-log/ and manifestKeys hold none of it', () => {
+    expect(filesUnder(ROOT, 'vault/release-log').map((f) => f.path)).toContain('vault/release-log/staging/trusted_root.json');
+    expect(syntheticProblems(filesUnder(ROOT, 'vault/release-log'), pinned, m)).toEqual([]);
+  });
+
+  test('reads every synthetic public key', () => {
+    expect(m.keys.map((k) => k.name)).toEqual(['other-host-log.pub.pem', 'test-log.pub.pem', 'test-manifest.pub.pem', 'unpinned-log.pub.pem']);
+  });
+
+  test('a copy of the synthetic root is refused, and so is a reformatted one (by its keys)', () => {
+    const copy = syntheticProblems([{ path: 'vault/release-log/staging/x.json', bytes: m.root }], [], m);
+    expect(copy.join('\n')).toMatch(/the synthetic TrustedRoot/);
+    const reformatted = Buffer.from(JSON.stringify(JSON.parse(m.root.toString('utf8'))));
+    const r = syntheticIn(reformatted, m);
+    expect(r).not.toContain('the synthetic TrustedRoot');
+    expect(r).toContain('the synthetic key test-log.pub.pem');
+  });
+
+  test('the staging root with a synthetic log added is refused', () => {
+    const root = JSON.parse(stagingRoot.toString('utf8'));
+    root.tlogs.push({ ...root.tlogs[0], publicKey: { ...root.tlogs[0].publicKey, rawBytes: key('test-log').toString('base64') } });
+    expect(syntheticIn(Buffer.from(JSON.stringify(root, null, 2)), m)).toEqual(['the synthetic key test-log.pub.pem']);
+  });
+
+  test.each([
+    ['SPKI DER', (k: Buffer) => k],
+    ['base64', (k: Buffer) => Buffer.from(k.toString('base64'))],
+    ['base64url', (k: Buffer) => Buffer.from(k.toString('base64url'))],
+    ['hex', (k: Buffer) => Buffer.from(k.toString('hex'))],
+    ['HEX', (k: Buffer) => Buffer.from(k.toString('hex').toUpperCase())],
+    ['PEM', (k: Buffer) => Buffer.from(createPublicKey({ key: k, format: 'der', type: 'spki' }).export({ type: 'spki', format: 'pem' }) as string)],
+    ['a base64 PEM in JSON', (k: Buffer) =>
+      Buffer.from(JSON.stringify({ verifier: Buffer.from(createPublicKey({ key: k, format: 'der', type: 'spki' }).export({ type: 'spki', format: 'pem' }) as string).toString('base64') }))],
+  ])('the test manifest key as %s is refused', (_, enc) => {
+    const found = syntheticProblems([{ path: 'vault/release-log/prod/a', bytes: Buffer.concat([Buffer.from('x'), enc(key('test-manifest')), Buffer.from('y')]) }], [], m);
+    expect(found).toEqual(['vault/release-log/prod/a contains the synthetic key test-manifest.pub.pem (test-only, testdata/release-log/): it must never be a pinned root']);
+  });
+
+  test('a synthetic key among the pinned manifest keys is refused', () => {
+    const keys = [{ channel: 'staging', keys: [...channelVault('staging').vault.manifestKeys, key('test-manifest').toString('base64')] }];
+    expect(syntheticProblems([], keys, m)).toEqual([
+      `lib/config.ts staging manifestKeys[${channelVault('staging').vault.manifestKeys.length}] is the synthetic key test-manifest.pub.pem (test-only, testdata/release-log/): it must never be pinned`,
+    ]);
+    // The test log key is refused there too.
+    expect(syntheticProblems([], [{ channel: 'prod', keys: [key('test-log').toString('base64')] }], m)).toHaveLength(1);
+  });
+
+  test('the real staging root and the real manifest keys are not refused', () => {
+    expect(syntheticIn(stagingRoot, m)).toEqual([]);
+    expect(syntheticProblems([], pinned, m)).toEqual([]);
+  });
+});
