@@ -37,9 +37,11 @@ changelog:
     kept token may name", read by rule T, RK3, RK8 and §3.4.1 S2: (A) a
     reconnect token, carried, from an update or in
     `relay.token.issued`, is kept only if it names the keeper's current
-    relay key, since rule U revokes every reconnect token for a passed
-    key (RK2, RK9); 0.97.1's RK8 kept one naming the keeper's key on
-    the peer's record. (B) A standing token is kept when it names the
+    relay key, or its key for the peer as it stands once the same
+    message's standing token is applied, and the keeper holds that key;
+    it never replaces a held reconnect token naming a newer key, and the
+    peer revokes it at its follow (RK2, RK9). It is a keep rule, not one
+    of §7.1's checks. (B) A standing token is kept when it names the
     keeper's current key or a key of the keeper's no older than its key
     on the peer's record that it still holds; when it comes in
     `relay.token.issued`, the keeper's key for the peer advances to the
@@ -6658,7 +6660,7 @@ each recipient Q).
   failing deposits (§8.6), and it comes back by a recovery (§11.11).
 - **S2, when Q's token arrives** (one state write): P's key for Q
   advances, (0.100.2) to the key the token names, which can be a key
-  between P's key for Q and P's current key (§3.4.2 RK17). An open
+  between P's earlier key for Q and P's current key (§3.4.2 RK17). An open
   reconnect whose `hs.init` announced the earlier key
   and that has sent no `hs.fin` is abandoned and started again with the
   new key; an `hs.resp` or `hs.fin` deposited with the earlier key whose
@@ -6986,20 +6988,21 @@ each recipient Q).
     silently. P has by then ended the connection `stale` on its side
     (RK13's cap), but Q is not told about that entry.
   - (0.100.2) **A lock across the end of a grace** (the lead's ruling,
-    Ground Control #23806 C). Suppose P is locked from before its last
-    collect of its old mailbox K (before §3.4.2 RK14 step 1's stop) until
-    after the relay ends K. What the relay still held in K is dropped
-    with K, though part of its 14 days may be left. Q's upkeep that RK14
-    step 3 does not keep, such as `relay.token.issued`, has its own
-    recovery. A member message reaches P only through the telling, once
-    P is unlocked and its S2 toward Q has run (RK14 step 2), as
-    "Deposits the old mailbox took after P's last collect" says. It is
-    lost only if Q's pin ends first (it is then told
-    `message.delivery_unconfirmed`, RK14 step 6) or Q never follows P
-    away from K (silently, "A sender that never follows"). The locked
-    rotator can neither collect K nor tell Q. It is accepted, as the
-    relay hold's residual is for a receiver locked past T (§8.3 "Relay
-    hold").
+    Ground Control #23806 C). The relay can end P's old mailbox K while
+    messages Q deposited to it after P's last collect of K (§3.4.2 RK14
+    step 1) are still in it, with part of their T left. Q's upkeep that
+    RK14 step 3 does not keep, such as `relay.token.issued`, has its own
+    recovery. A member message among them reaches P only through the
+    telling, which waits for P's unlock and for its S2 toward Q (RK14
+    step 2). Each such message ends one of three ways:
+    - it is deposited again after the telling (RK14 step 5), as
+      "Deposits the old mailbox took after P's last collect" says, and
+      arrives;
+    - if Q's pin of K ends before the telling comes, Q tells its member
+      `message.delivery_unconfirmed` (RK14 step 6);
+    - if Q never follows P away from K, it is lost silently and stays
+      shown as sent, as for §8.3's relay hold ("A sender that never
+      follows").
   - **Arrival order after a relay restart** (SQLite store only; the
     deployed relays use the shared (DynamoDB) store, which keeps the
     per-mailbox order). RELAY-PROTOCOL §6.2 guarantees per-mailbox ULID
@@ -7629,7 +7632,8 @@ it".
     `stale` or suspended, §8.3's cases 6 and 7 come first.
 - **S2 does not move.** P's key for Q advances only at Q's
   `relay.token.issued` for the newer key, or (0.100.2) for a key of P's
-  between P's key for Q and the newer key that P still holds (RK17). "Acknowledged" (§3.4 "The
+  between P's earlier key for Q and P's current key that P still holds
+  (RK17). "Acknowledged" (§3.4 "The
   signal") is unchanged (owner decision 2026-11-12).
 
 **RK4. S2's re-deposit.** S2 deposits "the same bytes" again with the new
@@ -8459,7 +8463,10 @@ Invariants).
 - **Why it only falls.** After the last write that stores a key, none of
   the three grows. A pending key's second write raises ν and μ only as π
   falls. Under RK5, a follow also follows the identity links. Restarts
-  (S2, RK6) happen only where μ or ν falls.
+  (S2, RK6) happen only where μ or ν falls. (0.100.2) RK17's advance of
+  Q's key for P to a key that is not Q's current key leaves μ as it is,
+  but moves that key along Q's chain of relay links, which is finite
+  (A4), and never back; so such advances are finitely many.
 - **Every wait ends.**
   - The update goes through S1 and its resends. A P with no epoch carries
     the links in its reconnect (RK8).
@@ -8537,52 +8544,62 @@ E 3, E 13 and E 18 are written where they apply (§3.4.1 "The gate",
 §7.2, RK7), and D in RK13.
 
 **RK17. Which key a kept token may name** (0.100.2; the lead's rulings,
-Ground Control #23806). Between two vaults that implement this
-subsection, rule T's "Q's current relay key or an earlier one Q still
-keeps for deposits" reads by the token's kind. It applies wherever Q
+Ground Control #23806 and #23870). Between two vaults that implement
+this subsection, rule T's "Q's current relay key or an earlier one Q
+still keeps for deposits" reads by the token's kind. Q is the holder:
+the tokens are P's, minted for Q's relay keys. It applies wherever Q
 takes P's tokens: an update Q follows (rule U), an RK8 follow, a
 handshake's carried tokens at adoption, and `relay.token.issued`.
+- **Terms.** "Q's key for P" is §3.4.1 S1's, with the roles named there
+  swapped: the newest of Q's relay keys whose `relay.token.issued` from
+  P has arrived. "No older than" is by Q's rotation order, the chain of
+  Q's relay links, never by time, `iat` or arrival. A key Q "holds" is
+  one in RK3's sense: Q's current key, or an earlier key Q keeps for
+  deposits (§3.4 "Resending the new address" (a)); never a pending key.
 - **A standing token** is kept when its `sub` names Q's current key, or
-  a key of Q's that is no older than Q's key for P (the key of Q's that
-  P has on record) and that Q still holds. One naming an older key, or a
-  key Q no longer holds, is not kept.
-- **A reconnect token** is kept only when its `sub` names Q's current
-  key. Rule U revokes every reconnect token for a key Q has passed
-  (RK2, roles swapped), so one naming an earlier key is revoked or soon
-  will be. The message is not refused for it, and it does not replace
-  the reconnect token Q holds; at a follow, rule U's "no longer held"
-  and RK6's wait still apply. Q meets the revocation as RK9 says (roles
-  swapped), and P's next follow of Q's relay links brings a reconnect
-  token for Q's current key.
-- **In `relay.token.issued`,** a token RK17 does not keep is refused
-  and audited `bad_issued_token`, as §7.1 "The holder's checks" says for
-  any token there; the other token of the same message is judged on its
-  own. RK17's `sub` test is judged where the token is kept or adopted:
-  it is not among the checks that refuse a linked reconnect `hs.init`
-  (RK16, E 21).
+  a key Q holds that is no older than Q's key for P. One naming an older
+  key, or a key Q does not hold, is not kept.
+- **A reconnect token** is kept when its `sub` names Q's current key, or
+  Q's key for P as it stands once the same message's standing token is
+  applied (below), and Q holds that key. It never replaces a held
+  reconnect token naming a newer key of Q's. During S1 toward P it is
+  the only reconnect token Q can deposit with. P revokes a reconnect
+  token for a key of Q's that Q has passed when P follows Q's relay
+  link (RK2, roles swapped); Q, its holder, meets that `token_revoked`
+  as RK9 says (roles swapped). Outside a follow, the reconnect token Q
+  holds is kept. At a follow, rule U's "no longer held" and RK6's wait
+  apply.
+- **Kept, not checked.** RK17 decides whether a token is kept, at its
+  adoption. It is not one of §7.1's holder's checks, RK16 E 21's checks
+  or `reconnect_bad_token`, which still judge the token where it
+  arrives: a linked reconnect `hs.init` is judged by them, not by RK17.
+  A token RK17 does not keep is ignored, and the message is not refused
+  for it, except an update under rule U. In `relay.token.issued`, a
+  token RK17 does not keep is refused and audited `bad_issued_token`, as
+  §7.1 says for any token refused there; the other token of the message
+  is judged on its own.
 - **Only `relay.token.issued` moves Q's key for P.** When Q keeps, from
   P's `relay.token.issued`, a standing token for a key of Q's newer than
   Q's key for P, Q's key for P advances to that key: S2 of §3.4.1, with
-  the roles named there swapped (Q is the side that rotated), with RK4's
-  re-deposits and the restarts S2 makes. A standing token kept from an
-  update, an RK8 follow or a handshake moves nothing (§3.4 "The signal",
-  RK11). If the key it advances to is not Q's current key, Q's S1
-  toward P goes on: P has not yet acknowledged Q's current key. Q's
-  update resend (§3.4 (b)), which P follows by rule U, or RK8, takes P
-  on to Q's current key, and P's `relay.token.issued` for it advances
-  Q's key for P again.
-- **Why.** Q rotates from K0 to K1 and then K2, and P follows only to
-  K1 before K2's link reaches it. P's `relay.token.issued` for K1 is the
-  only message that moves Q's key for P off K0. Refused because K1 is
-  no longer Q's current key, it leaves Q's tokens for P to expire, Q's
-  tellings unsendable, and P's deposits to K1 to end `mailbox_unknown`
-  once K1's grace is over, and both sides end `stale`. Each of the 14
-  stale runs examined from the release 29 random pair's search with
-  relay-key rotation had this shape (#23318). Holding Q's second
-  rotation until P confirms the first would also close it, but would
-  delay the member's rotations. A reconnect token for a passed key is
-  never needed to reach P: the standing token, and RK9's wait, cover
-  the gap until P's next follow.
+  the roles named there swapped, with RK4's re-deposits and the
+  restarts S2 makes. A token kept from an update, an RK8 follow or a
+  carried adoption moves nothing (RK3, §3.4 "The signal", RK11). If the
+  key it advances to is not Q's current key, Q's S1 toward P goes on: P
+  has not yet acknowledged Q's current key. Such an advance restarts
+  neither S1's clock nor RK13's cap (#20657 D). Q's update resend
+  (§3.4 (b)), which P follows by rule U, or RK8, takes P on to Q's
+  current key, and P's `relay.token.issued` for it advances Q's key for
+  P again.
+- **Why.** Q rotates from K0 to K1 and then K2, and P follows only to K1
+  before K2's link reaches it. P's `relay.token.issued` for K1, refused
+  because K1 is no longer Q's current key, leaves Q's key for P on K0
+  until P's acknowledgment of K2 arrives. In each of the 14 stale runs
+  examined from the release 29 random pair's search with relay-key
+  rotation (#23318), it never did before Q's tokens for P expired: Q's
+  tellings were then unsendable, P's deposits to K1 ended
+  `mailbox_unknown` once K1's grace was over, and both sides ended
+  `stale`. Holding Q's second rotation until P confirms the first would
+  also close it, but would delay the member's rotations.
 
 ### 3.5 The Protean Credential
 
