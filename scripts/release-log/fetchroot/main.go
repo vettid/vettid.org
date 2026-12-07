@@ -5,6 +5,7 @@
 // roots"). Read-only: it only fetches.
 //
 //	go run ./fetchroot -instance staging -out ../../vault/release-log/staging/trusted_root.json
+//	go run ./fetchroot -instance production -out ../../test/fixtures/release-log/sigstore-production-trusted_root.json
 //
 // It prints the TUF root version the fetch was verified under and the
 // file's sha256, for SOURCE.md.
@@ -23,11 +24,18 @@ import (
 )
 
 func main() {
-	instance := flag.String("instance", "staging", "staging (the only instance this tool fetches for now)")
+	instance := flag.String("instance", "staging", "staging or production")
 	out := flag.String("out", "", "where to write trusted_root.json")
 	flag.Parse()
-	if *instance != "staging" || *out == "" {
-		fmt.Fprintln(os.Stderr, "usage: fetchroot -instance staging -out <file>")
+	rootJSON, mirror := tuf.StagingRoot(), tuf.StagingMirror
+	switch {
+	case *out == "":
+		fmt.Fprintln(os.Stderr, "usage: fetchroot -instance staging|production -out <file>")
+		os.Exit(2)
+	case *instance == "production":
+		rootJSON, mirror = tuf.DefaultRoot(), tuf.DefaultMirror
+	case *instance != "staging":
+		fmt.Fprintln(os.Stderr, "fetchroot: unknown instance", *instance)
 		os.Exit(2)
 	}
 	cache, err := os.MkdirTemp("", "fetchroot-tuf-")
@@ -36,8 +44,8 @@ func main() {
 	}
 	defer os.RemoveAll(cache)
 	opts := tuf.DefaultOptions().
-		WithRoot(tuf.StagingRoot()).
-		WithRepositoryBaseURL(tuf.StagingMirror).
+		WithRoot(rootJSON).
+		WithRepositoryBaseURL(mirror).
 		WithCachePath(cache).
 		WithCacheValidity(0)
 	c, err := tuf.New(opts)
@@ -56,7 +64,7 @@ func main() {
 			Expires string `json:"expires"`
 		} `json:"signed"`
 	}
-	rb, err := os.ReadFile(filepath.Join(cache, tuf.URLToPath(tuf.StagingMirror), "root.json"))
+	rb, err := os.ReadFile(filepath.Join(cache, tuf.URLToPath(mirror), "root.json"))
 	if err != nil {
 		fail(err)
 	}
@@ -67,7 +75,7 @@ func main() {
 		fail(err)
 	}
 	sum := sha256.Sum256(b)
-	fmt.Printf("mirror %s\ntuf_root_version %d (expires %s)\nsha256 %s  %s\n", tuf.StagingMirror, root.Signed.Version, root.Signed.Expires, hex.EncodeToString(sum[:]), *out)
+	fmt.Printf("mirror %s\ntuf_root_version %d (expires %s)\nsha256 %s  %s\n", mirror, root.Signed.Version, root.Signed.Expires, hex.EncodeToString(sum[:]), *out)
 }
 
 func fail(err error) {

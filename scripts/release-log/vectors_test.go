@@ -542,35 +542,68 @@ func isHighS(t *testing.T, der []byte) bool {
 	return sig.S.Cmp(new(big.Int).Rsh(p256.Params().N, 1)) > 0
 }
 
-// Two matching lines that both fail to verify: refused as two, and as
-// unverified (each matching line is verified).
-func TestTwoInvalidSignatureLines(t *testing.T) {
+// Two matching lines with either or both broken: refused as two, and as
+// unverified, since every matching line is verified (mutants A11, both
+// broken, and A11-firstonly, which verifies only the first line).
+func TestTwoSignatureLinesOneOrBothBroken(t *testing.T) {
 	c, tlogs := loadSetting(t)
 	raw, err := os.ReadFile(filepath.Join(dir, "mutation", "checkpoint-two-signatures.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var d servedDoc
-	_ = json.Unmarshal(raw, &d)
-	braw, _ := base64.StdEncoding.DecodeString(d.Tlog)
-	var b map[string]any
-	_ = json.Unmarshal(braw, &b)
-	cp := b["verificationMaterial"].(map[string]any)["tlogEntries"].([]any)[0].(map[string]any)["inclusionProof"].(map[string]any)["checkpoint"].(map[string]any)
-	text, sigs, _ := strings.Cut(cp["envelope"].(string), "\n\n")
-	var lines []string
-	for _, l := range strings.Split(strings.TrimSuffix(sigs, "\n"), "\n") {
-		f := strings.Fields(l)
-		sb, _ := base64.StdEncoding.DecodeString(f[len(f)-1])
-		sb[len(sb)-1] ^= 1 // breaks the DER signature's last byte
-		f[len(f)-1] = base64.StdEncoding.EncodeToString(sb)
-		lines = append(lines, strings.Join(f, " "))
+	for name, broken := range map[string][]bool{"both": {true, true}, "second": {false, true}, "first": {true, false}} {
+		var d servedDoc
+		_ = json.Unmarshal(raw, &d)
+		braw, _ := base64.StdEncoding.DecodeString(d.Tlog)
+		var b map[string]any
+		_ = json.Unmarshal(braw, &b)
+		cp := b["verificationMaterial"].(map[string]any)["tlogEntries"].([]any)[0].(map[string]any)["inclusionProof"].(map[string]any)["checkpoint"].(map[string]any)
+		text, sigs, _ := strings.Cut(cp["envelope"].(string), "\n\n")
+		var lines []string
+		for i, l := range strings.Split(strings.TrimSuffix(sigs, "\n"), "\n") {
+			if broken[i] {
+				f := strings.Fields(l)
+				sb, _ := base64.StdEncoding.DecodeString(f[len(f)-1])
+				sb[len(sb)-1] ^= 1 // breaks the DER signature's last byte
+				f[len(f)-1] = base64.StdEncoding.EncodeToString(sb)
+				l = strings.Join(f, " ")
+			}
+			lines = append(lines, l)
+		}
+		cp["envelope"] = text + "\n\n" + strings.Join(lines, "\n") + "\n"
+		nb, _ := json.Marshal(b)
+		d.Tlog = base64.StdEncoding.EncodeToString(nb)
+		doc, _ := json.Marshal(d)
+		if got := strings.Join(refCheckAll(doc, c, tlogs), ","); got != "checkpoint_duplicate_signature,checkpoint_no_signature" {
+			t.Errorf("%s broken: %q", name, got)
+		}
 	}
-	cp["envelope"] = text + "\n\n" + strings.Join(lines, "\n") + "\n"
-	nb, _ := json.Marshal(b)
-	d.Tlog = base64.StdEncoding.EncodeToString(nb)
-	doc, _ := json.Marshal(d)
-	if got := strings.Join(refCheckAll(doc, c, tlogs), ","); got != "checkpoint_no_signature,checkpoint_duplicate_signature" && got != "checkpoint_duplicate_signature,checkpoint_no_signature" {
-		t.Errorf("two invalid matching lines: %q", got)
+}
+
+// checkpoint() directly: a malformed size line with another root reports
+// both, so one malformed line does not hide a mismatch in the other
+// (mutant N1-elseif).
+func TestCheckpointMalformedSizeAndOtherRoot(t *testing.T) {
+	k, _, err := loadKeys(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := sha256.Sum256([]byte("a root"))
+	other := sha256.Sum256([]byte("another root"))
+	text := testHost + " - 7\neight\n" + b64(other[:]) + "\n"
+	line := "\u2014 " + testHost + " " + b64(append(append([]byte{}, logIDOf(k.log)[:4]...), signDER(k.log, []byte(text))...)) + "\n"
+	var got []string
+	checkpoint(text+"\n"+line, testHost, logIDOf(k.log)[:4], &k.log.PublicKey, treeSize, root[:], func(r string) { got = append(got, r) })
+	if strings.Join(got, ",") != "checkpoint_malformed,proof_checkpoint_mismatch" {
+		t.Errorf("malformed size and another root: %q", got)
+	}
+	// And the size alone: malformed only.
+	got = nil
+	text = testHost + " - 7\neight\n" + b64(root[:]) + "\n"
+	line = "\u2014 " + testHost + " " + b64(append(append([]byte{}, logIDOf(k.log)[:4]...), signDER(k.log, []byte(text))...)) + "\n"
+	checkpoint(text+"\n"+line, testHost, logIDOf(k.log)[:4], &k.log.PublicKey, treeSize, root[:], func(r string) { got = append(got, r) })
+	if strings.Join(got, ",") != "checkpoint_malformed" {
+		t.Errorf("malformed size, same root: %q", got)
 	}
 }
 

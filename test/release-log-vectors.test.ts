@@ -10,7 +10,7 @@ import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { CHANNELS } from '../lib/vault/release-list';
 import { channelVault } from '../lib/config';
 import { verifyServed, keyId } from '../lambda/shared/manifest';
-import { Entry, duplicateMembers, filesUnder, readSyntheticMaterial, syntheticIn, syntheticProblems } from '../lib/vault/release-log-synthetic';
+import { Entry, duplicateMembers, filesUnder, filteredVariants, readSyntheticMaterial, syntheticIn, syntheticProblems } from '../lib/vault/release-log-synthetic';
 import * as os from 'os';
 
 const ROOT = path.join(__dirname, '..');
@@ -251,6 +251,9 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
     test('the same member name in different objects is fine', () => {
       expect(duplicateMembers('{"a":{"x":1},"b":{"x":2},"c":[{"x":1},{"x":2}]}')).toEqual([]);
       expect(duplicateMembers('{"a":"\\"a\\"","a":1}')).toEqual(['a']);
+      // A value equal to a member name is not a member (mutants T5, T6).
+      expect(duplicateMembers('{"a":"x","b":"x"}')).toEqual([]);
+      expect(duplicateMembers('{"a":["k","k"],"k":1}')).toEqual([]);
     });
 
     test('a key with dots and "=" every 12 characters inside a string is refused', () => {
@@ -258,6 +261,74 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
       expect(junk).not.toContain(synthB64.slice(0, 13));
       const text = JSON.stringify({ tlogs: [{ publicKey: { rawBytes: junk } }] });
       expect(syntheticIn(Buffer.from(text), m)).toEqual(['the synthetic key test-log.pub.pem']);
+    });
+  });
+  describe('the encoding class: filtered variants at every offset', () => {
+    const spki = key('test-log');
+    const inString = (v: string) => syntheticIn(Buffer.from(JSON.stringify({ tlogs: [{ publicKey: { rawBytes: v } }] })), m);
+    const want = ['the synthetic key test-log.pub.pem'];
+    const every = (str: string, n: number, junk: string) => str.replace(new RegExp(`(.{${n}})`, 'g'), `$1${junk}`);
+    const b64 = spki.toString('base64');
+    const b64url = spki.toString('base64url');
+
+    test.each(['A', 'AB', 'ABC', 'key=', 'key:'])('a key behind the prefix %j is caught', (prefix) => {
+      expect(inString(prefix + b64)).toEqual(want);
+      expect(inString(prefix + every(b64, 9, '.'))).toEqual(want);
+    });
+
+    test('decoding at every offset: an encoding of bytes around the key, behind a prefix', () => {
+      // base64 of 0x0000 || SPKI behind one character: no base64 of the key, point or x appears as text; only offset 1 decodes it.
+      const wrapped = Buffer.concat([Buffer.from([0, 0]), spki]).toString('base64');
+      expect(wrapped).not.toContain(b64.slice(0, 20));
+      expect(inString('A' + every(wrapped, 9, '.'))).toEqual(want);
+      // hex of the key's base64 text behind one hex digit: only the other nibble offset decodes it.
+      expect(inString('a' + every(Buffer.from(b64).toString('hex'), 8, '.'))).toEqual(want);
+    });
+
+    test('_ and - junk in standard base64, + and / junk in base64url', () => {
+      expect(inString(every(b64, 7, '_-'))).toEqual(want);
+      expect(inString(every(b64url, 7, '+/'))).toEqual(want);
+    });
+
+    test('hex: mixed case with colons, a 0x.., list, g junk', () => {
+      const hex = spki.toString('hex');
+      const mixed = [...hex].map((c, i) => (i % 3 ? c.toUpperCase() : c)).join('');
+      expect(inString(mixed.replace(/(..)/g, '$1:'))).toEqual(want);
+      expect(inString([...spki].map((b) => `0x${b.toString(16).padStart(2, '0')},`).join(' '))).toEqual(want);
+      expect(inString(every(hex, 5, 'g'))).toEqual(want);
+      expect(inString('z' + every(hex, 5, 'g'))).toEqual(want); // an odd prefix: the other nibble offset
+    });
+
+    test('the raw point and x behind a prefix and junk', () => {
+      expect(inString('Q' + every(point('test-log').toString('base64'), 5, '.'))).toEqual(want);
+      const x = spki.subarray(spki.length - 64, spki.length - 32);
+      expect(inString('xy' + every(x.toString('base64url'), 6, '~'))).toEqual(want);
+    });
+
+    test.each([
+      ['=', (k: string) => every(k, 10, '=')],
+      ['_', (k: string) => every(k, 10, '_')],
+      ['a prefix', (k: string) => `x${k}`],
+    ])('the manifest key with %s junk among manifestKeys is caught', (_, f) => {
+      const k = f(key('test-manifest').toString('base64'));
+      expect(syntheticProblems([], [{ channel: 'staging', keys: [k] }], m)).toEqual([
+        'lib/config.ts staging manifestKeys[0] is the synthetic key test-manifest.pub.pem (test-only, testdata/release-log/): it must never be pinned',
+      ]);
+    });
+
+    test('the variants are the four alphabets (and hex without 0x)', () => {
+      expect(filteredVariants('a+b/c_d-e=F:0x1G')).toEqual({ base64: ['a+b/cdeF0x1G', 'abc_d-eF0x1G', 'a+b/c_d-eF0x1G'], hex: ['abcdef01', 'abcdef1'] });
+    });
+
+    const prod = fs.readFileSync(path.join(ROOT, 'test/fixtures/release-log/sigstore-production-trusted_root.json'));
+    test.each([
+      ['the staging root', stagingRoot],
+      ["Sigstore's production root, pretty", prod],
+      ["Sigstore's production root, compact", Buffer.from(JSON.stringify(JSON.parse(prod.toString('utf8'))))],
+    ])('%s passes, in reasonable time', (_, bytes) => {
+      const t0 = Date.now();
+      expect(syntheticProblems(fileEntry(bytes), pinned, m)).toEqual([]);
+      expect(Date.now() - t0).toBeLessThan(5000);
     });
   });
 });

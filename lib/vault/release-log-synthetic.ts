@@ -9,9 +9,12 @@
  * Every public key in `testdata/release-log/synthetic/keys/` counts (the
  * test log and manifest keys, and the other test keys there). A key is
  * found as its SubjectPublicKeyInfo DER, its raw 65-byte EC point or its
- * x coordinate, each as bytes or in base64, base64url or hex, in the raw
- * text and in every JSON string after unescaping, and inside any base64,
- * hex or PEM it holds (two levels deep), and as a JWK `x`; the root by its
+ * x coordinate, each as bytes or in base64 (padded or not), base64url or
+ * hex, in the raw text and in every JSON string literal after unescaping,
+ * inside any base64, hex or PEM it holds (two levels deep), in every
+ * string's alphabet-filtered variants (as text, and decoded at every
+ * offset: `filteredVariants`, `scanString`; each manifestKeys value too),
+ * and as a JWK `x`; the root by its
  * bytes and by its canonicalized JSON. Every entry under
  * `vault/release-log/` is a regular file or a folder, and every file there
  * but its SOURCE.md is JSON. Pure apart from reading the synthetic material
@@ -70,7 +73,8 @@ function encodings(k: SyntheticMaterial['keys'][number]): Buffer[] {
   const out: Buffer[] = [];
   for (const blob of [k.spki, k.point, k.x]) {
     const hex = blob.toString('hex');
-    out.push(blob, Buffer.from(blob.toString('base64')), Buffer.from(blob.toString('base64url')), Buffer.from(hex), Buffer.from(hex.toUpperCase()));
+    const b64 = blob.toString('base64');
+    out.push(blob, Buffer.from(b64), Buffer.from(b64.replace(/=+$/, '')), Buffer.from(blob.toString('base64url')), Buffer.from(hex), Buffer.from(hex.toUpperCase()));
   }
   return out;
 }
@@ -94,6 +98,43 @@ function scanBytes(b: Buffer, m: SyntheticMaterial, found: Set<string>, depth: n
   for (const run of text.match(/(?:[0-9a-fA-F]{2}){16,}/g) ?? []) scanBytes(Buffer.from(run, 'hex'), m, found, depth - 1);
   const pem = unwrap(Buffer.from(text.replace(/-----(BEGIN|END) [A-Z ]+-----/g, ' '), 'latin1')).toString('latin1');
   if (pem !== text && /^[A-Za-z0-9+/=]+$/.test(pem)) scanBytes(Buffer.from(pem, 'base64'), m, found, depth - 1);
+}
+
+/**
+ * The alphabet-filtered variants of a string (VAULT-RELEASES §7.1, erratum
+ * 0.1.38): only the standard base64 alphabet, only base64url's, both, and
+ * only hex digits (lowercased; also after dropping `0x` prefixes).
+ */
+export function filteredVariants(s: string): { base64: string[]; hex: string[] } {
+  return {
+    base64: [s.replace(/[^A-Za-z0-9+/]/g, ''), s.replace(/[^A-Za-z0-9_-]/g, ''), s.replace(/[^A-Za-z0-9+/_-]/g, '')],
+    hex: [s.replace(/[^0-9A-Fa-f]/g, '').toLowerCase(), s.replace(/0x/gi, '').replace(/[^0-9A-Fa-f]/g, '').toLowerCase()],
+  };
+}
+
+/**
+ * Scans one string by its filtered variants: each variant as text, each
+ * base64 variant decoded at each of the 4 starting offsets, and each hex
+ * variant at both nibble offsets, the decoded bytes scanned one level
+ * deep (a PEM or a base64 inside). So junk characters, a prefix of any
+ * length or mixed separators hide no key.
+ */
+function scanString(str: string, m: SyntheticMaterial, found: Set<string>): void {
+  const { base64, hex } = filteredVariants(str);
+  const seen = new Set<string>();
+  for (const v of [...base64, ...hex]) {
+    if (v.length < 16 || seen.has(v)) continue;
+    seen.add(v);
+    scanBytes(Buffer.from(v, 'latin1'), m, found, 0);
+  }
+  for (const v of new Set(base64)) {
+    if (v.length < 16) continue;
+    for (let o = 0; o < 4; o++) scanBytes(Buffer.from(v.slice(o), 'base64'), m, found, 1); // Node reads either alphabet
+  }
+  for (const v of new Set(hex)) {
+    if (v.length < 32) continue;
+    for (let o = 0; o < 2; o++) scanBytes(Buffer.from(v.slice(o), 'hex'), m, found, 1);
+  }
 }
 
 /** Every string, and every object, in a parsed JSON value. */
@@ -128,14 +169,9 @@ export function syntheticIn(bytes: Buffer, m: SyntheticMaterial): string[] {
     walk(doc.value, strings, objects);
     // Also every literal in the text: a repeated member's dropped value.
     strings.push(...scanJSONText(new TextDecoder().decode(bytes)).literals);
-    for (const s of strings) {
+    for (const s of new Set(strings)) {
       scanBytes(Buffer.from(s, 'utf8'), m, found, 2);
-      // Junk inside base64 (dots, '=' mid-string): decode with everything else removed.
-      const cleaned = s.replace(/[^A-Za-z0-9+/_-]/g, '');
-      if (cleaned !== s && cleaned.length >= 16) {
-        scanBytes(Buffer.from(cleaned, 'utf8'), m, found, 0);
-        scanBytes(Buffer.from(cleaned, 'base64'), m, found, 1);
-      }
+      scanString(s, m, found);
     }
     for (const o of objects) {
       if (typeof o.x !== 'string') continue;
@@ -234,7 +270,9 @@ export function syntheticProblems(
   for (const c of manifestKeys) {
     c.keys.forEach((k, i) => {
       const der = Buffer.from(k, 'base64');
-      const hits = new Set([...syntheticIn(der, m), ...syntheticIn(Buffer.from(k), m)]);
+      const f = new Set<string>();
+      scanString(k, m, f);
+      const hits = new Set([...syntheticIn(der, m), ...syntheticIn(Buffer.from(k), m), ...f]);
       for (const what of [...hits].sort()) out.push(`lib/config.ts ${c.channel} manifestKeys[${i}] is ${what} (test-only, testdata/release-log/): it must never be pinned`);
     });
   }

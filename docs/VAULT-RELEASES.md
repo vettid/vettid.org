@@ -388,11 +388,18 @@ changelog:
     `check:manifest` list: the synthetic-material rule says how it is
     checked as built. Every entry under `vault/release-log/` is a
     regular file or a folder (no symlinks); every file there but its
-    `SOURCE.md` is JSON without a backslash or a duplicate member name;
-    and every string value is decoded (base64, base64url, hex, PEM) and
-    compared with the synthetic keys as SPKI DER, raw EC point and x
-    coordinate, the root also after canonicalizing. No rule beyond the
-    synthetic material's exclusion.
+    `SOURCE.md` is JSON without a backslash or a member name repeated in
+    one object; every string literal of a file, and every
+    `manifestKeys` value, is scanned for each synthetic key (SPKI DER,
+    raw EC point and x coordinate, as bytes and in padded or unpadded
+    base64, base64url and hex) as it is, after decoding any base64, hex
+    or PEM in it, and in four alphabet-filtered variants (only
+    `[A-Za-z0-9+/]`, only `[A-Za-z0-9_-]`, only `[A-Za-z0-9+/_-]`, only
+    hex digits lowercased, the last also without `0x`), each variant as
+    text, the base64 ones decoded at each of the 4 starting offsets and
+    the hex ones at both nibble offsets; and the whole file is compared
+    with the synthetic root after canonicalizing. Each rule serves only
+    that exclusion.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -1757,12 +1764,17 @@ never has both.)
   - every entry under `vault/release-log/` is a regular file or a
     folder (no symlinks), and every file there but
     `vault/release-log/SOURCE.md` is JSON with no backslash and no
-    duplicate member name; every string value is scanned as it is and
-    decoded (base64, base64url, hex, PEM, with stray characters
-    removed), for each synthetic key as SubjectPublicKeyInfo DER, raw
-    EC point or x coordinate, and the whole document is compared with
-    the synthetic root after canonicalizing (erratum 0.1.38, GC
-    #23501).
+    member name repeated in one object. Every string literal of such a
+    file, and every `manifestKeys` value, is scanned for each synthetic
+    key as SubjectPublicKeyInfo DER, raw EC point or x coordinate (as
+    bytes, padded or unpadded base64, base64url or hex): as it is,
+    after decoding any base64, hex or PEM in it, and in its four
+    alphabet-filtered variants (only `[A-Za-z0-9+/]`, only
+    `[A-Za-z0-9_-]`, only `[A-Za-z0-9+/_-]`, only hex digits lowercased,
+    also without `0x`), each as text, the base64 variants decoded at
+    each of the 4 starting offsets and the hex one at both nibble
+    offsets. The whole file is also compared with the synthetic root
+    after canonicalizing (erratum 0.1.38, GC #23501).
 
 This record is public in this repository, and it is what the monitor
 compares the log with. The monitor reads it from `master` only.
