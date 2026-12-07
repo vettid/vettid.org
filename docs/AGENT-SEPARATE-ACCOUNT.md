@@ -113,14 +113,19 @@ changelog:
     is refused everything that keeps its inherited list, and takes
     what the run locks with an explicit list. **ssh keys (#23526;
     measured, round 5g at 7c06a7d, #23209):** the runner-owned key
-    file: the launcher writes the key, before the program exists,
-    owned by the runner's user SID with read for that SID, for a
-    `file` secret the item's binding marks as an ssh key (the field
-    owed to VAULT-MESSAGING); the service deletes it first at every
-    end of the run, confirms the delete, and deletes leftovers at its
-    own start; `ssh -i` then works; an earlier logon of the runner can
-    read it while it exists, and after a service crash until the
-    service starts again. Cleanup never follows a reparse point and
+    file (design, waiting on a binding field owed to VAULT-MESSAGING):
+    for a `file` secret the item's binding marks as an ssh key, the
+    launcher writes the key in `key/`, before the program exists,
+    owned by the runner's user SID with read for that SID; `key/` is
+    closed to the program right after the launcher-gone check; at
+    every end the job is terminated, confirmed empty and closed, then
+    `key/` is emptied without following a link and the delete
+    confirmed; the start pass and the elevated repair remove leftovers
+    the same way. `ssh -i` works with such a key (measured with a
+    probe program writing it; the launcher's write is design). An
+    earlier logon of the runner can read it from the launcher's
+    write, before the late checks, until it is deleted, and after a
+    service crash until the service starts again. Cleanup never follows a reparse point and
     removes a run folder turned into one; a runtime's private folder
     keeps a slot out of use, with a cleanup pass as the runner named
     as an option (measured to remove them); where the member learns
@@ -393,8 +398,12 @@ in this mode.
        a run can leave"): **only `ERROR_FILE_NOT_FOUND` on opening both
        keys counts as not loaded**; any other result refuses the run (a
        loaded hive answers `ERROR_ACCESS_DENIED` to the service,
-       measured, #77 round 5b item 28). The same check runs again just
-       before the program's resume. Then it writes a durable
+       measured, #77 round 5b item 28). **The hive checks** are three,
+       each with this rule: this one, before the launcher is created;
+       for an `env` secret or the runner-owned key file, one just
+       before the value is written to the secret pipe; and the last,
+       just before the program's resume, after the thread, job and
+       image checks and before the `file` grant. Then it writes a durable
        record, "launcher being created, slot N", to its state; enables
        `SeAssignPrimaryTokenPrivilege` for this one call only (and
        disables it after); then calls `CreateProcessAsUser` with that
@@ -468,7 +477,9 @@ in this mode.
        keeps one `SYNCHRONIZE` handle open makes the check read "still
        there", and the run is refused without the program's resume
        (s3, measured). Every check of the program below comes after
-       this one.
+       this one. **Right after it**, for the runner-owned key file, the
+       service makes the `key/` entry removal ("Files a run creates",
+       below); a failure refuses the run as "an access list".
 
     Every process creation by the service, in either slot, passes a
     `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, so a create in the other slot
@@ -479,11 +490,11 @@ in this mode.
     process and first-thread lists given at creation, reports, with
     the logon SID it reads from its own token, and exits. The service
     then reads the launcher's exit code (0 required), closes its
-    launcher handles and confirms the launcher gone (step 9), checks that the
+    launcher handles and confirms the launcher gone (step 9), makes the
+    `key/` entry removal for the runner-owned key file, checks that the
     reported SID equals the one it read from the token, that the job
     holds exactly the program, and the program's thread and image,
-    checks again that the runner's hive is not loaded (step 6's rule),
-    grants the secret **last**, by its way, and resumes the program.
+    runs the last hive check (step 6), grants the secret **last**, by its way, and resumes the program.
     **The secret, by the way it is used:**
     - **`file`:** the service adds the SID's entry to `secret/` and
       its file **as the last step before its `ResumeThread`** (or
@@ -497,10 +508,11 @@ in this mode.
       secret pipe only after the early report and the SID match, and
       the launcher writes the file in `key/` before the program
       exists. **Said plainly:** unlike `file`, which is granted last,
-      this key is on disk from the launcher's write, **before** step 9
-      and the late checks (the SID match, the thread, job and image
-      checks and the second hive check), so a run refused at one of
-      them had its key on disk too, until the delete at its end;
+      this key is on disk from the launcher's write, **before** the
+      launcher-gone check (step 9), the `key/` entry removal and the
+      late checks (the SID match, the thread, job and image checks and
+      the last hive check), so a run refused at one of them had its key
+      on disk too, until the delete at its end;
     - **`env`:** the program's environment is fixed at
       `CreateProcessAsUser`, so here the launcher holds the value. The
       launcher reports its logon SID and the results of its steps so
@@ -602,15 +614,13 @@ in this mode.
       and per-user COM registrations or Python paths planted there
       load code into the program (the redirection measured, #77 round
       5b item 28; the planted code inferred). **Fail secure:** the
-      service checks that the hive is not loaded before the launcher
-      is created (step 6) and again just before the program's resume,
-      after the thread, job and image checks and before the `file`
-      grant, and refuses the run otherwise (the text is owed); for an
-      `env` secret or the runner-owned key file it checks once more
-      just before it writes the value to the secret pipe. **Said
-      plainly:** a hive loaded between the first check and the second
-      is caught by the second, but the launcher has already run with
-      it as its `HKCU` (it reads no setting of its own there; what
+      service runs the hive checks of step 6 (before the launcher is
+      created; before the secret-pipe write, for an `env` secret or the
+      runner-owned key file; and the last, just before the program's
+      resume), and refuses the run at any of them (the text is owed).
+      **Said plainly:** a hive loaded after the first check is caught by
+      a later one, but the launcher has already run with it as its
+      `HKCU` (it reads no setting of its own there; what
       Windows loads for it through `HKCU` is not examined), and the run
       is then refused, its program never resumed; the check before the
       pipe write keeps the value from a launcher started that way. A
@@ -658,11 +668,13 @@ in this mode.
       alive:** it opens the id through its own entry (0x121001, which
       holds `PROCESS_TERMINATE`), checks that the creation time
       matches the record, ends it, confirms the end by a wait on the
-      handle, and only then clears the record. **"Already gone"** is
-      step 9's rule: the open fails with `ERROR_INVALID_PARAMETER`, or
-      opens a process with another creation time; then the record is
-      cleared without an end. Any other result keeps the slot out of
-      use; if the end is not
+      handle, and only then clears the record. **"Already gone"**
+      follows step 9's rule for this open (its mask
+      `SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE`,
+      0x101001 within the service's entry): the open fails with
+      `ERROR_INVALID_PARAMETER`, or opens a process with another
+      creation time; then the record is cleared without an end. Any
+      other result keeps the slot out of use; if the end is not
       confirmed (or the record has no id: a crash before the create
       returned), the slot stays out of use until the elevated sweep
       (below) has ended the slot's runner processes outside every job
@@ -777,22 +789,38 @@ in this mode.
       SYSTEM, Administrators and the service full control, and that
       run's logon SID 0x100022 (`FILE_ADD_FILE`, `FILE_TRAVERSE` and
       `SYNCHRONIZE`) on the folder itself, inherited by nothing. The
-      service gives the launcher the key file's full path on its
+      service makes `key/` with `CreateDirectory`, which fails if
+      anything is at that path; that failure is `key/`'s creation
+      failing ("an access list"), and the slot stays out of use until
+      the start pass or the elevated repair has removed what is there.
+      The service gives the launcher the key file's full path on its
       command line (a random name in `key/`), and the launcher writes
-      exactly that path. **Once the launcher is confirmed gone (§2 step
-      9), before the program's resume,** the service sets `key/`'s list
-      to the same without the logon SID's entry and reads it back (a
-      failure refuses the run as "an access list"), so the program can
-      add nothing to `key/`; it opens the key by its full path through
-      the file's own entry (the restricted token keeps
-      `SeChangeNotifyPrivilege`, which bypasses the traverse check).
-      All of this is design, not measured.
+      exactly that path. **The `key/` entry removal: right after the
+      launcher-gone check (§2 step 9), before any other late check and
+      before the program's resume,** the service opens `key/` with
+      `FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS`, checks
+      through that handle that it is a directory and not a reparse
+      point, sets its list through that handle to the same without the
+      logon SID's entry, and reads it back through the same handle; a
+      failure of any of these refuses the run as "an access list". So
+      the program can add nothing to `key/`. It opens the key by its
+      full path through the file's own entry (the restricted token
+      keeps `SeChangeNotifyPrivilege`, which bypasses the traverse
+      check). **The program cannot move the key:** the file's own list
+      gives it read only, with no `DELETE`, and after the entry removal
+      it has nothing on `key/`; it can copy what it reads anywhere it
+      can write, like any data a run reads (copies in the run's folders
+      go with them at the end; copies in the member's shared folders,
+      §6, do not). All of this is design, not measured.
     - **Its lifetime:** at every end of the run (exit, kill, timeout,
-      refusal, a failed step), the service first closes the run's job
-      and waits for it to be empty, then **deletes everything in
-      `key/`**, before any other cleanup; it does so even when the job
-      cannot be confirmed empty (the slot then stays out of use, as for
-      any unconfirmed end). It deletes as itself through its full
+      refusal, a failed step), the service first terminates the run's
+      job, confirms it empty, then closes it; then it removes the logon
+      SID's entry from `key/` if it is still there (as in the entry
+      removal above), and **deletes everything in `key/`**, before any
+      other cleanup; it does so even when the job cannot be confirmed
+      empty (the slot then stays out of use, as for any unconfirmed
+      end). If `key/` itself has become a reparse point, it is removed
+      as one, never followed, and the slot stays out of use. It deletes as itself through its full
       control of `key/` (the file's own list does not name it). **It
       never follows a link:** it opens `key/` and every entry in it with
       `FILE_FLAG_OPEN_REPARSE_POINT` and deletes the entry itself, a
@@ -802,8 +830,13 @@ in this mode.
       `FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE`). It **confirms the
       delete** with a no-follow open of each path, which must fail with
       `ERROR_FILE_NOT_FOUND`, and by enumerating `key/` empty; anything
-      else keeps the slot out of use, and `status` names it. **At the service's start**, before it uses a slot, it
-      deletes whatever is left in each slot's `key/` the same way. The
+      else keeps the slot out of use, and `status` names it. **The start pass:** at the service's start, before it
+      uses a slot, it removes each slot's leftover `key/` and run
+      folders, and everything in them, the same way (no-follow, each
+      reparse point removed as itself); what it cannot remove keeps that
+      slot out of use. **The elevated repair** removes the same leftovers
+      the same way: it runs elevated, so following a link there would
+      reach anything on the machine, and it never does. The
       key is **deleted, not overwritten**: its bytes may stay on the
       disk's free space (said plainly). **A blocked delete:** a handle
       held by a process outside the job (an earlier logon's process, a
@@ -816,8 +849,8 @@ in this mode.
       a key the runner's other logons cannot read. **The window** runs
       from the launcher's write, before the program exists and before
       the service's late checks (the launcher-gone check of step 9, the
-      SID match, the thread, job and image checks and the second hive
-      check), so a refused run
+      `key/` entry removal, the SID match, the thread, job and image
+      checks and the last hive check), so a refused run
       had its key on disk too, until the delete at its end; **if the
       service crashes**, until the service starts again (the run's job
       ends with the service, but the file stays on disk until the
@@ -1020,9 +1053,11 @@ in this mode.
     run as the runner, or an administrator, can load `HKU\<runner SID>`
     and `HKU\<runner SID>_Classes`; while they are loaded, a run's
     `HKCU` resolves to them, and per-user COM registrations or Python
-    paths planted there would load code into the program. So before the
-    launcher is created, and again just before the program's resume,
-    the service checks that neither is loaded: only
+    paths planted there would load code into the program. So at each
+    of the hive checks (§2 step 6: before the launcher is created,
+    before the secret-pipe write for an `env` secret or the key file,
+    and just before the program's resume) the service checks that
+    neither is loaded: only
     `ERROR_FILE_NOT_FOUND` on opening both keys counts as not loaded,
     and anything else, the measured loaded state `ERROR_ACCESS_DENIED`
     included, refuses the run (§2 step 6; the text is owed to the
@@ -1269,12 +1304,13 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   every open, measured; the program holds the logon SID the
   launcher's lists grant, but it is suspended until the launcher is
   gone, and once gone the launcher cannot be opened, measured). In this
-  order: it compares the reported logon SID with the one it read from
+  order: for the runner-owned key file, the `key/` entry removal (§2);
+  it compares the reported logon SID with the one it read from
   the token; it checks `GetProcessIdOfThread(th) == pid`,
   `IsProcessInJob` and the program's image
   (`QueryFullProcessImageNameW`, measured possible) against the pinned
-  file; it checks again that the runner's hive is not loaded (§2 step
-  6's rule; any other result refuses the run); **then, for a `file` secret, as the last step before its
+  file; it runs the last hive check (§2 step 6; any other result
+  refuses the run); **then, for a `file` secret, as the last step before its
   `ResumeThread`,** it adds the SID's entry to `secret/` and its file
   (or writes the file then; §2); then it resumes the program; for a
   `stdin` secret it writes the program's standard input only after
@@ -1413,8 +1449,9 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   client not being the launcher, or the value's write failing; the
   launcher's write of the runner-owned key file failing; the
   runner's hive found loaded, or any result other than not found,
-  at the second check before the resume (refused with the hive's own
-  text, owed); the launcher's exit code other than 0; the launcher still there after
+  at the hive check before the secret-pipe write or the last one
+  (refused with the hive's own text, owed); the `key/` entry removal
+  failing; the launcher's exit code other than 0; the launcher still there after
   the service closed its handles, or its creation time unreadable
   (§2 step 9). Then the slot goes through its
   usual cleanup. **The setup steps before the launcher starts (the
@@ -1434,7 +1471,7 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   (0.1.6):** each maps to a `<step>` name already in AGENT-PLAN §11's
   approved entry, and no new member text is added: the token's logon
   SID (or not exactly one), the token's default list, a run folder's
-  grant, `key/`'s creation, the program token's own list (set or read back) and the
+  grant, `key/`'s creation, the `key/` entry removal, the program token's own list (set or read back) and the
   secret's grant are "an access list"; the launcher's token lock, an
   exit code other than 0 after a success report, and a launcher not
   confirmed gone are "the lock"; a failed `CreateProcessAsUser`, the
@@ -1591,7 +1628,8 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   own. On macOS, which has no `fexecve`, the connector's copy of the
   program goes into a root-owned folder of that run that the helper
   makes, and the helper starts it from there.
-- **Where a run's files live.** A run's `work/`, `tmp/` and `secret/`
+- **Where a run's files live.** A run's `work/`, `tmp/`, `secret/` and,
+  for the runner-owned key file on Windows, `key/`
   folders, and on macOS its program copy, are never in a folder the
   member's account can read, and are removed when the run ends.
   - On POSIX the run helper makes them, under a run root of their own
@@ -2180,6 +2218,8 @@ The questions as they were asked follow, for the record.
   ssh key, so the binding, never the agent's request, decides that it
   takes the runner-owned key file on Windows (§2); owed to the owner,
   none written here.
+- **The Android app.** (0.1.6) The member's setting of that field in
+  the item's binding (AA7), with its text, owed to the owner.
 - **The Android app.** The binding's folders (AA7), if question 1 is a.
 - **Tests on Windows (this machine).**
   - An install and uninstall leave nothing behind.
