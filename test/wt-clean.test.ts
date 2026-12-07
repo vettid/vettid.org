@@ -763,6 +763,9 @@ describe('on Windows (Git Bash)', () => {
     } finally {
       for (const n of fs.readdirSync(root).filter((x) => x.startsWith('.wt-removing'))) fs.chmodSync(path.join(root, n, 'locked'), 0o700);
     }
+    // The partial removal touched it: the next try waits until it is idle again.
+    expect(winRun()).toMatch(/keep .*\.wt-removing\.r81-opus.*someone works in it/);
+    age(root, 3);
     const out2 = winRun();
     expect(out2).toMatch(/remove .*\.wt-removing\.r81-opus.*a removal an earlier run did not finish/);
     expect(fs.readdirSync(root).filter((n) => n.startsWith('.wt-removing'))).toEqual([]);
@@ -775,7 +778,8 @@ describe('on Windows (Git Bash)', () => {
     // The shell that execs wt-clean keeps its pid: make the name it would pick first.
     const res = require('node:child_process').spawnSync('bash', ['-c',
       `mkdir "${root}/.wt-removing.r82-opus.$$.0" && touch "${root}/.wt-removing.r82-opus.$$.0/.wt-keep" && echo $$ > "${base}/pid" && exec bash "${SCRIPT}" --root "${root}" --apply`], {
-      env: { ...env, WT_CLEAN_OS: 'MINGW64_NT-10.0' }, encoding: 'utf8',
+      // No flock re-exec, so wt-clean's $$ is the shell's pid.
+      env: { ...env, WT_CLEAN_OS: 'MINGW64_NT-10.0', WT_CLEAN_NO_FLOCK: '1' }, encoding: 'utf8',
     });
     const pid = fs.readFileSync(path.join(base, 'pid'), 'utf8').trim();
     expect(res.stdout).toMatch(/remove .*r82-opus/);
@@ -802,6 +806,10 @@ describe('on Windows (Git Bash)', () => {
       nativeForms(`"${win(t)}\\x.exe" --run`);
       fs.writeFileSync(path.join(base, 'bin', 'cygpath'), '#!/usr/bin/env bash\nprintf "C:/msys64/T/%s\\n" "$(basename "${@: -1}")"\n', { mode: 0o755 });
       expect(winRun()).toMatch(/keep .*\.wt-removing\.r86-opus.*a process runs in it/);
+      // Someone working in it: a recent change keeps it too.
+      nativeForms();
+      fs.writeFileSync(path.join(t, 'notes.md'), 'x\n');
+      expect(winRun()).toMatch(/keep .*\.wt-removing\.r86-opus.*someone works in it/);
     } finally {
       for (const n of tombs()) fs.chmodSync(path.join(root, n, 'locked'), 0o700);
     }

@@ -34,8 +34,9 @@
 #     or a file open anywhere inside, and a refused rename keeps the
 #     folder ("in use: Windows refused to rename it"). A
 #     .wt-removing.<name>.<pid>.<n> left by a run that could not finish is
-#     removed by the next run unless it holds .wt-keep or a process runs
-#     in it (its other checks were made before it was renamed). Under WSL
+#     removed by the next run unless it holds .wt-keep, a process runs in
+#     it, or it changed in the last --min-age-hours (its other checks were
+#     made before it was renamed). Under WSL
 #     a root on a Windows drive (/mnt/<x>) is refused: run it from Git Bash
 #   - nothing in it changed in the last --min-age-hours (default 24; a
 #     checkout's .git is not counted, git itself touches it)
@@ -588,6 +589,7 @@ judge() {
     if [ "$PROCS_OK" != 1 ]; then VERDICT=keep; REASON="cannot list processes"
     elif [ -e "$d/.wt-keep" ]; then VERDICT=keep; REASON=".wt-keep"
     elif in_use "$d"; then VERDICT=keep; REASON="a process runs in it"
+    elif changed_within "$d" "$MIN_AGE_MIN"; then VERDICT=keep; REASON="changed in the last ${MIN_AGE_HOURS} h: someone works in it: check by hand"
     else VERDICT=remove; REASON="a removal an earlier run did not finish"; fi
     return
   fi
