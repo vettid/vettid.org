@@ -32,8 +32,11 @@
 #     .wt-removing.<name>.<pid>.<n> in the root, and that is removed:
 #     Windows refuses the rename while any process has its working folder
 #     or a file open anywhere inside, and a refused rename keeps the
-#     folder ("in use: Windows refused to rename it"). A .wt-removing.*
-#     left by a run that could not finish is removed by the next run
+#     folder ("in use: Windows refused to rename it"). A
+#     .wt-removing.<name>.<pid>.<n> left by a run that could not finish is
+#     removed by the next run unless it holds .wt-keep or a process runs
+#     in it (its other checks were made before it was renamed). Under WSL
+#     a root on a Windows drive (/mnt/<x>) is refused: run it from Git Bash
 #   - nothing in it changed in the last --min-age-hours (default 24; a
 #     checkout's .git is not counted, git itself touches it)
 #   - no commit would be lost (see "Commits" below)
@@ -259,19 +262,38 @@ in_use() {
 # anywhere inside: then 1, and DIR stays. On success TOMB names the new
 # path; nothing can reach the old one, so nothing starts in it before
 # the removal.
+# is_tomb NAME: a name win_take makes, .wt-removing.<name>.<pid>.<n>; only
+# on Windows, where wt-clean makes them.
+is_tomb() {
+  [ "$WIN" = 1 ] || return 1
+  printf '%s\n' "$1" | grep -qE '^\.wt-removing\..+\.[0-9]+\.[0-9]+$'
+}
+
+# On failure TAKE_WHY says why: Windows refused the rename, git would not
+# move the worktree, or a move that failed partway left it at $t.
 TOMB=""
+TAKE_WHY=""
 win_take() {
-  local d=$1 n=0 t common
+  local d=$1 n=0 t common base
+  base=$(basename -- "$d")
+  # A tombstone keeps its own name stem, so retries don't grow it.
+  is_tomb "$base" && base=$(printf '%s\n' "$base" | sed -E 's/^\.wt-removing\.//; s/\.[0-9]+\.[0-9]+$//')
   while :; do
-    t="$(dirname "$d")/.wt-removing.$(basename "$d").$$.$n"
+    t="$(dirname -- "$d")/.wt-removing.$base.$$.$n"
     [ -e "$t" ] || [ -L "$t" ] || break
     n=$((n + 1))
   done
   if [ -f "$d/.git" ]; then
-    common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-    git --git-dir="$common" worktree move "$d" "$t" 2>/dev/null || return 1
+    common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+      { TAKE_WHY="git cannot read its repository: check by hand"; return 1; }
+    if ! git --git-dir="$common" worktree move "$d" "$t" 2>/dev/null; then
+      if [ -e "$t" ]; then TAKE_WHY="git moved it to $(basename -- "$t") but did not finish: check by hand"
+      elif [ -e "$d" ]; then TAKE_WHY="git would not move this worktree (locked, submodules, or in use): check by hand"
+      else TAKE_WHY="git's move left neither path: check by hand"; fi
+      return 1
+    fi
   else
-    mv -T -- "$d" "$t" 2>/dev/null || return 1
+    mv -T -- "$d" "$t" 2>/dev/null || { TAKE_WHY="in use: Windows refused to rename it"; return 1; }
   fi
   TOMB=$t
   return 0
@@ -544,7 +566,7 @@ judge_scratch() {
 is_work_folder() {
   [ -f "$1/.git" ] && return 0
   [ -f "$1/.wt-owner" ] && return 0
-  case "$(basename "$1")" in ?*-opus|?*-fable|?*-scratch|?*-work|.wt-removing.*) return 0 ;; esac
+  case "$(basename "$1")" in ?*-opus|?*-fable|?*-scratch|?*-work) return 0 ;; esac
   return 1
 }
 
@@ -561,14 +583,14 @@ judge() {
     return
   fi
   if [ ! -d "$d" ]; then VERDICT=keep; REASON="not a work folder: a loose file"; return; fi
-  case "$(basename "$d")" in
-    .wt-removing.*)
-      # Judged removable by an earlier run, which could not finish.
-      if [ "$PROCS_OK" != 1 ]; then VERDICT=keep; REASON="cannot list processes"
-      elif in_use "$d"; then VERDICT=keep; REASON="a process runs in it"
-      else VERDICT=remove; REASON="a removal an earlier run did not finish"; fi
-      return ;;
-  esac
+  if is_tomb "$(basename -- "$d")"; then
+    # Judged removable by an earlier run, which could not finish.
+    if [ "$PROCS_OK" != 1 ]; then VERDICT=keep; REASON="cannot list processes"
+    elif [ -e "$d/.wt-keep" ]; then VERDICT=keep; REASON=".wt-keep"
+    elif in_use "$d"; then VERDICT=keep; REASON="a process runs in it"
+    else VERDICT=remove; REASON="a removal an earlier run did not finish"; fi
+    return
+  fi
   if ! is_work_folder "$d"; then
     VERDICT=keep; REASON="not a work folder: name it <handle>-<role> or add .wt-owner"; return
   fi
@@ -660,7 +682,7 @@ for root in "${ROOTS[@]}"; do
     if [ "$VERDICT" = remove ] && [ "$WIN" = 1 ] && [ ! -L "$d" ]; then
       if [ "$APPLY" = 1 ]; then
         if win_take "$d"; then target=$TOMB
-        else VERDICT=keep; REASON="in use: Windows refused to rename it"; fi
+        else VERDICT=keep; REASON=$TAKE_WHY; fi
       else
         REASON="$REASON; unless in use"
       fi

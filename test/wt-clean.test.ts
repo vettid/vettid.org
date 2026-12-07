@@ -772,12 +772,55 @@ describe('on Windows (Git Bash)', () => {
     const d = done('r82-opus');
     nativeForms();
     age(root, 3);
-    // A folder already holding the name this run would pick first.
-    const res = require('node:child_process').spawnSync('bash', ['-c', `echo $$; exec bash "${SCRIPT}" --root "${root}" --apply`], {
+    // The shell that execs wt-clean keeps its pid: make the name it would pick first.
+    const res = require('node:child_process').spawnSync('bash', ['-c',
+      `mkdir "${root}/.wt-removing.r82-opus.$$.0" && touch "${root}/.wt-removing.r82-opus.$$.0/.wt-keep" && echo $$ > "${base}/pid" && exec bash "${SCRIPT}" --root "${root}" --apply`], {
       env: { ...env, WT_CLEAN_OS: 'MINGW64_NT-10.0' }, encoding: 'utf8',
     });
+    const pid = fs.readFileSync(path.join(base, 'pid'), 'utf8').trim();
     expect(res.stdout).toMatch(/remove .*r82-opus/);
     expect(fs.existsSync(d)).toBe(false);
+    expect(fs.existsSync(path.join(root, `.wt-removing.r82-opus.${pid}.0`, '.wt-keep'))).toBe(true);
+    expect(res.stdout).toMatch(new RegExp(`keep .*\\.wt-removing\\.r82-opus\\.${pid}\\.0 .*\\.wt-keep`));
+  });
+
+  test('a .wt-removing folder in use is kept, and a retried one keeps its name stem', () => {
+    const d = done('r86-opus');
+    const locked = path.join(d, 'locked');
+    fs.mkdirSync(locked);
+    fs.writeFileSync(path.join(locked, 'f'), 'x\n');
+    nativeForms();
+    age(root, 3);
+    fs.chmodSync(locked, 0o500);
+    const tombs = () => fs.readdirSync(root).filter((x) => x.startsWith('.wt-removing'));
+    try {
+      winRun();
+      winRun();
+      expect(tombs()).toHaveLength(1);
+      expect(tombs()[0]).toMatch(/^\.wt-removing\.r86-opus\.\d+\.0$/);
+      const t = path.join(root, tombs()[0]);
+      nativeForms(`"${win(t)}\\x.exe" --run`);
+      fs.writeFileSync(path.join(base, 'bin', 'cygpath'), '#!/usr/bin/env bash\nprintf "C:/msys64/T/%s\\n" "$(basename "${@: -1}")"\n', { mode: 0o755 });
+      expect(winRun()).toMatch(/keep .*\.wt-removing\.r86-opus.*a process runs in it/);
+    } finally {
+      for (const n of tombs()) fs.chmodSync(path.join(root, n, 'locked'), 0o700);
+    }
+  });
+
+  test('a worktree git will not move is kept with that reason', () => {
+    const main = path.join(base, 'main');
+    git(base, 'clone', '-q', upstream, main);
+    git(main, 'remote', 'set-url', 'origin', SLUG_URL);
+    const wt = path.join(root, '87-work');
+    git(main, 'worktree', 'add', '-q', '-b', 'f87', wt);
+    const a = commit(wt, 'f');
+    onGitHub(a);
+    prs(a, '87 closed');
+    git(main, 'worktree', 'lock', wt);
+    nativeForms();
+    age(root, 3);
+    expect(winRun()).toMatch(/keep .*87-work .*git would not move this worktree/);
+    expect(fs.existsSync(wt)).toBe(true);
   });
 
   test('a linked worktree is moved through git, then removed and its branch deleted', () => {
@@ -840,4 +883,33 @@ test('a work folder keeps a nested checkout\'s ignored work file; kind=review sc
 test('a broken symlink named -fable goes', () => {
   fs.symlinkSync(path.join(base, 'gone'), path.join(root, 'x-fable'));
   expect(run('--apply').verdict('x-fable')).toMatch(/^remove .*broken symlink/);
+});
+
+test('on Linux a folder named .wt-removing.* is not a tombstone', () => {
+  const t = path.join(root, '.wt-removing.mine.1.0');
+  fs.mkdirSync(t);
+  fs.writeFileSync(path.join(t, 'notes'), 'x\n');
+  age(root, 30);
+  expect(run('--apply').verdict('.wt-removing.mine.1.0')).toMatch(/^keep .*not a work folder/);
+  expect(fs.existsSync(t)).toBe(true);
+});
+
+test('on Linux a removal that cannot finish is reported, not counted as removed', () => {
+  const d = clone('r88-opus');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  prs(a, '88 closed');
+  const locked = path.join(d, 'locked');
+  fs.mkdirSync(locked);
+  fs.writeFileSync(path.join(locked, 'f'), 'x\n');
+  age(root, 3);
+  fs.chmodSync(locked, 0o500);
+  try {
+    const out = run('--apply').out;
+    expect(out).toMatch(/keep .*r88-opus .*PR #88 closed, but removing it did not finish: check by hand/);
+    expect(out).not.toMatch(/next run retries/);
+    expect(out).toMatch(/removed 0 /);
+  } finally {
+    fs.chmodSync(locked, 0o700);
+  }
 });
