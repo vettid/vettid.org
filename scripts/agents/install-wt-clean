@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# install-wt-clean ROOT[:ROOT...]: install wt-clean for this user and run it
+# daily (systemd user timer on Linux and WSL, launchd agent on macOS).
+#
+#   scripts/agents/install-wt-clean ~/VettID/wt
+#
+# Copies wt-clean to ~/.local/bin, writes ROOTS= to
+# ~/.config/wt-clean/config (replacing an earlier ROOTS line), marks each
+# root with a .wt-root file, installs and starts the timer, then prints a
+# dry run so you see what the first run will do. Run it again after
+# pulling a new wt-clean.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+[ $# -eq 1 ] || { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+roots=$1
+user=${USER:-$(id -un)}
+
+old_ifs=$IFS; IFS=:
+for r in $roots; do
+  case "$r" in /*) ;; *) echo "install-wt-clean: roots must be absolute: $r" >&2; exit 1 ;; esac
+  [ -d "$r" ] || { echo "install-wt-clean: no such folder: $r" >&2; exit 1; }
+  if [ "$(git -C "$r" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+    echo "install-wt-clean: $r is inside a git checkout; pick a folder that only holds work folders" >&2; exit 1
+  fi
+done
+IFS=$old_ifs
+
+os=$(uname -s)
+if [ "$os" != Darwin ] && ! systemctl --user show-environment >/dev/null 2>&1; then
+  echo "install-wt-clean: no systemd user manager here (on WSL set systemd=true in /etc/wsl.conf and restart WSL)" >&2
+  exit 1
+fi
+
+mkdir -p "$HOME/.local/bin" "$HOME/.local/state/wt-clean"
+install -m 0755 "$here/wt-clean" "$HOME/.local/bin/wt-clean"
+
+IFS=:
+for r in $roots; do
+  [ -f "$r/.wt-root" ] || printf 'wt-clean root: its direct children are removed when finished (scripts/agents/README.md)\n' > "$r/.wt-root"
+done
+IFS=$old_ifs
+
+conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/wt-clean"
+mkdir -p "$conf_dir"
+{ [ -f "$conf_dir/config" ] && grep -v '^ROOTS=' "$conf_dir/config" || true; echo "ROOTS=$roots"; } > "$conf_dir/config.new"
+mv "$conf_dir/config.new" "$conf_dir/config"
+
+if [ "$os" = Darwin ]; then
+  plist="$HOME/Library/LaunchAgents/org.vettid.wt-clean.plist"
+  mkdir -p "$(dirname "$plist")"
+  home_xml=$HOME
+  home_xml=${home_xml//&/&amp;}; home_xml=${home_xml//</&lt;}; home_xml=${home_xml//>/&gt;}
+  content=$(cat "$here/org.vettid.wt-clean.plist")
+  printf '%s\n' "${content//@HOME@/$home_xml}" > "$plist"
+  launchctl bootout "gui/$(id -u)" "$plist" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$plist"
+  echo "launchd agent org.vettid.wt-clean installed (daily 05:00)"
+else
+  unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  mkdir -p "$unit_dir"
+  install -m 0644 "$here/wt-clean.service" "$here/wt-clean.timer" "$unit_dir/"
+  systemctl --user daemon-reload
+  systemctl --user enable --now wt-clean.timer
+  systemctl --user list-timers wt-clean.timer --no-pager
+  if [ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" != yes ]; then
+    echo "note: lingering is off, so the timer runs only while $user is logged in"
+  fi
+fi
+
+echo "--- dry run (nothing removed) ---"
+"$HOME/.local/bin/wt-clean"

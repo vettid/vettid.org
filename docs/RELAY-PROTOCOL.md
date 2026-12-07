@@ -1,6 +1,6 @@
 # VettID Relay Protocol
 
-**Version:** 0.14.1 (draft)
+**Version:** 0.14.2 (draft)
 **Status:** Pre-implementation draft for review
 
 ## 1. Purpose & design principles
@@ -305,7 +305,7 @@ follow this, rounds it up.
   flag, or one it cannot parse, as if neither were there.
 
 **What the owner may conclude:**
-- **Field present (value T):** every token minted for the id with
+- **Field present (value T, within the bound below):** every token minted for the id with
   `iat` before T is refused (`token_revoked`). Tokens with `iat` at or
   after T are unaffected, so a field in a `200` is normal for as long
   as the tombstone is kept after a re-registration. The owner compares
@@ -326,6 +326,19 @@ follow this, rounds it up.
   owner was offline, the wait is usually none. An owner that follows
   the no-flag rule below instead needs nothing more: that rule also
   gives `iat` ≥ T.
+- (0.14.2) **A T too far ahead is unreadable.** An honest T is at most
+  about 90 s after the relay's answer (§6.10). The owner reads the
+  time on its own clock as the answer arrives (A). It MUST treat a T
+  later than A + 240 s as a field it cannot parse: the no-flag rule
+  below. (240 s covers those 90 s, §4.1's 90 s of skew, a second for
+  the rounding up, and a margin for clock differences between the
+  relay's server instances.) The owner checks the bound on the value
+  as received, before it rounds or stores T. A value over the bound,
+  or one that has no RFC 3339 form after rounding up, is never stored
+  or waited for, and the owner SHOULD record it as a relay fault. So
+  no single answer can hold off the owner's tokens, its rotation or
+  its recovery for more than about 330 s after it arrives (T + 90 s
+  for a T within the bound; otherwise the no-flag rule's wait).
 - **Flag set, field absent:** no unexpired token the owner minted for
   the id is refused because of a deletion or a removal. Other refusals,
   such as the denylist or expiry, still apply.
@@ -606,7 +619,7 @@ the rotate, and for an older tombstone usually in the past. Tokens with
     registering first gains nothing.)
 - **What the owner does with the answer.** It reads each rotate answer
   on its own:
-  - **Marker and field T:** as §6.1's "Field present". It mints no
+  - **Marker and field T** (within §6.1's bound): as §6.1's "Field present". It mints no
     token for the new key until its own clock reads at least T + 90 s,
     then mints with `iat` at or after T. A value with a fractional
     second is rounded up, as in §6.1.
@@ -619,6 +632,12 @@ the rotate, and for an older tombstone usually in the past. Tokens with
   - **What it can't read:** a marker with any value other than `true`
     counts as no marker. A field it cannot parse, or a field with no
     marker, counts as if neither were there: the no-flag rule.
+  - (0.14.2) **A T too far ahead:** as at registration (§6.1), a T
+    later than the owner's clock at the answer plus 240 s is a field
+    it cannot parse (the no-flag rule), is never stored or waited for,
+    and SHOULD be recorded as a relay fault. Each answer's T is checked
+    against that answer's own arrival time; one over the bound is
+    dropped and does not replace a T kept from another answer.
 
 ### 6.8 Blob transfer (files up to relay blob limit)
 
@@ -2055,6 +2074,15 @@ Properties:
 The push gateway API is specified separately.
 
 ## 10. Changelog
+
+- **0.14.2** — 2026-12-04 (erratum, owner choice a in GC #23094,
+  from the blind pair on vettid/vettid-vault#355): a
+  `tokens_not_before` later than the owner's clock at the answer plus
+  240 s is unreadable (the no-flag rule), at registration (§6.1) and
+  at rotation (§6.7). It is checked before rounding or storing, is
+  never stored or waited for, and SHOULD be recorded as a relay fault. Before this, one far-future value from a faulty or
+  hostile relay could stall the owner's rotation, recovery and token
+  minting for good. No wire change.
 
 - **0.14.1** — 2026-11-25, with VAULT-MESSAGING 0.94.1 (erratum, from
   vettid/vettid-relay#38): §7.2's backoff exception also covers the

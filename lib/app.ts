@@ -31,6 +31,7 @@ import { VettidOrgStageSiteStack } from './stacks/stage-site-stack';
 import { VettidOrgStageDelegationStack } from './stacks/stage-delegation-stack';
 import { VettidOrgStageTestMailStack } from './stacks/stage-test-mail-stack';
 import { VettidOrgCiReadOnlyStack } from './stacks/ci-readonly-stack';
+import { VettidOrgSnacksStack } from './stacks/snacks-stack';
 import { hostSpecs, keySpecs, readReleaseFile } from './vault/release-list';
 
 /**
@@ -208,6 +209,11 @@ export function buildApp(app: cdk.App): void {
   // The whole remaining vettid.dev footprint: a blanket 301 to vettid.org.
   // Deploy only after the old VettIDStack is deleted (alias exclusivity).
   new VettidDevRedirectStack(app, 'VettidDevRedirectStack', { env });
+
+  // ---- The LEASH snack demo at snacks.vettid.org (docs/SNACKS.md) ----
+  // Independent of every other stack (page + service + table in one).
+  //   npx cdk deploy VettidOrgSnacksStack
+  new VettidOrgSnacksStack(app, 'VettidOrgSnacksStack', { config, env });
 
   // ---- Account + admin (docs/ACCOUNT-ADMIN-PLAN.md) ----
   // Deploy order: Auth, Data → AdminAccess (reads the admin pool ARN via SSM)

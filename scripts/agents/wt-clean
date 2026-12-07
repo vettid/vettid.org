@@ -1,0 +1,528 @@
+#!/usr/bin/env bash
+# wt-clean: list, and with --apply remove, finished review clones, scratch
+# folders and worktrees under this machine's work roots.
+#
+#   wt-clean [--apply] [--root DIR]... [--min-age-hours N] [--scratch-days N]
+#
+# Without --apply it changes nothing: one line per entry, "remove" or
+# "keep", its size and the reason, then a summary line.
+#
+# Roots, first found: every --root; $WT_CLEAN_ROOTS (colon-separated); the
+# ROOTS= line of ${XDG_CONFIG_HOME:-~/.config}/wt-clean/config; ~/VettID/wt.
+# A root must hold a .wt-root file (install-wt-clean writes it) and must not
+# be inside a git checkout; other roots are refused.
+#
+# Each direct child of a root is one entry. It is removed only when all of
+# these hold:
+#   - it holds no .wt-keep file, and its name has no control characters
+#   - no process runs in it (working directory, program or command line);
+#     if the processes cannot be listed, nothing is removed
+#   - nothing in it changed in the last --min-age-hours (default 24; a
+#     checkout's .git is not counted, git itself touches it)
+#   - no commit would be lost (see "Commits" below)
+# and, for a git checkout (clone, linked worktree or bare repository):
+#   - none of its linked worktrees is still on disk (they go first)
+#   - it has no uncommitted change and no gitignored work file (local/,
+#     .env*, keys), unless it is a review clone (its name ends -opus or
+#     -fable, or its .wt-owner says kind=review): a review's probe tests
+#     and mutants are not kept
+#   - every pull request that holds HEAD is merged or closed; with none,
+#     HEAD is on the default branch, the PR named in .wt-owner (pr=owner/
+#     repo#N) is closed, or nothing in it changed in --scratch-days
+# and for anything else (scratch folder, log, brief):
+#   - nothing in it changed in --scratch-days (default 7)
+#   - it holds at most 50 git checkouts, at any depth; none of them loses a
+#     commit, and none has a linked worktree outside the folder. Their
+#     uncommitted changes are not kept.
+# A symlink is removed only when it is broken.
+#
+# Commits: a checkout has no stash, and HEAD, the HEAD of each of its
+# worktrees and every ref outside refs/remotes (branches, tags, notes) are
+# reachable from a GitHub remote's tracking refs or exist on GitHub. A
+# linked worktree is checked for its HEAD only: the rest of the repository
+# stays with its main checkout. Reflog-only commits (amended or rebased
+# away) are not checked: they are history its author discarded. An entry
+# whose objects another repository in a root borrows (git clone
+# --reference) is kept until that repository goes; never use a folder in a
+# root as --reference for a clone outside the roots.
+#
+# Anything it cannot decide (GitHub unreachable, a remote not on GitHub)
+# is kept and says why. Each GitHub call times out after 30 s; after 3
+# failed calls GitHub is not asked again in that run. A linked worktree is
+# removed with `git worktree remove`, and its branch deleted when its tip
+# is on GitHub (never main or master): that branch lives in the main
+# checkout. With --apply, the summary is appended to
+# ${XDG_STATE_HOME:-~/.local/state}/wt-clean/log and written to .../last;
+# .../started holds the start time of the last run.
+#
+# .wt-owner (optional, key=value lines): kind=review|work, pr=owner/repo#N,
+# by=<agent>, for=<what>. Agents write it when they make a folder.
+#
+# Needs: bash 3.2+, git, gh (signed in), find, du, and timeout or perl.
+# Linux, macOS or WSL.
+
+set -u
+PATH="$PATH:/usr/sbin:/sbin"
+
+APPLY=0
+MIN_AGE_HOURS=24
+SCRATCH_DAYS=7
+GH_TIMEOUT=${WT_CLEAN_GH_TIMEOUT:-30}
+ROOTS=()
+
+usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+ARGS=("$@")
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --apply) APPLY=1 ;;
+    --root) [ $# -ge 2 ] || usage; ROOTS+=("$2"); shift ;;
+    --min-age-hours) [ $# -ge 2 ] || usage; MIN_AGE_HOURS=$2; shift ;;
+    --scratch-days) [ $# -ge 2 ] || usage; SCRATCH_DAYS=$2; shift ;;
+    -h|--help) usage ;;
+    *) echo "wt-clean: unknown argument: $1" >&2; usage ;;
+  esac
+  shift
+done
+
+case "$MIN_AGE_HOURS$SCRATCH_DAYS$GH_TIMEOUT" in *[!0-9]*) echo "wt-clean: ages and timeouts are whole numbers" >&2; exit 1 ;; esac
+
+if [ ${#ROOTS[@]} -eq 0 ]; then
+  list=${WT_CLEAN_ROOTS:-}
+  conf="${XDG_CONFIG_HOME:-$HOME/.config}/wt-clean/config"
+  if [ -z "$list" ] && [ -f "$conf" ]; then
+    list=$(sed -n 's/^ROOTS=//p' "$conf" | tail -n 1)
+  fi
+  [ -n "$list" ] || list="$HOME/VettID/wt"
+  old_ifs=$IFS; IFS=:
+  for r in $list; do ROOTS+=("${r/#\~/$HOME}"); done
+  IFS=$old_ifs
+fi
+
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/wt-clean"
+mkdir -p "$STATE"
+
+# One run at a time: flock where there is one (Linux, WSL), holding the
+# lock outside this process (-o: the commands it runs do not inherit it);
+# else a lock folder holding the runner's pid, written whole with mv.
+# A flock without -o/-E (not util-linux) falls back to the lock folder.
+if [ -z "${WT_CLEAN_LOCKED:-}" ] && command -v flock >/dev/null 2>&1; then
+  flock -n -o -E 75 "$STATE/lock" true 2>/dev/null
+  case $? in
+    0) ;;
+    75) echo "wt-clean: another run is going" >&2; exit 75 ;;
+    *) WT_CLEAN_NO_FLOCK=1 ;;
+  esac
+fi
+if [ -z "${WT_CLEAN_LOCKED:-}" ] && [ -z "${WT_CLEAN_NO_FLOCK:-}" ] && command -v flock >/dev/null 2>&1; then
+  flock -n -o -E 75 "$STATE/lock" env WT_CLEAN_LOCKED=1 bash "$0" ${ARGS[@]+"${ARGS[@]}"}
+  rc=$?
+  [ $rc -eq 75 ] && echo "wt-clean: another run is going" >&2
+  exit $rc
+fi
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/wt-clean.XXXXXX")
+LOCKDIR=""
+cleanup() { rm -rf "$WORK"; [ -n "$LOCKDIR" ] && rm -rf "$LOCKDIR"; }
+trap cleanup EXIT
+if [ -n "${WT_CLEAN_LOCKED:-}" ]; then
+  :
+else
+  if ! mkdir "$STATE/lock.d" 2>/dev/null; then
+    holder=$(cat "$STATE/lock.d/pid" 2>/dev/null)
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+      echo "wt-clean: run $holder is going" >&2; exit 1
+    fi
+    if [ -z "$holder" ] && [ -n "$(find "$STATE/lock.d" -maxdepth 0 -mmin -10 2>/dev/null)" ]; then
+      echo "wt-clean: another run is starting" >&2; exit 1
+    fi
+    rm -rf "$STATE/lock.d"
+    mkdir "$STATE/lock.d" 2>/dev/null || { echo "wt-clean: another run took the lock" >&2; exit 1; }
+  fi
+  LOCKDIR="$STATE/lock.d"
+  echo $$ > "$LOCKDIR/pid.new" && mv "$LOCKDIR/pid.new" "$LOCKDIR/pid"
+fi
+[ "$APPLY" = 1 ] && date -u +%Y-%m-%dT%H:%MZ > "$STATE/started"
+
+MIN_AGE_MIN=$((MIN_AGE_HOURS * 60))
+SCRATCH_MIN=$((SCRATCH_DAYS * 24 * 60))
+
+# Every path a running process uses: working directory and program, one per
+# line with a trailing /, then each command line with a trailing space.
+# PROCS_OK=0 when they cannot be listed: then nothing is removed.
+procs="$WORK/procs"
+PROCS_OK=1
+if [ -d /proc/self ]; then
+  for p in /proc/[0-9]*; do
+    [ "${p#/proc/}" = "$$" ] && continue
+    c=$(readlink "$p/cwd" 2>/dev/null) && printf '%s/\n' "$c"
+    e=$(readlink "$p/exe" 2>/dev/null) && printf '%s/\n' "$e"
+    [ -r "$p/cmdline" ] && { tr '\0' ' ' < "$p/cmdline"; echo; }
+  done > "$procs" 2>/dev/null
+elif command -v lsof >/dev/null 2>&1; then
+  lsof -a -d cwd -Fn 2>/dev/null | sed -n 's/^n\(.*\)/\1\//p' > "$procs"
+  [ -s "$procs" ] || PROCS_OK=0
+  ps -axo command= 2>/dev/null | sed 's/$/ /' >> "$procs"
+else
+  PROCS_OK=0
+fi
+[ -s "$procs" ] || PROCS_OK=0
+[ "$PROCS_OK" = 1 ] || echo "wt-clean: cannot list processes: nothing will be removed" >&2
+
+# Repositories that borrow objects from another (git clone --reference,
+# objects/info/alternates): "<borrowed objects dir>\t<borrower>". An entry
+# whose objects are borrowed by a repository outside it is kept.
+alts="$WORK/alternates"
+: > "$alts"
+borrowers() {
+  find "$1" -maxdepth 8 -path '*/objects/info/alternates' -type f -print0 2>/dev/null |
+    while IFS= read -r -d '' f; do
+      b=${f%/objects/info/alternates}
+      b=${b%/.git}
+      while IFS= read -r a; do
+        [ -n "$a" ] || continue
+        case "$a" in /*) ;; *) a="${f%/info/alternates}/$a" ;; esac
+        a=$(cd "$a" 2>/dev/null && pwd -P) || continue
+        printf '%s\t%s\n' "$a" "$b"
+      done < "$f"
+    done
+}
+borrowed_by() {
+  awk -F '\t' -v d="$1/" 'index($1 "/", d) == 1 && index($2 "/", d) != 1 { print $2; exit }' "$alts"
+}
+
+in_use() { grep -qF -- "$1/" "$procs" || grep -qF -- "$1 " "$procs"; }
+
+# changed_within DIR MINUTES: a file in DIR (not under its .git) changed in
+# the last MINUTES minutes.
+changed_within() {
+  [ -n "$(find "$1" -path "$1/.git" -prune -o -mmin "-$2" -print 2>/dev/null | head -n 1)" ]
+}
+
+size_k() {
+  local k
+  k=$(du -sk -- "$1" 2>/dev/null | awk 'NR==1 {print $1}')
+  case "$k" in ''|*[!0-9]*) k=0 ;; esac
+  echo "$k"
+}
+
+human() {
+  awk -v k="${1:-0}" 'BEGIN {
+    if (k >= 1048576) printf "%.1fG", k/1048576;
+    else if (k >= 1024) printf "%.0fM", k/1024;
+    else printf "%dK", k }'
+}
+
+# gh with a time limit (timeout(1), else a watchdog that kills gh); its
+# stderr goes to $WORK/gh.err. After 3 outages (time-outs, 5xx, network
+# errors) GitHub is taken as down for the run; a 403/404 from one
+# repository is not an outage.
+GH_FAILS=0
+gh_t() {
+  [ "$GH_FAILS" -ge 3 ] && { echo "GitHub taken as down for this run" > "$WORK/gh.err"; return 124; }
+  local rc pid w
+  if command -v timeout >/dev/null 2>&1 && [ -z "${WT_CLEAN_WATCHDOG:-}" ]; then
+    timeout "$GH_TIMEOUT" gh "$@" 2>"$WORK/gh.err"; rc=$?
+  else
+    gh "$@" 2>"$WORK/gh.err" &
+    pid=$!
+    ( sleep "$GH_TIMEOUT"; kill -TERM "$pid" 2>/dev/null; sleep 2; kill -KILL "$pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+    w=$!
+    wait "$pid"; rc=$?
+    kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+    [ $rc -gt 128 ] && rc=124
+  fi
+  return $rc
+}
+gh_failed() {
+  if [ "$1" -eq 124 ] || [ "$1" -eq 137 ] || [ "$1" -eq 143 ] ||
+     grep -qiE 'HTTP 5[0-9][0-9]|timeout|timed out|dial tcp|no such host|connection|EOF|TLS|taken as down' "$WORK/gh.err" 2>/dev/null; then
+    GH_FAILS=$((GH_FAILS + 1))
+  fi
+}
+
+# GitHub "owner/repo" of a checkout, following one local-path remote.
+gh_slug() {
+  local url
+  url=$(git -C "$1" remote get-url origin 2>/dev/null) ||
+    url=$(git -C "$1" remote -v 2>/dev/null | awk 'NR==1 {print $2}')
+  if [ -n "$url" ] && [ -d "$url" ]; then
+    url=$(git -C "$url" remote get-url origin 2>/dev/null)
+  fi
+  case "$url" in
+    *github.com[:/]*) echo "$url" | sed -E 's#.*github\.com[:/]##; s#\.git$##; s#/$##' ;;
+  esac
+}
+
+# gh_commit SLUG SHA: 0 on GitHub, 1 not there, 2 could not tell. Cached.
+gh_commit() {
+  local f="$WORK/c-$(echo "$1" | tr / _)-$2" out rc
+  [ -f "$f" ] && return "$(cat "$f")"
+  out=$(gh_t api "repos/$1/commits/$2" --jq .sha); rc=$?
+  if [ $rc -eq 0 ]; then rc=0
+  elif grep -qE 'HTTP 404|HTTP 422|No commit found' "$WORK/gh.err"; then rc=1
+  else gh_failed $rc; return 2; fi
+  echo $rc > "$f"
+  return $rc
+}
+
+# PR_LIST for SLUG SHA: lines "number state"; returns 2 when GitHub fails.
+gh_prs() {
+  gh_t api "repos/$1/commits/$2/pulls" --jq '.[] | "\(.number) \(.state)"' || return $?
+}
+
+owner_field() { [ -f "$1/.wt-owner" ] && sed -n "s/^$2=//p" "$1/.wt-owner" | tail -n 1; }
+
+is_review() {
+  case "$(basename "$1")" in *-opus|*-fable) return 0 ;; esac
+  [ "$(owner_field "$1" kind)" = review ]
+}
+
+# linked_outside DIR PREFIX: how many of DIR's linked worktrees are on disk
+# outside PREFIX.
+linked_outside() {
+  local w n=0
+  while IFS= read -r w; do
+    [ -n "$w" ] && [ -e "$w" ] || continue
+    case "$w/" in "$2"/*) ;; *) n=$((n + 1)) ;; esac
+  done <<WT
+$(git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | tail -n +2)
+WT
+  echo $n
+}
+
+# commits_safe DIR SCOPE: no commit of DIR is lost when it goes. SCOPE all:
+# no stash; HEAD, every worktree's HEAD and every ref outside refs/remotes
+# reachable from a GitHub remote's tracking refs or on GitHub. SCOPE head:
+# HEAD only (a linked worktree). Otherwise sets REASON and fails.
+commits_safe() {
+  local d=$1 scope=$2 slug tips t c r url
+  slug=$(gh_slug "$d")
+  [ -n "$slug" ] || { REASON="no GitHub remote"; return 1; }
+  local excl=()
+  while read -r r url _; do
+    case "$url" in *github.com[:/]*) excl+=("--remotes=$r") ;; esac
+  done <<RM
+$(git -C "$d" remote -v 2>/dev/null | awk '$3=="(fetch)"')
+RM
+  if [ "$scope" = all ]; then
+    if [ -n "$(git -C "$d" stash list 2>/dev/null | head -n 1)" ]; then REASON="has a stash"; return 1; fi
+    tips=$( { git -C "$d" rev-parse -q --verify HEAD
+              git -C "$d" worktree list --porcelain | sed -n 's/^HEAD //p'
+              git -C "$d" for-each-ref --format='%(refname)' | grep -v '^refs/remotes/' | grep -vx 'refs/stash'
+            } 2>/dev/null | sort -u)
+  else
+    tips=$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null)
+  fi
+  local pending=""
+  for t in $tips; do
+    c=$(git -C "$d" rev-parse -q --verify "$t^{commit}" 2>/dev/null) ||
+      { REASON="cannot read ${t#refs/} as a commit (missing objects?): check by hand"; return 1; }
+    [ -z "$(git -C "$d" rev-list -n 1 "$c" --not ${excl[@]+"${excl[@]}"} 2>/dev/null)" ] || pending="$pending $c"
+  done
+  pending=$(echo $pending | tr ' ' '\n' | sort -u)
+  if [ "$(echo "$pending" | grep -c .)" -gt 50 ]; then REASON="more than 50 refs not on a GitHub branch: check by hand"; return 1; fi
+  for c in $pending; do
+    gh_commit "$slug" "$c"
+    case $? in
+      1) REASON="commit ${c:0:9} is not on GitHub"; return 1 ;;
+      2) REASON="GitHub did not answer for ${c:0:9}"; return 1 ;;
+    esac
+  done
+  return 0
+}
+
+# Gitignored files that are someone's work, not build output.
+ignored_work() {
+  git -C "$1" --no-optional-locks status --porcelain --ignored=matching --untracked-files=normal 2>/dev/null |
+    sed -n 's/^!! //p' | while IFS= read -r f; do
+      case "$f" in
+        local|local/*|*/local/*|.env*|*/.env*|*.pem|*.key|*.p12|*.jks|*.keystore) echo "$f"; break ;;
+      esac
+    done
+}
+
+# Decide one git checkout. Sets VERDICT (remove|keep) and REASON.
+judge_git() {
+  local d=$1 bare=$2 slug prs open closed head def dflt pr n
+  if [ -f "$d/.git" ]; then
+    commits_safe "$d" head || { VERDICT=keep; return; }
+  else
+    # Its linked worktrees hold their commits and index in this repository:
+    # they go first (each is judged on its own), this one on a later run.
+    n=$(linked_outside "$d" "$d")
+    if [ "$n" -gt 0 ]; then VERDICT=keep; REASON="has $n linked worktrees"; return; fi
+    commits_safe "$d" all || { VERDICT=keep; return; }
+  fi
+  slug=$(gh_slug "$d")
+  if [ "$bare" = 0 ] && ! is_review "$d"; then
+    if [ -n "$(git -C "$d" --no-optional-locks status --porcelain --untracked-files=all 2>/dev/null | grep -vE '^\?\? \.wt-(owner|keep)$')" ]; then
+      VERDICT=keep; REASON="uncommitted changes"; return
+    fi
+    local iw
+    iw=$(ignored_work "$d")
+    if [ -n "$iw" ]; then VERDICT=keep; REASON="ignored work file $iw"; return; fi
+  fi
+  [ "$bare" = 1 ] && { VERDICT=remove; REASON="bare repository, every ref on GitHub"; return; }
+  head=$(git -C "$d" rev-parse HEAD 2>/dev/null)
+  prs=$(gh_prs "$slug" "$head") || { gh_failed $?; VERDICT=keep; REASON="GitHub did not answer for its PRs"; return; }
+  open=$(echo "$prs" | awk '$2=="open" {printf "#%s ", $1}')
+  closed=$(echo "$prs" | awk '$2=="closed" {printf "#%s ", $1}')
+  if [ -n "$open" ]; then VERDICT=keep; REASON="PR ${open% } open"; return; fi
+  if [ -n "$closed" ]; then VERDICT=remove; REASON="PR ${closed% } closed"; return; fi
+  def=""
+  for dflt in origin/HEAD origin/main origin/master; do
+    def=$(git -C "$d" rev-parse -q --verify "refs/remotes/$dflt" 2>/dev/null) && break
+  done
+  if [ -n "$def" ] && git -C "$d" merge-base --is-ancestor "$head" "$def" 2>/dev/null; then
+    VERDICT=remove; REASON="on the default branch"; return
+  fi
+  pr=$(owner_field "$d" pr)
+  if [ -n "$pr" ]; then
+    local st
+    st=$(gh_t api "repos/${pr%%#*}/pulls/${pr##*#}" --jq .state) ||
+      { gh_failed $?; VERDICT=keep; REASON="GitHub did not answer for $pr"; return; }
+    if [ "$st" = closed ]; then VERDICT=remove; REASON="PR $pr closed"; else VERDICT=keep; REASON="PR $pr $st"; fi
+    return
+  fi
+  if changed_within "$d" "$SCRATCH_MIN"; then
+    VERDICT=keep; REASON="no PR for HEAD, used in the last ${SCRATCH_DAYS} days"
+  else
+    VERDICT=remove; REASON="no PR for HEAD, idle ${SCRATCH_DAYS}+ days, commits on GitHub"
+  fi
+}
+
+# Every git checkout inside a scratch folder, any depth: "<dir> <0|1 bare>".
+nested_checkouts() {
+  find "$1" -mindepth 1 \( -name .git -print0 -prune \) -o \( -type f -name HEAD -print0 \) 2>/dev/null |
+    while IFS= read -r -d '' g; do
+      case "$g" in "$1"/*) ;; *) echo "odd $g"; continue ;; esac
+      case "$g" in *[[:cntrl:]]*) echo "odd -"; continue ;; esac
+      n=$(dirname "$g")
+      if [ "$(basename "$g")" = .git ]; then echo "0 $n"
+      elif [ -d "$n/objects" ] && [ -d "$n/refs" ]; then echo "1 $n"; fi
+    done
+}
+
+judge_scratch() {
+  local d=$1 list bare n
+  list="$WORK/nested"
+  nested_checkouts "$d" > "$list"
+  if [ "$(grep -c . "$list")" -gt 50 ]; then VERDICT=keep; REASON="holds more than 50 checkouts: check by hand"; return; fi
+  if grep -q '^odd ' "$list"; then VERDICT=keep; REASON="a checkout in it has an odd name: check by hand"; return; fi
+  local line
+  while IFS= read -r line; do
+    bare=${line%% *}; n=${line#* }
+    if [ -f "$n/.git" ]; then
+      commits_safe "$n" head || { VERDICT=keep; REASON="${n#"$d"/}: $REASON: check by hand"; return; }
+    else
+      if [ "$(linked_outside "$n" "$d")" -gt 0 ]; then
+        VERDICT=keep; REASON="${n#"$d"/} has a linked worktree outside: check by hand"; return
+      fi
+      commits_safe "$n" all || { VERDICT=keep; REASON="${n#"$d"/}: $REASON: check by hand"; return; }
+    fi
+  done < "$list"
+  if changed_within "$d" "$SCRATCH_MIN"; then
+    VERDICT=keep; REASON="scratch, used in the last ${SCRATCH_DAYS} days"
+  else
+    VERDICT=remove; REASON="scratch, idle ${SCRATCH_DAYS}+ days"
+  fi
+}
+
+judge() {
+  local d=$1
+  if [ -L "$d" ]; then
+    if [ -e "$d" ]; then VERDICT=keep; REASON="symlink"; else VERDICT=remove; REASON="broken symlink"; fi
+    return
+  fi
+  if [ "$PROCS_OK" != 1 ]; then VERDICT=keep; REASON="cannot list processes"; return; fi
+  if [ -e "$d/.wt-keep" ]; then VERDICT=keep; REASON=".wt-keep"; return; fi
+  if in_use "$d"; then VERDICT=keep; REASON="a process runs in it"; return; fi
+  if changed_within "$d" "$MIN_AGE_MIN"; then VERDICT=keep; REASON="changed in the last ${MIN_AGE_HOURS} h"; return; fi
+  local b
+  b=$(borrowed_by "$d")
+  if [ -n "$b" ]; then VERDICT=keep; REASON="objects borrowed by $b: goes after it"; return; fi
+  if [ -e "$d/.git" ]; then judge_git "$d" 0; return; fi
+  if [ -d "$d" ] && [ -f "$d/HEAD" ] && [ -d "$d/objects" ] && [ -d "$d/refs" ]; then judge_git "$d" 1; return; fi
+  if [ -d "$d" ]; then judge_scratch "$d"; return; fi
+  if changed_within "$d" "$SCRATCH_MIN"; then
+    VERDICT=keep; REASON="scratch, used in the last ${SCRATCH_DAYS} days"
+  else
+    VERDICT=remove; REASON="scratch, idle ${SCRATCH_DAYS}+ days"
+  fi
+}
+
+remove() {
+  local d=$1 common branch g
+  if [ -L "$d" ] || [ ! -d "$d" ]; then rm -f -- "$d"; return; fi
+  if [ -f "$d/.git" ]; then
+    common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+    branch=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null)
+    if [ -n "$common" ] && git --git-dir="$common" worktree remove --force --force "$d" 2>/dev/null; then
+      case "$branch" in
+        ''|main|master) ;;
+        *) git --git-dir="$common" branch -D -- "$branch" >/dev/null 2>&1 || true ;;
+      esac
+      return
+    fi
+    rm -rf -- "$d"
+    [ -n "$common" ] && git --git-dir="$common" worktree prune 2>/dev/null
+    return
+  fi
+  # Worktrees inside a scratch folder: prune their records after removal.
+  find "$d" -mindepth 2 -name .git -type f 2>/dev/null | while IFS= read -r g; do
+    git -C "$(dirname "$g")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null
+  done | sort -u > "$WORK/commons"
+  rm -rf -- "$d"
+  while IFS= read -r g; do
+    [ -d "$g" ] && git --git-dir="$g" worktree prune 2>/dev/null
+  done < "$WORK/commons"
+}
+
+# Borrowers across every root, before anything is removed.
+for root in "${ROOTS[@]}"; do
+  [ -d "$root" ] && borrowers "$(cd "$root" && pwd -P)" >> "$alts"
+done
+
+n_rm=0; k_rm=0; n_keep=0; k_keep=0; n_unsure=0
+for root in "${ROOTS[@]}"; do
+  case "$root" in /*) ;; *) echo "wt-clean: root must be absolute: $root" >&2; continue ;; esac
+  [ -d "$root" ] || { echo "wt-clean: no such root: $root" >&2; continue; }
+  root=$(cd "$root" && pwd -P)
+  if [ "$root" = / ] || [ "$root" = "$(cd "$HOME" && pwd -P)" ]; then
+    echo "wt-clean: refusing root $root" >&2; continue
+  fi
+  if [ ! -f "$root/.wt-root" ]; then
+    echo "wt-clean: refusing root $root: no .wt-root file (install-wt-clean writes it)" >&2; continue
+  fi
+  if [ "$(git -C "$root" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+    echo "wt-clean: refusing root $root: it is inside a git checkout" >&2; continue
+  fi
+  for d in "$root"/* "$root"/.[!.]*; do
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    name=${d#"$root"/}
+    case "$name" in ''|.|..|*/*|.wt-root) continue ;; esac
+    case "$name" in
+      *[[:cntrl:]]*) VERDICT=keep; REASON="odd name: check by hand" ;;
+      *) judge "$d" ;;
+    esac
+    k=$(size_k "$d")
+    if [ "$VERDICT" = remove ]; then
+      n_rm=$((n_rm + 1)); k_rm=$((k_rm + k))
+      [ "$APPLY" = 1 ] && remove "$d"
+    else
+      n_keep=$((n_keep + 1)); k_keep=$((k_keep + k))
+      case "$REASON" in *GitHub*|*"by hand"*|*processes*) n_unsure=$((n_unsure + 1)) ;; esac
+    fi
+    printf '%-6s %7s  %q  (%s)\n' "$VERDICT" "$(human "$k")" "$d" "$REASON"
+  done
+done
+
+host=$(hostname -s 2>/dev/null || hostname)
+if [ "$APPLY" = 1 ]; then did="removed"; else did="would remove"; fi
+summary="wt-clean $host $(date -u +%Y-%m-%dT%H:%MZ): $did $n_rm ($(human $k_rm)), kept $n_keep ($(human $k_keep)), $n_unsure need a look"
+echo "$summary"
+if [ "$APPLY" = 1 ]; then
+  echo "$summary" >> "$STATE/log"
+  echo "$summary" > "$STATE/last"
+fi
+exit 0

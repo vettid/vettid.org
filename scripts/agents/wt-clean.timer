@@ -1,0 +1,12 @@
+# systemd user timer: wt-clean daily at 05:00 local, or at the next start if
+# the machine was off then.
+[Unit]
+Description=Daily wt-clean
+
+[Timer]
+OnCalendar=*-*-* 05:00
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
