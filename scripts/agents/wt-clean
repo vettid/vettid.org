@@ -28,10 +28,12 @@
 #     Bash, MSYS, Cygwin) native processes are listed through PowerShell's
 #     Get-CimInstance Win32_Process: their programs and command lines, not
 #     their working folders; if PowerShell cannot list them, nothing is
-#     removed. Then, just before removing a folder, Windows is asked to
-#     rename it and back: Windows refuses while any process has its
-#     working folder or a file open anywhere inside, and a refused rename
-#     keeps the folder ("in use: Windows refused to rename it")
+#     removed. Then, to remove a folder, it is first renamed to
+#     .wt-removing.<name>.<pid>.<n> in the root, and that is removed:
+#     Windows refuses the rename while any process has its working folder
+#     or a file open anywhere inside, and a refused rename keeps the
+#     folder ("in use: Windows refused to rename it"). A .wt-removing.*
+#     left by a run that could not finish is removed by the next run
 #   - nothing in it changed in the last --min-age-hours (default 24; a
 #     checkout's .git is not counted, git itself touches it)
 #   - no commit would be lost (see "Commits" below)
@@ -47,8 +49,10 @@
 # and for anything else (scratch folder, log, brief):
 #   - nothing in it changed in --scratch-days (default 7)
 #   - it holds at most 50 git checkouts, at any depth; none of them loses a
-#     commit, and none has a linked worktree outside the folder. Their
-#     uncommitted changes are not kept.
+#     commit, and none has a linked worktree outside the folder. In a
+#     review's scratch folder (-opus-scratch, -fable-scratch or .wt-owner
+#     kind=review) their uncommitted changes are not kept; in any other
+#     work folder uncommitted changes and gitignored work files keep it.
 # A symlink is removed only when it is broken and named as a work folder.
 #
 # Commits: a checkout has no stash, and HEAD, the HEAD of each of its
@@ -183,7 +187,7 @@ if [ "$WIN" = 1 ]; then
   # listed. No PowerShell, or an error, means nothing is removed.
   if command -v powershell.exe >/dev/null 2>&1 &&
      powershell.exe -NoProfile -NonInteractive -Command \
-       '$ErrorActionPreference = "Stop"; [Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { if ($_.ExecutablePath) { $_.ExecutablePath + "\" }; if ($_.CommandLine) { $_.CommandLine + " " } }' \
+       '$ErrorActionPreference = "Stop"; [Console]::OutputEncoding = (New-Object System.Text.UTF8Encoding $false); Get-CimInstance Win32_Process | ForEach-Object { if ($_.ExecutablePath) { $_.ExecutablePath + "\" }; if ($_.CommandLine) { $_.CommandLine + " " } }' \
        > "$WORK/winprocs" 2>/dev/null && [ -s "$WORK/winprocs" ]; then
     win_norm < "$WORK/winprocs" > "$procs"
   else
@@ -248,16 +252,29 @@ in_use() {
   grep -qF -- "$d/" "$procs" || grep -qF -- "$d " "$procs"
 }
 
-# win_busy DIR: on Windows, 0 when Windows refuses to rename DIR (a process
-# has its working folder or a file open in it); the rename is undone at
-# once. A rename that cannot be undone also counts as busy (WIN_STUCK).
-WIN_STUCK=""
-win_busy() {
-  local d=$1 t
-  t="$(dirname "$d")/.wt-clean-probe.$$"
-  mv -- "$d" "$t" 2>/dev/null || return 0
-  if ! mv -- "$t" "$d" 2>/dev/null; then WIN_STUCK=$t; return 0; fi
-  return 1
+# win_take DIR: on Windows, move DIR out of reach before it is removed:
+# rename it to an unused .wt-removing.<name>.<pid>.<n> in the same root
+# (a linked worktree through `git worktree move`). Windows refuses the
+# rename while any process has its working folder or a file open
+# anywhere inside: then 1, and DIR stays. On success TOMB names the new
+# path; nothing can reach the old one, so nothing starts in it before
+# the removal.
+TOMB=""
+win_take() {
+  local d=$1 n=0 t common
+  while :; do
+    t="$(dirname "$d")/.wt-removing.$(basename "$d").$$.$n"
+    [ -e "$t" ] || [ -L "$t" ] || break
+    n=$((n + 1))
+  done
+  if [ -f "$d/.git" ]; then
+    common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+    git --git-dir="$common" worktree move "$d" "$t" 2>/dev/null || return 1
+  else
+    mv -T -- "$d" "$t" 2>/dev/null || return 1
+  fi
+  TOMB=$t
+  return 0
 }
 
 # changed_within DIR MINUTES: a file in DIR (not under its .git) changed in
@@ -527,7 +544,7 @@ judge_scratch() {
 is_work_folder() {
   [ -f "$1/.git" ] && return 0
   [ -f "$1/.wt-owner" ] && return 0
-  case "$(basename "$1")" in ?*-opus|?*-fable|?*-scratch|?*-work) return 0 ;; esac
+  case "$(basename "$1")" in ?*-opus|?*-fable|?*-scratch|?*-work|.wt-removing.*) return 0 ;; esac
   return 1
 }
 
@@ -544,6 +561,14 @@ judge() {
     return
   fi
   if [ ! -d "$d" ]; then VERDICT=keep; REASON="not a work folder: a loose file"; return; fi
+  case "$(basename "$d")" in
+    .wt-removing.*)
+      # Judged removable by an earlier run, which could not finish.
+      if [ "$PROCS_OK" != 1 ]; then VERDICT=keep; REASON="cannot list processes"
+      elif in_use "$d"; then VERDICT=keep; REASON="a process runs in it"
+      else VERDICT=remove; REASON="a removal an earlier run did not finish"; fi
+      return ;;
+  esac
   if ! is_work_folder "$d"; then
     VERDICT=keep; REASON="not a work folder: name it <handle>-<role> or add .wt-owner"; return
   fi
@@ -605,6 +630,13 @@ for root in "${ROOTS[@]}"; do
   if [ "$(git -C "$root" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
     echo "wt-clean: refusing root $root: it is inside a git checkout" >&2; continue
   fi
+  case "$root" in
+    /mnt/[a-z]|/mnt/[a-z]/*)
+      if grep -qi microsoft /proc/version 2>/dev/null; then
+        echo "wt-clean: refusing root $root: a Windows drive under WSL, where Windows processes cannot be seen; run wt-clean from Git Bash there" >&2
+        n_unsure=$((n_unsure + 1)); continue
+      fi ;;
+  esac
   bad=""
   for f in CLAUDE.md .mcp.json .claude "$root"/CLAUDE-*.md; do
     f=${f#"$root"/}
@@ -622,21 +654,27 @@ for root in "${ROOTS[@]}"; do
       *[[:cntrl:]]*) VERDICT=keep; REASON="odd name: check by hand" ;;
       *) judge "$d" ;;
     esac
+    case "$REASON" in "not a work folder: name it"*) [ -d "$d/.git" ] && n_main=$((n_main + 1)) ;; esac
+    k=$(size_k "$d")
+    target=$d
     if [ "$VERDICT" = remove ] && [ "$WIN" = 1 ] && [ ! -L "$d" ]; then
       if [ "$APPLY" = 1 ]; then
-        if win_busy "$d"; then
-          VERDICT=keep; REASON="in use: Windows refused to rename it"
-          [ -n "$WIN_STUCK" ] && { REASON="renamed to $WIN_STUCK and could not be renamed back: check by hand"; WIN_STUCK=""; }
-        fi
+        if win_take "$d"; then target=$TOMB
+        else VERDICT=keep; REASON="in use: Windows refused to rename it"; fi
       else
         REASON="$REASON; unless in use"
       fi
     fi
-    case "$REASON" in "not a work folder: name it"*) [ -d "$d/.git" ] && n_main=$((n_main + 1)) ;; esac
-    k=$(size_k "$d")
+    if [ "$VERDICT" = remove ] && [ "$APPLY" = 1 ]; then
+      remove "$target"
+      if [ -e "$target" ] || [ -L "$target" ]; then
+        VERDICT=keep; REASON="$REASON, but removing it did not finish"
+        [ "$target" != "$d" ] && REASON="$REASON (now $(basename "$target"); the next run retries)"
+        REASON="$REASON: check by hand"
+      fi
+    fi
     if [ "$VERDICT" = remove ]; then
       n_rm=$((n_rm + 1)); k_rm=$((k_rm + k))
-      [ "$APPLY" = 1 ] && remove "$d"
     else
       n_keep=$((n_keep + 1)); k_keep=$((k_keep + k))
       case "$REASON" in *GitHub*|*"by hand"*|*processes*|*"refused to rename"*) n_unsure=$((n_unsure + 1)) ;; esac
