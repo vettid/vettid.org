@@ -231,17 +231,17 @@ test('recent changes, .wt-keep and a running process keep a folder', () => {
 });
 
 test('a clone on master with no PR goes; one off master with no PR waits for the scratch age', () => {
-  clone('deploy');
-  const side = clone('side');
+  clone('s37-deploy-work');
+  const side = clone('side-work');
   const a = commit(side, 'a');
   onGitHub(a);
   age(root, 3);
   let r = run('--apply');
-  expect(r.verdict('deploy')).toMatch(/^remove .*on the default branch/);
-  expect(r.verdict('side')).toMatch(/^keep .*no PR for HEAD/);
+  expect(r.verdict('s37-deploy-work')).toMatch(/^remove .*on the default branch/);
+  expect(r.verdict('side-work')).toMatch(/^keep .*no PR for HEAD/);
   age(root, 10);
   r = run('--apply');
-  expect(r.verdict('side')).toMatch(/^remove .*idle 7\+ days/);
+  expect(r.verdict('side-work')).toMatch(/^remove .*idle 7\+ days/);
 });
 
 test('the PR named in .wt-owner decides when no PR holds HEAD', () => {
@@ -273,10 +273,10 @@ test('a linked worktree is removed through git and its branch deleted', () => {
 });
 
 test('a main checkout with linked worktrees elsewhere is kept', () => {
-  const main = clone('main-repo');
+  const main = clone('main-work');
   git(main, 'worktree', 'add', '-q', '-b', 'x', path.join(base, 'elsewhere'));
   age(root, 3);
-  expect(run('--apply').verdict('main-repo')).toMatch(/^keep .*has 1 linked worktrees/);
+  expect(run('--apply').verdict('main-work')).toMatch(/^keep .*has 1 linked worktrees/);
 });
 
 test('a clone whose linked worktree is in the root goes after it, on the next run', () => {
@@ -327,7 +327,7 @@ test('scratch: idle 7 days goes, a nested commit GitHub lacks keeps it', () => {
   fs.writeFileSync(path.join(s3, 'new.log'), 'x\n');
   r = run('--apply');
   expect(r.verdict('r12-opus-scratch')).toMatch(/^remove .*idle 7\+ days/);
-  expect(r.verdict('brief-12.md')).toMatch(/^remove/);
+  expect(r.verdict('brief-12.md')).toMatch(/^keep .*not a work folder: a loose file/);
   expect(r.verdict('r13-opus-scratch')).toMatch(/^keep .*mut: commit .* is not on GitHub: check by hand/);
   expect(r.verdict('r14-opus-scratch')).toMatch(/^keep .*changed in the last 24 h/);
   expect(fs.existsSync(s1)).toBe(false);
@@ -335,10 +335,12 @@ test('scratch: idle 7 days goes, a nested commit GitHub lacks keeps it', () => {
 });
 
 test('a broken symlink goes, a working one stays', () => {
-  fs.symlinkSync(path.join(base, 'gone'), path.join(root, 'dead'));
+  fs.symlinkSync(path.join(base, 'gone'), path.join(root, 'dead-scratch'));
+  fs.symlinkSync(path.join(base, 'gone'), path.join(root, 'data'));
   fs.symlinkSync(base, path.join(root, 'alive'));
   const r = run('--apply');
-  expect(r.verdict('dead')).toMatch(/^remove .*broken symlink/);
+  expect(r.verdict('dead-scratch')).toMatch(/^remove .*broken symlink/);
+  expect(r.verdict('data')).toMatch(/^keep .*not a work folder: a broken symlink/);
   expect(r.verdict('alive')).toMatch(/^keep .*symlink/);
   expect(fs.existsSync(path.join(root, 'alive'))).toBe(true);
 });
@@ -424,7 +426,7 @@ test('a tracking ref of a remote that is not GitHub does not count as on GitHub'
 });
 
 test('ignored work files keep a work clone, not a review clone', () => {
-  for (const name of ['work2', 'r21-opus']) {
+  for (const name of ['w2-work', 'r21-opus']) {
     const d = clone(name);
     fs.writeFileSync(path.join(d, '.gitignore'), 'local/\n');
     git(d, 'add', '.gitignore');
@@ -437,28 +439,28 @@ test('ignored work files keep a work clone, not a review clone', () => {
   }
   age(root, 3);
   const r = run('--apply');
-  expect(r.verdict('work2')).toMatch(/^keep .*ignored work file local/);
+  expect(r.verdict('w2-work')).toMatch(/^keep .*ignored work file local/);
   expect(r.verdict('r21-opus')).toMatch(/^remove/);
 });
 
 test('a name with -opus- in the middle is not a review clone', () => {
-  const d = clone('foo-opus-port');
+  const d = clone('foo-opus-port-work');
   const a = commit(d, 'a');
   onGitHub(a);
   prs(a, '22 closed');
   fs.writeFileSync(path.join(d, 'wip.txt'), 'x\n');
   age(root, 3);
-  expect(run('--apply').verdict('foo-opus-port')).toMatch(/^keep .*uncommitted changes/);
+  expect(run('--apply').verdict('foo-opus-port-work')).toMatch(/^keep .*uncommitted changes/);
 });
 
 test('names with a newline are kept, run nothing and do not stop the run', () => {
   fs.mkdirSync(path.join(root, 'nl\nx'));
   fs.mkdirSync(path.join(root, 'z\nn_rm[$(touch PWNED)]'));
-  fs.mkdirSync(path.join(root, 'zz-after'));
+  fs.mkdirSync(path.join(root, 'zz-after-scratch'));
   age(root, 10);
   const out = execFileSync('bash', [SCRIPT, '--root', root], { env, encoding: 'utf8', cwd: base });
   expect(out).toMatch(/keep .*odd name: check by hand/);
-  expect(out).toMatch(/remove .*zz-after/);
+  expect(out).toMatch(/remove .*zz-after-scratch/);
   expect(out).toMatch(/would remove 1 .*kept 2/);
   expect(fs.existsSync(path.join(base, 'PWNED'))).toBe(false);
 });
@@ -570,7 +572,7 @@ test('a 404 from one repository does not stop GitHub checks for the rest', () =>
   }
   age(root, 3);
   const r = run('--apply');
-  expect(r.verdict('e1-opus')).toMatch(/^keep .*GitHub did not answer for its PRs/);
+  expect(r.verdict('e1-opus')).toMatch(/^keep .*not found on GitHub \(HTTP 404\)/);
   expect(r.verdict('e4-opus')).toMatch(/^remove .*PR #40 closed/);
 });
 
@@ -611,4 +613,311 @@ test('a flock without -o falls back to the lock folder and still runs', () => {
   expect(run('--apply').verdict('r34-opus')).toMatch(/^remove/);
   expect(fs.existsSync(d)).toBe(false);
   expect(fs.existsSync(path.join(base, 'state', 'wt-clean', 'lock.d'))).toBe(false);
+});
+
+test('a main checkout, a plain folder and a loose file are never removed', () => {
+  const main = clone('vettid-android');
+  const a = commit(main, 'a');
+  onGitHub(a);
+  prs(a, '50 closed');
+  fs.mkdirSync(path.join(root, 'notes'));
+  fs.writeFileSync(path.join(root, 'mut.pid'), '1\n');
+  age(root, 30);
+  const r = run('--apply');
+  expect(r.verdict('vettid-android')).toMatch(/^keep .*not a work folder/);
+  expect(r.verdict('notes')).toMatch(/^keep .*not a work folder/);
+  expect(r.verdict('mut.pid')).toMatch(/^keep .*not a work folder: a loose file/);
+  expect(fs.existsSync(main) && fs.existsSync(path.join(root, 'mut.pid'))).toBe(true);
+});
+
+test('a folder with .wt-owner is a work folder whatever its name', () => {
+  const d = clone('plain');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  prs(a, '51 closed');
+  fs.writeFileSync(path.join(d, '.wt-owner'), 'kind=review\n');
+  age(root, 3);
+  expect(run('--apply').verdict('plain')).toMatch(/^remove .*PR #51 closed/);
+});
+
+test('a root holding CLAUDE.md, .mcp.json or .claude is refused', () => {
+  const d = clone('r60-opus');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  prs(a, '60 closed');
+  age(root, 3);
+  for (const marker of ['CLAUDE.md', '.mcp.json', '.claude', 'CLAUDE-local.md']) {
+    const m = path.join(root, marker);
+    if (marker === '.claude') fs.mkdirSync(m); else fs.writeFileSync(m, 'x\n');
+    const out = execFileSync('bash', [SCRIPT, '--root', root, '--apply'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(out).toMatch(/removed 0 .*kept 0 .*1 need a look/);
+    expect(fs.existsSync(d)).toBe(true);
+    fs.rmSync(m, { recursive: true, force: true });
+  }
+});
+
+test('a repository GitHub answers 404 for says so', () => {
+  const d = clone('r61-opus');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  fs.writeFileSync(path.join(fake, `pulls404-${a}`), '');
+  age(root, 3);
+  expect(run('--apply').verdict('r61-opus')).toMatch(/^keep .*repository test\/repo not found on GitHub \(HTTP 404\): check by hand/);
+});
+
+describe('on Windows (Git Bash)', () => {
+  function winRun(): string {
+    return execFileSync('bash', [SCRIPT, '--root', root, '--apply'], {
+      env: { ...env, WT_CLEAN_OS: 'MINGW64_NT-10.0' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  }
+  function done(n: string): string {
+    const d = clone(n);
+    const a = commit(d, 'a');
+    onGitHub(a);
+    prs(a, '70 closed');
+    return d;
+  }
+
+  test('no PowerShell: nothing is removed', () => {
+    const d = done('r70-opus');
+    age(root, 3);
+    // Hide any real powershell.exe: a PATH of the fake bin and the basic tools only.
+    const out = execFileSync('bash', [SCRIPT, '--root', root, '--apply'], {
+      env: { ...env, WT_CLEAN_OS: 'MINGW64_NT-10.0', PATH: `${path.join(base, 'bin')}:/usr/bin:/bin` },
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    expect(out).toMatch(/keep .*cannot list processes/);
+    expect(fs.existsSync(d)).toBe(true);
+  });
+
+  test('PowerShell failing: nothing is removed', () => {
+    const d = done('r71-opus');
+    fs.writeFileSync(path.join(base, 'bin', 'powershell.exe'), '#!/usr/bin/env bash\necho "Get-CimInstance: Access denied" >&2\nexit 1\n', { mode: 0o755 });
+    age(root, 3);
+    expect(winRun()).toMatch(/keep .*cannot list processes/);
+    expect(fs.existsSync(d)).toBe(true);
+  });
+
+  // A fake cygpath maps the folder to C:/W<path>, as MSYS2 maps /home to
+  // C:/msys64/home; PowerShell then reports native Windows forms of it.
+  function nativeForms(...lines: string[]): void {
+    fs.writeFileSync(path.join(base, 'bin', 'cygpath'), '#!/usr/bin/env bash\nprintf "C:/msys64/T/%s\\n" "$(basename "${@: -1}")"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(base, 'bin', 'powershell.exe'),
+      `#!/usr/bin/env bash\ncat <<'PS'\nC:\\Windows\\explorer.exe\\\r\n${lines.join('\r\n')}\r\nPS\n`, { mode: 0o755 });
+  }
+  // The native form shares nothing with the MSYS path but the folder's name.
+  const win = (d: string) => `C:\\MSYS64\\T\\${path.basename(d)}`.toUpperCase();
+
+  test('native programs are matched through drive letters, quotes, ; & and the \\\\?\\ prefix', () => {
+    const ds = ['r72-opus', 'r73-opus', 'r74-opus', 'r75-opus', 'r76-opus'].map(done);
+    const idle = done('r77-opus');
+    nativeForms(
+      `powershell -c Set-Location '${win(ds[0])}'`,
+      `cmd /c cd /d ${win(ds[1])}&&make`,
+      `java -cp a.jar;${win(ds[2])}\\lib\\b.jar Main`,
+      `\\\\?\\${win(ds[3])}\\target\\x.exe\\`,
+      `"${win(ds[4])}\\target\\debug\\probe.exe" --x`,
+    );
+    age(root, 3);
+    const out = winRun();
+    for (let i = 72; i <= 76; i++) expect(out).toMatch(new RegExp(`keep .*r${i}-opus.*a process runs in it`));
+    expect(out).toMatch(/remove .*r77-opus/);
+    expect(ds.every((d) => fs.existsSync(d))).toBe(true);
+    expect(fs.existsSync(idle)).toBe(false);
+  });
+
+  test('a folder Windows will not rename is kept; a dry run says "unless in use"', () => {
+    const busy = done('r78-opus');
+    const free = done('r79-opus');
+    nativeForms();
+    // Windows refuses the rename of a folder a process works in.
+    fs.writeFileSync(path.join(base, 'bin', 'mv'),
+      `#!/usr/bin/env bash\nfor a; do case "$a" in */r78-opus) echo "mv: Permission denied" >&2; exit 1 ;; esac; done\nexec /usr/bin/mv "$@"\n`, { mode: 0o755 });
+    age(root, 3);
+    const dry = execFileSync('bash', [SCRIPT, '--root', root], {
+      env: { ...env, WT_CLEAN_OS: 'MINGW64_NT-10.0' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    expect(dry).toMatch(/remove .*r78-opus.*unless in use/);
+    const out = winRun();
+    expect(out).toMatch(/keep .*r78-opus.*in use: Windows refused to rename it/);
+    expect(out).toMatch(/remove .*r79-opus/);
+    expect(out).toMatch(/1 need a look/);
+    expect(fs.existsSync(busy)).toBe(true);
+    expect(fs.existsSync(free)).toBe(false);
+    expect(fs.readdirSync(root).filter((n) => n.startsWith('.wt-removing'))).toEqual([]);
+  });
+
+  test('a removal that cannot finish leaves a .wt-removing folder, which the next run removes', () => {
+    const d = done('r81-opus');
+    nativeForms();
+    const locked = path.join(d, 'locked');
+    fs.mkdirSync(locked);
+    fs.writeFileSync(path.join(locked, 'f'), 'x\n');
+    age(root, 3);
+    fs.chmodSync(locked, 0o500);
+    try {
+      const out = winRun();
+      expect(out).toMatch(/keep .*r81-opus .*removing it did not finish \(now \.wt-removing\.r81-opus\.\d+\.0; the next run retries\): check by hand/s);
+      expect(fs.existsSync(d)).toBe(false);
+    } finally {
+      for (const n of fs.readdirSync(root).filter((x) => x.startsWith('.wt-removing'))) fs.chmodSync(path.join(root, n, 'locked'), 0o700);
+    }
+    // The partial removal touched it: the next try waits until it is idle again.
+    expect(winRun()).toMatch(/keep .*\.wt-removing\.r81-opus.*someone works in it/);
+    age(root, 3);
+    const out2 = winRun();
+    expect(out2).toMatch(/remove .*\.wt-removing\.r81-opus.*a removal an earlier run did not finish/);
+    expect(fs.readdirSync(root).filter((n) => n.startsWith('.wt-removing'))).toEqual([]);
+  });
+
+  test('a stale .wt-removing name is never reused: the new one gets the next number', () => {
+    const d = done('r82-opus');
+    nativeForms();
+    age(root, 3);
+    // The shell that execs wt-clean keeps its pid: make the name it would pick first.
+    const res = require('node:child_process').spawnSync('bash', ['-c',
+      `mkdir "${root}/.wt-removing.r82-opus.$$.0" && touch "${root}/.wt-removing.r82-opus.$$.0/.wt-keep" && echo $$ > "${base}/pid" && exec bash "${SCRIPT}" --root "${root}" --apply`], {
+      // No flock re-exec, so wt-clean's $$ is the shell's pid.
+      env: { ...env, WT_CLEAN_OS: 'MINGW64_NT-10.0', WT_CLEAN_NO_FLOCK: '1' }, encoding: 'utf8',
+    });
+    const pid = fs.readFileSync(path.join(base, 'pid'), 'utf8').trim();
+    expect(res.stdout).toMatch(/remove .*r82-opus/);
+    expect(fs.existsSync(d)).toBe(false);
+    expect(fs.existsSync(path.join(root, `.wt-removing.r82-opus.${pid}.0`, '.wt-keep'))).toBe(true);
+    expect(res.stdout).toMatch(new RegExp(`keep .*\\.wt-removing\\.r82-opus\\.${pid}\\.0 .*\\.wt-keep`));
+  });
+
+  test('a .wt-removing folder in use is kept, and a retried one keeps its name stem', () => {
+    const d = done('r86-opus');
+    const locked = path.join(d, 'locked');
+    fs.mkdirSync(locked);
+    fs.writeFileSync(path.join(locked, 'f'), 'x\n');
+    nativeForms();
+    age(root, 3);
+    fs.chmodSync(locked, 0o500);
+    const tombs = () => fs.readdirSync(root).filter((x) => x.startsWith('.wt-removing'));
+    try {
+      winRun();
+      winRun();
+      expect(tombs()).toHaveLength(1);
+      expect(tombs()[0]).toMatch(/^\.wt-removing\.r86-opus\.\d+\.0$/);
+      const t = path.join(root, tombs()[0]);
+      nativeForms(`"${win(t)}\\x.exe" --run`);
+      fs.writeFileSync(path.join(base, 'bin', 'cygpath'), '#!/usr/bin/env bash\nprintf "C:/msys64/T/%s\\n" "$(basename "${@: -1}")"\n', { mode: 0o755 });
+      expect(winRun()).toMatch(/keep .*\.wt-removing\.r86-opus.*a process runs in it/);
+      // Someone working in it: a recent change keeps it too.
+      nativeForms();
+      fs.writeFileSync(path.join(t, 'notes.md'), 'x\n');
+      expect(winRun()).toMatch(/keep .*\.wt-removing\.r86-opus.*someone works in it/);
+    } finally {
+      for (const n of tombs()) fs.chmodSync(path.join(root, n, 'locked'), 0o700);
+    }
+  });
+
+  test('a worktree git will not move is kept with that reason', () => {
+    const main = path.join(base, 'main');
+    git(base, 'clone', '-q', upstream, main);
+    git(main, 'remote', 'set-url', 'origin', SLUG_URL);
+    const wt = path.join(root, '87-work');
+    git(main, 'worktree', 'add', '-q', '-b', 'f87', wt);
+    const a = commit(wt, 'f');
+    onGitHub(a);
+    prs(a, '87 closed');
+    git(main, 'worktree', 'lock', wt);
+    nativeForms();
+    age(root, 3);
+    expect(winRun()).toMatch(/keep .*87-work .*git would not move this worktree/);
+    expect(fs.existsSync(wt)).toBe(true);
+  });
+
+  test('a linked worktree is moved through git, then removed and its branch deleted', () => {
+    const main = path.join(base, 'main');
+    git(base, 'clone', '-q', upstream, main);
+    git(main, 'remote', 'set-url', 'origin', SLUG_URL);
+    const wt = path.join(root, '83-work');
+    git(main, 'worktree', 'add', '-q', '-b', 'f83', wt);
+    const a = commit(wt, 'f');
+    onGitHub(a);
+    prs(a, '83 closed');
+    nativeForms();
+    age(root, 3);
+    expect(winRun()).toMatch(/remove .*83-work/);
+    expect(fs.readdirSync(root).filter((n) => n.includes('83-work'))).toEqual([]);
+    expect(git(main, 'worktree', 'list')).not.toContain('83-work');
+    expect(git(main, 'branch', '--list', 'f83')).toBe('');
+  });
+});
+
+test('a work folder keeps a nested checkout\'s uncommitted changes; a review scratch folder does not', () => {
+  for (const name of ['80-work', 'r80-opus-scratch']) {
+    const n = scratchWithClone(name, 'vettid-android');
+    const a = commit(n, 'a');
+    onGitHub(a);
+    fs.writeFileSync(path.join(n, 'wip.kt'), 'x\n');
+  }
+  age(root, 10);
+  const r = run('--apply');
+  expect(r.verdict('80-work')).toMatch(/^keep .*vettid-android: uncommitted changes/);
+  expect(r.verdict('r80-opus-scratch')).toMatch(/^remove/);
+});
+
+test('main checkouts in a root are kept with a warning', () => {
+  clone('vettid-vault');
+  age(root, 3);
+  const res = require('node:child_process').spawnSync('bash', [SCRIPT, '--root', root], { env, encoding: 'utf8' });
+  expect(res.stdout).toMatch(/keep .*vettid-vault .*not a work folder/);
+  expect(res.stderr).toMatch(/warning: 1 main checkouts sit in a work root/);
+});
+
+test('a work folder keeps a nested checkout\'s ignored work file; kind=review scratch does not keep changes', () => {
+  const n = scratchWithClone('84-work', 'app');
+  fs.writeFileSync(path.join(n, '.gitignore'), 'local/\n');
+  git(n, 'add', '.gitignore');
+  git(n, 'commit', '-q', '-m', 'ignore');
+  onGitHub(git(n, 'rev-parse', 'HEAD'));
+  fs.mkdirSync(path.join(n, 'local'));
+  fs.writeFileSync(path.join(n, 'local', 'notes.md'), 'x\n');
+  const m = scratchWithClone('rv85', 'mut');
+  onGitHub(commit(m, 'a'));
+  fs.writeFileSync(path.join(m, 'mutant.go'), 'x\n');
+  fs.writeFileSync(path.join(root, 'rv85', '.wt-owner'), 'kind=review\n');
+  age(root, 10);
+  const r = run('--apply');
+  expect(r.verdict('84-work')).toMatch(/^keep .*app: ignored work file local/);
+  expect(r.verdict('rv85')).toMatch(/^remove/);
+});
+
+test('a broken symlink named -fable goes', () => {
+  fs.symlinkSync(path.join(base, 'gone'), path.join(root, 'x-fable'));
+  expect(run('--apply').verdict('x-fable')).toMatch(/^remove .*broken symlink/);
+});
+
+test('on Linux a folder named .wt-removing.* is not a tombstone', () => {
+  const t = path.join(root, '.wt-removing.mine.1.0');
+  fs.mkdirSync(t);
+  fs.writeFileSync(path.join(t, 'notes'), 'x\n');
+  age(root, 30);
+  expect(run('--apply').verdict('.wt-removing.mine.1.0')).toMatch(/^keep .*not a work folder/);
+  expect(fs.existsSync(t)).toBe(true);
+});
+
+test('on Linux a removal that cannot finish is reported, not counted as removed', () => {
+  const d = clone('r88-opus');
+  const a = commit(d, 'a');
+  onGitHub(a);
+  prs(a, '88 closed');
+  const locked = path.join(d, 'locked');
+  fs.mkdirSync(locked);
+  fs.writeFileSync(path.join(locked, 'f'), 'x\n');
+  age(root, 3);
+  fs.chmodSync(locked, 0o500);
+  try {
+    const out = run('--apply').out;
+    expect(out).toMatch(/keep .*r88-opus .*PR #88 closed, but removing it did not finish: check by hand/);
+    expect(out).not.toMatch(/next run retries/);
+    expect(out).toMatch(/removed 0 /);
+  } finally {
+    fs.chmodSync(locked, 0o700);
+  }
 });
