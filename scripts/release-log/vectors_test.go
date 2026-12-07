@@ -310,11 +310,16 @@ func checkpoint(note, host string, noteKeyID []byte, logKey *ecdsa.PublicKey, si
 			fail("checkpoint_malformed")
 		}
 	}
+	// The size and the root are compared each where it parses: one
+	// malformed line does not hide a mismatch in the other.
 	cpSize, err := strconv.ParseUint(lines[1], 10, 64)
-	cpRoot, err2 := base64.StdEncoding.Strict().DecodeString(lines[2])
-	if err != nil || err2 != nil || len(cpRoot) != 32 || strconv.FormatUint(cpSize, 10) != lines[1] {
+	sizeOK := err == nil && strconv.FormatUint(cpSize, 10) == lines[1]
+	cpRoot, err := base64.StdEncoding.Strict().DecodeString(lines[2])
+	rootOK := err == nil && len(cpRoot) == 32
+	if !sizeOK || !rootOK {
 		fail("checkpoint_malformed")
-	} else if cpSize != size || !bytes.Equal(cpRoot, root) {
+	}
+	if (sizeOK && cpSize != size) || (rootOK && !bytes.Equal(cpRoot, root)) {
 		fail("proof_checkpoint_mismatch")
 	}
 	var match [][]byte
@@ -330,14 +335,17 @@ func checkpoint(note, host string, noteKeyID []byte, logKey *ecdsa.PublicKey, si
 			match = append(match, raw[4:])
 		}
 	}
-	switch {
-	case len(match) == 0:
+	if len(match) == 0 {
 		fail("checkpoint_no_signature")
-	case len(match) > 1:
+	}
+	if len(match) > 1 {
 		fail("checkpoint_duplicate_signature")
-	default:
-		th := sha256.Sum256([]byte(text))
-		if !ecdsa.VerifyASN1(logKey, th[:], match[0]) {
+	}
+	// Every matching line is verified, so two lines are refused for being
+	// two, and a bad one among them shows too.
+	th := sha256.Sum256([]byte(text))
+	for _, sig := range match {
+		if !ecdsa.VerifyASN1(logKey, th[:], sig) {
 			fail("checkpoint_no_signature")
 		}
 	}
@@ -455,6 +463,43 @@ func TestEntryShape(t *testing.T) {
 		}
 		ip := e.InclusionProof
 		leaf := rfc6962.DefaultHasher.HashLeaf(e.CanonicalizedBody)
+
+		// High s on the log's signatures in log-signatures-high-s only; low s
+		// on every envelope signature.
+		highS := v.File == "mutation/log-signatures-high-s.json"
+		for _, ls := range logSignatures(t, ip.Checkpoint.Envelope, e.InclusionPromise.SignedEntryTimestamp) {
+			if isHighS(t, ls) != highS {
+				t.Errorf("%s: a log signature's s is high: %v, want %v", v.File, !highS, highS)
+			}
+		}
+		env := b.GetDsseEnvelope()
+		for _, es := range env.Signatures {
+			if isHighS(t, es.Sig) {
+				t.Errorf("%s: an envelope signature has a high s", v.File)
+			}
+		}
+		// keyid and hint are set in envelope-keyid-and-hint only.
+		hasKeyidHint := env.Signatures[0].Keyid != "" && b.GetVerificationMaterial().GetPublicKey().GetHint() != ""
+		noKeyidHint := env.Signatures[0].Keyid == "" && b.GetVerificationMaterial().GetPublicKey().GetHint() == ""
+		if v.File == "mutation/envelope-keyid-and-hint.json" {
+			if !hasKeyidHint {
+				t.Errorf("%s: no keyid or no hint", v.File)
+			}
+		} else if !noKeyidHint {
+			t.Errorf("%s: a keyid or a hint", v.File)
+		}
+		// entry-api-version's body and kindVersion are both 0.0.2.
+		wantVersion := "0.0.1"
+		if v.File == "mutation/entry-api-version.json" {
+			wantVersion = "0.0.2"
+		}
+		var bd struct {
+			APIVersion string `json:"apiVersion"`
+		}
+		_ = json.Unmarshal(e.CanonicalizedBody, &bd)
+		if bd.APIVersion != wantVersion || e.KindVersion.Version != wantVersion || e.KindVersion.Kind != "dsse" {
+			t.Errorf("%s: body apiVersion %s, kindVersion %s %s, want dsse %s", v.File, bd.APIVersion, e.KindVersion.Kind, e.KindVersion.Version, wantVersion)
+		}
 		if v.File == "mutation/proof-other-size.json" {
 			// The same path also verifies at the checkpoint's size (7), so an
 			// app that ignores the proof's own size passes inclusion and must
@@ -468,6 +513,64 @@ func TestEntryShape(t *testing.T) {
 				t.Errorf("proof-other-size: the path does not verify at the checkpoint's size: %v", err)
 			}
 		}
+	}
+}
+
+// logSignatures returns the DER signatures of a checkpoint's signature
+// lines (after the 4-byte key ID) and the SET.
+func logSignatures(t *testing.T, note string, set []byte) [][]byte {
+	t.Helper()
+	_, sigs, _ := strings.Cut(note, "\n\n")
+	out := [][]byte{set}
+	for _, l := range strings.Split(strings.TrimSuffix(sigs, "\n"), "\n") {
+		f := strings.Fields(l)
+		raw, err := base64.StdEncoding.DecodeString(f[len(f)-1])
+		if err != nil || len(raw) < 5 {
+			t.Fatalf("signature line %q", l)
+		}
+		out = append(out, raw[4:])
+	}
+	return out
+}
+
+func isHighS(t *testing.T, der []byte) bool {
+	t.Helper()
+	var sig ecdsaSig
+	if rest, err := asn1.Unmarshal(der, &sig); err != nil || len(rest) != 0 {
+		t.Fatalf("not DER: %x", der)
+	}
+	return sig.S.Cmp(new(big.Int).Rsh(p256.Params().N, 1)) > 0
+}
+
+// Two matching lines that both fail to verify: refused as two, and as
+// unverified (each matching line is verified).
+func TestTwoInvalidSignatureLines(t *testing.T) {
+	c, tlogs := loadSetting(t)
+	raw, err := os.ReadFile(filepath.Join(dir, "mutation", "checkpoint-two-signatures.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d servedDoc
+	_ = json.Unmarshal(raw, &d)
+	braw, _ := base64.StdEncoding.DecodeString(d.Tlog)
+	var b map[string]any
+	_ = json.Unmarshal(braw, &b)
+	cp := b["verificationMaterial"].(map[string]any)["tlogEntries"].([]any)[0].(map[string]any)["inclusionProof"].(map[string]any)["checkpoint"].(map[string]any)
+	text, sigs, _ := strings.Cut(cp["envelope"].(string), "\n\n")
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSuffix(sigs, "\n"), "\n") {
+		f := strings.Fields(l)
+		sb, _ := base64.StdEncoding.DecodeString(f[len(f)-1])
+		sb[len(sb)-1] ^= 1 // breaks the DER signature's last byte
+		f[len(f)-1] = base64.StdEncoding.EncodeToString(sb)
+		lines = append(lines, strings.Join(f, " "))
+	}
+	cp["envelope"] = text + "\n\n" + strings.Join(lines, "\n") + "\n"
+	nb, _ := json.Marshal(b)
+	d.Tlog = base64.StdEncoding.EncodeToString(nb)
+	doc, _ := json.Marshal(d)
+	if got := strings.Join(refCheckAll(doc, c, tlogs), ","); got != "checkpoint_no_signature,checkpoint_duplicate_signature" && got != "checkpoint_duplicate_signature,checkpoint_no_signature" {
+		t.Errorf("two invalid matching lines: %q", got)
 	}
 }
 

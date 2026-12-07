@@ -10,7 +10,7 @@ Every vector here is **mutation-only**: validly signed under the synthetic test 
 
 **The private keys in `synthetic/keys/` are TEST-ONLY.** They are committed so the vectors can be regenerated; they protect nothing, and were made for this directory alone (`go run . -init-keys`, Go's `crypto/ecdsa` with the system's random source). They are never a Sigstore or VettID key. The synthetic keys and root exist in test sources only:
 
-- `check:manifest` refuses any file under `vault/release-log/` and any `manifestKeys` key in `lib/config.ts` that is, or contains, the synthetic TrustedRoot (its bytes, or the same JSON reformatted or escaped) or any public key here (VAULT-RELEASES §7.1). A key is found as its SubjectPublicKeyInfo DER, its raw 65-byte EC point or its x coordinate, each as bytes or in base64, base64url or hex, in the file's text and in every JSON string after unescaping, inside any base64, hex or PEM those hold, and as a JWK `x`. Every entry under `vault/release-log/` must be a regular file or a folder (no symlinks), and every file there but `vault/release-log/SOURCE.md` must be JSON;
+- `check:manifest` refuses any file under `vault/release-log/` and any `manifestKeys` key in `lib/config.ts` that is, or contains, the synthetic TrustedRoot (its bytes, or the same JSON reformatted or escaped) or any public key here (VAULT-RELEASES §7.1). A key is found as its SubjectPublicKeyInfo DER, its raw 65-byte EC point or its x coordinate, each as bytes or in base64, base64url or hex, in the file's text and in every JSON string literal after unescaping (repeated members' values included), also with every character outside the base64 and base64url alphabets removed, inside any base64, hex or PEM those hold, and as a JWK `x`. Every entry under `vault/release-log/` must be a regular file or a folder (no symlinks), and every file there but `vault/release-log/SOURCE.md` must be JSON with no backslash and no member name repeated in one object;
 - each app's CI fails a shipped build (release or staging) that contains any of them, scanning for each public key as raw bytes, SPKI DER, base64 and hex, and for the root's bytes. That scan is a backstop: the real control is the positive pins (the bundled root is a file of `vault/release-log/<channel>/`, the manifest keys are `manifestKeys`).
 
 | Key (ECDSA P-256) | Role | ID |
@@ -40,7 +40,7 @@ Every entry is a Rekor v1 `dsse` 0.0.1 entry at global index 1000004, index 4 of
 
 `message_text` is VAULT-MESSAGING §11.10.1's wording for the message. The string an app displays is its plan's approved text for the key (ANDROID-PLAN's string table at `release_log_update_app` and `release_log_failed`; IOS-PLAN likewise), which adds a sentence; a test asserts the key.
 
-`acceptable_reasons` lists the reasons an app may give for a vector: `reason` first, then any other the spec does not rule out, where it does not order the rules. `entry-other-host` also accepts `log_unknown`, and `checkpoint-size-not-decimal` also accepts `proof_checkpoint_mismatch` (an app that compares the size line before parsing it). `log_unknown` and `log_not_accepted` differ only for diagnostics: both show "Update the app".
+`acceptable_reasons` lists the reasons an app may give for a vector: `reason` first, then any other the spec does not rule out, where it does not order the rules. `entry-other-host` also accepts `log_unknown`; `checkpoint-size-not-decimal` also accepts `proof_checkpoint_mismatch` (an app that compares the size line before parsing it); `checkpoint-origin-tree-id-not-decimal` and `checkpoint-origin-no-tree-id` also accept `checkpoint_malformed` (an app that parses the origin's tree ID with the note). `log_unknown` and `log_not_accepted` differ only for diagnostics: both show "Update the app".
 
 **Single fault.** Each failing vector breaks exactly one rule. CI checks this with a reference check that collects every rule a document breaks (`scripts/release-log/vectors_test.go`, `refCheckAll`): the set must be exactly `{reason}`, and empty for a passing vector.
 
@@ -89,7 +89,7 @@ The spec names the check's steps and the two messages, not reason strings. The r
 | `mutation/entry-other-host.json` | mutation-only | a valid v1 entry from a log the root lists at another host (https://rekor.other.test), not the channel's | fail: `log_not_accepted`, `release_log_update_app` | `45e9f9c3165aa79d62f34b8547dee509e724197b45ddd3a1bbf7704bcf2e9ad6` |
 | `mutation/envelope-keyid-and-hint.json` | mutation-only | an envelope signature with a non-empty `keyid` and a bundle `publicKey.hint`, both of which the check ignores: passes | pass | `db6c0614fdfea3a679a29b72b3cef2cf286456e46c0143af472720bd0481fce2` |
 | `mutation/envelope-other-payload-type.json` | mutation-only | an envelope (and entry) with payloadType application/vnd.in-toto+json, validly signed over PAE with that type and validly logged | fail: `envelope_payload_type`, `release_log_failed` | `f0a1e2bdee79bcf070d90dd4f9bd8e600b4df55db60c702cbd2316584c3722a0` |
-| `mutation/expected.json` | mutation-only | every vector's expected result | - | `79e37e238ce0b51302d35dde67960be365331fa0c31e85546a55f24e7a49faa6` |
+| `mutation/expected.json` | mutation-only | every vector's expected result | - | `fb56f857d903b0f05b6c5b12f21f3f1d07e808a562f7d99ad0ced4ef18edce17` |
 | `mutation/log-key-expired.json` | mutation-only | a valid entry from a log the root lists at the channel's host, whose key's validFor.end (2025-06-01T00:00:00Z) is before the entry's integratedTime | fail: `log_key_not_valid`, `release_log_failed` | `8bcab87bcd02a634f7515898bb34788abf7e022c7c6d5ef1cd4391491b3c9ce1` |
 | `mutation/log-signatures-high-s.json` | mutation-only | the checkpoint's and the SET's signatures with a high s (valid ECDSA; the spec requires low s only of `sig` and the envelope, and live log signatures can be high s): passes | pass | `f2543ab3a8add6a97ff13c67948b7b244b1265d69716b64ab764351184ea7f04` |
 | `mutation/positive.json` | mutation-only | a good served document under the synthetic root and keys: passes | pass | `d522933e4cddaf4a899c08c2cd75a7dc1bb2b25298e91d66714f1b178dac3ad0` |
@@ -111,6 +111,10 @@ The spec names the check's steps and the two messages, not reason strings. The r
 | `synthetic/keys/unpinned-log.key.pem` | mutation-only | TEST-ONLY private key, PKCS#8 | - | `26824cfb696718da43815517012601333d3c5a4d2109e27327ff5d4081988ffe` |
 | `synthetic/keys/unpinned-log.pub.pem` | mutation-only | its public key, SPKI | - | `82fa0618df999eaef9548b2bef30e10565263d694d26c5a11de6eaba8486769a` |
 | `synthetic/trusted_root.json` | mutation-only | the synthetic TrustedRoot (TEST-ONLY) | - | `7fa39791539744226eb1207c73fdac75500cf909f7703462b510ad489816385c` |
+
+## Open
+
+- Whether a size line with a leading zero (`08`) must be refused is a spec question. The reference check refuses it as `checkpoint_malformed`; no vector has one.
 
 ## Live vectors: not yet
 

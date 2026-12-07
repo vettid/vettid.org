@@ -126,7 +126,17 @@ export function syntheticIn(bytes: Buffer, m: SyntheticMaterial): string[] {
     const strings: string[] = [];
     const objects: Record<string, unknown>[] = [];
     walk(doc.value, strings, objects);
-    for (const s of strings) scanBytes(Buffer.from(s, 'utf8'), m, found, 2);
+    // Also every literal in the text: a repeated member's dropped value.
+    strings.push(...scanJSONText(new TextDecoder().decode(bytes)).literals);
+    for (const s of strings) {
+      scanBytes(Buffer.from(s, 'utf8'), m, found, 2);
+      // Junk inside base64 (dots, '=' mid-string): decode with everything else removed.
+      const cleaned = s.replace(/[^A-Za-z0-9+/_-]/g, '');
+      if (cleaned !== s && cleaned.length >= 16) {
+        scanBytes(Buffer.from(cleaned, 'utf8'), m, found, 0);
+        scanBytes(Buffer.from(cleaned, 'base64'), m, found, 1);
+      }
+    }
     for (const o of objects) {
       if (typeof o.x !== 'string') continue;
       const x = Buffer.from(o.x, 'base64url');
@@ -144,6 +154,49 @@ function parseJSON(b: Buffer): { ok: true; value: unknown } | { ok: false } {
   }
 }
 
+/**
+ * The member names an object of a JSON text repeats, by a small scan of
+ * the text (JSON.parse keeps the last and hides the others). `text` is
+ * valid JSON.
+ */
+export function duplicateMembers(text: string): string[] {
+  return scanJSONText(text).dups;
+}
+
+/**
+ * Every string literal of a JSON text, decoded, including the values of
+ * repeated members that JSON.parse drops, and the repeated member names.
+ */
+function scanJSONText(text: string): { dups: string[]; literals: string[] } {
+  const dups: string[] = [];
+  const literals: string[] = [];
+  const stack: { keys: Set<string> | null; expectKey: boolean }[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      const lit = JSON.parse(text.slice(i, j + 1)) as string;
+      literals.push(lit);
+      const top = stack[stack.length - 1];
+      if (top?.keys && top.expectKey) {
+        const name = lit;
+        if (top.keys.has(name)) dups.push(name);
+        top.keys.add(name);
+        top.expectKey = false;
+      }
+      i = j;
+    } else if (c === '{') stack.push({ keys: new Set(), expectKey: true });
+    else if (c === '[') stack.push({ keys: null, expectKey: false });
+    else if (c === '}' || c === ']') stack.pop();
+    else if (c === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.keys) top.expectKey = true;
+    }
+  }
+  return { dups, literals };
+}
+
 /** The one file under vault/release-log/ that is not JSON: the notes on where the roots come from. */
 export const RELEASE_LOG_NOTES = 'vault/release-log/SOURCE.md';
 
@@ -152,7 +205,8 @@ export type Entry = { path: string; bytes: Buffer } | { path: string; other: str
 
 /**
  * The problems: each entry (path relative to the repository) that is not
- * a regular file or a folder, that is not JSON (but RELEASE_LOG_NOTES), or
+ * a regular file or a folder, that is not JSON (but RELEASE_LOG_NOTES) or
+ * holds a backslash or a repeated member name, or
  * that is or contains synthetic material, and each pinned manifest key
  * (SPKI, base64) that is or contains synthetic material.
  */
@@ -167,7 +221,14 @@ export function syntheticProblems(
       out.push(`${f.path} is a ${f.other}: only regular files and folders may be under vault/release-log/`);
       continue;
     }
-    if (f.path !== RELEASE_LOG_NOTES && !parseJSON(f.bytes).ok) out.push(`${f.path} is not JSON: every file under vault/release-log/ but ${RELEASE_LOG_NOTES} is a TrustedRoot`);
+    if (f.path !== RELEASE_LOG_NOTES) {
+      if (!parseJSON(f.bytes).ok) out.push(`${f.path} is not JSON: every file under vault/release-log/ but ${RELEASE_LOG_NOTES} is a TrustedRoot`);
+      else {
+        // A TrustedRoot needs neither an escape nor a repeated member; either could hide synthetic material from a reader.
+        if (f.bytes.includes(0x5c)) out.push(`${f.path} contains a backslash: a TrustedRoot under vault/release-log/ has no JSON escapes`);
+        for (const d of duplicateMembers(f.bytes.toString('utf8'))) out.push(`${f.path} repeats the member "${d}" in one object`);
+      }
+    }
     for (const what of syntheticIn(f.bytes, m)) out.push(`${f.path} contains ${what} (test-only, testdata/release-log/): it must never be a pinned root`);
   }
   for (const c of manifestKeys) {

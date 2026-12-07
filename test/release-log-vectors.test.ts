@@ -10,7 +10,7 @@ import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { CHANNELS } from '../lib/vault/release-list';
 import { channelVault } from '../lib/config';
 import { verifyServed, keyId } from '../lambda/shared/manifest';
-import { Entry, filesUnder, readSyntheticMaterial, syntheticIn, syntheticProblems } from '../lib/vault/release-log-synthetic';
+import { Entry, duplicateMembers, filesUnder, readSyntheticMaterial, syntheticIn, syntheticProblems } from '../lib/vault/release-log-synthetic';
 import * as os from 'os';
 
 const ROOT = path.join(__dirname, '..');
@@ -210,5 +210,54 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
+  });
+  describe('duplicate members, backslashes and junk', () => {
+    const real = stagingRoot.toString('utf8');
+    const synthB64 = key('test-log').toString('base64');
+    const realB64 = JSON.parse(real).tlogs[0].publicKey.rawBytes as string;
+    const problems = (text: string) => syntheticProblems(fileEntry(Buffer.from(text)), [], m);
+
+    test('the real staging root has no backslash and no repeated member', () => {
+      expect(stagingRoot.includes(0x5c)).toBe(false);
+      expect(problems(real)).toEqual([]);
+    });
+
+    test('two rawBytes, the synthetic one escaped first and the real one second, is refused', () => {
+      const esc = [...synthB64].map((c) => `\\u00${c.charCodeAt(0).toString(16).padStart(2, '0')}`).join('');
+      const text = real.replace(`"rawBytes": "${realB64}"`, `"rawBytes": "${esc}", "rawBytes": "${realB64}"`);
+      expect(JSON.parse(text).tlogs[0].publicKey.rawBytes).toBe(realB64); // JSON.parse keeps the last
+      const p = problems(text);
+      expect(p).toContain('vault/release-log/staging/x.json contains a backslash: a TrustedRoot under vault/release-log/ has no JSON escapes');
+      expect(p).toContain('vault/release-log/staging/x.json repeats the member "rawBytes" in one object');
+      expect(p.join('\n')).toMatch(/the synthetic key test-log\.pub\.pem/);
+    });
+
+    test('two rawBytes without escapes is refused', () => {
+      const text = real.replace(`"rawBytes": "${realB64}"`, `"rawBytes": "${synthB64}", "rawBytes": "${realB64}"`);
+      expect(problems(text)).toContain('vault/release-log/staging/x.json repeats the member "rawBytes" in one object');
+    });
+
+    test('two tlogs members is refused', () => {
+      const text = real.replace('"tlogs": [', `"tlogs": [], "tlogs": [`);
+      expect(problems(text)).toEqual(['vault/release-log/staging/x.json repeats the member "tlogs" in one object']);
+    });
+
+    test('one backslash anywhere is refused', () => {
+      const text = real.replace('"https://rekor.sigstage.dev"', '"https:\\/\\/rekor.sigstage.dev"');
+      expect(JSON.parse(text)).toEqual(JSON.parse(real));
+      expect(problems(text)).toEqual(['vault/release-log/staging/x.json contains a backslash: a TrustedRoot under vault/release-log/ has no JSON escapes']);
+    });
+
+    test('the same member name in different objects is fine', () => {
+      expect(duplicateMembers('{"a":{"x":1},"b":{"x":2},"c":[{"x":1},{"x":2}]}')).toEqual([]);
+      expect(duplicateMembers('{"a":"\\"a\\"","a":1}')).toEqual(['a']);
+    });
+
+    test('a key with dots and "=" every 12 characters inside a string is refused', () => {
+      const junk = synthB64.replace(/(.{12})/g, '$1.=');
+      expect(junk).not.toContain(synthB64.slice(0, 13));
+      const text = JSON.stringify({ tlogs: [{ publicKey: { rawBytes: junk } }] });
+      expect(syntheticIn(Buffer.from(text), m)).toEqual(['the synthetic key test-log.pub.pem']);
+    });
   });
 });

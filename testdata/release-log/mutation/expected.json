@@ -236,7 +236,8 @@
       "result": "fail",
       "reason": "checkpoint_origin",
       "acceptable_reasons": [
-        "checkpoint_origin"
+        "checkpoint_origin",
+        "checkpoint_malformed"
       ],
       "message": "release_log_failed",
       "message_text": "VettID's release list could not be checked against the public log",
@@ -249,7 +250,8 @@
       "result": "fail",
       "reason": "checkpoint_origin",
       "acceptable_reasons": [
-        "checkpoint_origin"
+        "checkpoint_origin",
+        "checkpoint_malformed"
       ],
       "message": "release_log_failed",
       "message_text": "VettID's release list could not be checked against the public log",
