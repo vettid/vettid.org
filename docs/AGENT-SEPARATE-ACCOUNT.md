@@ -1,15 +1,60 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
-version: 0.1.6
-date: 2026-12-07
+version: 0.1.7
+date: 2026-12-08
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.26) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
-  - VAULT-MESSAGING.md (0.93.2) §10.11 "Ways to use a secret"
+  - AGENT-PLAN.md (0.1.27) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.7: 2026-12-08, erratum, the lead's call and owner decisions a
+    and b (GC #24013, #24113), for the owner's approval (from the blind
+    reviews of vettid/vettid-agent#87 and two rounds on
+    vettid/vettid.org#729, and the measurements in
+    vettid/vettid-agent#88). §3 (c) and (f): the launcher opens `cwd`
+    once with a stated mask and sharing and duplicates it into the
+    suspended program with `FILE_TRAVERSE|FILE_READ_ATTRIBUTES|SYNCHRONIZE`
+    after an `AccessCheck` of those rights with the program's token, so
+    the folder stays held through the program's start; the launcher's
+    own hold ended at its exit, and a rename let the program start in
+    another folder (measured). The folder and every folder above it
+    cannot be renamed, moved or deleted while the handle is open. An
+    empty folder turned into a junction in place, before the start or
+    during the run, is not stopped (measured), so the service checks
+    the folder through the held handle before the resume (the service
+    cannot open a member folder by path), reads the program's working
+    folder after it with an exact compare under one 2 s deadline,
+    ending the run on a mismatch, and reads the folder again at the
+    run's end. The residual is stated plainly: for the rest of the run
+    the program's children and path-based reads may work in the
+    junction's target with the run's secret in hand; where the folder's
+    list lets the same people add files it adds no new person beyond
+    §6's steering residual (a member-made list granting attribute writes
+    alone adds that person). A `stdin` secret is written
+    only after the check after the resume. The report adds `cwd`'s file
+    id and the handle's value. The service's entry on the program's
+    process gains `PROCESS_VM_READ` and `PROCESS_DUP_HANDLE`. A failed
+    duplicate is "the start"; the checks are "the resume". A match
+    after the resume says only where the program was when the service
+    looked; a program refused after it started is said to have run.
+    Two new texts, approved by the owner (GC #24165; AGENT-PLAN §11).
+    The prevention (owner decision a, GC #24192, measured in
+    vettid/vettid-agent#89): the launcher holds one entry inside `cwd`
+    (`.git` first, then other subfolders, then folders tools rebuild,
+    then files; never a reparse point), duplicated into the program and
+    kept by the service from check (1) to the run's end, so the folder
+    cannot be emptied and so cannot become a junction; a folder with
+    nothing to hold (empty, not listable, or only reparse points in a listing read to its end) keeps the checks
+    and the residual; a folder with entries none of which can be held
+    refuses the run: "the working folder in use" when one or more is
+    held open by someone else (owner decision a, GC #24215), "the
+    working folder not openable" when none is (owner decision a, GC
+    #24385). The loader's
+    handle tag does not hold and is not used. §2's step order
+    says where the checks run.
   - 0.1.6: 2026-12-01/07, erratum from what the CI probe measured on
     windows-2025 (vettid/vettid-agent#77, each claim with its baseline
     and controls; this path at 1edfce7, Ground Control #22418) and the
@@ -498,13 +543,19 @@ in this mode.
     `key/` entry removal for the runner-owned key file, checks that the
     reported SID equals the one it read from the token, that the job
     holds exactly the program, and the program's thread and image,
-    runs the last hive check (step 6), grants the secret **last**, by its way, and resumes the program.
+    runs the last hive check (step 6), checks the working folder
+    again through the held handle (0.1.7, §3 (c)), grants the secret
+    **last**, by its way, and resumes the program; then it reads the
+    program's working folder once the loader has set it, and ends the
+    run on a mismatch or a failed read (§3 (c)); a match says only
+    where the program was when the service looked.
     **The secret, by the way it is used:**
     - **`file`:** the service adds the SID's entry to `secret/` and
       its file **as the last step before its `ResumeThread`** (or
       writes the file then); the launcher never needs it;
     - **`stdin`:** the service writes the program's standard input
-      only **after** the program's resume; the launcher never needs
+      only **after** the program's resume and (0.1.7) the
+      working-folder check after it (§3 (c)); the launcher never needs
       it;
     - **the runner-owned key file** (Windows, for a `file` secret the
       item's binding marks as an ssh key; below, "Files a run
@@ -1231,7 +1282,8 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   program failed). Any other logon of the runner holds a different
   logon SID and gets no open of the launcher (measured: every open
   refused at every stage). The token lock is kept as a second barrier.
-  (c) The launcher opens and holds `cwd` (AGENT-PLAN §4.9) and builds a
+  (c) The launcher opens and holds `cwd` (AGENT-PLAN §4.9), and (0.1.7) one
+  entry in it (below), and builds a
   restricted token with `CreateRestrictedToken` from the token handle
   it opened before its lock: every privilege removed but
   `SeChangeNotifyPrivilege`. The batch logon gives no INTERACTIVE group
@@ -1245,10 +1297,298 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   **suspended** and **`DETACHED_PROCESS`**, with
   `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` limited to the standard handles,
   in the held folder, with the environment block it builds (holding an
-  `env` secret, if that is the way, (d)). **The program's process and
+  `env` secret, if that is the way, (d)).
+  **(0.1.7) The working folder through the program's start.** **The
+  hold.** The launcher opens `cwd` (the run's `cwd`, VAULT-MESSAGING
+  §10.11) once, with
+  `FILE_TRAVERSE|FILE_READ_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE`, sharing
+  `FILE_SHARE_READ|FILE_SHARE_WRITE` and never `FILE_SHARE_DELETE`, with
+  `FILE_FLAG_BACKUP_SEMANTICS` (design); a failed open is the
+  working-folder text of AGENT-PLAN §11, as today. "Listable" is
+  answered by `AccessCheck` with the program's token for `FILE_LIST_DIRECTORY`
+alone. The open
+  must hold `FILE_TRAVERSE`: Windows counts only an open holding read
+  data, execute, write, append or `DELETE` in its sharing checks, so an
+  open with attribute rights alone holds nothing (measured:
+  vettid/vettid-agent#87's image hold with attribute rights only did not
+  stop a rename; with `FILE_EXECUTE` it did). After the create and
+  before it exits, the launcher puts the handle into the suspended
+  program with `DuplicateHandle` with
+  `FILE_TRAVERSE|FILE_READ_ATTRIBUTES|SYNCHRONIZE` (not
+  `DUPLICATE_SAME_ACCESS`; not inheritable), then closes its own. It
+  first checks with `AccessCheck` that the program's token is granted
+  each of those three rights on the folder, and refuses the run as "an
+  access list" if not, so the program gets no right its token lacks. It
+  and the held entry's handle (below) are the program's only handles
+  beyond its standard handles; neither is inherited, so the handle list
+  stays as above. The launcher reports the
+  handle's value in the program and the folder's volume serial number
+  and file index (the 128-bit file id where the volume gives one); a
+  missing or invalid value refuses the run before the secret's grant. A
+  failed duplicate is the step "the start": the launcher reports it, the
+  service ends the job and refuses the run (§11). **What it stops
+  (measured, vettid/vettid-agent#88, windows-2025, 200 of 200 each):**
+  with only the launcher's hold, which ended at its exit, a rename of
+  the folder with the program suspended succeeded and the program
+  started in the folder put at the path; with the program holding the
+  handle, a rename or delete of the folder, a rename of a parent folder
+  and a POSIX-semantics rename over it were all refused. So while the
+  handle is open, the folder and every folder above it to the volume's
+  root cannot be renamed, moved or deleted, by the member either
+  (Windows says the folder is in use). Nothing relies on the program
+  keeping it after its start. **What it does not stop (measured, #88):**
+  an **empty** folder can be turned in place into a junction by anyone
+  who may write its attributes or data (`FSCTL_SET_REPARSE_POINT` with
+  `FILE_WRITE_ATTRIBUTES` or `FILE_WRITE_DATA`), before the start or at any time during the
+  run; the held handle does not prevent that, and whatever reaches the
+  folder by its path follows the junction: the loader, which opens the
+  working folder by its path when the program starts, and after the
+  start every child the program starts without a working folder of its
+  own, full paths built from the working folder, and the search of the
+  current folder for libraries. Writing the plain handle into the
+  suspended program's own working-folder slot before the resume does not
+  help: the loader ignores it (0 of 391).
+  **(0.1.7) The hold of an entry (owner decision a, GC #24192; measured,
+  vettid/vettid-agent#89).** A folder that is not empty cannot be turned
+  into a junction or a symbolic link (refused as "the directory is not
+  empty"), so the launcher keeps `cwd` from being emptied: after its
+  open of `cwd` and before its report, when `cwd` is listable, it lists
+  `cwd` through a relative open of the held handle and holds **one
+  entry** in it, opened relative to the held handle with
+  `FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS`, sharing
+  `FILE_SHARE_READ|FILE_SHARE_WRITE` and never `FILE_SHARE_DELETE`, with
+  a right the sharing check counts and the program's token is granted
+  (`FILE_TRAVERSE` for a folder, `FILE_READ_DATA` for a file, each with
+  `FILE_READ_ATTRIBUTES|SYNCHRONIZE`; checked with `AccessCheck` as for
+  `cwd`; the launcher's own open adds `READ_CONTROL`). It reads the
+  listing to its end or until it has 4,096 entries that are not reparse
+  points (chosen; reparse points do not count toward that cap, and the
+  whole read is bounded separately at 65,536 entries, chosen), and tries the entries
+  in this order (chosen; not in the spec before 0.1.7): `.git`, other
+  subfolders, then folders that tools delete and rebuild (`build`,
+  `dist`, `out`, `target`, `bin`, `obj`, `node_modules`, `.cache`,
+  `.dart_tool`, `.gradle`, `.next`, `__pycache__`, `.venv` and the
+  like), then files. An entry that is a reparse point (in the listing,
+  or through its own handle) is never held, and an entry it cannot open
+  so (the launcher's open of it refused, the program's token denied a
+  right by `AccessCheck`, or already open by someone else without the
+  sharing) is passed over for the next; an `AccessCheck` that fails (not a denial: the query itself
+  errs) refuses the run as "an access list". **When the entries exist
+  but every one is held open by someone else** (every entry examined
+  that is not a reparse point failing its open with a sharing violation
+  or as delete-pending; the examined entries are the first 4,096 read
+  that are not reparse points, so a folder whose first 4,096 are all busy is refused even if a later
+  one is free, fail closed), the launcher refuses the run as "the
+  working folder in use" (owner decision a, GC #24215; AGENT-PLAN §11
+  "Working folder in use"): running without the hold would leave a
+  folder that looks normal unprotected, and refusing gives the holder
+  nothing it lacked, since an open that blocks ours (one holding
+  `DELETE` or not sharing read) could as well block the launcher's open
+  of `cwd`. **Any other folder with entries none of which can be
+  held** (owner decision a, GC #24385) is refused too, never run
+  unheld: a mix of busy entries and entries the program's token may not
+  open refuses as "the working folder in use" (one or more busy), and
+  entries all denied to the program's token refuse as "the working
+  folder not openable" (AGENT-PLAN §11 "Working folder not openable").
+  Running unheld there would let someone who can only read the entries
+  (making them busy) or create one the program may not open, with no
+  right to delete any, leave the folder unheld for a program that may
+  itself empty it during the run (a clean build), and then make it a
+  link. "Not openable" also covers, fail closed, an entry whose open
+  fails for another reason (gone since the listing, become a reparse
+  point, a failed attribute or id read), so the text's "check the
+  folder's permissions" may not be the cause in such a rare case; and a
+  folder whose first 4,096 candidates are all denied is refused even if
+  a later one could be held, as for busy ones. **A listing that stops
+  at a bound rather than at its end** (round 6, all three reviewers)
+  never yields "only reparse points" or "empty": with no candidate held
+  it refuses ("in use" if one or more was busy, else "not openable"),
+  so many reparse points listed first cannot make a folder with real
+  entries run unheld. A failure to list a folder `AccessCheck` reports
+  listable refuses the run as "the start". Finding none to hold
+  otherwise (a listing read to its end that is empty or has only
+  reparse points, or a folder not listable) is "nothing to hold" below.
+  Honest refusals this rule brings (chosen, reported to the owner): a
+  folder whose only entries are opened exclusively by the system (a
+  pagefile-like file) is told "in use", which the member cannot fix by
+  closing a program; a member folder granted to the runners "this
+  folder only" (no inheritable grant) is "not openable" for every run
+  in it; files an earlier run created there carry that run's logon SID
+  and may be denied to the next run; a folder whose first 65,536
+  listed entries are all reparse points is "not openable", whose text
+  (check the permissions) does not fit that case. An empty listing on
+  a folder that is not a drive's root (`X:\`; elsewhere `.` is always
+  listed) is not taken as empty: it refuses as "the start", fail
+  closed, and so does an empty volume mounted only in a folder. The member-folder grant design
+  must give the runners' rights inheritably to existing entries
+  (question 1). The report gives the held entry's
+  kind, handle value and file id, or the reason none is held (empty,
+  not listable, only reparse points), and the service
+  refuses a report that gives neither, a reason that contradicts the
+  report's listability, or "empty" or "only reparse points" for a
+  listing the report does not say was read to its end (its
+  `cwd_list_ended`); the entry's name, which `status` shows, is the
+  last element of the final path the service reads through its own
+  duplicate at check (1), not a name the launcher claims. It puts that handle into
+  the suspended program with its own three rights (`FILE_TRAVERSE` or
+  `FILE_READ_DATA`, with `FILE_READ_ATTRIBUTES|SYNCHRONIZE`; not
+  `DUPLICATE_SAME_ACCESS`, not inheritable) and reports its value and
+  the entry's volume serial number and file id. While that handle is open, nobody can
+  delete, rename or POSIX-delete the entry, so the folder cannot be
+  emptied, and so no junction or symbolic link can be set on it, and it
+  cannot be renamed (measured on NTFS in #89, 30 runs per variant, against an
+  elevated administrator with the symbolic-link privilege, about 500,000
+  attempts each: 0 during the run with the hold, against 30 of 30
+  without it; ReFS is not measured). The service duplicates it out of the program at check
+  (1), with `cwd`'s, and keeps it until the run's end, so the hold does
+  not rely on the program. **The cost:** during the run nobody can
+  delete, rename or replace that entry, the member and the program
+  included (Windows says it is in use): an exclusive open of it, a save
+  that replaces it by rename (an atomic save) and a tool step that
+  deletes and rebuilds it fail for the whole run; a write through a
+  shared open is not refused. The order above keeps this to entries
+  tools seldom replace. **A folder with nothing to hold** (empty, not
+  listable, or only reparse points; someone who can delete every entry
+  can force the first, and could already empty the folder; a folder
+  with entries none of which can be held is refused above, GC #24385)
+  gets no hold: the report says so, and it keeps the
+  checks below and the residual stated after them (owner decision a,
+  #24192). The loader's inherited-folder handle tag, the other
+  prevention measured under owner decision b, does not hold (30 of 30
+  started in the junction's target) and is not used.
+  **The checks (owner decisions a, GC #24013, and b, #24113; design,
+  measured where stated).** (1) **Before the resume**, after the last
+  hive check and before a `file` secret's grant and the resume, the
+  service duplicates the held handle out of the program (by the reported
+  value, with `PROCESS_DUP_HANDLE` and `DUPLICATE_SAME_ACCESS`, so
+  `FILE_TRAVERSE|FILE_READ_ATTRIBUTES|SYNCHRONIZE`) and reads through
+  it: `FileAttributeTagInfo` with no `FILE_ATTRIBUTE_REPARSE_POINT`, the
+  final path equal to the reported one (exactly, with check (2)'s
+  flags), and the volume serial number and file index equal to the
+  report's; for a held entry (above) it duplicates the entry's handle
+  the same way and requires its volume serial number and file id equal
+  to the report's and its final path's parent equal, exactly, to
+  `cwd`'s. It does not open the folder by its path: the service's own
+  account has no right on a member folder (AGENT-PLAN §4.9); it holds
+  this duplicate, and so the folder, until the run's end, and closes it
+  in the slot's cleanup. An in-place junction is set on the held folder
+  itself, so it shows through the handle (design, to be measured); a
+  folder above cannot become a junction or mount point while it holds
+  `cwd`, since both need an empty folder, and the hold stops renames
+  (measured one level up, on NTFS; further up and on ReFS inferred). It
+  also reads the program's working-folder slot and requires it null
+  (design, to be measured: a process created with its working folder
+  given has none). A failure refuses the run as "the resume", and the
+  program is never resumed; an `env` or key-file secret has by then
+  reached the launcher, and the key file is removed at the run's end as
+  §2 says. A change made after this check wins the race (388 of 388,
+  measured), so it catches only one made earlier. (2) **After the
+  resume** the service reads the program's working-folder handle (the
+  process parameters' `CurrentDirectory.Handle`, through
+  `NtQueryInformationProcess` and `ReadProcessMemory`; for a 32-bit
+  program, the 32-bit process parameters (`ProcessWow64Information`),
+  since its native ones name another folder, measured in #87),
+  duplicates it with access 0, requires
+  `GetFileType` to be a disk file, and compares its final path
+  (`GetFinalPathNameByHandleW`, `FILE_NAME_NORMALIZED|VOLUME_NAME_DOS`
+  on both sides) with the held folder's **exactly**, case included: both
+  come from the same folder, and ignoring case would pass a junction to
+  a sibling folder differing only in case under a case-sensitive parent
+  (the access-0 queries: design, to be measured). It accepts only a
+  value that is not null and not the held handle's, and reads until the
+  loader has set it. A match says only where the program was when the
+  service looked, not where the loader started it. One deadline of 2 s
+  covers the whole check, and the decision is made once: the reads and
+  the query run on a worker; at the deadline another thread ends the
+  job and the run is refused even if the worker later succeeds (a
+  result counts only if it was complete before the deadline; one
+  complete but not yet handed over may be refused, fail closed). Ending
+  the job usually frees a query the program has blocked, but a worker
+  may stay blocked, and ending the job may itself fail: the run is
+  refused either way, the program is reported ended only once the job
+  is confirmed down, and the slot is used again only once the worker
+  has returned and closed its handles (it stays out of use until then,
+  and `status` says so). A mismatch, a failed read, no
+  handle within 2 s, or a program that has exited before the read (told
+  apart by its exit state): the service ends the job (the program and
+  everything it started) and refuses the run as "the resume". Such a
+  program has run, for up to the 2 s, or to its end, with the secret:
+  `status`, the Event Log and the run's result to the agent say it was
+  started and then ended (or had exited), with its exit code, once the
+  job is confirmed down (until then that it was started and its end
+  is pending, with cleanup pending), and its
+  output is discarded; the member sees AGENT-PLAN §11's "A program
+  stopped just after it started" (owner approval GC #24165), not "The
+  program could not be started safely". It
+  caught 392 of 392 within 1.6 ms of the resume in #88, on an idle
+  runner; the bound is the deadline. A `stdin` secret is written only
+  after this check has passed, never on a refusal. (3) **At the run's
+  end** the service reads the held folder's attributes once more through
+  the duplicate it kept from check (1). If the folder is a reparse point
+  then, `status`, the Event Log and the run's result say so (AGENT-PLAN
+  §11's "The working folder became a link", GC #24165) when its reparse
+  tag is a name surrogate (a mount point, a symbolic link, and the like:
+  a tag that redirects); another tag (a cloud-file placeholder,
+  deduplication) is reported by its tag without that text. Such a
+  non-redirecting tag can be set on a folder that is not empty, so the
+  entry's hold does not prevent it; it does not redirect the folder's
+  path; a junction set and removed
+  again during the run is not seen, and a failed read is reported as not
+  checked. These checks guard a program against a third party, not
+  against itself: the program sets its own working folder and could make
+  check (2) pass or fail at will, which gives it nothing it lacks. Check
+  (2) can also refuse an honest run: a program that changes its working
+  folder (`git` run from a subfolder, `cmd /c cd`) or exits before the
+  service has read it, which has no bound under load, fail closed. For
+  these reads the service's entry on the program's process list grants
+  `PROCESS_VM_READ` and `PROCESS_DUP_HANDLE` as well (0x101051, below;
+  design, not measured with that entry); `PROCESS_DUP_HANDLE` gives the
+  service, which is trusted, full use of the program's handles, so it is
+  not least privilege.
+  **The residual (owner decisions a and b, #24013, #24113, #24192).**
+  With an entry held, from check (1) on `cwd` cannot become a junction
+  or a symbolic link for the whole run, and the checks are a second
+  line. The residual is for a folder with nothing to hold (empty, not
+  listable, or only reparse points; a folder with entries none of
+  which can be held is refused, GC #24385) and for the time before the
+  entry's hold, which check (1) covers. Someone who may set a reparse
+  point on such a folder (`FILE_WRITE_ATTRIBUTES` or `FILE_WRITE_DATA`
+  on it), or who can empty it before the hold and then do so (on a
+  shared member folder: the other slot's run, the member's own account,
+  or a leaked-password logon of the runner; on a run's own `work/`, only
+  an administrator), can turn it into a junction. Before the start, the
+  program runs in the junction's target, with a `file`, `env` or
+  key-file secret in hand and the loader searching the target for
+  libraries, until check (2) sees it and ends the run (2 s at most;
+  about 2 ms measured); a junction check (2) does not see (the program
+  having changed its folder first, or the junction set after the read)
+  affects the whole run as below. During the run, nothing stops it in
+  such a folder: from then on the program's children and everything that
+  goes by the folder's path work in the junction's target for the rest
+  of the run, with the run's secret already in hand (a `stdin` secret
+  only once check (2) has passed), reading its configuration and
+  libraries from there before anything is written; check (3) reports it
+  if it is still there at the run's end. Where the folder's list lets
+  the same people add files to it, as a share does, they can already
+  plant files there, the steering residual of §6, so it adds no new
+  person, only a folder outside the approved entry; a member-made list
+  that grants attribute writes without adding files adds that person
+  too. VAULT-MESSAGING §10.11's "nothing can be swapped between the
+  check and the use" holds on POSIX, and on Windows only with an entry
+  held; its erratum follows (GC #24162). The ancestor rule of AGENT-PLAN
+  §4.9 applies to the launcher's walk: a folder above `cwd` the runner
+  may not open is passed over; a junction or symbolic link there changes
+  the final path and is refused, but a mount point there, or a reparse
+  tag that does not rename (a cloud-file placeholder), is not seen, and
+  the final-path compare there ignores case, so a case-sensitive parent
+  can hide a junction to a sibling folder differing only in case. A
+  folder above `cwd` contains `cwd`, so it is not empty and cannot
+  become a junction or symbolic link while the hold stands (refused on
+  `cwd` itself in #89; above it, inferred).
+  **The program's process and
   first thread get their lists at creation:** the process's in
   `lpProcessAttributes`,
-  `D:P(A;;0x1fffff;;;<logon SID>)(A;;0x1fffff;;;SY)(A;;0x101001;;;<service>)(A;;0x100000;;;OW)`,
+  `D:P(A;;0x1fffff;;;<logon SID>)(A;;0x1fffff;;;SY)(A;;0x101051;;;<service>)(A;;0x100000;;;OW)`,
   and the first thread's in `lpThreadAttributes`,
   `D:P(A;;0x1fffff;;;<logon SID>)(A;;0x1fffff;;;SY)(A;;0x100802;;;<service>)(A;;0x100800;;;OW)`,
   so no other logon of the runner can open the first thread beyond
@@ -1258,7 +1598,9 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   of 1 (at 915199b, before lists at creation, an earlier logon had
   resumed it before the service's checks). The service gets
   SYNCHRONIZE, QUERY_LIMITED_INFORMATION and TERMINATE (0x101001) on
-  the process and SYNCHRONIZE, QUERY_LIMITED_INFORMATION and
+  the process, with (0.1.7) `PROCESS_VM_READ` and `PROCESS_DUP_HANDLE`
+  for the working-folder checks before and after the resume (0x101051) and
+  SYNCHRONIZE, QUERY_LIMITED_INFORMATION and
   THREAD_SUSPEND_RESUME (0x100802; it needs 0x2 to resume the thread)
   on the first thread. The program token's default access list, set by
   the launcher on the restricted token before `CreateProcessAsUser`,
@@ -1330,11 +1672,12 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   `IsProcessInJob` and the program's image
   (`QueryFullProcessImageNameW`, measured possible) against the pinned
   file; it runs the last hive check (§2 step 6; any other result
-  refuses the run); **then, for a `file` secret, as the last step before its
+  refuses the run); (0.1.7) it checks the working folder through the
+  held handle (§3 (c) (1), "the resume"); **then, for a `file` secret, as the last step before its
   `ResumeThread`,** it adds the SID's entry to `secret/` and its file
   (or writes the file then; §2); then it resumes the program; for a
   `stdin` secret it writes the program's standard input only after
-  that resume. The service's own read of the image decides; the
+  that resume and (0.1.7) the working-folder check after it (§3 (c)). The service's own read of the image decides; the
   launcher's check is a pre-check. **Output:** the service creates the
   standard pipes and passes them to the launcher as its standard
   handles ((a)); the launcher passes them in the program's handle
@@ -1359,11 +1702,16 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   not measured). The order (0.1.6, design): open its
   token handle; read its logon SID; lock its token; build the restricted
   token; set the program token's default list and own list on it; open
-  and hold `cwd`; for an `env` secret or the runner-owned key file
+  and hold `cwd` and (0.1.7) one entry in it ((c)); for an `env` secret or the runner-owned key file
   (§2), report its logon SID and receive the value ((d)); for the key
   file, write it in `key/` with its list; start the program
   suspended, with its process and
-  first-thread lists; read back the program's actual token list and
+  first-thread lists; check with `AccessCheck` that the program's
+  token is granted the duplicate's three rights on the folder (a
+  refusal being "an access list") and duplicate the held folder's
+  handle, and the held entry's if one is held, into it ((0.1.7),
+  above), a failure being "the start"; read back the
+  program's actual token list and
   set it if it differs ((c)); report; exit. The launcher's threads
   grant the logon SID (§2 step 4), and a dead thread object kept by
   any handle holder can still be opened by its id, with an
@@ -1410,7 +1758,12 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   read-only `AccessCheck` result and the image's volume serial number
   and file index (§4.9), the run's logon SID, the result of each of its
   steps (the program token's own list and its read-back, the program's
-  process and first-thread lists); for an `env` secret or the
+  process and first-thread lists, and (0.1.7) the duplicate of the
+  held folder's handle, its value in the program and the folder's
+  volume serial number and file index, and the held entry's kind,
+  handle value in the program, volume serial number and file id, or the
+  reason none is held, and whether the listing was read to its end;
+  the entry's name is read by the service, §3 (c)); for an `env` secret or the
   runner-owned key file its logon SID comes first, before the program
   starts ((d)). Measured on the seclogon
   path with the runner's entry (#60): another runner and a plain local
@@ -1459,7 +1812,13 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   token or `CreateProcessAsUser` failing; the launcher exiting without
   a report; ids that fail `GetProcessIdOfThread`, `IsProcessInJob` or
   the image check; the job not coming down to exactly the program
-  within 5 s; `ResumeThread` returning a count other than 1; the
+  within 5 s; `ResumeThread` returning a count other than 1; (0.1.7)
+  the held folder's handle or the held entry's not duplicated into the
+  program, a working folder with entries none of which can be held
+  (busy, denied, or a mix; GC #24215, #24385),
+  a listable folder that could not be listed, a report naming neither a
+  held entry nor a reason, or the working folder failing the check
+  before or after the resume (§3 (c)); the
   program token's own list (set or read back), or the program's process
   or first-thread list failing; the reported logon SID differing from
   the token's (the service removes the grants it made and closes the
@@ -1490,7 +1849,11 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   failure in any of them refuses the run with the same NEW text,
   naming the step, and whatever was made is removed. **The step names
   (0.1.6):** each maps to a `<step>` name already in AGENT-PLAN §11's
-  approved entry, and no new member text is added: the token's logon
+  approved entry, and no new member text is added, except "the working
+  folder in use" and "the working folder not openable" (0.1.7), which
+  show AGENT-PLAN §11 "Working folder in use" and "Working folder not
+  openable" in place of that text (owner decisions a, GC #24215 and
+  #24385): the token's logon
   SID (or not exactly one), the token's default list, a run folder's
   grant, `key/`'s creation, the `key/` entry removal, the program token's own list (set or read back) and the
   secret's grant are "an access list"; the launcher's token lock, an
@@ -1500,7 +1863,21 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   carrying its lists, is "the start", and so are the secret's writing
   and, for an `env` secret or the key file, the secret pipe's
   creation or client check, the value's write, and the launcher's
-  write of the runner-owned key file; the launcher's place in its job is "the job
+  write of the runner-owned key file, and (0.1.7) the duplicate of
+  the held folder's handle or (0.1.7) the held entry's into the program; the folder duplicate's
+  `AccessCheck`, and an entry's `AccessCheck` that fails (not a denial,
+  which passes the entry over), are "an access list"; a listable folder
+  that could not be listed is "the start"; every entry held open by
+  someone else, or entries none of which can be held with one or more
+  so, is "the working folder in use", and entries all denied to the
+  program's token are "the working folder not openable" (0.1.7, owner
+  decision a, GC #24385; AGENT-PLAN §11 "Working folder not openable",
+  shown in place of the safe-start text like "in use"); the working-folder
+  checks before and after the resume, a non-null slot, a missing `cwd`
+  file id or handle value, and a held entry whose ids or parent do not
+  match or a report naming neither an entry nor a reason (§3 (c)) are
+  "the resume"; the
+  launcher's place in its job is "the job
   with its assignment and UI limits"; the SID mismatch, early or late, is "the
   launcher's report". If removing the 0x20060 station entry or closing
   the desktop after a run fails, the slot stays out of use and
