@@ -1,9 +1,10 @@
 ---
 title: IOS-PLAN
 status: approved (owner, 2026-10-17)
-version: 0.1.93
-date: 2026-12-03
+version: 0.1.94
+date: 2026-12-08
 changelog:
+  - 0.1.94: erratum, 2026-12-08, for the owner's approval (owner decision a, Ground Control #23914; found by the staging approvals arrival check on the iPhone 16e, Ground Control #19752). §4.12: while the app is in front and shows its in-app banner for a request, it posts no local notification for that request. Before, both came, and the notification's system banner landed over the in-app banner within a few seconds and covered View for most of its 10 seconds. A banner that closes without the member acting posts none afterwards; the indicator and the Approvals list still lead to the request. Before phase P no local notification outlives the foreground, so none is posted when the app leaves while the banner shows; from phase P the request's push notification covers that case. A request that gets no in-app banner keeps the rule as it was. ANDROID-PLAN is not changed.
   - 0.1.93: 2026-12-03, **for the owner's approval** (ANDROID-PLAN 0.1.151, VAULT-MESSAGING 0.99.0 §11.10.1, VAULT-RELEASES 0.1.37 §7.1; owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's decisions of 2026-12-04, GC #23178). The iPhone requires the release transparency log as Android does. A manifest is trusted only with a valid DSSE envelope and its Rekor v1 `dsse` entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1); the timestamp token is not checked. "Logged publicly" appears on the attestation screen. §4.22 says where the check and the pinned values live on the iPhone, and that no production build ships without it. The attestation screen and §6.9's record hold the log, its index and the integrated time. The blind pair's round 1 fixes (vettid/vettid.org#706): the vectors include the mutation-only ones under the synthetic test log key, test manifest key and TrustedRoot, loaded through a test-only path, as on Android. The blind pair's round 2 fixes: the synthetic test path is in the test target only, and I0.1's release check fails a Release or Staging archive that contains the synthetic root or keys. The blind pair's round 3 fixes: the release check's scan names its encodings, with the positive pins as the real control. Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1 only (revising #8538 a), so no v2 profile, no Ed25519 checkpoint and no v2 vectors; adding a v2 profile later is an app update plus a spec change.
   - 0.1.92: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; ANDROID-PLAN 0.1.150). §4.12, the 1 s guard: it also covers a request opened by a notification tap that had to wait for a screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the release gate), and a request already open when such a cover lifts. §8 "Later — following Android", devices and agents: an access request's preselected length never exceeds the requested one. No new text.
   - 0.1.91: erratum, 2026-12-01, for the owner's approval of the text (owner-approved card GC #21443; owner decisions a of Ground Control #21355 and #21358; VAULT-MESSAGING 0.98.1; ANDROID-PLAN 0.1.149). §4, the Calls row: `NSCameraUsageDescription` is the owner's text of #21355, which keeps the QR scanning that 0.1.90's draft dropped; the camera stops on `.background`, not on `.inactive` (the lead's ruling #21334); while video is on the call screen is in ID10's secure layer (owner decision a, #21358); the C4 rulings of VAULT-MESSAGING 0.98.1 apply as on Android. Owner decision a, Ground Control #21449: the iPhone may approve a paired desktop's or agent's access-session renewal too (§8 "Later — following Android", devices and agents).
@@ -1670,7 +1671,25 @@ and back-stack rules.* Only these differ on iOS:
   Approvals list does not hold it back, as on Android; owner decision
   of 2026-11-02, option a). In the background and when the app is
   closed there is none, and none stays showing, so the member sees a
-  request only on opening the app. A tap goes through the app lock,
+  request only on opening the app.
+  (0.1.94; owner decision a, Ground Control #23914) **No local
+  notification while the in-app banner shows that request.** While the
+  app is in front and shows the in-app banner for a request, it posts
+  no local notification for it, so no system banner covers View. If
+  the banner closes without the member acting (its 10 seconds end, or
+  it is dismissed), none is posted afterwards: the indicator and the
+  Approvals list still lead to the request, as before. If the app
+  leaves the foreground while the banner shows, none is posted either,
+  since before phase P no local notification outlives the foreground
+  (above); from phase P the request's push notification covers that
+  case. A request that gets no in-app banner (one that is not
+  time-critical, or one that arrives where ANDROID-PLAN §4 "The
+  approvals indicator" shows no banner: the Approvals list, a request
+  screen, a call, a sheet) keeps the rule above unchanged. The staging
+  arrival check on a real iPhone shows it: no system banner while the
+  in-app one shows, and View opens the request whether tapped at about
+  1 second or at about 9.5 seconds.
+  A tap goes through the app lock,
   unlock and daily check first and opens what the item opens from the
   Notifications list (for most requests, that request's screen over
   the current one; the Notifications screen if the item has no screen
