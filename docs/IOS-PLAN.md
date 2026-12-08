@@ -1,9 +1,10 @@
 ---
 title: IOS-PLAN
 status: approved (owner, 2026-10-17)
-version: 0.1.94
-date: 2026-12-07
+version: 0.1.95
+date: 2026-12-08
 changelog:
+  - 0.1.95: erratum, 2026-12-08 (owner decision a, Ground Control #23992; the lead's ruling #24064; codex-test's review #24027 of 0.1.94). §4.12, one banner per request. (1) A batch's later ask: 0.1.94 said it gets no in-app banner, against the changelog's "unchanged" and the shipped app (vettid/vettid-ios#389). It keeps the in-app banner with **View**, and its notification stays a list-only update in place with no system banner and no sound, as §6.7 says (owner decision a). (2) A choice made when a notification's 2 s wait runs out with no entry is kept by `ref`: an entry arriving later gets no in-app banner. With no entry it is kept for the process's life, at most 256 such choices, the oldest dropped first; the app has no `exp` before the entry (VAULT-MESSAGING's feed item carries none), and a stale choice can only stop a second banner for its own `ref`. (3) The device test's "View stays tappable" is for a single request on its own, including the longer VoiceOver and Switch Control time; the two-request residual has its own test, and a marked replay after a passed check is told apart from a repeat. ANDROID-PLAN is unchanged. No new text.
   - 0.1.94: erratum, 2026-12-07, for the owner's approval (owner decisions a, Ground Control #23914 and #23935, from the iPhone 16e run of #19752; the lead's rulings for the order and the wait). §4.12, one banner per request: while the app is in front a request gets at most one of the in-app banner and a system banner, since the system banner had covered **View** for most of the in-app banner's 10 s. A request the in-app banner is for keeps its sound: `willPresent` answers `[.list, .sound]` for it in both phases, by its `ref`, from the choice until its entry leaves the open list. There is no queue of in-app banners, so a request arriving during another's banner gets a system banner, which may cover the first banner's **View**; when that system banner cannot show (notifications not allowed, banner style None, none posted), the newer request's in-app banner replaces the first. A Focus, a scheduled summary or a lost push can still leave a request on the indicator and the list only, an accepted residual. A notification before its entry, in either phase, waits for it up to 2 s; a lock, hold, due check, the app lock or an expired request then remove it, as does the scene no longer being active before phase P, while from phase P a push in the background shows. Requests with no in-app banner, batches (judged by the batch; a later ask makes no new banner) and §6.7's replay (0.1.76, no in-app banner) are unchanged. §6.7 "In front", ID19 and I2.6 point to it; ANDROID-PLAN is unchanged. A test clause. No new text.
   - 0.1.93: 2026-12-03, **for the owner's approval** (ANDROID-PLAN 0.1.151, VAULT-MESSAGING 0.99.0 §11.10.1, VAULT-RELEASES 0.1.37 §7.1; owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's decisions of 2026-12-04, GC #23178). The iPhone requires the release transparency log as Android does. A manifest is trusted only with a valid DSSE envelope and its Rekor v1 `dsse` entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1); the timestamp token is not checked. "Logged publicly" appears on the attestation screen. §4.22 says where the check and the pinned values live on the iPhone, and that no production build ships without it. The attestation screen and §6.9's record hold the log, its index and the integrated time. The blind pair's round 1 fixes (vettid/vettid.org#706): the vectors include the mutation-only ones under the synthetic test log key, test manifest key and TrustedRoot, loaded through a test-only path, as on Android. The blind pair's round 2 fixes: the synthetic test path is in the test target only, and I0.1's release check fails a Release or Staging archive that contains the synthetic root or keys. The blind pair's round 3 fixes: the release check's scan names its encodings, with the positive pins as the real control. Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1 only (revising #8538 a), so no v2 profile, no Ed25519 checkpoint and no v2 vectors; adding a v2 profile later is an app update plus a spec change.
   - 0.1.92: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; ANDROID-PLAN 0.1.150). §4.12, the 1 s guard: it also covers a request opened by a notification tap that had to wait for a screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the release gate), and a request already open when such a cover lifts. §8 "Later — following Android", devices and agents: an access request's preselected length never exceeds the requested one. No new text.
@@ -1699,8 +1700,11 @@ and back-stack rules.* Only these differ on iOS:
     scheduled summary can still hide the system banner without the app
     knowing, and from phase P a late or lost push shows none; the
     request then stays on the indicator and the Approvals list, an
-    accepted residual. A later ask of a batch makes no new entry and
-    gets no in-app banner (below).
+    accepted residual. (0.1.95, owner decision a, #23992) A later ask
+    of a batch makes no new entry; it keeps the in-app banner with
+    **View** when the banner can show, and its notification is the
+    list-only update in place of §6.7, with no system banner and no
+    sound (below).
   - **A notification before its entry** (before phase P, the feed item's
     local notification before the entry is listed; from phase P, the
     push before the live event): the app waits for the entry for at most
@@ -1714,7 +1718,12 @@ and back-stack rules.* Only these differ on iOS:
     the background or inactive, and none of them holding, then gets the
     usual options, since there a push must show. With no entry by then
     it answers with the usual options, and the request gets no in-app
-    banner when its entry comes. A notification for a `ref` whose
+    banner when its entry comes. (0.1.95, the lead's ruling #24064) That
+    choice is kept by `ref` like any other; while no entry has come it
+    is kept for the process's life, at most 256 such choices, the
+    oldest dropped first. The app has no `exp` before the entry (the
+    feed item carries none), and a kept choice can only stop a second
+    banner for its own `ref`. A notification for a `ref` whose
     request is known in this process as answered or expired gets `[]`
     and is removed, with no wait; a batch's notification is judged by
     its batch, and removed only when no ask of it is still open. The
@@ -1724,7 +1733,8 @@ and back-stack rules.* Only these differ on iOS:
     time-critical, the Approvals list, a request screen or a full-screen
     flow in front, the scene not active, the banner unable to show in
     the front window) keeps the rules below and §6.7; a later ask of a
-    batch is an update in place, list only, as §6.7 says; §6.7's replay
+    batch is an update in place, list only, as §6.7 says (its in-app
+    banner, 0.1.95, above); §6.7's replay
     of waiting asks after a passed check (0.1.76) carries a replay mark
     in `userInfo`, gets the usual options and no in-app banner. These
     unchanged cases come before the choice and the wait, after the lock,
@@ -1786,22 +1796,28 @@ and back-stack rules.* Only these differ on iOS:
   VoiceOver label; B's notification with A's screen open shows B;
   a delivered notification removed on return after an expiry; (0.1.94)
   with the app open on Messages: a request's notification plays its
-  sound with no system banner while its in-app banner shows, **View** is
-  tappable for the banner's whole time (10 s, or the longer time with
-  VoiceOver or Switch Control; a tap at about 9.5 s of 10 s opens the
-  request), and the notification is in Notification Center
-  (`getDeliveredNotifications`); a second request arriving during the
-  first one's banner gets a system banner and no in-app banner, before
-  and after the first closes; with notifications not allowed it replaces
+  sound with no system banner while its in-app banner shows, and for a
+  single request on its own (0.1.95) **View** is tappable for the
+  banner's whole time (10 s, or the longer time with VoiceOver or
+  Switch Control; a tap at about 9.5 s of 10 s opens the request), and
+  the notification is in Notification Center
+  (`getDeliveredNotifications`); (0.1.95, a separate test) a second
+  request arriving during the first one's banner gets a system banner
+  and no in-app banner, before and after the first closes, and the
+  first keeps its place on the indicator and the list; with notifications not allowed it replaces
   the first in-app banner, and so does one with the banner style None; a
   request with no in-app banner (on the Approvals list, or not
   time-critical) gets its system banner and sound; the replay after a
-  passed check gets system banners; a batch's later ask is list only, no
-  sound; on background before phase P the entry is gone. `willPresent`'s
+  passed check gets system banners, while a repeat notification with no
+  replay mark does not (0.1.95); a batch's later ask is a list-only
+  update with no system banner and no sound, and gets the in-app banner
+  when the banner can show (0.1.95); on background before phase P the entry is gone. `willPresent`'s
   answer is a unit test of the choice for each case, including: a
   notification 1 s before its entry, before phase P and from phase P
   (sound and list only); one with no entry within 2 s (system banner, no
-  in-app banner afterwards); a wait that ends under a lock, hold or the
+  in-app banner when the entry comes later, 0.1.95), and one whose entry
+  never comes (the choice kept; the 257th such choice drops the
+  oldest); a wait that ends under a lock, hold or the
   app lock, in either phase and also in the background (`[]`, removed),
   or with the scene inactive before phase P (`[]`, removed), or with the
   app in the background (before phase P `[]`, removed; from phase P the
