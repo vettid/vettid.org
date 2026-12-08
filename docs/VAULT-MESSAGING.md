@@ -49,7 +49,11 @@ changelog:
     an older key whatever their `exp`. (C) The residual "A lock across
     the end of a grace", with a pointer from §8.3 "Relay hold". (#23875)
     The residual "A demoted Q whose reconnect token P revoked", RK9's
-    demoted case, to which RK9 and RK15 point. Sections: §3.4.1, §3.4.2,
+    demoted case, to which RK9 and RK15 point. §6.3.1's pointer to
+    RK17 covers carried tokens as well as a `relay.token.issued`
+    reconnect token; a `relay.token.issued` reconnect token with the
+    held token's `jti` is ignored before RK17's comparison, as §7.1
+    says, with no audit entry and no second S2 move. Sections: §3.4.1, §3.4.2,
     §6.3.1, §7.1, §8.3.
   - 0.100.1: erratum, 2026-12-07 (owner, GC #23671, choice a; from the
     blind review of vettid/vettid.org#723, the release log vectors).
@@ -8624,8 +8628,11 @@ holder: the tokens are P's, minted for Q's relay keys.
   `hs.resp` that §7.1 does not refuse for a token is still refused when
   its follow fails rule U's check. Any other token RK17
   does not keep is ignored, and the message is not refused for it.
-- **Which reconnect token Q holds.** Between reconnect tokens from P's
-  current mailbox, one naming a newer key of Q's replaces one naming an
+- **Which reconnect token Q holds.** A reconnect token in
+  `relay.token.issued` whose `jti` is that of the held reconnect token
+  is handled first, as §7.1 says: it is ignored, without an audit entry,
+  and it is not kept again, so it makes no second S2 move. Between
+  reconnect tokens from P's current mailbox, one naming a newer key of Q's replaces one naming an
   older key, whatever their `exp`; `exp` decides only between tokens
   naming the same key (§7.1, `issued_token_not_newer`). A token never
   replaces one naming a newer key. A `relay.token.issued` reconnect
@@ -10914,8 +10921,9 @@ follows this paragraph on either side as a member vault does.
   carried token replaces the held token of its kind only if its `exp` is
   later. (0.90.4) So does a reconnect token in `relay.token.issued`,
   after §7.1's holder's checks. (0.100.2) Between two vaults that
-  implement §3.4.2, which key it may name, and the order by key that
-  comes before `exp`, are §3.4.2 RK17's.
+  implement §3.4.2, for a carried token and a reconnect token in
+  `relay.token.issued` alike, which key it may name, and the order by
+  key that comes before `exp`, are §3.4.2 RK17's.
 - **Discarded, never adopted.** A handshake's carried tokens are
   discarded, and never adopted, when before their adoption its pending
   epoch is abandoned (at `I`); its answer is dropped, expires or is
@@ -13487,7 +13495,8 @@ audit entry. Otherwise it replaces the held reconnect token only if its
 §6.3.1 gives carried tokens ("A handshake's tokens are adopted at
 confirmation"). (0.100.2) Between two vaults that implement §3.4.2,
 which key it may name, and the order by key that comes before `exp`,
-are §3.4.2 RK17's.
+are §3.4.2 RK17's; the rule for a `jti` that is the held token's comes
+first.
 
 (0.32.0, release A; owner decision of 2026-10-15) **Device tokens are
 marked.** Every standing token the vault mints for its **app** (the
