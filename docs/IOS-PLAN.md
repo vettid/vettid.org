@@ -2,9 +2,9 @@
 title: IOS-PLAN
 status: approved (owner, 2026-10-17)
 version: 0.1.94
-date: 2026-12-08
+date: 2026-12-07
 changelog:
-  - 0.1.94: erratum, 2026-12-08 (owner decision a, Ground Control #23914, from the iPhone 16e run of #19752). §4.12, one banner per request: while the in-app banner shows a request, the app shows no system banner for that same request, which covered **View** for most of the banner's 10 s. Before phase P no local notification is posted for it, then or after the banner closes unanswered; from phase P `willPresent` answers `[.list]` for it. Requests with no in-app banner are unchanged. Two test lines. No new text.
+  - 0.1.94: erratum, 2026-12-07 (owner decisions a, Ground Control #23914 and #23935, from the iPhone 16e run of #19752). §4.12, one banner per request: a request the in-app banner is for gets no system banner while the app is in front, since the system banner had covered **View** for most of the in-app banner's 10 s; it keeps its sound. `willPresent` answers `[.list, .sound]` for it in both phases, matched by the entry's `ref`, decided by request rather than by what is on screen (a banner waiting or closed counts; a notification before the entry waits up to 2 s for it), and the same for another request's notification while an in-app request banner shows or waits. Requests with no in-app banner, §6.7's replay (0.1.76) and batches are unchanged. §6.7 "In front", ID19 and I2.6 point to it; Android keeps its heads-up beside its bottom snackbar. A test clause. No new text.
   - 0.1.93: 2026-12-03, **for the owner's approval** (ANDROID-PLAN 0.1.151, VAULT-MESSAGING 0.99.0 §11.10.1, VAULT-RELEASES 0.1.37 §7.1; owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's decisions of 2026-12-04, GC #23178). The iPhone requires the release transparency log as Android does. A manifest is trusted only with a valid DSSE envelope and its Rekor v1 `dsse` entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1); the timestamp token is not checked. "Logged publicly" appears on the attestation screen. §4.22 says where the check and the pinned values live on the iPhone, and that no production build ships without it. The attestation screen and §6.9's record hold the log, its index and the integrated time. The blind pair's round 1 fixes (vettid/vettid.org#706): the vectors include the mutation-only ones under the synthetic test log key, test manifest key and TrustedRoot, loaded through a test-only path, as on Android. The blind pair's round 2 fixes: the synthetic test path is in the test target only, and I0.1's release check fails a Release or Staging archive that contains the synthetic root or keys. The blind pair's round 3 fixes: the release check's scan names its encodings, with the positive pins as the real control. Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1 only (revising #8538 a), so no v2 profile, no Ed25519 checkpoint and no v2 vectors; adding a v2 profile later is an app update plus a spec change.
   - 0.1.92: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; ANDROID-PLAN 0.1.150). §4.12, the 1 s guard: it also covers a request opened by a notification tap that had to wait for a screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the release gate), and a request already open when such a cover lifts. §8 "Later — following Android", devices and agents: an access request's preselected length never exceeds the requested one. No new text.
   - 0.1.91: erratum, 2026-12-01, for the owner's approval of the text (owner-approved card GC #21443; owner decisions a of Ground Control #21355 and #21358; VAULT-MESSAGING 0.98.1; ANDROID-PLAN 0.1.149). §4, the Calls row: `NSCameraUsageDescription` is the owner's text of #21355, which keeps the QR scanning that 0.1.90's draft dropped; the camera stops on `.background`, not on `.inactive` (the lead's ruling #21334); while video is on the call screen is in ID10's secure layer (owner decision a, #21358); the C4 rulings of VAULT-MESSAGING 0.98.1 apply as on Android. Owner decision a, Ground Control #21449: the iPhone may approve a paired desktop's or agent's access-session renewal too (§8 "Later — following Android", devices and agents).
@@ -731,7 +731,7 @@ the Mac agent does not reopen them.
 | ID16 | **Real iPhone on staging before VA2** | Wait for VA2 (a staging release that pins `<team>.com.vettid.app.staging`). Not recommended: pointing a `com.vettid.app` build at staging, which today's staging images would accept | — | I1 exit |
 | ID17 | **App lock** | ANDROID-PLAN D6 on iOS: **Face ID / Touch ID** or **iPhone passcode** (`LAPolicy.deviceOwnerAuthentication`); a UI gate only that protects no data at rest (0.1.44; 0.1.46, owner decision of 2026-10-28: **no data key**; a Secure Enclave key (`.biometryCurrentSet` or `.devicePasscode`) gates the prompt with a fresh challenge each time, as Android's prompt key does, so a new face or finger is noticed; the app keeps no vault content on the phone, §6.9; the timeout and lock rules: §6.6 (0.1.60)), never in place of the PIN or the password | — | I1.6 |
 | ID18 | **Contact with Apple at attestation** | Say it in Help → Privacy: "When you set up, move or recover a vault, your iPhone asks Apple to vouch for the VettID app. Apple learns that VettID was set up on an iPhone, nothing about your vault." (`attestKey` reaches Apple's servers; assertions do not.) | Silence | I1.5 |
-| ID19 | **A separate approvals indicator** (owner, 2026-10-27) | ANDROID-PLAN D9 on iOS (§4.12): a toolbar item beside the bell while something waits for the member's decision, with its count; time-critical from arrival (sign-ins shown neutral) for sign-in and approval challenges, session requests and `approval.pending`, else in the last 2 minutes, with the time left; a tap opens the Approvals list; a short banner with View for a new time-critical request while the app is open; from phase P a request's notification opens that request, `.timeSensitive` for approval challenges and session requests but not for sign-ins; a sign-in's countdown is neutral. Before APNs (ID12) the indicator, the banner and, while the app is open, a request's local notification are the only cues | — | I2.3 |
+| ID19 | **A separate approvals indicator** (owner, 2026-10-27) | ANDROID-PLAN D9 on iOS (§4.12): a toolbar item beside the bell while something waits for the member's decision, with its count; time-critical from arrival (sign-ins shown neutral) for sign-in and approval challenges, session requests and `approval.pending`, else in the last 2 minutes, with the time left; a tap opens the Approvals list; a short banner with View for a new time-critical request while the app is open; from phase P a request's notification opens that request, `.timeSensitive` for approval challenges and session requests but not for sign-ins; a sign-in's countdown is neutral. Before APNs (ID12) the indicator, the banner and, while the app is open, a request's local notification are the only cues; (0.1.94) a request the in-app banner is for gets its notification's sound with no system banner (§4.12) | — | I2.3 |
 
 ## 3. Design language
 
@@ -1665,16 +1665,34 @@ and back-stack rules.* Only these differ on iOS:
 - **The in-app banner** is a short banner at the top of the screen with
   **View** (a `UIAccessibility` announcement; shown once per entry,
   10 seconds, longer with VoiceOver or Switch Control running).
-- (0.1.94; owner decision a, Ground Control #23914) **One banner per
-  request.** While the in-app banner shows a request, the app shows no
-  system banner for that same request, so nothing covers **View**.
-  Before phase P the app posts no local notification for it, and none
-  follows when the in-app banner closes without the member acting: the
-  indicator and the Approvals list still lead to the request. From phase
-  P, `userNotificationCenter(_:willPresent:)` answers `[.list]` for a
-  notification whose `ref` is the request the in-app banner shows (no
-  banner, no sound; it stays in Notification Center). A request the app
-  shows no in-app banner for keeps the rules below unchanged.
+- (0.1.94; owner decisions a, Ground Control #23914 and #23935) **One
+  banner per request.** A request the in-app banner is for gets no
+  system banner while the app is in front, so its own notification
+  never covers **View**; it keeps its sound. The rule is by request,
+  not by what is on screen at the moment: it covers a request whose
+  banner shows, waits behind another request's banner (a second
+  banner waits for the first to close, as Android's snackbar queue
+  does), or has shown and closed, however it closed. The notification
+  is posted or delivered as before (before phase P the local one, from
+  phase P the push), matched to the request by the entry's `ref` in
+  both phases, and `userNotificationCenter(_:willPresent:)` answers
+  `[.list, .sound]` for it: the category's sound and a Notification
+  Center entry, no banner. When a notification reaches `willPresent`
+  before the app has kept the request's `.pending` entry, the app
+  waits for that entry for at most 2 s before it answers; with no
+  entry by then it answers as below. While any in-app request banner
+  shows or waits, another request's notification is answered
+  `[.list, .sound]` as well, so no system banner covers **View**. A
+  request the app shows no in-app banner for (not time-critical, the
+  Approvals list, a request screen or a full-screen flow in front, the
+  scene not active, the banner unable to show in the front window)
+  keeps the rules below and §6.7 unchanged. So do §6.7's replay of
+  waiting asks after a passed check (0.1.76), which shows no in-app
+  banner, and a later ask of a batch, answered as its first ask was.
+  Before phase P the Notification Center entry is removed with the
+  rest when the app goes to the background (I2.6). Android keeps its
+  heads-up notification beside the snackbar: the snackbar sits at the
+  bottom, so nothing covers its View.
 - **Before phase P a request's notification is a local one** (ID12,
   §6.7), posted only while the app is open and neither the
   Notifications list nor that request's screen is in front (the
@@ -1724,10 +1742,17 @@ and back-stack rules.* Only these differ on iOS:
   accessibility Dynamic Type sizes (icon and clock badge); the
   VoiceOver label; B's notification with A's screen open shows B;
   a delivered notification removed on return after an expiry; (0.1.94)
-  with the app open on Messages, no system banner while the in-app
-  banner shows the request, **View** tappable for the banner's whole
-  10 s (a tap at about 9.5 s opens the request), and no local
-  notification after the banner closes unanswered.
+  with the app open on Messages, a request's notification arrives
+  as a sound with no system banner while its in-app banner shows,
+  **View** is tappable for the banner's whole time (a tap at about
+  9.5 s of 10 s opens the request), and the notification is in
+  Notification Center (`getDeliveredNotifications`) with no banner
+  shown; the same when the notification comes before the entry, and
+  for a second request while the first one's banner shows; a request
+  with no in-app banner (on the Approvals list, or not time-critical)
+  still gets its system banner and sound; from phase P, `willPresent`
+  answers `[.list, .sound]` for a request's `ref` that the banner is
+  for and the usual options for any other.
 
 ### 4.13 Service connections (0.1.43)
 
@@ -2816,7 +2841,9 @@ Apple push this works only while the app is open:
   notify whatever their `ts`; every other start follows the rule above.
   (This is the second exception to "never a full read" above: covered
   held events released after the opening.)
-- **In front:** a banner with its category's sound; Vault activity
+- **In front:** a banner with its category's sound (0.1.94: sound and
+  Notification Center only, no banner, for a request the in-app banner
+  is for, §4.12); Vault activity
   and an update in place go to Notification Center's list only.
 - **When they go:** an item read, archived or deleted on any device
   removes its notification. Every item notification is removed when the
@@ -3043,7 +3070,7 @@ owner prerequisites of §10.
 | I2.3 | Approvals, the Notifications screen (feed), History with search and export | §10.4.1, §10.9, §10.12, §10.13 | `feature/approvals/*`, `feature/notifications/*`, `feature/history/*`, `core/data/…/feed/*`, `History*.kt` | Approvals of ANDROID-PLAN §4; export via Save to Files |
 | I2.4 | Photo attachments and the viewer | §5.5, §10.5.1; ANDROID-PLAN §4 "Photo attachments" | `core/media/*`, `feature/messages/Photo*.kt`, `core/data/…/social/Attachments.kt`, `core/vault/AttachmentApi.kt` | Metadata stripped (EXIF and GPS absent in the sent JPEG); bounded decoding refuses oversized and mistyped files; the memory cache is empty after lock; a data-directory scan finds no image |
 | I2.5 | Shared profile and the camera-only profile photo | §10.8 | `feature/settings/ProfileScreens.kt`, `PhotoCapture*.kt`, `PhotoCrop.kt` | JPEG ≤ 65,536 bytes without EXIF |
-| I2.6 | Local notifications for feed items before Apple push: the kinds, texts and "Show in notifications" as Android; posted only while the app is open; removed on read, lock, hold, wipe, a narrower choice, the app lock covering the app and the app going to the background | IOS-PLAN §6.7; ANDROID-PLAN §4 Notification modes 7 and 8 | `core/notify/…/NotificationContent.kt`, `NotificationMapping.kt`, `FeedNotifier.kt` | A message or request arriving while the app is open on another screen shows a banner with Android's text; a Vault activity item goes to the list only; none on the Notifications list or the item's screen; none left after lock, app lock or background |
+| I2.6 | Local notifications for feed items before Apple push: the kinds, texts and "Show in notifications" as Android; posted only while the app is open; removed on read, lock, hold, wipe, a narrower choice, the app lock covering the app and the app going to the background | IOS-PLAN §6.7; ANDROID-PLAN §4 Notification modes 7 and 8 | `core/notify/…/NotificationContent.kt`, `NotificationMapping.kt`, `FeedNotifier.kt` | A message or request arriving while the app is open on another screen shows a banner with Android's text (0.1.94: a request the in-app banner is for plays its sound with no system banner, §4.12); a Vault activity item goes to the list only; none on the Notifications list or the item's screen; none left after lock, app lock or background |
 
 **Exit I2** (iPhone, Staging): an iPhone and an Android phone connect,
 exchange messages and photos both ways, and approve each other's asks.
