@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.2
-date: 2026-12-07
+version: 0.100.3
+date: 2026-12-08
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,17 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.8, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.3: erratum, 2026-12-08, the lead's ruling (Ground Control
+    #24127, from al-cal's build of RK17, #24126). §3.4.2 RK17: a
+    carried reconnect token is kept at its adoption only when it names
+    the keeper's current key, as before 0.100.2; one from an update or
+    an RK8 follow is still kept when it names the keeper's current key
+    or its key for the peer. P revokes a carried token naming an
+    earlier key at the follow it makes anyway, so 0.100.2's wider rule
+    only adopted tokens already revoked: 20 of 100 runs of the release
+    29 random pair, with the same endings under both rules. Codex-test's
+    trace (i) for 0.100.2, an update carrying a reconnect token for the
+    key for the peer, is unchanged.
   - 0.100.2: erratum, 2026-12-07, for the owner's approval. The lead's
     rulings on relay-key rotation found by the release 29 random pair
     with rotation (Ground Control #23806, #23870 and #23875, on #23267
@@ -8623,9 +8634,16 @@ holder: the tokens are P's, minted for Q's relay keys.
   `relay.token.issued` for it advances Q's key for P again.
 - **From an update, an RK8 follow or a carried adoption.** A standing
   token is kept when its `sub` names Q's current key, or a key Q holds
-  that is no older than Q's key for P. A reconnect token is kept when
-  its `sub` names Q's current key or Q's key for P, and Q holds that
-  key. Neither moves Q's key for P (RK3, §3.4 "The signal", RK11). An
+  that is no older than Q's key for P. A reconnect token from an
+  update or an RK8 follow is kept when its `sub` names Q's current key
+  or Q's key for P, and Q holds that key; (0.100.3) a carried one, at
+  its adoption, only when its `sub` names Q's current key. P revokes a
+  carried reconnect token naming an earlier key of Q's when it follows
+  Q's relay link (rule U, RK16 E 16), a follow P makes anyway to reach
+  Q's current key, so keeping it would only hold a token already
+  revoked or about to be (the release 29 random pair with relay-key
+  rotation, #24126: 20 of 100 runs adopted such a token, with the same
+  endings as without it). Neither moves Q's key for P (RK3, §3.4 "The signal", RK11). An
   update whose standing `token` is not kept is refused by rule U
   (`token_unusable`), and so is the follow of a linked reconnect (RK8)
   whose standing token is not kept: rule U's check as it stands, apart
