@@ -38,8 +38,7 @@ changelog:
     duplicate is "the start"; the checks are "the resume". A match
     after the resume says only where the program was when the service
     looked; a program refused after it started is said to have run.
-    Two texts are owed to the owner (a program ended after it started;
-    a working folder found to be a link at the run's end). Two
+    Two new texts, approved by the owner (GC #24165; AGENT-PLAN §11). Two
     preventions are being measured (owner decision b). §2's step order
     says where the checks run.
   - 0.1.6: 2026-12-01/07, erratum from what the CI probe measured on
@@ -1382,16 +1381,16 @@ alone. The open
   program has run, for up to the 2 s, or to its end, with the secret:
   `status`, the Event Log and the run's result to the agent say it was
   started and then ended (or had exited), with its exit code, and its
-  output is discarded; the member-facing text for a program ended after
-  it started is owed to the owner, and until it is approved the run
-  shows "The program could not be started safely (the resume)." It
+  output is discarded; the member sees AGENT-PLAN §11's "A program
+  stopped just after it started" (owner approval GC #24165), not "The
+  program could not be started safely". It
   caught 392 of 392 within 1.6 ms of the resume in #88, on an idle
   runner; the bound is the deadline. A `stdin` secret is written only
   after this check has passed, never on a refusal. (3) **At the run's
   end** the service reads the held folder's attributes once more through
   the duplicate it kept from check (1). If the folder is a reparse point
-  then, `status`, the Event Log and the run's result say so (the
-  member-facing text owed to the owner); a junction set and removed
+  then, `status`, the Event Log and the run's result say so (AGENT-PLAN
+  §11's "The working folder became a link", GC #24165); a junction set and removed
   again during the run is not seen, and a failed read is reported as not
   checked. These checks guard a program against a third party, not
   against itself: the program sets its own working folder and could make
