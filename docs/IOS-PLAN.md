@@ -1,9 +1,10 @@
 ---
 title: IOS-PLAN
 status: approved (owner, 2026-10-17)
-version: 0.1.93
-date: 2026-12-03
+version: 0.1.94
+date: 2026-12-08
 changelog:
+  - 0.1.94: erratum, 2026-12-08 (owner decision a, Ground Control #23914, from the iPhone 16e run of #19752). §4.12, one banner per request: while the in-app banner shows a request, the app shows no system banner for that same request, which covered **View** for most of the banner's 10 s. Before phase P no local notification is posted for it, then or after the banner closes unanswered; from phase P `willPresent` answers `[.list]` for it. Requests with no in-app banner are unchanged. Two test lines. No new text.
   - 0.1.93: 2026-12-03, **for the owner's approval** (ANDROID-PLAN 0.1.151, VAULT-MESSAGING 0.99.0 §11.10.1, VAULT-RELEASES 0.1.37 §7.1; owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's decisions of 2026-12-04, GC #23178). The iPhone requires the release transparency log as Android does. A manifest is trusted only with a valid DSSE envelope and its Rekor v1 `dsse` entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1); the timestamp token is not checked. "Logged publicly" appears on the attestation screen. §4.22 says where the check and the pinned values live on the iPhone, and that no production build ships without it. The attestation screen and §6.9's record hold the log, its index and the integrated time. The blind pair's round 1 fixes (vettid/vettid.org#706): the vectors include the mutation-only ones under the synthetic test log key, test manifest key and TrustedRoot, loaded through a test-only path, as on Android. The blind pair's round 2 fixes: the synthetic test path is in the test target only, and I0.1's release check fails a Release or Staging archive that contains the synthetic root or keys. The blind pair's round 3 fixes: the release check's scan names its encodings, with the positive pins as the real control. Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1 only (revising #8538 a), so no v2 profile, no Ed25519 checkpoint and no v2 vectors; adding a v2 profile later is an app update plus a spec change.
   - 0.1.92: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; ANDROID-PLAN 0.1.150). §4.12, the 1 s guard: it also covers a request opened by a notification tap that had to wait for a screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the release gate), and a request already open when such a cover lifts. §8 "Later — following Android", devices and agents: an access request's preselected length never exceeds the requested one. No new text.
   - 0.1.91: erratum, 2026-12-01, for the owner's approval of the text (owner-approved card GC #21443; owner decisions a of Ground Control #21355 and #21358; VAULT-MESSAGING 0.98.1; ANDROID-PLAN 0.1.149). §4, the Calls row: `NSCameraUsageDescription` is the owner's text of #21355, which keeps the QR scanning that 0.1.90's draft dropped; the camera stops on `.background`, not on `.inactive` (the lead's ruling #21334); while video is on the call screen is in ID10's secure layer (owner decision a, #21358); the C4 rulings of VAULT-MESSAGING 0.98.1 apply as on Android. Owner decision a, Ground Control #21449: the iPhone may approve a paired desktop's or agent's access-session renewal too (§8 "Later — following Android", devices and agents).
@@ -1664,6 +1665,16 @@ and back-stack rules.* Only these differ on iOS:
 - **The in-app banner** is a short banner at the top of the screen with
   **View** (a `UIAccessibility` announcement; shown once per entry,
   10 seconds, longer with VoiceOver or Switch Control running).
+- (0.1.94; owner decision a, Ground Control #23914) **One banner per
+  request.** While the in-app banner shows a request, the app shows no
+  system banner for that same request, so nothing covers **View**.
+  Before phase P the app posts no local notification for it, and none
+  follows when the in-app banner closes without the member acting: the
+  indicator and the Approvals list still lead to the request. From phase
+  P, `userNotificationCenter(_:willPresent:)` answers `[.list]` for a
+  notification whose `ref` is the request the in-app banner shows (no
+  banner, no sound; it stays in Notification Center). A request the app
+  shows no in-app banner for keeps the rules below unchanged.
 - **Before phase P a request's notification is a local one** (ID12,
   §6.7), posted only while the app is open and neither the
   Notifications list nor that request's screen is in front (the
@@ -1712,7 +1723,11 @@ and back-stack rules.* Only these differ on iOS:
 - **Tests.** Android's, with: the toolbar item in the large and
   accessibility Dynamic Type sizes (icon and clock badge); the
   VoiceOver label; B's notification with A's screen open shows B;
-  a delivered notification removed on return after an expiry.
+  a delivered notification removed on return after an expiry; (0.1.94)
+  with the app open on Messages, no system banner while the in-app
+  banner shows the request, **View** tappable for the banner's whole
+  10 s (a tap at about 9.5 s opens the request), and no local
+  notification after the banner closes unanswered.
 
 ### 4.13 Service connections (0.1.43)
 
