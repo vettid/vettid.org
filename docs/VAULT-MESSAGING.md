@@ -47,9 +47,10 @@ changelog:
     key without the newer-key order. Between reconnect tokens from the
     peer's current mailbox, one naming a newer key replaces one naming
     an older key whatever their `exp`. (C) The residual "A lock across
-    the end of a grace", with a
-    pointer from §8.3 "Relay hold", and the residual "A demoted Q whose
-    reconnect token P revoked". Sections: §3.4.1, §3.4.2, §7.1, §8.3.
+    the end of a grace", with a pointer from §8.3 "Relay hold". (#23875)
+    The residual "A demoted Q whose reconnect token P revoked", RK9's
+    demoted case, to which RK9 and RK15 point. Sections: §3.4.1, §3.4.2,
+    §6.3.1, §7.1, §8.3.
   - 0.100.1: erratum, 2026-12-07 (owner, GC #23671, choice a; from the
     blind review of vettid/vettid.org#723, the release log vectors).
     §11.10.1 "The release log check", "A failure": "a key ID the root
@@ -7006,7 +7007,8 @@ each recipient Q).
       Q tells its member `message.delivery_unconfirmed` (RK14 steps 5
       and 6);
     - if its `exp` passes while it is pinned, it is audited
-      `drop.held_expired` and not told (RK14 step 3);
+      `drop.held_expired` and not told; one whose `exp` passes before Q
+      follows ends silently (RK14 step 3);
     - if it is dropped at the keep's cap, the record may tell it (RK14
       step 3, "When it tells");
     - if Q has not followed P away from K before the entry's keep
@@ -7020,7 +7022,9 @@ each recipient Q).
     strict F1 is deposited. P's follow revokes the reconnect token Q
     holds (rule U; §3.4.2 RK17), and P's `relay.token.issued` answers,
     sealed under the epoch Q demoted, are refused, so the pair ends
-    `stale` at RK13's cap. A side whose held reconnect token was revoked
+    `stale` at RK13's cap (for P's side, at S1's end, RK13). It is RK9's
+    demoted case with no usable reconnect token; RK9 is not extended. A
+    side whose held reconnect token was revoked
     during its S1 gets S9's feed item instead of `connection.stale`'s
     (RK9, "S9 at S1's end"): a fork warning with no fork behind it.
     Otherwise its member sees the plain `stale` text (or `relay_moved`,
@@ -7877,7 +7881,9 @@ device's relay key.
   P's current key.
   - If P is itself demoted, it refuses Q's messages under the demoted
     epoch. The message that delivers is then Q's `relay.token.issued` in
-    answer to P's next update resend (rule U's duplicate path).
+    answer to P's next update resend (rule U's duplicate path), except
+    in the residual "A demoted Q whose reconnect token P revoked"
+    (§3.4.1 Residuals, roles swapped), which ends `stale` (0.100.2).
   - That resend goes under the epoch P's own demotion reconnect (RK8)
     made, at P's next unlock after that epoch is current. The wait is
     bounded by RK13's cap.
@@ -8506,7 +8512,8 @@ Invariants).
     the cap). When it is pending or
     responding, P's `hs.confirm` or `hs.fin` passes the cut-off (RK7).
   - A demoted P gets Q's token in answer to its update resend, under its
-    new epoch (RK9).
+    new epoch (RK9), except in the residual "A demoted Q whose reconnect
+    token P revoked" (roles swapped), which ends `stale` (0.100.2).
   - A revoked reconnect token is no failed try (RK9). Held tokens naming
     the newer key are waited on (RK11).
   - A refused reconnect is retried once a newer mailbox is followed
@@ -8575,8 +8582,9 @@ E 3, E 13 and E 18 are written where they apply (§3.4.1 "The gate",
 
 **RK17. Which key a kept token may name** (0.100.2; the lead's
 rulings, Ground Control #23806, #23870 and #23875). Between two vaults
-that implement this subsection, rule T's "Q's current relay key or an
-earlier one Q still keeps for deposits" reads as below. Q is the
+that implement this subsection, rule T's base clause, a `sub` naming
+"Q's current relay key or an earlier one Q still keeps for deposits"
+(§3.4 "Resending the new address" (a)), reads as below. Q is the
 holder: the tokens are P's, minted for Q's relay keys.
 - **Terms.** "Q's key for P" is §3.4.1 S1's, with the roles named there
   swapped: the newest of Q's relay keys whose `relay.token.issued` from
@@ -8598,7 +8606,10 @@ holder: the tokens are P's, minted for Q's relay keys.
   RK4's re-deposits and the restarts S2 makes. If that key is not Q's
   current key, Q's S1 toward P goes on: P has not yet acknowledged Q's
   current key. Such an advance restarts neither S1's clock nor RK13's
-  cap (#20657 D). Q's update resend (§3.4 (b)), which P follows by rule
+  cap (#20657 D). While the other kind of token for that key is still
+  outstanding, neither "no valid standing token" (§8.6) nor "no
+  reconnect token" (§3.4.1 "The reconnect bound") is judged on the S2
+  write alone. Q's update resend (§3.4 (b)), which P follows by rule
   U, or RK8, takes P on to Q's current key, and P's
   `relay.token.issued` for it advances Q's key for P again.
 - **From an update, an RK8 follow or a carried adoption.** A standing
@@ -8631,7 +8642,8 @@ holder: the tokens are P's, minted for Q's relay keys.
 - **Kept, not checked.** RK17 decides whether a token is kept, at its
   adoption. It is not one of §7.1's holder's checks, RK16 E 21's checks
   or `reconnect_bad_token`, which still judge a token where it arrives:
-  a linked reconnect `hs.init` is judged by them, not by RK17 (their
+  a linked reconnect `hs.init` or `hs.resp` is judged by them, not by
+  RK17 (their
   "`sub` the vault's relay key" takes any key the vault holds, by rule
   T).
 - **Why.** Q rotates from K0 to K1 and then K2, and P follows only to K1
@@ -10901,7 +10913,9 @@ follows this paragraph on either side as a member vault does.
   crossing, its own key change) and revoke what its `hs.init` carried. A
   carried token replaces the held token of its kind only if its `exp` is
   later. (0.90.4) So does a reconnect token in `relay.token.issued`,
-  after §7.1's holder's checks.
+  after §7.1's holder's checks. (0.100.2) Between two vaults that
+  implement §3.4.2, which key it may name, and the order by key that
+  comes before `exp`, are §3.4.2 RK17's.
 - **Discarded, never adopted.** A handshake's carried tokens are
   discarded, and never adopted, when before their adoption its pending
   epoch is abandoned (at `I`); its answer is dropped, expires or is
@@ -13451,7 +13465,9 @@ check (`hs_init_bad_token`, `reconnect_bad_token`, `hs_resp_bad_token`,
 `bad_connection_approved`), except a token carried in a rekey's or
 reconnect's `hs.resp`: that token is not carried, the held token is
 kept, and the `hs.resp` is not refused for it (only a first contact's
-`hs.resp` is refused `hs_resp_bad_token`). The checks also cover the
+`hs.resp` is refused `hs_resp_bad_token`), (0.100.2) except a linked
+`hs.resp`, refused by §3.4.2 RK8 and RK17 when its follow fails rule
+U's check (`token_unusable`). The checks also cover the
 tokens a device gives its vault at unlock, under the 30-day bound; one
 that fails is ignored without an audit entry. The relay refuses a deposit under a token
 over its bounds (RELAY-PROTOCOL §5.2, §5.3). Without these checks, a
