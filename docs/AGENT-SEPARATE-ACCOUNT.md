@@ -47,9 +47,12 @@ changelog:
     then files; never a reparse point), duplicated into the program and
     kept by the service from check (1) to the run's end, so the folder
     cannot be emptied and so cannot become a junction; a folder with
-    nothing to hold keeps the checks and the residual; a folder whose
-    every entry is held open by someone else refuses the run (owner
-    decision a, GC #24215). The loader's
+    nothing to hold (empty, or only reparse points) keeps the checks
+    and the residual; a folder with entries none of which can be held
+    refuses the run: "the working folder in use" when one or more is
+    held open by someone else (owner decision a, GC #24215), "the
+    working folder not openable" when none is (owner decision a, GC
+    #24385). The loader's
     handle tag does not hold and is not used. §2's step order
     says where the checks run.
   - 0.1.6: 2026-12-01/07, erratum from what the CI probe measured on
@@ -1379,15 +1382,21 @@ alone. The open
   folder that looks normal unprotected, and refusing gives the holder
   nothing it lacked, since an open that blocks ours (one holding
   `DELETE` or not sharing read) could as well block the launcher's open
-  of `cwd`. A mix of busy entries and entries the program may not open
-  is "none holdable": the run goes on with no hold, the residual below
-  (someone who can deny the program every entry, or make some busy and
-  deny the rest, can force this, and could already plant or remove
-  files there). A failure to list a folder `AccessCheck` reports
-  listable refuses the run as "the start". Otherwise finding none to
-  hold is "nothing to hold" below. The report gives the held entry's
+  of `cwd`. **Any other folder with entries none of which can be
+  held** (owner decision a, GC #24385) is refused too, never run
+  unheld: a mix of busy entries and entries the program's token may not
+  open refuses as "the working folder in use" (one or more busy), and
+  entries all denied to the program's token refuse as "the working
+  folder not openable" (AGENT-PLAN §11 "Working folder not openable").
+  Running unheld there would let someone who can only read the entries
+  (making them busy) or create one the program may not open, with no
+  right to delete any, leave the folder unheld for a program that may
+  itself empty it during the run (a clean build), and then make it a
+  link. A failure to list a folder `AccessCheck` reports listable
+  refuses the run as "the start". Finding none to hold otherwise
+  (empty, or only reparse points) is "nothing to hold" below. The report gives the held entry's
   kind, handle value and file id, or the reason none is held (empty,
-  not listable, only reparse points, none holdable), and the service
+  not listable, only reparse points), and the service
   refuses a report that gives neither, or a reason that contradicts the
   report's listability; the entry's name, which `status` shows, is the
   last element of the final path the service reads through its own
@@ -1410,9 +1419,9 @@ alone. The open
   deletes and rebuilds it fail for the whole run; a write through a
   shared open is not refused. The order above keeps this to entries
   tools seldom replace. **A folder with nothing to hold** (empty, not
-  listable, only reparse points, or with no entry the program's token
-  may open so; someone who can deny every entry to the program, or
-  delete them, can force this, and could already empty the folder)
+  listable, or only reparse points; someone who can delete every entry
+  can force the first, and could already empty the folder; a folder
+  with entries none of which can be held is refused above, GC #24385)
   gets no hold: the report says so, and it keeps the
   checks below and the residual stated after them (owner decision a,
   #24192). The loader's inherited-folder handle tag, the other
@@ -1509,7 +1518,8 @@ alone. The open
   With an entry held, from check (1) on `cwd` cannot become a junction
   or a symbolic link for the whole run, and the checks are a second
   line. The residual is for a folder with nothing to hold (empty, not
-  listable, or no entry that can be held) and for the time before the
+  listable, or only reparse points; a folder with entries none of
+  which can be held is refused, GC #24385) and for the time before the
   entry's hold, which check (1) covers. Someone who may set a reparse
   point on such a folder (`FILE_WRITE_ATTRIBUTES` or `FILE_WRITE_DATA`
   on it), or who can empty it before the hold and then do so (on a
@@ -1772,7 +1782,8 @@ alone. The open
   the image check; the job not coming down to exactly the program
   within 5 s; `ResumeThread` returning a count other than 1; (0.1.7)
   the held folder's handle or the held entry's not duplicated into the
-  program, every entry of the working folder held open by someone else,
+  program, a working folder with entries none of which can be held
+  (busy, denied, or a mix; GC #24215, #24385),
   a listable folder that could not be listed, a report naming neither a
   held entry nor a reason, or the working folder failing the check
   before or after the resume (§3 (c)); the
@@ -1823,7 +1834,11 @@ alone. The open
   `AccessCheck`, and an entry's `AccessCheck` that fails (not a denial,
   which passes the entry over), are "an access list"; a listable folder
   that could not be listed is "the start"; every entry held open by
-  someone else is "the working folder in use"; the working-folder
+  someone else, or entries none of which can be held with one or more
+  so, is "the working folder in use", and entries all denied to the
+  program's token are "the working folder not openable" (0.1.7, owner
+  decision a, GC #24385; AGENT-PLAN §11 "Working folder not openable",
+  shown in place of the safe-start text like "in use"); the working-folder
   checks before and after the resume, a non-null slot, a missing `cwd`
   file id or handle value, and a held entry whose ids or parent do not
   match or a report naming neither an entry nor a reason (§3 (c)) are
