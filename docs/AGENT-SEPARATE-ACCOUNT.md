@@ -47,7 +47,7 @@ changelog:
     then files; never a reparse point), duplicated into the program and
     kept by the service from check (1) to the run's end, so the folder
     cannot be emptied and so cannot become a junction; a folder with
-    nothing to hold (empty, or only reparse points) keeps the checks
+    nothing to hold (empty, not listable, or only reparse points in a listing read to its end) keeps the checks
     and the residual; a folder with entries none of which can be held
     refuses the run: "the working folder in use" when one or more is
     held open by someone else (owner decision a, GC #24215), "the
@@ -1361,16 +1361,18 @@ alone. The open
   (`FILE_TRAVERSE` for a folder, `FILE_READ_DATA` for a file, each with
   `FILE_READ_ATTRIBUTES|SYNCHRONIZE`; checked with `AccessCheck` as for
   `cwd`; the launcher's own open adds `READ_CONTROL`). It reads the
-  listing to its end or to 4,096 entries (chosen) and tries the entries
+  listing to its end or until it has 4,096 entries that are not reparse
+  points (chosen; reparse points do not count toward that cap, and the
+  whole read is bounded separately, as built in agent#87), and tries the entries
   in this order (chosen; not in the spec before 0.1.7): `.git`, other
   subfolders, then folders that tools delete and rebuild (`build`,
   `dist`, `out`, `target`, `bin`, `obj`, `node_modules`, `.cache`,
   `.dart_tool`, `.gradle`, `.next`, `__pycache__`, `.venv` and the
   like), then files. An entry that is a reparse point (in the listing,
   or through its own handle) is never held, and an entry it cannot open
-  so (the program's token denied a right by `AccessCheck`, or already
-  open by someone else without the sharing) is passed over for the
-  next; an `AccessCheck` that fails (not a denial: the query itself
+  so (the launcher's open of it refused, the program's token denied a
+  right by `AccessCheck`, or already open by someone else without the
+  sharing) is passed over for the next; an `AccessCheck` that fails (not a denial: the query itself
   errs) refuses the run as "an access list". **When the entries exist
   but every one is held open by someone else** (every entry examined
   that is not a reparse point failing its open with a sharing violation
@@ -1392,9 +1394,29 @@ alone. The open
   (making them busy) or create one the program may not open, with no
   right to delete any, leave the folder unheld for a program that may
   itself empty it during the run (a clean build), and then make it a
-  link. A failure to list a folder `AccessCheck` reports listable
-  refuses the run as "the start". Finding none to hold otherwise
-  (empty, or only reparse points) is "nothing to hold" below. The report gives the held entry's
+  link. "Not openable" also covers, fail closed, an entry whose open
+  fails for another reason (gone since the listing, become a reparse
+  point, a failed attribute or id read), so the text's "check the
+  folder's permissions" may not be the cause in such a rare case; and a
+  folder whose first 4,096 candidates are all denied is refused even if
+  a later one could be held, as for busy ones. **A listing that stops
+  at a bound rather than at its end** (round 6, all three reviewers)
+  never yields "only reparse points" or "empty": with no candidate held
+  it refuses ("in use" if one or more was busy, else "not openable"),
+  so many reparse points listed first cannot make a folder with real
+  entries run unheld. A failure to list a folder `AccessCheck` reports
+  listable refuses the run as "the start". Finding none to hold
+  otherwise (a listing read to its end that is empty or has only
+  reparse points, or a folder not listable) is "nothing to hold" below.
+  Honest refusals this rule brings (chosen, reported to the owner): a
+  folder whose only entries are opened exclusively by the system (a
+  pagefile-like file) is told "in use", which the member cannot fix by
+  closing a program; a member folder granted to the runners "this
+  folder only" (no inheritable grant) is "not openable" for every run
+  in it; files an earlier run created there carry that run's logon SID
+  and may be denied to the next run. The member-folder grant design
+  must give the runners' rights inheritably to existing entries
+  (question 1). The report gives the held entry's
   kind, handle value and file id, or the reason none is held (empty,
   not listable, only reparse points), and the service
   refuses a report that gives neither, or a reason that contradicts the
@@ -1485,7 +1507,9 @@ alone. The open
   everything it started) and refuses the run as "the resume". Such a
   program has run, for up to the 2 s, or to its end, with the secret:
   `status`, the Event Log and the run's result to the agent say it was
-  started and then ended (or had exited), with its exit code, and its
+  started and then ended (or had exited), with its exit code, once the
+  job is confirmed down (until then that it was started and its end
+  is pending, with cleanup pending), and its
   output is discarded; the member sees AGENT-PLAN §11's "A program
   stopped just after it started" (owner approval GC #24165), not "The
   program could not be started safely". It
@@ -1818,8 +1842,10 @@ alone. The open
   naming the step, and whatever was made is removed. **The step names
   (0.1.6):** each maps to a `<step>` name already in AGENT-PLAN §11's
   approved entry, and no new member text is added, except "the working
-  folder in use" (0.1.7), which shows AGENT-PLAN §11 "Working folder in
-  use" in place of that text (owner decision a, GC #24215): the token's logon
+  folder in use" and "the working folder not openable" (0.1.7), which
+  show AGENT-PLAN §11 "Working folder in use" and "Working folder not
+  openable" in place of that text (owner decisions a, GC #24215 and
+  #24385): the token's logon
   SID (or not exactly one), the token's default list, a run folder's
   grant, `key/`'s creation, the `key/` entry removal, the program token's own list (set or read back) and the
   secret's grant are "an access list"; the launcher's token lock, an
