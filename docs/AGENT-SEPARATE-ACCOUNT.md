@@ -1365,19 +1365,33 @@ alone. The open
   `.dart_tool`, `.gradle`, `.next`, `__pycache__`, `.venv` and the
   like), then files. An entry that is a reparse point (in the listing,
   or through its own handle) is never held, and an entry it cannot open
-  so (no right, or already open by someone else without the sharing) is
-  passed over for the next. **When the entries exist but every one is
-  held open by someone else** (each open failing with a sharing
-  violation), the launcher refuses the run as "the working folder in
-  use" (owner decision a, GC #24215; AGENT-PLAN §11 "Working folder in
-  use"): whoever holds them so could already empty the folder, and
-  running without the hold would leave a folder that looks normal
-  unprotected. A failure to list a folder `AccessCheck` reports
+  so (the program's token denied a right by `AccessCheck`, or already
+  open by someone else without the sharing) is passed over for the
+  next; an `AccessCheck` that fails (not a denial: the query itself
+  errs) refuses the run as "an access list". **When the entries exist
+  but every one is held open by someone else** (every entry examined
+  that is not a reparse point failing its open with a sharing violation
+  or as delete-pending; the examined entries are the first 4,096 read,
+  so a folder whose first 4,096 are all busy is refused even if a later
+  one is free, fail closed), the launcher refuses the run as "the
+  working folder in use" (owner decision a, GC #24215; AGENT-PLAN §11
+  "Working folder in use"): running without the hold would leave a
+  folder that looks normal unprotected, and refusing gives the holder
+  nothing it lacked, since an open that blocks ours (one holding
+  `DELETE` or not sharing read) could as well block the launcher's open
+  of `cwd`. A mix of busy entries and entries the program may not open
+  is "none holdable": the run goes on with no hold, the residual below
+  (someone who can deny the program every entry, or make some busy and
+  deny the rest, can force this, and could already plant or remove
+  files there). A failure to list a folder `AccessCheck` reports
   listable refuses the run as "the start". Otherwise finding none to
-  hold is "nothing to hold" below. The report names the held entry and
-  its kind, or the reason none is held (empty, not listable, only
-  reparse points, none holdable), and the service refuses a report that
-  names neither; `status` names the held entry. It puts that handle into
+  hold is "nothing to hold" below. The report gives the held entry's
+  kind, handle value and file id, or the reason none is held (empty,
+  not listable, only reparse points, none holdable), and the service
+  refuses a report that gives neither, or a reason that contradicts the
+  report's listability; the entry's name, which `status` shows, is the
+  last element of the final path the service reads through its own
+  duplicate at check (1), not a name the launcher claims. It puts that handle into
   the suspended program with its own three rights (`FILE_TRAVERSE` or
   `FILE_READ_DATA`, with `FILE_READ_ATTRIBUTES|SYNCHRONIZE`; not
   `DUPLICATE_SAME_ACCESS`, not inheritable) and reports its value and
@@ -1448,10 +1462,15 @@ alone. The open
   service looked, not where the loader started it. One deadline of 2 s
   covers the whole check, and the decision is made once: the reads and
   the query run on a worker; at the deadline another thread ends the
-  job, which also frees a query the program has blocked, and the run is
-  refused even if the worker later succeeds; the slot is used again only
-  once the worker has returned and closed its handles (it stays out of
-  use until then, and `status` says so). A mismatch, a failed read, no
+  job and the run is refused even if the worker later succeeds (a
+  result counts only if it was complete before the deadline; one
+  complete but not yet handed over may be refused, fail closed). Ending
+  the job usually frees a query the program has blocked, but a worker
+  may stay blocked, and ending the job may itself fail: the run is
+  refused either way, the program is reported ended only once the job
+  is confirmed down, and the slot is used again only once the worker
+  has returned and closed its handles (it stays out of use until then,
+  and `status` says so). A mismatch, a failed read, no
   handle within 2 s, or a program that has exited before the read (told
   apart by its exit state): the service ends the job (the program and
   everything it started) and refuses the run as "the resume". Such a
@@ -1468,9 +1487,12 @@ alone. The open
   the duplicate it kept from check (1). If the folder is a reparse point
   then, `status`, the Event Log and the run's result say so (AGENT-PLAN
   §11's "The working folder became a link", GC #24165) when its reparse
-  tag redirects (a mount point or a symbolic link); another tag (a
-  cloud-file placeholder, deduplication) is reported by its tag without
-  that text; a junction set and removed
+  tag is a name surrogate (a mount point, a symbolic link, and the like:
+  a tag that redirects); another tag (a cloud-file placeholder,
+  deduplication) is reported by its tag without that text. Such a
+  non-redirecting tag can be set on a folder that is not empty, so the
+  entry's hold does not prevent it; it does not redirect the folder's
+  path; a junction set and removed
   again during the run is not seen, and a failed read is reported as not
   checked. These checks guard a program against a third party, not
   against itself: the program sets its own working folder and could make
@@ -1697,9 +1719,9 @@ alone. The open
   steps (the program token's own list and its read-back, the program's
   process and first-thread lists, and (0.1.7) the duplicate of the
   held folder's handle, its value in the program and the folder's
-  volume serial number and file index, and the held entry's name, kind,
+  volume serial number and file index, and the held entry's kind,
   handle value in the program, volume serial number and file id, or the
-  reason none is held); for an `env` secret or the
+  reason none is held; the entry's name is read by the service, §3 (c)); for an `env` secret or the
   runner-owned key file its logon SID comes first, before the program
   starts ((d)). Measured on the seclogon
   path with the runner's entry (#60): another runner and a plain local
@@ -1784,7 +1806,9 @@ alone. The open
   failure in any of them refuses the run with the same NEW text,
   naming the step, and whatever was made is removed. **The step names
   (0.1.6):** each maps to a `<step>` name already in AGENT-PLAN §11's
-  approved entry, and no new member text is added: the token's logon
+  approved entry, and no new member text is added, except "the working
+  folder in use" (0.1.7), which shows AGENT-PLAN §11 "Working folder in
+  use" in place of that text (owner decision a, GC #24215): the token's logon
   SID (or not exactly one), the token's default list, a run folder's
   grant, `key/`'s creation, the `key/` entry removal, the program token's own list (set or read back) and the
   secret's grant are "an access list"; the launcher's token lock, an
@@ -1796,7 +1820,8 @@ alone. The open
   creation or client check, the value's write, and the launcher's
   write of the runner-owned key file, and (0.1.7) the duplicate of
   the held folder's handle or (0.1.7) the held entry's into the program; the folder duplicate's
-  `AccessCheck` and the entry's are "an access list"; a listable folder
+  `AccessCheck`, and an entry's `AccessCheck` that fails (not a denial,
+  which passes the entry over), are "an access list"; a listable folder
   that could not be listed is "the start"; every entry held open by
   someone else is "the working folder in use"; the working-folder
   checks before and after the resume, a non-null slot, a missing `cwd`
