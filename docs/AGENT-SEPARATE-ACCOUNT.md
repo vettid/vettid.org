@@ -1363,7 +1363,7 @@ alone. The open
   `cwd`; the launcher's own open adds `READ_CONTROL`). It reads the
   listing to its end or until it has 4,096 entries that are not reparse
   points (chosen; reparse points do not count toward that cap, and the
-  whole read is bounded separately, as built in agent#87), and tries the entries
+  whole read is bounded separately at 65,536 entries, chosen), and tries the entries
   in this order (chosen; not in the spec before 0.1.7): `.git`, other
   subfolders, then folders that tools delete and rebuild (`build`,
   `dist`, `out`, `target`, `bin`, `obj`, `node_modules`, `.cache`,
@@ -1376,8 +1376,8 @@ alone. The open
   errs) refuses the run as "an access list". **When the entries exist
   but every one is held open by someone else** (every entry examined
   that is not a reparse point failing its open with a sharing violation
-  or as delete-pending; the examined entries are the first 4,096 read,
-  so a folder whose first 4,096 are all busy is refused even if a later
+  or as delete-pending; the examined entries are the first 4,096 read
+  that are not reparse points, so a folder whose first 4,096 are all busy is refused even if a later
   one is free, fail closed), the launcher refuses the run as "the
   working folder in use" (owner decision a, GC #24215; AGENT-PLAN §11
   "Working folder in use"): running without the hold would leave a
@@ -1414,13 +1414,19 @@ alone. The open
   closing a program; a member folder granted to the runners "this
   folder only" (no inheritable grant) is "not openable" for every run
   in it; files an earlier run created there carry that run's logon SID
-  and may be denied to the next run. The member-folder grant design
+  and may be denied to the next run; a folder whose first 65,536
+  listed entries are all reparse points is "not openable", whose text
+  (check the permissions) does not fit that case. An empty listing on
+  a folder that is not a volume root (where `.` is always listed) is
+  not taken as empty: it refuses as "the start". The member-folder grant design
   must give the runners' rights inheritably to existing entries
   (question 1). The report gives the held entry's
   kind, handle value and file id, or the reason none is held (empty,
   not listable, only reparse points), and the service
-  refuses a report that gives neither, or a reason that contradicts the
-  report's listability; the entry's name, which `status` shows, is the
+  refuses a report that gives neither, a reason that contradicts the
+  report's listability, or "empty" or "only reparse points" for a
+  listing the report does not say was read to its end (its
+  `cwd_list_ended`); the entry's name, which `status` shows, is the
   last element of the final path the service reads through its own
   duplicate at check (1), not a name the launcher claims. It puts that handle into
   the suspended program with its own three rights (`FILE_TRAVERSE` or
@@ -1755,7 +1761,8 @@ alone. The open
   held folder's handle, its value in the program and the folder's
   volume serial number and file index, and the held entry's kind,
   handle value in the program, volume serial number and file id, or the
-  reason none is held; the entry's name is read by the service, §3 (c)); for an `env` secret or the
+  reason none is held, and whether the listing was read to its end;
+  the entry's name is read by the service, §3 (c)); for an `env` secret or the
   runner-owned key file its logon SID comes first, before the program
   starts ((d)). Measured on the seclogon
   path with the runner's entry (#60): another runner and a plain local
