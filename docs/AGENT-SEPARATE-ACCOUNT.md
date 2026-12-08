@@ -1353,7 +1353,11 @@ alone. The open
   `FILE_READ_ATTRIBUTES|SYNCHRONIZE`; checked with `AccessCheck` as for
   `cwd`). It takes the first subfolder in the listing, else the first
   file; an entry it cannot open so (no right, or already open for
-  `DELETE` by someone else) is passed over for the next. It puts that
+  `DELETE` by someone else) is passed over for the next; it reads at
+  most 4,096 entries to choose (chosen), and finding none to hold there
+  is "nothing to hold" below. The report names the reason when none is
+  held (empty, not listable, none holdable), and the service refuses a
+  report that names neither an entry nor a reason. It puts that
   handle into the suspended program as it does `cwd`'s (the same three
   rights, not inheritable) and reports its value and the entry's volume
   serial number and file id. While that handle is open, nobody can
