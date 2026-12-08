@@ -14,14 +14,20 @@ changelog:
     vettid/vettid-agent#87 and vettid/vettid.org#729 merged): a working
     folder holding only links no longer runs unheld. §3 (c): when the
     listing gives no entry that is not a reparse point, the launcher
-    holds a reparse point itself (opened as the link, never followed,
-    never recalling a cloud file's data; `FILE_EXECUTE` rather than
-    `FILE_READ_DATA`), reported as kind `link`; none holdable refuses
-    as before ("in use" or "not openable"). "Only reparse points" is no
-    longer a reason for no hold: only an empty or unlistable folder runs
-    unheld. The open, the hold and OneDrive's placeholders are measured
-    in the card before the code merges (design until then). AGENT-PLAN
-    0.1.28.
+    holds a reparse point itself, of a measured class only (symbolic
+    links, junctions and mount points, cloud-files placeholders, the
+    OneDrive case, hydrated or not), in the ordinary entries' order, at
+    most 4,096 tried, opened as the link and never followed, the
+    program's copy with `FILE_READ_ATTRIBUTES|SYNCHRONIZE` only, both
+    processes exposing placeholders; kind `link`, not shown; none
+    holdable refuses as before ("in use" or "not openable"). "Only
+    reparse points" is no longer a reason for no hold: only an empty or
+    unlistable folder runs unheld. The gate: the code that holds links
+    merges only after an erratum gives the measurements (listed), and
+    until then a folder of only reparse points is refused. One 0.1.7
+    refusal becomes a held run: a listing stopped at the 65,536 bound
+    with only links seen. From the blind reviews of
+    vettid/vettid.org#732 (Opus, Fable, codex-test). AGENT-PLAN 0.1.28.
   - 0.1.7: 2026-12-08, erratum, the lead's call and owner decisions a
     and b (GC #24013, #24113), for the owner's approval (from the blind
     reviews of vettid/vettid-agent#87 and two rounds on
@@ -56,7 +62,7 @@ changelog:
     The prevention (owner decision a, GC #24192, measured in
     vettid/vettid-agent#89): the launcher holds one entry inside `cwd`
     (`.git` first, then other subfolders, then folders tools rebuild,
-    then files; a reparse point only as a last resort, 0.1.8), duplicated into the program and
+    then files; 0.1.8: a link only when no entry that is not one is read), duplicated into the program and
     kept by the service from check (1) to the run's end, so the folder
     cannot be emptied and so cannot become a junction; a folder with
     nothing to hold (empty or not listable; 0.1.8: no longer only reparse points) keeps the checks
@@ -1381,8 +1387,9 @@ alone. The open
   `dist`, `out`, `target`, `bin`, `obj`, `node_modules`, `.cache`,
   `.dart_tool`, `.gradle`, `.next`, `__pycache__`, `.venv` and the
   like), then files. An entry that is a reparse point (in the listing,
-  or through its own handle) is not held in that order (0.1.8: only as
-  a last resort, below), and an entry it cannot open
+  or through its own handle) is not held in that order (0.1.8: a link
+  is held only when no entry that is not a reparse point is read,
+  below), and an entry it cannot open
   so (the launcher's open of it refused, the program's token denied a
   right by `AccessCheck`, or already open by someone else without the
   sharing) is passed over for the next; an `AccessCheck` that fails (not a denial: the query itself
@@ -1418,52 +1425,93 @@ alone. The open
   it refuses ("in use" if one or more was busy, else "not openable"),
   so many reparse points listed first cannot make a folder with real
   entries run unheld.
-  **(0.1.8) A link held as itself (owner decision, GC #24510; design,
-  measured in that card before the code merges).** When the listing
-  gives no entry that is not a reparse point (read to its end, or
-  stopped at the 65,536 bound with none seen), the launcher holds a
-  reparse point itself instead of running unheld: the listed reparse
-  points in listing order, of any tag (a symbolic link, a junction, a
-  OneDrive or other cloud-files placeholder, a deduplicated file),
-  each opened relative to the held `cwd` handle with
-  `FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS`, so the
-  link is never followed and a cloud file's data is not recalled by
-  the open, sharing `FILE_SHARE_READ|FILE_SHARE_WRITE` and never
-  `FILE_SHARE_DELETE`, with `FILE_EXECUTE|FILE_READ_ATTRIBUTES|SYNCHRONIZE`
-  whatever its kind (`FILE_EXECUTE`, which is `FILE_TRAVERSE`, is a
-  right the sharing check counts; `FILE_READ_DATA` is not used, so
-  neither the hold nor a read through the program's copy recalls a
-  cloud file), the program's token checked for those rights with
-  `AccessCheck` as for other entries, and the launcher's own open
-  adding `READ_CONTROL`. Through the handle the launcher confirms it is
-  still a reparse point (else it passes over it: the listing raced) and
-  reads its file id. Busy or denied links are passed over as other
-  entries are; when none can be held the run is refused, "the working
-  folder in use" if one or more was busy, else "the working folder not
-  openable", never run unheld. The report gives kind `link`; the
-  service, at check (1), confirms through its own duplicate that the
-  entry is a reparse point and a child of `cwd`, reads its name as for
-  any entry, and refuses a report whose `link` is not a reparse point
-  or whose ordinary entry is one. A handle on the link itself gives the
-  program nothing it could not reach by the folder's path: an open
-  relative to it starts in the link's own (empty) directory, not its
-  target (to be measured). While it is open nobody can delete or rename
-  that link, so the folder cannot be emptied, as for any held entry.
-  **Measured in the card, before the code merges:** a held symbolic
-  link, junction and (where CI can make one) cloud-files placeholder
-  each refuses delete, rename and POSIX delete during the run, by an
-  elevated administrator as in #89; the open and the hold recall no
-  placeholder data; a relative open through the held link stays out of
-  its target; the service's name read and reparse check on its
-  duplicate. A measurement that fails comes back to the lead before
-  any code merges. **The cost** is that of any held entry: nobody can
-  delete, rename or replace that link for the run, OneDrive included
-  (a change synced from the cloud that removes or renames it waits or
-  fails until the run ends; whether "Free up space" on it is refused is
-  measured). A failure to list a folder `AccessCheck` reports
+  **(0.1.8) A link held as itself (owner decision, GC #24510; design
+  until measured, below).** When the listing gives no entry that is
+  not a reparse point (read to its end, or stopped at the 65,536 bound
+  with none seen), and only then (ordinary entries all busy or denied
+  still refuse as above, without trying links), the launcher holds a
+  reparse point itself instead of running unheld. A folder in a
+  OneDrive sync root is usually such a folder, since every entry there
+  carries a cloud tag, hydrated or not. **Which links:** only a
+  reparse point whose tag is in a class measured below (a symbolic
+  link, file or directory; a junction or mount point; a cloud-files
+  placeholder, file or directory); any other tag (deduplication,
+  AppExecLink, WSL, ProjFS, WCI, a third-party tag) is never held.
+  **Order:** the same as for ordinary entries (`.git`, other folders,
+  folders tools rebuild, then files), so a OneDrive folder holds
+  `.git` before `.env`; at most the first 4,096 links read are tried.
+  **The open:** relative to the held `cwd` handle with
+  `FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS` (the link
+  is never followed), sharing `FILE_SHARE_READ|FILE_SHARE_WRITE` and
+  never `FILE_SHARE_DELETE`, with
+  `FILE_EXECUTE|FILE_READ_ATTRIBUTES|SYNCHRONIZE` whatever its kind
+  (`FILE_EXECUTE`, which is `FILE_TRAVERSE`, is a right the sharing
+  check counts for files and folders alike), the program's token
+  checked for those rights with `AccessCheck` as for other entries,
+  and the launcher's own open adding `READ_CONTROL`. Through the handle
+  the launcher confirms the entry is still a reparse point of a held
+  class (else it passes over it) and reads its file id. Busy or denied
+  links are passed over as other entries are; when none of those tried
+  can be held the run is refused, "the working folder in use" if one
+  or more was busy, else "the working folder not openable", never run
+  unheld. **The program's copy** of a link gets only
+  `FILE_READ_ATTRIBUTES|SYNCHRONIZE` (the sharing reservation belongs
+  to the launcher's file object, not the handle, so the hold is
+  unchanged): it can neither read nor map the link's data, so neither
+  the hold nor the program's copy recalls a cloud file, and it gives
+  the program nothing it could not reach by the folder's path.
+  **Placeholders shown alike:** the launcher and the service each set
+  their process's placeholder compatibility mode to expose placeholders
+  (`PHCM_EXPOSE_PLACEHOLDERS`) before any listing or query, and refuse
+  the run as "the start" if they cannot, so both see the same tags.
+  **The report and the service:** the report gives kind `link`, which
+  `status` does not show (it shows the name only; no new member text).
+  At check (1) the service confirms through its own duplicate the
+  entry's file id and that its parent is `cwd`, as for any entry, and
+  reads its name the same way. A held entry's reparse point set or
+  removed by someone with write-attribute rights between the launcher
+  and check (1) leaves it held and the folder non-empty, so the
+  service does not refuse on the kind; it records the kind it saw.
+  While the link is held nobody can delete or rename it, so the folder
+  cannot be emptied, as for any held entry; removing its reparse point
+  (`FSCTL_DELETE_REPARSE_POINT`, which the sharing allows) leaves an
+  ordinary entry, still held. **The cost** is that of any held entry:
+  nobody can delete, rename or replace that link for the run, OneDrive
+  included (a change synced from the cloud that removes or renames it
+  waits or fails until the run ends).
+  **Measured before the code merges (the gate):** the code that holds
+  links (card #24510) does not merge until an erratum to this note
+  replaces "design" with the measured numbers, as 0.1.7 did with
+  #89, and until then a folder whose entries are all reparse points is
+  refused as "the working folder not openable", never run unheld. A
+  class whose measurement fails, or cannot be made, is not held, and
+  any change to this decision goes to the owner. For each class (file
+  and directory symbolic link, junction, mount point, and a
+  cloud-files placeholder file and directory, dehydrated and hydrated,
+  from a test sync root made with `CfRegisterSyncRoot` and
+  `CfCreatePlaceholders` in CI and from a real OneDrive folder on a
+  Windows test machine with the owner's permission), with the
+  filesystem, Windows build, tag, caller, mask, and file id, parent,
+  tag and placeholder state before and after recorded: delete, rename,
+  POSIX delete, a delete-on-close open, `FILE_DISPOSITION_ON_CLOSE`,
+  a superseding and a POSIX rename onto the name, a delete through a
+  second hard link, and `FSCTL_DELETE_REPARSE_POINT` then delete, by
+  the link's owner and by an elevated administrator with the
+  symbolic-link privilege, as in #89; #89's end-to-end attack (empty
+  the folder, then set a junction on `cwd`), 0 of N; no recall by the
+  open, the hold or the program's copy; a relative open through the
+  program's copy, by a child's name and by an empty name, with and
+  without `FILE_OPEN_REPARSE_POINT`, reaching nothing the path does not;
+  `FileAttributeTagInfo` and `GetFinalPathNameByHandleW` through the
+  service's duplicate (the exact string: the link's own path); what the
+  launcher's listing and the service's query each see in a real
+  OneDrive folder; `AccessCheck` for `FILE_EXECUTE` on file links under
+  the member-folder grant; and a cloud-side delete or rename of the held
+  entry, and "Free up space", during a run. Not measured, stated: ReFS.
+  A failure to list a folder `AccessCheck` reports
   listable refuses the run as "the start". Finding none to hold
-  otherwise (a listing read to its end that is empty or has only
-  reparse points, or a folder not listable) is "nothing to hold" below.
+  otherwise (a listing read to its end that is empty, or a folder not
+  listable) is "nothing to hold" below.
   Honest refusals this rule brings (chosen, reported to the owner): a
   folder whose only entries are opened exclusively by the system (a
   pagefile-like file) is told "in use", which the member cannot fix by
@@ -1482,12 +1530,13 @@ alone. The open
   or not listable), and the service
   refuses a report that gives neither, a reason that contradicts the
   report's listability, "empty" for a
-  listing the report does not say was read to its end, or (0.1.8) any "only reparse points" (its
-  `cwd_list_ended`); the entry's name, which `status` shows, is the
+  listing the report does not say was read to its end (its
+  `cwd_list_ended`), or (0.1.8) "only reparse points" in any report; the entry's name, which `status` shows, is the
   last element of the final path the service reads through its own
   duplicate at check (1), not a name the launcher claims. It puts that handle into
   the suspended program with its own three rights (`FILE_TRAVERSE` or
-  `FILE_READ_DATA`, with `FILE_READ_ATTRIBUTES|SYNCHRONIZE`; not
+  `FILE_READ_DATA`, with `FILE_READ_ATTRIBUTES|SYNCHRONIZE`; 0.1.8: a
+  link with `FILE_READ_ATTRIBUTES|SYNCHRONIZE` only; not
   `DUPLICATE_SAME_ACCESS`, not inheritable) and reports its value and
   the entry's volume serial number and file id. While that handle is open, nobody can
   delete, rename or POSIX-delete the entry, so the folder cannot be
@@ -1504,7 +1553,7 @@ alone. The open
   deletes and rebuilds it fail for the whole run; a write through a
   shared open is not refused. The order above keeps this to entries
   tools seldom replace. **A folder with nothing to hold** (empty or not
-  listable; 0.1.8: a folder of only reparse points holds one; someone who can delete every entry
+  listable; 0.1.8: a folder of only reparse points holds a link, or until the measured erratum is refused; someone who can delete every entry
   can force the first, and could already empty the folder; a folder
   with entries none of which can be held is refused above, GC #24385)
   gets no hold: the report says so, and it keeps the
