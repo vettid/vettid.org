@@ -4,7 +4,7 @@ status: approved (owner, 2026-10-17)
 version: 0.1.94
 date: 2026-12-07
 changelog:
-  - 0.1.94: erratum, 2026-12-07 (owner decisions a, Ground Control #23914 and #23935, from the iPhone 16e run of #19752). §4.12, one banner per request: a request the in-app banner is for gets no system banner while the app is in front, since the system banner had covered **View** for most of the in-app banner's 10 s; it keeps its sound. `willPresent` answers `[.list, .sound]` for it in both phases, matched by the entry's `ref`, decided by request rather than by what is on screen (a banner waiting or closed counts; a notification before the entry waits up to 2 s for it), and the same for another request's notification while an in-app request banner shows or waits. Requests with no in-app banner, §6.7's replay (0.1.76) and batches are unchanged. §6.7 "In front", ID19 and I2.6 point to it; Android keeps its heads-up beside its bottom snackbar. A test clause. No new text.
+  - 0.1.94: erratum, 2026-12-07 (owner decisions a, Ground Control #23914 and #23935, from the iPhone 16e run of #19752; the lead's rulings for the order and the wait). §4.12, one banner per request: while the app is in front each request gets either the in-app banner or a system banner, never both, since the system banner had covered **View** for most of the in-app banner's 10 s. A request the in-app banner is for keeps its sound: `willPresent` answers `[.list, .sound]` for it in both phases, by its `ref`, for as long as its entry is open. There is no queue of in-app banners: a request arriving during another's banner gets a system banner. A notification before its entry waits for it up to 2 s, then fails closed if the app has left the front. Requests with no in-app banner, batches' updates in place and §6.7's replay (0.1.76) are unchanged. §6.7 "In front", ID19 and I2.6 point to it; ANDROID-PLAN is unchanged. A test clause. No new text.
   - 0.1.93: 2026-12-03, **for the owner's approval** (ANDROID-PLAN 0.1.151, VAULT-MESSAGING 0.99.0 §11.10.1, VAULT-RELEASES 0.1.37 §7.1; owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's decisions of 2026-12-04, GC #23178). The iPhone requires the release transparency log as Android does. A manifest is trusted only with a valid DSSE envelope and its Rekor v1 `dsse` entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1); the timestamp token is not checked. "Logged publicly" appears on the attestation screen. §4.22 says where the check and the pinned values live on the iPhone, and that no production build ships without it. The attestation screen and §6.9's record hold the log, its index and the integrated time. The blind pair's round 1 fixes (vettid/vettid.org#706): the vectors include the mutation-only ones under the synthetic test log key, test manifest key and TrustedRoot, loaded through a test-only path, as on Android. The blind pair's round 2 fixes: the synthetic test path is in the test target only, and I0.1's release check fails a Release or Staging archive that contains the synthetic root or keys. The blind pair's round 3 fixes: the release check's scan names its encodings, with the positive pins as the real control. Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1 only (revising #8538 a), so no v2 profile, no Ed25519 checkpoint and no v2 vectors; adding a v2 profile later is an app update plus a spec change.
   - 0.1.92: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; ANDROID-PLAN 0.1.150). §4.12, the 1 s guard: it also covers a request opened by a notification tap that had to wait for a screen to go away (the app lock, the daily check, the vault's unlock, a cold start, the release gate), and a request already open when such a cover lifts. §8 "Later — following Android", devices and agents: an access request's preselected length never exceeds the requested one. No new text.
   - 0.1.91: erratum, 2026-12-01, for the owner's approval of the text (owner-approved card GC #21443; owner decisions a of Ground Control #21355 and #21358; VAULT-MESSAGING 0.98.1; ANDROID-PLAN 0.1.149). §4, the Calls row: `NSCameraUsageDescription` is the owner's text of #21355, which keeps the QR scanning that 0.1.90's draft dropped; the camera stops on `.background`, not on `.inactive` (the lead's ruling #21334); while video is on the call screen is in ID10's secure layer (owner decision a, #21358); the C4 rulings of VAULT-MESSAGING 0.98.1 apply as on Android. Owner decision a, Ground Control #21449: the iPhone may approve a paired desktop's or agent's access-session renewal too (§8 "Later — following Android", devices and agents).
@@ -1665,34 +1665,50 @@ and back-stack rules.* Only these differ on iOS:
 - **The in-app banner** is a short banner at the top of the screen with
   **View** (a `UIAccessibility` announcement; shown once per entry,
   10 seconds, longer with VoiceOver or Switch Control running).
-- (0.1.94; owner decisions a, Ground Control #23914 and #23935) **One
-  banner per request.** A request the in-app banner is for gets no
-  system banner while the app is in front, so its own notification
-  never covers **View**; it keeps its sound. The rule is by request,
-  not by what is on screen at the moment: it covers a request whose
-  banner shows, waits behind another request's banner (a second
-  banner waits for the first to close, as Android's snackbar queue
-  does), or has shown and closed, however it closed. The notification
-  is posted or delivered as before (before phase P the local one, from
-  phase P the push), matched to the request by the entry's `ref` in
-  both phases, and `userNotificationCenter(_:willPresent:)` answers
-  `[.list, .sound]` for it: the category's sound and a Notification
-  Center entry, no banner. When a notification reaches `willPresent`
-  before the app has kept the request's `.pending` entry, the app
-  waits for that entry for at most 2 s before it answers; with no
-  entry by then it answers as below. While any in-app request banner
-  shows or waits, another request's notification is answered
-  `[.list, .sound]` as well, so no system banner covers **View**. A
-  request the app shows no in-app banner for (not time-critical, the
-  Approvals list, a request screen or a full-screen flow in front, the
-  scene not active, the banner unable to show in the front window)
-  keeps the rules below and §6.7 unchanged. So do §6.7's replay of
-  waiting asks after a passed check (0.1.76), which shows no in-app
-  banner, and a later ask of a batch, answered as its first ask was.
-  Before phase P the Notification Center entry is removed with the
-  rest when the app goes to the background (I2.6). Android keeps its
-  heads-up notification beside the snackbar: the snackbar sits at the
-  bottom, so nothing covers its View.
+- (0.1.94; owner decisions a, Ground Control #23914 and #23935; the
+  lead's rulings for the order and the wait) **One banner per
+  request.** While the app is in front, each request gets either the
+  in-app banner or a system banner, never both; a request the in-app
+  banner is for keeps its notification's sound. The choice is made
+  once per request, by its `ref` (carried in the local notification's
+  `userInfo` before phase P as from phase P), and kept in memory while
+  the request's entry is in the open list in this process:
+  - **The in-app banner** goes to a request whose `.pending` entry
+    arrives while the banner can show (time-critical, the scene active,
+    none of the screens below in front) and no other in-app banner is
+    showing. Its notification, posted (before phase P) or delivered
+    (from phase P) as before, is answered `[.list, .sound]` in
+    `userNotificationCenter(_:willPresent:)`: the category's sound and
+    a Notification Center entry, no banner. That holds for as long as
+    the choice is kept, however the banner closed.
+  - **A system banner** goes to every other request, with the usual
+    options: one that arrives while another request's in-app banner
+    shows (there is no queue of in-app banners; that system banner may
+    cover the first banner's **View**, as a message's or a security
+    notification's may, and the first request stays on the indicator
+    and the Approvals list), and one the banner cannot show for.
+  - **A notification before its entry** (from phase P, when the push
+    reaches `willPresent` before the live event): the app waits for
+    the entry for at most 2 s, without blocking the main thread or
+    other answers, and calls the completion handler exactly once. If
+    §6.7's "When" no longer holds when the wait ends (the app left the
+    front, the app lock, a lock or hold), it answers `[]` and removes
+    the notification by its identifier. With no entry by then it
+    answers with the usual options, and that request gets no in-app
+    banner when its entry comes. No wait for a `ref` already decided
+    or expired in this process.
+  - **Unchanged:** a request the app shows no in-app banner for (not
+    time-critical, the Approvals list, a request screen or a
+    full-screen flow in front, the scene not active, the banner unable
+    to show in the front window) keeps the rules below and §6.7; a
+    later ask of a batch is an update in place, list only, as §6.7
+    says; §6.7's replay of waiting asks after a passed check (0.1.76)
+    carries a replay mark in `userInfo` and gets the usual options,
+    unless that ask's in-app banner shows at that moment. Before phase
+    P the Notification Center entry is removed with the rest when the
+    app goes to the background (I2.6). ANDROID-PLAN is unchanged: its
+    snackbar is at the bottom (Material's default) and its heads-up at
+    the top, so its View is not covered.
 - **Before phase P a request's notification is a local one** (ID12,
   §6.7), posted only while the app is open and neither the
   Notifications list nor that request's screen is in front (the
@@ -1742,17 +1758,24 @@ and back-stack rules.* Only these differ on iOS:
   accessibility Dynamic Type sizes (icon and clock badge); the
   VoiceOver label; B's notification with A's screen open shows B;
   a delivered notification removed on return after an expiry; (0.1.94)
-  with the app open on Messages, a request's notification arrives
-  as a sound with no system banner while its in-app banner shows,
-  **View** is tappable for the banner's whole time (a tap at about
-  9.5 s of 10 s opens the request), and the notification is in
-  Notification Center (`getDeliveredNotifications`) with no banner
-  shown; the same when the notification comes before the entry, and
-  for a second request while the first one's banner shows; a request
-  with no in-app banner (on the Approvals list, or not time-critical)
-  still gets its system banner and sound; from phase P, `willPresent`
-  answers `[.list, .sound]` for a request's `ref` that the banner is
-  for and the usual options for any other.
+  with the app open on Messages: a request's notification plays its
+  sound with no system banner while its in-app banner shows, **View**
+  is tappable for the banner's whole time (10 s, or the longer time
+  with VoiceOver or Switch Control; a tap at about 9.5 s of 10 s opens
+  the request), and the notification is in Notification Center
+  (`getDeliveredNotifications`); after the banner closes, a later
+  notification for that request is still sound and list only; a second
+  request arriving during the first one's banner gets a system banner
+  and no in-app banner; a request with no in-app banner (on the
+  Approvals list, or not time-critical) gets its system banner and
+  sound; the replay after a passed check gets system banners; on
+  background before phase P the entry is gone. `willPresent`'s answer
+  is a unit test of the choice for each case, including, from phase P
+  or through a test hook, a notification 1 s before its entry (sound
+  and list only), one with no entry within 2 s (system banner, no
+  in-app banner afterwards), and one whose wait ends after the app
+  left the front (`[]`, removed); the absence of a system banner on a
+  device is a manual check.
 
 ### 4.13 Service connections (0.1.43)
 
@@ -2843,8 +2866,8 @@ Apple push this works only while the app is open:
   held events released after the opening.)
 - **In front:** a banner with its category's sound (0.1.94: sound and
   Notification Center only, no banner, for a request the in-app banner
-  is for, §4.12); Vault activity
-  and an update in place go to Notification Center's list only.
+  is for, §4.12); Vault activity and an update in place go to
+  Notification Center's list only.
 - **When they go:** an item read, archived or deleted on any device
   removes its notification. Every item notification is removed when the
   vault locks or is held, at a wipe, when the choice is narrowed (to
