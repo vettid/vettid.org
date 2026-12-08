@@ -1,15 +1,27 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
-version: 0.1.7
+version: 0.1.8
 date: 2026-12-08
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.27) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.28) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.8: 2026-12-08, erratum, owner decision (GC #24510, after
+    vettid/vettid-agent#87 and vettid/vettid.org#729 merged): a working
+    folder holding only links no longer runs unheld. §3 (c): when the
+    listing gives no entry that is not a reparse point, the launcher
+    holds a reparse point itself (opened as the link, never followed,
+    never recalling a cloud file's data; `FILE_EXECUTE` rather than
+    `FILE_READ_DATA`), reported as kind `link`; none holdable refuses
+    as before ("in use" or "not openable"). "Only reparse points" is no
+    longer a reason for no hold: only an empty or unlistable folder runs
+    unheld. The open, the hold and OneDrive's placeholders are measured
+    in the card before the code merges (design until then). AGENT-PLAN
+    0.1.28.
   - 0.1.7: 2026-12-08, erratum, the lead's call and owner decisions a
     and b (GC #24013, #24113), for the owner's approval (from the blind
     reviews of vettid/vettid-agent#87 and two rounds on
@@ -44,10 +56,10 @@ changelog:
     The prevention (owner decision a, GC #24192, measured in
     vettid/vettid-agent#89): the launcher holds one entry inside `cwd`
     (`.git` first, then other subfolders, then folders tools rebuild,
-    then files; never a reparse point), duplicated into the program and
+    then files; a reparse point only as a last resort, 0.1.8), duplicated into the program and
     kept by the service from check (1) to the run's end, so the folder
     cannot be emptied and so cannot become a junction; a folder with
-    nothing to hold (empty, not listable, or only reparse points in a listing read to its end) keeps the checks
+    nothing to hold (empty or not listable; 0.1.8: no longer only reparse points) keeps the checks
     and the residual; a folder with entries none of which can be held
     refuses the run: "the working folder in use" when one or more is
     held open by someone else (owner decision a, GC #24215), "the
@@ -1369,7 +1381,8 @@ alone. The open
   `dist`, `out`, `target`, `bin`, `obj`, `node_modules`, `.cache`,
   `.dart_tool`, `.gradle`, `.next`, `__pycache__`, `.venv` and the
   like), then files. An entry that is a reparse point (in the listing,
-  or through its own handle) is never held, and an entry it cannot open
+  or through its own handle) is not held in that order (0.1.8: only as
+  a last resort, below), and an entry it cannot open
   so (the launcher's open of it refused, the program's token denied a
   right by `AccessCheck`, or already open by someone else without the
   sharing) is passed over for the next; an `AccessCheck` that fails (not a denial: the query itself
@@ -1401,10 +1414,53 @@ alone. The open
   folder whose first 4,096 candidates are all denied is refused even if
   a later one could be held, as for busy ones. **A listing that stops
   at a bound rather than at its end** (round 6, all three reviewers)
-  never yields "only reparse points" or "empty": with no candidate held
+  never yields "empty": with no candidate held
   it refuses ("in use" if one or more was busy, else "not openable"),
   so many reparse points listed first cannot make a folder with real
-  entries run unheld. A failure to list a folder `AccessCheck` reports
+  entries run unheld.
+  **(0.1.8) A link held as itself (owner decision, GC #24510; design,
+  measured in that card before the code merges).** When the listing
+  gives no entry that is not a reparse point (read to its end, or
+  stopped at the 65,536 bound with none seen), the launcher holds a
+  reparse point itself instead of running unheld: the listed reparse
+  points in listing order, of any tag (a symbolic link, a junction, a
+  OneDrive or other cloud-files placeholder, a deduplicated file),
+  each opened relative to the held `cwd` handle with
+  `FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS`, so the
+  link is never followed and a cloud file's data is not recalled by
+  the open, sharing `FILE_SHARE_READ|FILE_SHARE_WRITE` and never
+  `FILE_SHARE_DELETE`, with `FILE_EXECUTE|FILE_READ_ATTRIBUTES|SYNCHRONIZE`
+  whatever its kind (`FILE_EXECUTE`, which is `FILE_TRAVERSE`, is a
+  right the sharing check counts; `FILE_READ_DATA` is not used, so
+  neither the hold nor a read through the program's copy recalls a
+  cloud file), the program's token checked for those rights with
+  `AccessCheck` as for other entries, and the launcher's own open
+  adding `READ_CONTROL`. Through the handle the launcher confirms it is
+  still a reparse point (else it passes over it: the listing raced) and
+  reads its file id. Busy or denied links are passed over as other
+  entries are; when none can be held the run is refused, "the working
+  folder in use" if one or more was busy, else "the working folder not
+  openable", never run unheld. The report gives kind `link`; the
+  service, at check (1), confirms through its own duplicate that the
+  entry is a reparse point and a child of `cwd`, reads its name as for
+  any entry, and refuses a report whose `link` is not a reparse point
+  or whose ordinary entry is one. A handle on the link itself gives the
+  program nothing it could not reach by the folder's path: an open
+  relative to it starts in the link's own (empty) directory, not its
+  target (to be measured). While it is open nobody can delete or rename
+  that link, so the folder cannot be emptied, as for any held entry.
+  **Measured in the card, before the code merges:** a held symbolic
+  link, junction and (where CI can make one) cloud-files placeholder
+  each refuses delete, rename and POSIX delete during the run, by an
+  elevated administrator as in #89; the open and the hold recall no
+  placeholder data; a relative open through the held link stays out of
+  its target; the service's name read and reparse check on its
+  duplicate. A measurement that fails comes back to the lead before
+  any code merges. **The cost** is that of any held entry: nobody can
+  delete, rename or replace that link for the run, OneDrive included
+  (a change synced from the cloud that removes or renames it waits or
+  fails until the run ends; whether "Free up space" on it is refused is
+  measured). A failure to list a folder `AccessCheck` reports
   listable refuses the run as "the start". Finding none to hold
   otherwise (a listing read to its end that is empty or has only
   reparse points, or a folder not listable) is "nothing to hold" below.
@@ -1414,19 +1470,19 @@ alone. The open
   closing a program; a member folder granted to the runners "this
   folder only" (no inheritable grant) is "not openable" for every run
   in it; files an earlier run created there carry that run's logon SID
-  and may be denied to the next run; a folder whose first 65,536
-  listed entries are all reparse points is "not openable", whose text
-  (check the permissions) does not fit that case. An empty listing on
+  and may be denied to the next run; a folder whose listed entries are
+  all reparse points none of which can be held (0.1.8) is "not
+  openable", whose text (check the permissions) may not fit that case. An empty listing on
   a folder that is not a drive's root (`X:\`; elsewhere `.` is always
   listed) is not taken as empty: it refuses as "the start", fail
   closed, and so does an empty volume mounted only in a folder. The member-folder grant design
   must give the runners' rights inheritably to existing entries
   (question 1). The report gives the held entry's
-  kind, handle value and file id, or the reason none is held (empty,
-  not listable, only reparse points), and the service
+  kind (0.1.8: or `link`), handle value and file id, or the reason none is held (empty,
+  or not listable), and the service
   refuses a report that gives neither, a reason that contradicts the
-  report's listability, or "empty" or "only reparse points" for a
-  listing the report does not say was read to its end (its
+  report's listability, "empty" for a
+  listing the report does not say was read to its end, or (0.1.8) any "only reparse points" (its
   `cwd_list_ended`); the entry's name, which `status` shows, is the
   last element of the final path the service reads through its own
   duplicate at check (1), not a name the launcher claims. It puts that handle into
@@ -1447,8 +1503,8 @@ alone. The open
   that replaces it by rename (an atomic save) and a tool step that
   deletes and rebuilds it fail for the whole run; a write through a
   shared open is not refused. The order above keeps this to entries
-  tools seldom replace. **A folder with nothing to hold** (empty, not
-  listable, or only reparse points; someone who can delete every entry
+  tools seldom replace. **A folder with nothing to hold** (empty or not
+  listable; 0.1.8: a folder of only reparse points holds one; someone who can delete every entry
   can force the first, and could already empty the folder; a folder
   with entries none of which can be held is refused above, GC #24385)
   gets no hold: the report says so, and it keeps the
@@ -1548,8 +1604,8 @@ alone. The open
   **The residual (owner decisions a and b, #24013, #24113, #24192).**
   With an entry held, from check (1) on `cwd` cannot become a junction
   or a symbolic link for the whole run, and the checks are a second
-  line. The residual is for a folder with nothing to hold (empty, not
-  listable, or only reparse points; a folder with entries none of
+  line. The residual is for a folder with nothing to hold (empty or not
+  listable; 0.1.8: no longer one of only reparse points; a folder with entries none of
   which can be held is refused, GC #24385) and for the time before the
   entry's hold, which check (1) covers. Someone who may set a reparse
   point on such a folder (`FILE_WRITE_ATTRIBUTES` or `FILE_WRITE_DATA`

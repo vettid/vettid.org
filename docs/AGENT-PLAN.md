@@ -1,9 +1,14 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.27
+version: 0.1.28
 date: 2026-12-08
 changelog:
+  - 0.1.28: 2026-12-08, erratum with AGENT-SEPARATE-ACCOUNT 0.1.8 (owner
+    decision, GC #24510): §4.9, a working folder holding only links
+    holds a link as itself, or refuses; only an empty or unlistable
+    folder runs unheld. §11 "Working folder not openable" shown-when
+    updated; no new text.
   - 0.1.27: 2026-12-08, erratum with AGENT-SEPARATE-ACCOUNT 0.1.7,
     the lead's call and owner decisions a and b (GC #24013, #24113),
     for the owner's approval (the blind reviews of
@@ -1959,11 +1964,11 @@ allowed ways, so the agent can choose again.
     with its secret in hand, is stated in AGENT-SEPARATE-ACCOUNT 0.1.7
     §3 (c). A match after the resume says only where the program was
     when the service looked. (Owner decision a, GC #24192.) The launcher
-    also holds one entry inside `cwd` (`.git` first, then other subfolders, then folders tools rebuild, then files; never a reparse point),
+    also holds one entry inside `cwd` (`.git` first, then other subfolders, then folders tools rebuild, then files; a reparse point, held as itself, only when there is nothing else, 0.1.28),
     put into the program and kept by the service from that check to the
     run's end, so a folder with an entry cannot be emptied and so cannot
     become a junction for the whole run (measured, vettid/vettid-agent#89);
-    the residual is left for a folder with nothing to hold (empty, not listable, or only reparse points in a listing read to its end; a folder with entries none of which can be held refuses the run, GC #24215 and #24385). On POSIX
+    the residual is left for a folder with nothing to hold (empty or not listable; 0.1.28: a folder of only links holds one or refuses, GC #24510; a folder with entries none of which can be held refuses the run, GC #24215 and #24385). On POSIX
     nothing can be swapped between the check and the use (the lead's
     call). **On Windows (0.1.19, the lead's call; 0.1.26, GC #22326 a) the launcher is started by the service with `CreateProcessAsUser` on the runner's batch logon (`LogonUser`), builds a restricted token from its own token and starts the program on it with `CreateProcessAsUser`, suspended, inside the same job, in the held folder (A3.10c).** **On Windows the launcher also refuses a `cwd` with a reparse point
     anywhere in the path as given** (each element opened with
@@ -2832,7 +2837,7 @@ approval, each marked NEW except where the owner already chose it:
 - **A program stopped just after it started** (a run, Windows, 0.1.27, owner approval GC #24165), NEW: "The program was stopped just after it started: VettID could not confirm it was running in the approved folder. It may have done some work before it was stopped." Shown when the working-folder check after the resume (A3.10c; AGENT-SEPARATE-ACCOUNT 0.1.7 §3 (c) (2)) ends a program that has started, in place of "The program could not be started safely (the resume)."; `status` and the Event Log add that it was started and then ended (or had exited), with its exit code.
 - **The working folder became a link** (a run, Windows, 0.1.27, owner approval GC #24165), NEW: "During this run, the working folder was changed into a link to another folder. The program may have read or written files there. Check the folder before you use this run's results." Shown on the run's result, in `status` and in the Event Log when the check at the run's end (§3 (c) (3)) finds the held working folder a reparse point whose tag redirects (a name surrogate: a mount point, a symbolic link and the like); another tag is reported by its tag without this text.
 - **Working folder in use** (a run, Windows, 0.1.27, owner decision a, GC #24215), NEW: "The program could not start: files in its working folder are held open by another program. Close the other program and try again." Shown when a working folder has entries, the launcher can hold none of them, and one or more is held open by someone else (the rest, if any, not openable by the program or reparse points; GC #24385) (AGENT-SEPARATE-ACCOUNT 0.1.7 §3 (c), "the working folder in use"); the program is not started.
-- **Working folder not openable** (a run, Windows, 0.1.27, owner decision a, GC #24385), NEW: "The program could not start: it cannot open any file in its working folder. Check the folder's permissions and try again." Shown when a working folder has entries none of which can be held and none of which is held open by someone else: the program's token may open none of them, an open failed for another reason, or the listing stopped at its 65,536-entry bound with only reparse points seen (AGENT-SEPARATE-ACCOUNT 0.1.7 §3 (c), "the working folder not openable"); the program is not started.
+- **Working folder not openable** (a run, Windows, 0.1.27, owner decision a, GC #24385), NEW: "The program could not start: it cannot open any file in its working folder. Check the folder's permissions and try again." Shown when a working folder has entries none of which can be held and none of which is held open by someone else: the program's token may open none of them, an open failed for another reason, or (0.1.28) its entries are all links (reparse points) none of which can be held (AGENT-SEPARATE-ACCOUNT 0.1.8 §3 (c), "the working folder not openable"); the program is not started.
 - **Channel name taken** (`status`, 0.1.16), NEW: "Another program took the connector's channel name, so the service did not start. Restart the computer; if it happens again, tell your administrator."
 - **A run slot out of use** (a run tool's answer when no slot can be used, 0.1.16), NEW: "No program can run now: the connector's run slots were not cleaned up after their last runs and stay out of use. Tell your administrator; `vettid-agent status` says which." When one slot is out of use and the other is busy, a new run is answered with this text, not "Two programs are already running". `status`, NEW, for one slot: "One of the connector's two run slots is out of use because it could not be cleaned up after a run; one program can run at a time."
 - **No TPM 2.0, install stops** (`vettid-agent install` on Linux, 0.1.16, GC #15786 c), NEW: "This computer has no TPM 2.0, so the connector's keys cannot be tied to its hardware. To install anyway, run `vettid-agent install --no-tpm`: the keys are then protected by this computer's host key, which an administrator can read."
