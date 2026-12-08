@@ -10,16 +10,24 @@ related:
   - AGENT-PLAN.md (0.1.27) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.93.2) §10.11 "Ways to use a secret"
 changelog:
-  - 0.1.7: 2026-12-07, erratum, the lead's call, for the owner's
-    approval (from the blind reviews of vettid/vettid-agent#87 and
-    the measurement in vettid/vettid-agent#88). §3 (c) and (f): the
-    launcher duplicates its held `cwd` handle into the suspended
-    program before it exits, so the folder stays held through the
-    program's start; the launcher's own hold ended at its exit, before
-    the resume, and a rename let the program start in another folder
-    (measured). The program's one handle beyond its standard handles;
-    the folder cannot be renamed, moved or deleted while the program
-    runs.
+  - 0.1.7: 2026-12-08, erratum, the lead's call and owner decision a
+    (GC #24013), for the owner's approval (from the blind reviews of
+    vettid/vettid-agent#87 and vettid/vettid.org#729 and the
+    measurements in vettid/vettid-agent#88). §3 (c) and (f): the
+    launcher opens `cwd` with a stated mask and sharing and duplicates
+    the handle into the suspended program before it exits, so the
+    folder stays held through the program's start; the launcher's own
+    hold ended at its exit, and a rename let the program start in
+    another folder (measured). The folder and every folder above it
+    cannot be renamed, moved or deleted while the program runs. An
+    empty folder turned into a junction in place is not stopped
+    (measured), so the service checks the folder just before the
+    resume and reads the program's working folder after it, ending
+    the run on a mismatch (detection, not prevention; the residual is
+    stated). The service's entry on the program's process gains
+    `PROCESS_VM_READ` and `PROCESS_DUP_HANDLE` for that read. A failed
+    duplicate is "the start"; the two checks are "the resume". §2's
+    step order says where the checks run.
   - 0.1.6: 2026-12-01/07, erratum from what the CI probe measured on
     windows-2025 (vettid/vettid-agent#77, each claim with its baseline
     and controls; this path at 1edfce7, Ground Control #22418) and the
@@ -508,7 +516,11 @@ in this mode.
     `key/` entry removal for the runner-owned key file, checks that the
     reported SID equals the one it read from the token, that the job
     holds exactly the program, and the program's thread and image,
-    runs the last hive check (step 6), grants the secret **last**, by its way, and resumes the program.
+    runs the last hive check (step 6), checks the working folder
+    again by its path (0.1.7, §3 (c)), grants the secret **last**, by
+    its way, and resumes the program; then it checks the program's
+    working folder as the loader opened it, and ends the run on a
+    mismatch (§3 (c)).
     **The secret, by the way it is used:**
     - **`file`:** the service adds the SID's entry to `secret/` and
       its file **as the last step before its `ResumeThread`** (or
@@ -1255,27 +1267,79 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   **suspended** and **`DETACHED_PROCESS`**, with
   `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` limited to the standard handles,
   in the held folder, with the environment block it builds (holding an
-  `env` secret, if that is the way, (d)). **(0.1.7) The launcher gives
-  the program the held folder:** after the create and before it
-  exits, `DuplicateHandle` puts its `cwd` handle into the suspended
-  program, with the same access (`DUPLICATE_SAME_ACCESS`), still
-  without `FILE_SHARE_DELETE`, not inheritable; then the launcher
-  closes its own. The program so holds the folder from before its
-  resume through its own start, when its loader opens the working
-  folder by path, and nothing can rename or replace the folder in
-  between. Measured (vettid/vettid-agent#88, windows-2025): with only
-  the launcher's hold, which ends when it exits, a rename of the
-  folder with the program suspended succeeded, and the program
-  started in the folder put at the path. It is the program's one
-  handle beyond its standard handles; it is not inherited, so the
-  handle list stays as above. While the program runs the folder
-  cannot be renamed, moved or deleted, by the member either; the
-  program may close the handle once it has started. A failed
-  duplicate ends the program and the run, as a failed read-back does.
+  `env` secret, if that is the way, (d)).
+  **(0.1.7) The working folder through the program's start.** The
+  launcher opens `cwd` (the run's `cwd`, VAULT-MESSAGING §10.11) with
+  `FILE_TRAVERSE|FILE_READ_ATTRIBUTES|SYNCHRONIZE`, plus
+  `FILE_LIST_DIRECTORY` when the read-only `AccessCheck` with the
+  program's token grants it and `READ_CONTROL` to read its access list,
+  sharing `FILE_SHARE_READ|FILE_SHARE_WRITE` and never
+  `FILE_SHARE_DELETE`, with `FILE_FLAG_BACKUP_SEMANTICS` (design). The
+  open must hold `FILE_TRAVERSE` or `FILE_LIST_DIRECTORY`: Windows
+  counts only an open holding read data, execute, write, append or
+  `DELETE` in its sharing checks, so an open with attribute rights alone
+  holds nothing (measured: vettid/vettid-agent#87's image hold with
+  attribute rights only did not stop a rename; with `FILE_EXECUTE` it
+  did). It gives the program no right its own token lacks: the mask
+  holds no write or delete right, and `FILE_LIST_DIRECTORY` only when
+  the program's token is granted it. After the create and before it
+  exits, the launcher puts the handle into the suspended program with
+  `DuplicateHandle` (`DUPLICATE_SAME_ACCESS`, not inheritable), then
+  closes its own. It is the program's one handle beyond its standard
+  handles; it is not inherited, so the handle list stays as above. A
+  failed duplicate is the step "the start": the launcher reports it, the
+  service ends the job and refuses the run (§11). **What it stops
+  (measured, vettid/vettid-agent#88, windows-2025, 200 of 200 each):**
+  with only the launcher's hold, which ended at its exit, a rename of
+  the folder with the program suspended succeeded and the program
+  started in the folder put at the path; with the program holding the
+  handle, a rename or delete of the folder, a rename of a parent folder
+  and a POSIX-semantics rename over it were all refused. So while the
+  program runs, the folder and every folder above it to the volume's
+  root cannot be renamed, moved or deleted, by the member either
+  (Windows says the folder is in use); the program keeps the handle for
+  its life. **What it does not stop (measured, #88):** an **empty**
+  folder can be turned in place into a junction by anyone who may write
+  its attributes (`FSCTL_SET_REPARSE_POINT` with
+  `FILE_WRITE_ATTRIBUTES`); the held handle does not prevent that, and
+  the loader, which opens the working folder by its path when the
+  program starts, follows the junction to its target. Writing the handle
+  into the suspended program's own working-folder slot before the resume
+  does not help: the loader ignores it (0 of 391). **So the service
+  checks twice (owner decision a, GC #24013):** (1) **Just before the
+  resume** it opens `cwd` by its path as the launcher did, each element
+  with `FILE_FLAG_OPEN_REPARSE_POINT` and none a reparse point, and
+  compares the volume serial number and file index with the launcher's
+  report; a mismatch or a failed open refuses the run as "the resume". A
+  change made after this check wins the race (388 of 388, measured), so
+  it catches only one made earlier. (2) **After the resume** it reads
+  the program's working-folder handle (the process parameters'
+  `CurrentDirectory.Handle`, through `NtQueryInformationProcess` and
+  `ReadProcessMemory`), duplicates it, and compares its final path
+  (`GetFinalPathNameByHandleW`) with the held folder's by the system's
+  case rule (`CompareStringOrdinal`, ignoring case). It reads until the
+  loader has set the handle, for at most 2 s. A mismatch, a failed read
+  or no handle within 2 s: the service ends the job (the program and
+  everything it started) and refuses the run as "the resume". The
+  comparison is by final path because the loader's handle holds no
+  `FILE_READ_ATTRIBUTES` (a final path needs no right; measured). It
+  caught 392 of 392 within 1.6 ms of the resume, before the program's
+  first file write in every run (measured, #88). It **detects; it does
+  not prevent**. For these reads the service's entry on the program's
+  process list grants `PROCESS_VM_READ` and `PROCESS_DUP_HANDLE` as well
+  (0x101051, below; design, not measured with that entry). **The
+  residual (owner decision a, #24013):** on an empty working folder,
+  someone who may write its attributes (on a shared member folder, the
+  other slot's run or the member's own account; on a run's own `work/`,
+  only an administrator) can have the program start in another folder.
+  The program then runs there, with its own rights only, so it reaches
+  nothing its token could not reach anyway, until the service's check
+  ends it: about the first 2 ms measured, not a bound. The run is
+  refused, but what the program wrote in that time stays.
   **The program's process and
   first thread get their lists at creation:** the process's in
   `lpProcessAttributes`,
-  `D:P(A;;0x1fffff;;;<logon SID>)(A;;0x1fffff;;;SY)(A;;0x101001;;;<service>)(A;;0x100000;;;OW)`,
+  `D:P(A;;0x1fffff;;;<logon SID>)(A;;0x1fffff;;;SY)(A;;0x101051;;;<service>)(A;;0x100000;;;OW)`,
   and the first thread's in `lpThreadAttributes`,
   `D:P(A;;0x1fffff;;;<logon SID>)(A;;0x1fffff;;;SY)(A;;0x100802;;;<service>)(A;;0x100800;;;OW)`,
   so no other logon of the runner can open the first thread beyond
@@ -1285,7 +1349,9 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   of 1 (at 915199b, before lists at creation, an earlier logon had
   resumed it before the service's checks). The service gets
   SYNCHRONIZE, QUERY_LIMITED_INFORMATION and TERMINATE (0x101001) on
-  the process and SYNCHRONIZE, QUERY_LIMITED_INFORMATION and
+  the process, with (0.1.7) `PROCESS_VM_READ` and `PROCESS_DUP_HANDLE`
+  for the working-folder check after the resume (0x101051) and
+  SYNCHRONIZE, QUERY_LIMITED_INFORMATION and
   THREAD_SUSPEND_RESUME (0x100802; it needs 0x2 to resume the thread)
   on the first thread. The program token's default access list, set by
   the launcher on the restricted token before `CreateProcessAsUser`,
@@ -1390,8 +1456,9 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   (§2), report its logon SID and receive the value ((d)); for the key
   file, write it in `key/` with its list; start the program
   suspended, with its process and
-  first-thread lists; give it the held folder's handle ((0.1.7),
-  above); read back the program's actual token list and
+  first-thread lists; duplicate the held folder's handle into it
+  ((0.1.7), above), a failure being "the start"; read back the
+  program's actual token list and
   set it if it differs ((c)); report; exit. The launcher's threads
   grant the logon SID (§2 step 4), and a dead thread object kept by
   any handle holder can still be opened by its id, with an
@@ -1438,7 +1505,8 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   read-only `AccessCheck` result and the image's volume serial number
   and file index (§4.9), the run's logon SID, the result of each of its
   steps (the program token's own list and its read-back, the program's
-  process and first-thread lists); for an `env` secret or the
+  process and first-thread lists, and (0.1.7) the duplicate of the
+  held folder's handle); for an `env` secret or the
   runner-owned key file its logon SID comes first, before the program
   starts ((d)). Measured on the seclogon
   path with the runner's entry (#60): another runner and a plain local
@@ -1487,7 +1555,10 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   token or `CreateProcessAsUser` failing; the launcher exiting without
   a report; ids that fail `GetProcessIdOfThread`, `IsProcessInJob` or
   the image check; the job not coming down to exactly the program
-  within 5 s; `ResumeThread` returning a count other than 1; the
+  within 5 s; `ResumeThread` returning a count other than 1; (0.1.7)
+  the held folder's handle not duplicated into the program, or the
+  working folder failing the check before or after the resume
+  (§3 (c)); the
   program token's own list (set or read back), or the program's process
   or first-thread list failing; the reported logon SID differing from
   the token's (the service removes the grants it made and closes the
@@ -1528,7 +1599,10 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   carrying its lists, is "the start", and so are the secret's writing
   and, for an `env` secret or the key file, the secret pipe's
   creation or client check, the value's write, and the launcher's
-  write of the runner-owned key file; the launcher's place in its job is "the job
+  write of the runner-owned key file, and (0.1.7) the duplicate of
+  the held folder's handle into the program; the working-folder
+  checks before and after the resume (§3 (c)) are "the resume"; the
+  launcher's place in its job is "the job
   with its assignment and UI limits"; the SID mismatch, early or late, is "the
   launcher's report". If removing the 0x20060 station entry or closing
   the desktop after a run fails, the slot stays out of use and
