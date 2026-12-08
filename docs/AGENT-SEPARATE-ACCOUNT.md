@@ -1417,8 +1417,9 @@ alone. The open
   and may be denied to the next run; a folder whose first 65,536
   listed entries are all reparse points is "not openable", whose text
   (check the permissions) does not fit that case. An empty listing on
-  a folder that is not a volume root (where `.` is always listed) is
-  not taken as empty: it refuses as "the start". The member-folder grant design
+  a folder that is not a drive's root (`X:\`; elsewhere `.` is always
+  listed) is not taken as empty: it refuses as "the start", fail
+  closed, and so does an empty volume mounted only in a folder. The member-folder grant design
   must give the runners' rights inheritably to existing entries
   (question 1). The report gives the held entry's
   kind, handle value and file id, or the reason none is held (empty,
