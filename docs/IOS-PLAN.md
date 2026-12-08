@@ -1829,9 +1829,9 @@ and back-stack rules.* Only these differ on iOS:
   and no in-app banner, before and after the first closes, and the first
   keeps its place on the indicator and the list; with notifications not
   allowed the second request's in-app banner replaces the first, and so
-  does the second's with the banner style None; a request with no in-app banner
-  (on the Approvals list, or not time-critical) gets its system banner
-  and sound; the replay after a passed check gets system banners;
+  does the second's with the banner style None; a request with no
+  in-app banner (on the Approvals list, or not time-critical) gets its
+  system banner and sound; the replay after a passed check gets system banners;
   (0.1.95) a batch's later time-critical ask, with the first ask's
   notification still posted, is a list-only update with no system banner
   and no sound and gets an in-app banner of its own whose **View** opens
@@ -1839,7 +1839,8 @@ and back-stack rules.* Only these differ on iOS:
   (it replaces that banner); one whose first ask's notification is not
   posted (the first came with the Notifications list in front) gets the
   in-app banner with no banner showing, and with another request's
-  banner showing a system banner and no in-app banner; on background before phase P the entry is gone.
+  banner showing a system banner and no in-app banner; on background
+  before phase P the entry is gone.
   `willPresent`'s answer is a unit test of the choice for each case,
   including: a notification 1 s before its entry, before phase P and
   from phase P (sound and list only), and from phase P a later ask's
