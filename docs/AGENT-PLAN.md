@@ -773,7 +773,7 @@ virtual account's profile stays "in use" for over a minute after the
     AG1a. Nothing in this plan changes a protocol
 owner: Al Liebl (Mesmer)
 related:
-  - AGENT-SEPARATE-ACCOUNT.md (0.1.6) — the connector in its own account
+  - AGENT-SEPARATE-ACCOUNT.md (0.1.7) — the connector in its own account
     (AG14, A3.10, A5.5, A5.6; the macOS side is A5.4)
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) — the separate-account mode on
     Linux: units, the key as a systemd credential, the run helper (A5.6)
