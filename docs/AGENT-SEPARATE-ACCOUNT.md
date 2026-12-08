@@ -1357,9 +1357,11 @@ alone. The open
   §2 says. A change made after this check wins the race (388 of 388,
   measured), so it catches only one made earlier. (2) **After the
   resume** the service reads the program's working-folder handle (the
-  native process parameters' `CurrentDirectory.Handle`, through
-  `NtQueryInformationProcess` and `ReadProcessMemory`; a 32-bit
-  program's too, measured in #87), duplicates it with access 0, requires
+  process parameters' `CurrentDirectory.Handle`, through
+  `NtQueryInformationProcess` and `ReadProcessMemory`; for a 32-bit
+  program, the 32-bit process parameters (`ProcessWow64Information`),
+  since its native ones name another folder, measured in #87),
+  duplicates it with access 0, requires
   `GetFileType` to be a disk file, and compares its final path
   (`GetFinalPathNameByHandleW`, `FILE_NAME_NORMALIZED|VOLUME_NAME_DOS`
   on both sides) with the held folder's **exactly**, case included: both
