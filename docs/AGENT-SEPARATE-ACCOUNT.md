@@ -1,15 +1,25 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
-version: 0.1.6
+version: 0.1.7
 date: 2026-12-07
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.26) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.27) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.93.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.7: 2026-12-07, erratum, the lead's call, for the owner's
+    approval (from the blind reviews of vettid/vettid-agent#87 and
+    the measurement in vettid/vettid-agent#88). §3 (c) and (f): the
+    launcher duplicates its held `cwd` handle into the suspended
+    program before it exits, so the folder stays held through the
+    program's start; the launcher's own hold ended at its exit, before
+    the resume, and a rename let the program start in another folder
+    (measured). The program's one handle beyond its standard handles;
+    the folder cannot be renamed, moved or deleted while the program
+    runs.
   - 0.1.6: 2026-12-01/07, erratum from what the CI probe measured on
     windows-2025 (vettid/vettid-agent#77, each claim with its baseline
     and controls; this path at 1edfce7, Ground Control #22418) and the
@@ -1245,7 +1255,24 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   **suspended** and **`DETACHED_PROCESS`**, with
   `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` limited to the standard handles,
   in the held folder, with the environment block it builds (holding an
-  `env` secret, if that is the way, (d)). **The program's process and
+  `env` secret, if that is the way, (d)). **(0.1.7) The launcher gives
+  the program the held folder:** after the create and before it
+  exits, `DuplicateHandle` puts its `cwd` handle into the suspended
+  program, with the same access (`DUPLICATE_SAME_ACCESS`), still
+  without `FILE_SHARE_DELETE`, not inheritable; then the launcher
+  closes its own. The program so holds the folder from before its
+  resume through its own start, when its loader opens the working
+  folder by path, and nothing can rename or replace the folder in
+  between. Measured (vettid/vettid-agent#88, windows-2025): with only
+  the launcher's hold, which ends when it exits, a rename of the
+  folder with the program suspended succeeded, and the program
+  started in the folder put at the path. It is the program's one
+  handle beyond its standard handles; it is not inherited, so the
+  handle list stays as above. While the program runs the folder
+  cannot be renamed, moved or deleted, by the member either; the
+  program may close the handle once it has started. A failed
+  duplicate ends the program and the run, as a failed read-back does.
+  **The program's process and
   first thread get their lists at creation:** the process's in
   `lpProcessAttributes`,
   `D:P(A;;0x1fffff;;;<logon SID>)(A;;0x1fffff;;;SY)(A;;0x101001;;;<service>)(A;;0x100000;;;OW)`,
@@ -1363,7 +1390,8 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   (§2), report its logon SID and receive the value ((d)); for the key
   file, write it in `key/` with its list; start the program
   suspended, with its process and
-  first-thread lists; read back the program's actual token list and
+  first-thread lists; give it the held folder's handle ((0.1.7),
+  above); read back the program's actual token list and
   set it if it differs ((c)); report; exit. The launcher's threads
   grant the logon SID (§2 step 4), and a dead thread object kept by
   any handle holder can still be opened by its id, with an

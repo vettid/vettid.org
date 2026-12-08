@@ -1,9 +1,15 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.26
+version: 0.1.27
 date: 2026-12-07
 changelog:
+  - 0.1.27: 2026-12-07, erratum with AGENT-SEPARATE-ACCOUNT 0.1.7,
+    the lead's call, for the owner's approval (the blind reviews of
+    vettid/vettid-agent#87; measured in vettid/vettid-agent#88). §4.9:
+    on Windows the launcher duplicates its held `cwd` handle into the
+    suspended program before it exits, so the folder is held until the
+    program has started; the launcher's own hold ended at its exit.
   - 0.1.26: 2026-12-02, erratum with AGENT-SEPARATE-ACCOUNT 0.1.6 (the
     owner's b on Ground Control #21814 and #21903; a on #21985, #22106
     and #22151; a on #22326, the launch path; a on #22341, the
@@ -1912,8 +1918,12 @@ allowed ways, so the agent can choose again.
     which checks it against the approved entry by the operating system's own
     rules for case, short names, links and junctions. **Only when the service resumes it does the process start in the held folder:** `fchdir` on the
     descriptor before `exec` on POSIX; on Windows the handle is held, still
-    without `FILE_SHARE_DELETE`, until the process has started. So nothing
-    can be swapped between the check and the use (the lead's call). **On Windows (0.1.19, the lead's call; 0.1.26, GC #22326 a) the launcher is started by the service with `CreateProcessAsUser` on the runner's batch logon (`LogonUser`), builds a restricted token from its own token and starts the program on it with `CreateProcessAsUser`, suspended, inside the same job, in the held folder (A3.10c).** **On Windows the launcher also refuses a `cwd` with a reparse point
+    without `FILE_SHARE_DELETE`, until the process has started: (0.1.27)
+    the launcher duplicates it into the suspended program before it
+    exits (AGENT-SEPARATE-ACCOUNT 0.1.7 §3 (c)), since its own hold ends
+    at its exit, before the resume (measured, vettid/vettid-agent#88).
+    So nothing can be swapped between the check and the use (the lead's
+    call). **On Windows (0.1.19, the lead's call; 0.1.26, GC #22326 a) the launcher is started by the service with `CreateProcessAsUser` on the runner's batch logon (`LogonUser`), builds a restricted token from its own token and starts the program on it with `CreateProcessAsUser`, suspended, inside the same job, in the held folder (A3.10c).** **On Windows the launcher also refuses a `cwd` with a reparse point
     anywhere in the path as given** (each element opened with
     `FILE_FLAG_OPEN_REPARSE_POINT` and checked, as `O_NOFOLLOW` does on
     POSIX), **and a `cwd` whose final path from the handle differs from the
