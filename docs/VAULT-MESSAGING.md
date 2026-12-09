@@ -32,24 +32,28 @@ related:
 changelog:
   - 0.100.3: erratum, 2026-12-09, for the owner's approval. The lead's
     rulings on vettid-vault #354 (Ground Control #22513, #22874) and #365
-    (#20202, #25119). §3.4.1, new paragraph "Epochs at a resolve": at
-    `connection.rotation.resolve`, every epoch of P whose signer is the
-    dropped key, or a key Q followed only through the dropped statement,
-    is ended at once: it stops being current, nothing of Q's is sealed
-    under it (a durable message waits for an epoch under the kept key and
-    is sealed again then, §8.3; an ephemeral one is not sent), a message
-    under it is refused (`rejected_ik`) and audited, without suspending,
-    and Q starts a reconnect under the kept key when no epoch under it is
-    current. Before this, §3.4.1 said nothing about epochs at a resolve,
-    and a vault kept the dropped copy's epoch current: it took that
-    copy's messages and sealed its own to it until the next handshake
-    (found by the blind pair on vettid-vault #352, shown by #354's test).
-    §3.4 points to it. §6.6 "Fork detection": a reconnect is judged at
-    `hs.fin` only when §3.4.1 Table B admits its `hs.init`; one from an
-    ancestor or rejected `ik` is refused at the `hs.init` and is not fork
-    evidence (a refused `hs.init` is not authenticated). That was Table
-    B's text already; §6.6's sentence read as if every reconnect were
-    answered. Vaults only.
+    (#20202, #25119), revised after the lead's blind pair on vettid.org
+    #736. §3.4.1, new paragraph "Epochs at a resolve": at
+    `connection.rotation.resolve`, every epoch record of P whose signer is
+    rejected (the dropped successor, or a key reached only through it) is
+    marked rejected at resolve: never current again, used for nothing, a
+    message under it refused `rejected_ik` without suspending and never
+    fork evidence, the mark kept across a restart. A current epoch from
+    before the split stops being current (the copy holds its keys too)
+    but stays a reconnect `ctx`. Until an epoch under the kept line is
+    current, Q sends as after a demotion of its current epoch: held
+    durable messages, sealed again by §8.3, and the reconnect after a
+    demotion, which now also skips rejected epochs. A relay key on record
+    followed through the dropped line makes the resolve answer as for a
+    relay fork (a new invitation). A later link from a rejected key is
+    refused, not a conflict. Residual: messages already deposited under a
+    rejected epoch reached the copy (GC card 01M9DX0HGR27615WEBXRCWQKW1
+    will re-seal them). Before this, a vault kept the dropped copy's epoch
+    current (vettid-vault #354's test). §3.4 points to it. §6.6 "Fork
+    detection": a reconnect is judged at `hs.fin` only when its `from.ik`
+    is current or reached in Table B; one Table B refuses gives no
+    reconnect evidence (Table B's text already; §6.6's sentence read as
+    if every reconnect were answered). Vaults only.
   - 0.100.2: erratum, 2026-12-07, for the owner's approval. The lead's
     rulings on relay-key rotation found by the release 29 random pair
     with rotation (Ground Control #23806, #23870 and #23875, on #23267
@@ -5882,7 +5886,7 @@ sig_new = Ed25519(new_ik, "vettid/vms/2/rotate" || m)
   (§3.4.1 rule C). After `connection.rotation.resolve`,
   the dropped statement is remembered and a later copy of it is refused, not
   treated as a new conflict, and (0.100.3) every epoch with the dropped
-  successor is ended at once (§3.4.1 "Epochs at a resolve"). *Residual:* the carrier, or a
+  successor is marked rejected at once (§3.4.1 "Epochs at a resolve"). *Residual:* the carrier, or a
   replaying host that holds an old copy of a vault, can after any
   rotation of that vault send a second successor to each of its
   connections and so suspend all of them until each is verified again
@@ -6112,30 +6116,69 @@ demoted: a later message under it is fork evidence and Q suspends, with
 K9's audit entry. S5 drops an honest P's open answers at its rotation, so
 an honest P never sends under it.
 
-(0.100.3) **Epochs at a resolve.** At `connection.rotation.resolve`, in
-the same write that drops one successor (§3.4, rule C), Q **ends** every
-epoch of P, current, earlier or pending, whose signer is the dropped key
-or a key Q followed only through the dropped statement (its links lead
-back to P's chain only through the dropped key). The copy holding that
-key is not P, and the member has just said so.
-- It stops being current at once, and none of its keys is used to send
-  again. Q seals nothing to P under it: a durable message in Q's outbox
-  sealed under it and not yet deposited, and any new one, waits for an
-  epoch under the kept key and is sealed again then (§8.3 "Re-sealed at a
-  key change", with the same inner `id`); an ephemeral one is not sent.
-- A message under it is refused `rejected_ik` (`drop.peer_key`), whatever
-  its deposit time, and Q does not suspend for it: the member has already
-  resolved the conflict, and the dropped copy is expected to go on
-  sending for a while.
-- When no epoch under the kept key, or under a key before the conflict
-  that the kept key follows, is current, Q starts a reconnect under the
-  kept key (H5, restart; §6.6), and its outgoing messages to P wait for
-  it as for any reconnect.
-- Open handshakes pinned to the dropped key were abandoned by H5 at the
-  suspension; an answer Q made under it that arrives later is dropped.
-Before 0.100.3 §3.4.1 said nothing about epochs at a resolve, and a
-vault kept such an epoch current: it took the dropped copy's messages as
-the connection's and sealed its own to it until the next handshake.
+(0.100.3) **Epochs at a resolve.** In the write of
+`connection.rotation.resolve` (§3.4, rule C), before it changes anything
+else, Q checks the relay key it has on record for P: if Q followed it
+(§3.4.2 RK5) by an update that traveled under an epoch whose signer the
+resolve makes rejected, or whose identity links pass through the dropped
+key, Q cannot tell which mailbox is P's, and the resolve is answered as
+while a relay fork is recorded (rule C, "Relay links": `not_found`, that
+feed item; the exit is a new invitation), changing nothing. Otherwise, in
+the same write, Q classifies **every** epoch record of P it keeps
+(current, earlier, pending, abandoned while pending, demoted, destroyed,
+or kept only as history) by its epoch signer (Terms):
+- **Rejected epochs.** An epoch whose signer is **rejected** (Terms: the
+  dropped `new_ik`, or any `ik` reached only through it) is marked
+  **rejected at resolve**. The mark is kept with the record, across a
+  restart, for as long as the record is. A rejected epoch is never current
+  again, and Q uses it for nothing: no message is sealed under it, and it
+  is never confirmed, rekeyed, or named as a reconnect's or restore's
+  `ctx`. Its rule replaces any demotion, destruction (rule E) or R29-K9
+  end the epoch had. A message under it is refused `rejected_ik`
+  (`drop.peer_key`), whatever its deposit time, after step 3 (rule C) and
+  before the checks of a demoted epoch, R29-K9, rule E and §6.6 "Fork
+  detection"; it is never fork evidence, and Q does not suspend for it:
+  the member has resolved the conflict, and the copy holding the dropped
+  key is expected to go on sending for a while. Once the epoch's receive
+  keys are gone (their usual retention), such a message is `unknown_kid`,
+  as any other.
+- **Epochs from before the split.** An epoch whose signer is the
+  conflict's `old_ik` or an ancestor of it is P's, but the copy that holds
+  the dropped key holds its keys too. If it is current, it stops being
+  current at the resolve, so Q seals nothing more under it. It is not
+  demoted or rejected: a message under it is judged as before (a copy's
+  deposits under it count as P's, as the Residuals' "Until Q follows P's
+  update" says), and it stays eligible as a reconnect's `ctx`.
+- **Sending after the resolve.** While Q has no current epoch with P
+  whose signer is the kept key or a key Q followed from it, Q's sending to
+  P is as "After a demotion of the current epoch" says: only handshake
+  messages; durable entries not answered `201` (an uncertain deposit
+  included) and new ones held, and sealed again under the next current
+  epoch by §8.3 "Re-sealed at a key change" (the same inner `id`, and the
+  `ts` that rule gives); ephemeral ones not sent; and Q starts the
+  reconnect after a demotion, naming the newest epoch of P that has been
+  current at Q and is neither demoted, destroyed nor rejected (an epoch
+  from before the split included). With none, the connection becomes
+  `stale` as "The reconnect bound" says, and its held messages are kept.
+  When the resolve itself marks the connection `stale` (S1's end, above),
+  it starts no reconnect there.
+- **Later links from the dropped line.** A link whose `old_ik` is
+  rejected is refused `rejected_ik`; rule C does not count it as a second
+  successor. A second successor of a key on the kept line is still a
+  conflict (rule C).
+- Handshakes pinned to the dropped key were abandoned at the suspension
+  (H5): a later `hs.resp` to such a handshake, or an `hs.fin` to such an
+  answer, is dropped.
+- *Residual:* durable messages Q deposited (answered `201`) under a
+  rejected epoch before the conflict was found reached the copy, not P,
+  and Q no longer holds them to send again. vettid-vault card GC
+  01M9DX0HGR27615WEBXRCWQKW1 (tell and re-seal) keeps sent messages for
+  T after their deposit; once it is built, Q seals such messages again
+  under the next current epoch here, as above.
+Before 0.100.3 §3.4.1 said nothing about epochs at a resolve, and a vault
+kept the dropped copy's epoch current: it took that copy's messages as
+the connection's and sealed its own to it until the next handshake
+(vettid-vault #354's test).
 
 (0.87.1) **Epochs abandoned while pending, at P's `identity.rotate`**
 (step 4's finding C). An epoch Q began and abandoned while pending keeps
@@ -6214,7 +6257,8 @@ under an earlier epoch, below), until a new epoch is current:
   connection came back.)
 - Q starts **the reconnect after a demotion**. After strict F1 it names
   E (below). After a demotion by position it names the newest epoch of P
-  that has been current at Q and is neither demoted nor destroyed; if
+  that has been current at Q and is neither demoted, destroyed nor
+  (0.100.3) rejected at a resolve; if
   there is none, the connection becomes `stale` as the reconnect
   bound says. It is not a rekey: the demoted epoch was never P's, so P
   cannot open a rekey in session mode under it, and sealed mode refuses
@@ -12091,14 +12135,16 @@ reconnect `hs.init` naming a replaced-line epoch whose `sig_I` verified
 at `hs.fin`. Traffic the restored peer sent before its crash and that
 arrives late (the relay holds up to 14 days, unordered and redelivered)
 has an earlier `ts` and is processed normally. A reconnect is judged at
-`hs.fin` (0.100.3) when §3.4.1 Table B admits its `hs.init`: the vault answers the `hs.init`, and when `hs.fin` verifies it
+`hs.fin` (0.100.3) when its `from.ik` is current or reached (§3.4.1 Table B, after Table A): the vault answers the `hs.init`, and when `hs.fin` verifies it
 suspends instead of activating (no state changes before `sig_I`, below, except as "The links of a refused reconnect" says).
-(0.100.3) A reconnect `hs.init` whose `from.ik` Table B refuses (an
-ancestor or a rejected `ik`) is refused at the `hs.init`, before anything
-is minted or answered, and is not fork evidence: a refused `hs.init` is
-not authenticated, and answering it would give tokens to a key P has
-replaced. A copy that sends session traffic or a rekey under a
-replaced-line epoch is still caught here, by its messages.
+(0.100.3) A reconnect `hs.init` that Table B refuses (an ancestor,
+rejected or unknown `from.ik`) is refused at the `hs.init`, before
+anything is minted or answered, and gives no reconnect evidence: a
+refused `hs.init` is not authenticated (`sig_I` comes only in `hs.fin`),
+and answering it would give tokens to a key P has replaced. Signed links
+it carries keep rule C's treatment (§3.4.1, step 3), and session traffic
+under a replaced-line epoch is judged by the `ts` rule above, subject to
+§3.4.1 "Epochs at a resolve". H5 still governs answers already given.
 **Precedence:** a `ctx` naming a replaced-line epoch is never accepted as
 a restore; it is a fork sign, subject to the `ts` rule (one whose inner
 `ts` is not later than the accepted reconnect's is refused,
