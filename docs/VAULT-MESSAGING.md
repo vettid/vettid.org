@@ -42,7 +42,8 @@ changelog:
     restart. A current epoch from before the split stops being current
     (the copy holds its keys too) but stays a reconnect `ctx`; session
     traffic under it that the existing checks admit, deposited after P's
-    first accepted non-handshake message of the kept line, is refused
+    first accepted `hs.confirm` or session message under a kept-line epoch
+    (the handshake that establishes it does not set the cut-off), is refused
     `superseded_epoch`. Until an epoch of the kept line is
     current, Q sends as after a demotion of its current epoch (held
     durable messages, sealed again by §8.3; the reconnect after a
@@ -6170,7 +6171,7 @@ or kept only as history) by its epoch signer (Terms):
   before the split has the conflict's `old_ik` or an ancestor as its
   `from.ik`, which Table B refuses, so only P can name it from the kept
   line. **The kept-line cut-off.** The first message from P other than
-  an `hs.resp` or `hs.fin` (an `hs.confirm` or any session message, so one
+  a handshake message (`hs.init`, `hs.resp`, `hs.fin`) (an `hs.confirm` or any session message, so one
   P sent after it activated that epoch, §6.3.1) that Q accepts after the
   resolve under an epoch whose signer is the kept key
   or a key Q followed from it (whichever role Q had in that epoch, and
