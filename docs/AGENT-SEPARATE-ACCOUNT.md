@@ -1,7 +1,7 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
-version: 0.1.9
+version: 0.1.10
 date: 2026-12-09
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
@@ -10,6 +10,22 @@ related:
   - AGENT-PLAN.md (0.1.29) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.10: 2026-12-09, erratum, the lead's call from what
+    vettid/vettid-agent#92 (A3.10c part 3, the run folders) built and
+    its blind reviews (Opus, codex-test, four rounds) checked; §3
+    `key/`, two changes of wording, no change of what is allowed:
+    (1) the service makes `key/` with `NtCreateFile` and `FILE_CREATE`
+    (with `FILE_DIRECTORY_FILE` and `FILE_OPEN_REPARSE_POINT`, relative
+    to the held slot folder), not `CreateDirectory`: it fails, as
+    `CreateDirectory` does, if anything is at that path, and it never
+    follows a link in the path; (2) the `key/` entry removal opens
+    `key/` with `FILE_OPEN_REPARSE_POINT` and **without backup
+    semantics** (no `FILE_FLAG_BACKUP_SEMANTICS` and no
+    `FILE_OPEN_FOR_BACKUP_INTENT`), as every open of the run folders
+    does: with backup intent, a caller holding the backup or restore
+    privilege passes every list, and in CI a test process holding
+    `SeBackupPrivilege` emptied a folder the real service could not;
+    what the service reaches is what the lists grant it.
   - 0.1.9: 2026-12-09, erratum, the lead's call from what
     vettid/vettid-agent#90 (A3.10c part 2b, the service's start of a
     run) measured on windows-2025 (#90 reviewed blind: Opus,
@@ -932,8 +948,10 @@ in this mode.
       SYSTEM, Administrators and the service full control, and that
       run's logon SID 0x100022 (`FILE_ADD_FILE`, `FILE_TRAVERSE` and
       `SYNCHRONIZE`) on the folder itself, inherited by nothing. The
-      service makes `key/` with `CreateDirectory`, which fails if
-      anything is at that path; that failure is `key/`'s creation
+      service makes `key/` (0.1.10) with `NtCreateFile` and
+      `FILE_CREATE`, `FILE_DIRECTORY_FILE` and `FILE_OPEN_REPARSE_POINT`,
+      relative to the held slot folder, which fails if anything is at
+      that path and never follows a link; that failure is `key/`'s creation
       failing ("an access list"), and the slot stays out of use until
       the start pass or the elevated repair has removed what is there.
       The service gives the launcher the key file's full path on its
@@ -941,7 +959,9 @@ in this mode.
       exactly that path. **The `key/` entry removal: right after the
       launcher-gone check (§2 step 9), before any other late check and
       before the program's resume,** the service opens `key/` with
-      `FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS`, checks
+      `FILE_OPEN_REPARSE_POINT` and (0.1.10) without backup semantics
+      (no `FILE_FLAG_BACKUP_SEMANTICS` or `FILE_OPEN_FOR_BACKUP_INTENT`:
+      what the service reaches is what the lists grant it), checks
       through that handle that it is a directory and not a reparse
       point, sets its list through that handle to the same without the
       logon SID's entry, and reads it back through the same handle; a
