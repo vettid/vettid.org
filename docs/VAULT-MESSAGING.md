@@ -42,7 +42,7 @@ changelog:
     restart. A current epoch from before the split stops being current
     (the copy holds its keys too) but stays a reconnect `ctx`; session
     traffic under it that the existing checks admit, deposited after P's
-    first accepted message of the kept line, is refused
+    first accepted non-handshake message of the kept line, is refused
     `superseded_epoch`. Until an epoch of the kept line is
     current, Q sends as after a demotion of its current epoch (held
     durable messages, sealed again by §8.3; the reconnect after a
@@ -6169,8 +6169,10 @@ or kept only as history) by its epoch signer (Terms):
   "Accepting `ctx`"), with every check that goes with it; a restore from
   before the split has the conflict's `old_ik` or an ancestor as its
   `from.ik`, which Table B refuses, so only P can name it from the kept
-  line. **The kept-line cut-off.** The first message from P that Q
-  accepts after the resolve under an epoch whose signer is the kept key
+  line. **The kept-line cut-off.** The first message from P other than
+  an `hs.resp` or `hs.fin` (an `hs.confirm` or any session message, so one
+  P sent after it activated that epoch, §6.3.1) that Q accepts after the
+  resolve under an epoch whose signer is the kept key
   or a key Q followed from it (whichever role Q had in that epoch, and
   whether it was already confirmed at the resolve) fixes the
   **kept-line cut-off**: its mailbox, `msg_id` and `deposited_at`. Q
@@ -6186,8 +6188,10 @@ or kept only as history) by its epoch signer (Terms):
   sends nothing new under such an epoch after that message: P's deposits
   to a mailbox are in order (§8.4), and at the activation P seals its
   waiting durable messages again under the new epoch (§8.3); at most an
-  ephemeral in flight then is refused. *Residual:* until the kept-line
-  cut-off the copy can send as P under it, as before any resolve.
+  ephemeral in flight then is refused. A kept-line handshake alone leaves
+  the cut-off unset. *Residual:* until the kept-line cut-off the copy can
+  send as P under it, as before any resolve, and fork evidence under such
+  an epoch still suspends (§3.4's residual).
 - **Sending after the resolve.** While Q has no current epoch with P
   whose signer is the kept key or a key Q followed from it, Q's sending to
   P is as "After a demotion of the current epoch" says: only handshake
