@@ -14,20 +14,26 @@ changelog:
     vettid/vettid-agent#87 and vettid/vettid.org#729 merged): a working
     folder holding only links no longer runs unheld. §3 (c): when the
     listing gives no entry that is not a reparse point, the launcher
-    holds a reparse point itself, of a measured class only (symbolic
-    links, junctions and mount points, cloud-files placeholders, the
-    OneDrive case, hydrated or not), in the ordinary entries' order, at
-    most 4,096 tried, opened as the link and never followed, the
-    program's copy with `FILE_READ_ATTRIBUTES|SYNCHRONIZE` only, both
-    processes exposing placeholders; kind `link`, not shown; none
-    holdable refuses as before ("in use" or "not openable"). "Only
+    holds a link itself: a name surrogate of a measured class on NTFS
+    (symbolic links, junctions, mount points) in the ordinary entries'
+    order, at most the first 4,096 of those read, opened as the link and
+    never followed, the program's copy with
+    `FILE_READ_ATTRIBUTES|SYNCHRONIZE` only; kind `link`, not shown;
+    none holdable refuses as before ("in use" or "not openable"); any
+    other tag, or a link off NTFS, is never held, so a folder of only
+    such refuses, where 0.1.7 ran it unheld. OneDrive: both processes
+    disguise cloud placeholders (Windows' default for a program outside
+    the system directory), so a OneDrive folder's entries are held by
+    the ordinary rule; the path walk and check (1) pass it. "Only
     reparse points" is no longer a reason for no hold: only an empty or
-    unlistable folder runs unheld. The gate: the code that holds links
-    merges only after an erratum gives the measurements (listed), and
-    until then a folder of only reparse points is refused. One 0.1.7
-    refusal becomes a held run: a listing stopped at the 65,536 bound
-    with only links seen. From the blind reviews of
-    vettid/vettid.org#732 (Opus, Fable, codex-test). AGENT-PLAN 0.1.28.
+    unlistable folder runs unheld. The interim: a folder of only
+    reparse points refuses until an erratum gives the measurements
+    (listed, with pass rules and controls), which the link-holding code
+    waits for; the refusal itself may merge first. One 0.1.7 refusal
+    becomes a held run: a listing stopped at the 65,536 bound with only
+    links seen. Check (1) refuses an ordinary entry become a reparse
+    point. From two rounds of blind reviews of vettid/vettid.org#732
+    (Opus, Fable, codex-test). AGENT-PLAN 0.1.28.
   - 0.1.7: 2026-12-08, erratum, the lead's call and owner decisions a
     and b (GC #24013, #24113), for the owner's approval (from the blind
     reviews of vettid/vettid-agent#87 and two rounds on
@@ -1430,84 +1436,100 @@ alone. The open
   not a reparse point (read to its end, or stopped at the 65,536 bound
   with none seen), and only then (ordinary entries all busy or denied
   still refuse as above, without trying links), the launcher holds a
-  reparse point itself instead of running unheld. A folder in a
-  OneDrive sync root is usually such a folder, since every entry there
-  carries a cloud tag, hydrated or not. **Which links:** only a
-  reparse point whose tag is in a class measured below (a symbolic
-  link, file or directory; a junction or mount point; a cloud-files
-  placeholder, file or directory); any other tag (deduplication,
-  AppExecLink, WSL, ProjFS, WCI, a third-party tag) is never held.
-  **Order:** the same as for ordinary entries (`.git`, other folders,
-  folders tools rebuild, then files), so a OneDrive folder holds
-  `.git` before `.env`; at most the first 4,096 links read are tried.
-  **The open:** relative to the held `cwd` handle with
-  `FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS` (the link
-  is never followed), sharing `FILE_SHARE_READ|FILE_SHARE_WRITE` and
-  never `FILE_SHARE_DELETE`, with
-  `FILE_EXECUTE|FILE_READ_ATTRIBUTES|SYNCHRONIZE` whatever its kind
+  link itself instead of running unheld. **Which links:** only a name
+  surrogate of a class measured below, on NTFS: a symbolic link (file
+  or directory), a junction or a mount point. Any other reparse point
+  (deduplication, AppExecLink, WSL, ProjFS, WCI, a third-party tag),
+  and any link on another file system (ReFS included), is never held;
+  a folder whose links are all such refuses as "the working folder not
+  openable". **OneDrive and other cloud files are not links here:** the
+  launcher and the service each set their process's placeholder
+  compatibility mode to disguise placeholders
+  (`PHCM_DISGUISE_PLACEHOLDERS`, which is also what Windows gives a
+  program installed outside the system directory by default), and no
+  thread of either sets another mode, before any listing, path walk or
+  query, refusing the run as "the start" if the mode cannot be set; a
+  cloud placeholder (`IO_REPARSE_TAG_CLOUD` and `_CLOUD_1` to `_F`),
+  which never redirects, then reads as an ordinary file or folder: the
+  path walk and check (1) pass it, and the listing holds one of its
+  entries by the ordinary rule (`.git` first), with the ordinary
+  rights. **Order and bound:** among the links read, the measured
+  classes only, in the ordinary entries' order (`.git`, other folders,
+  folders tools rebuild, then files) within the first 4,096 links of
+  a measured class read. **The open:** relative to the held `cwd`
+  handle with `FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS`
+  (the link is never followed), sharing `FILE_SHARE_READ|FILE_SHARE_WRITE`
+  and never `FILE_SHARE_DELETE`, the launcher's own open with
+  `FILE_EXECUTE|FILE_READ_ATTRIBUTES|SYNCHRONIZE|READ_CONTROL`
   (`FILE_EXECUTE`, which is `FILE_TRAVERSE`, is a right the sharing
-  check counts for files and folders alike), the program's token
-  checked for those rights with `AccessCheck` as for other entries,
-  and the launcher's own open adding `READ_CONTROL`. Through the handle
-  the launcher confirms the entry is still a reparse point of a held
-  class (else it passes over it) and reads its file id. Busy or denied
-  links are passed over as other entries are; when none of those tried
-  can be held the run is refused, "the working folder in use" if one
-  or more was busy, else "the working folder not openable", never run
-  unheld. **The program's copy** of a link gets only
+  check counts for files and folders alike); the program's token is
+  checked with `AccessCheck` for the rights its copy gets (below).
+  Through the handle the launcher confirms the entry is still a link
+  of a measured class (else it passes over it) and reads its file id.
+  Busy or denied links are passed over as other entries are; when none
+  tried can be held the run is refused, "the working folder in use" if
+  one or more was busy, else "the working folder not openable", never
+  run unheld. **The program's copy** of a link gets only
   `FILE_READ_ATTRIBUTES|SYNCHRONIZE` (the sharing reservation belongs
   to the launcher's file object, not the handle, so the hold is
-  unchanged): it can neither read nor map the link's data, so neither
-  the hold nor the program's copy recalls a cloud file, and it gives
+  unchanged): it can neither read nor map the link's data, and gives
   the program nothing it could not reach by the folder's path.
-  **Placeholders shown alike:** the launcher and the service each set
-  their process's placeholder compatibility mode to expose placeholders
-  (`PHCM_EXPOSE_PLACEHOLDERS`) before any listing or query, and refuse
-  the run as "the start" if they cannot, so both see the same tags.
   **The report and the service:** the report gives kind `link`, which
   `status` does not show (it shows the name only; no new member text).
   At check (1) the service confirms through its own duplicate the
-  entry's file id and that its parent is `cwd`, as for any entry, and
-  reads its name the same way. A held entry's reparse point set or
-  removed by someone with write-attribute rights between the launcher
-  and check (1) leaves it held and the folder non-empty, so the
-  service does not refuse on the kind; it records the kind it saw.
-  While the link is held nobody can delete or rename it, so the folder
-  cannot be emptied, as for any held entry; removing its reparse point
-  (`FSCTL_DELETE_REPARSE_POINT`, which the sharing allows) leaves an
-  ordinary entry, still held. **The cost** is that of any held entry:
-  nobody can delete, rename or replace that link for the run, OneDrive
-  included (a change synced from the cloud that removes or renames it
-  waits or fails until the run ends).
-  **Measured before the code merges (the gate):** the code that holds
-  links (card #24510) does not merge until an erratum to this note
-  replaces "design" with the measured numbers, as 0.1.7 did with
-  #89, and until then a folder whose entries are all reparse points is
-  refused as "the working folder not openable", never run unheld. A
-  class whose measurement fails, or cannot be made, is not held, and
-  any change to this decision goes to the owner. For each class (file
-  and directory symbolic link, junction, mount point, and a
-  cloud-files placeholder file and directory, dehydrated and hydrated,
-  from a test sync root made with `CfRegisterSyncRoot` and
-  `CfCreatePlaceholders` in CI and from a real OneDrive folder on a
-  Windows test machine with the owner's permission), with the
-  filesystem, Windows build, tag, caller, mask, and file id, parent,
-  tag and placeholder state before and after recorded: delete, rename,
-  POSIX delete, a delete-on-close open, `FILE_DISPOSITION_ON_CLOSE`,
-  a superseding and a POSIX rename onto the name, a delete through a
-  second hard link, and `FSCTL_DELETE_REPARSE_POINT` then delete, by
-  the link's owner and by an elevated administrator with the
-  symbolic-link privilege, as in #89; #89's end-to-end attack (empty
-  the folder, then set a junction on `cwd`), 0 of N; no recall by the
-  open, the hold or the program's copy; a relative open through the
-  program's copy, by a child's name and by an empty name, with and
-  without `FILE_OPEN_REPARSE_POINT`, reaching nothing the path does not;
-  `FileAttributeTagInfo` and `GetFinalPathNameByHandleW` through the
-  service's duplicate (the exact string: the link's own path); what the
-  launcher's listing and the service's query each see in a real
-  OneDrive folder; `AccessCheck` for `FILE_EXECUTE` on file links under
-  the member-folder grant; and a cloud-side delete or rename of the held
-  entry, and "Free up space", during a run. Not measured, stated: ReFS.
+  entry's file id and that its parent is `cwd`, as for any entry,
+  reads its name the same way, and compares the kind: a `link` that
+  is now an ordinary entry (its reparse point removed by someone with
+  write-attribute rights) is accepted, since the program's copy has
+  metadata rights only and the entry stays held; an ordinary entry
+  that is now a reparse point, or a `link` that is now a link of an
+  unmeasured class, refuses the run as "the resume", since the
+  program's copy may carry data or traverse rights the measured
+  contract does not cover. A change after check (1) is the residual
+  any held entry has (0.1.7). While the link is held nobody can delete
+  or rename it, so the folder cannot be emptied, as for any held
+  entry; removing its reparse point (`FSCTL_DELETE_REPARSE_POINT`,
+  which the sharing allows) leaves an ordinary entry, still held.
+  **The cost** is that of any held entry: nobody can delete, rename or
+  replace that link for the run.
+  **The interim and the gate:** until the measurements below are given
+  by an erratum to this note (replacing "design" with numbers, as
+  0.1.7 did with #89), a folder whose entries are all reparse points
+  is refused as "the working folder not openable", never run unheld;
+  that refusal is a small code change that may merge before the
+  measurements, as card #24510's first PR, with its A3.10c test. The
+  code that holds links merges only after that erratum. A class whose
+  measurement fails, or cannot be made, is not held, and any change to
+  this decision goes to the owner. **The measurements**, each recorded
+  with the file system, Windows build, tag, caller, rights, and the
+  file id, parent, tag and (for OneDrive) placeholder state before and
+  after, N = 30 per variant as in #89, the hold taken by the installed
+  launcher and service binaries (not by a test's own process), each
+  operation passing only when it is refused while held (the sharing
+  violation or denial recorded) and succeeds in an unheld control run:
+  (a) for each link class (file and directory symbolic link, junction,
+  mount point): delete, rename, POSIX delete, a delete-on-close open,
+  `FILE_DISPOSITION_ON_CLOSE`, a superseding and a POSIX rename onto
+  the name, a delete through a second hard link, and
+  `FSCTL_DELETE_REPARSE_POINT` then delete, by the link's owner and by
+  an elevated administrator with the symbolic-link privilege; #89's
+  end-to-end attack (empty the folder, then set a junction on `cwd`),
+  0 of N with the hold against N of N without; a relative open through
+  the program's copy, by a child's name and by an empty name, with and
+  without `FILE_OPEN_REPARSE_POINT`, reaching nothing the path does
+  not; `FileAttributeTagInfo` and `GetFinalPathNameByHandleW` through
+  the service's duplicate (the exact string: the link's own path);
+  `AccessCheck` on file links under the member-folder grant; the kind
+  changes at check (1) above. (b) For OneDrive, in a real OneDrive
+  folder on a Windows test machine with the owner's permission, and a
+  test sync root (`CfRegisterSyncRoot`, `CfCreatePlaceholders`, its
+  operations from the provider's own process) in CI: that with
+  placeholders disguised the path walk and check (1) pass a `cwd`
+  there, that the ordinary hold of an entry there, dehydrated and
+  hydrated, refuses the operations in (a) and a cloud-side delete or
+  rename during the run, what "Free up space" does on the held entry,
+  that the hold recalls no data, and #89's attack there, 0 of N. Not
+  measured, stated: ReFS (links there are never held).
   A failure to list a folder `AccessCheck` reports
   listable refuses the run as "the start". Finding none to hold
   otherwise (a listing read to its end that is empty, or a folder not
@@ -1634,6 +1656,7 @@ alone. The open
   §11's "The working folder became a link", GC #24165) when its reparse
   tag is a name surrogate (a mount point, a symbolic link, and the like:
   a tag that redirects); another tag (a cloud-file placeholder,
+  which 0.1.8's disguised placeholders keep from being seen, or
   deduplication) is reported by its tag without that text. Such a
   non-redirecting tag can be set on a folder that is not empty, so the
   entry's hold does not prevent it; it does not redirect the folder's
