@@ -1846,7 +1846,9 @@ and back-stack rules.* Only these differ on iOS:
       the app knowing counts as delivered;
     - from phase P, a late or lost push is not observed by the app;
     - owed requests lost with the process or cleared by a vault lock;
-    - with many owed requests at once, one can expire before its turn.
+    - with many owed requests at once, one can expire before its turn;
+    - a settings read slower than 3 s counts a system banner that did
+      show as undelivered, so its owed in-app banner can follow it.
 
     The extension beyond the owner's question (sheets, call screens,
     full-screen flows, the scene not active, held, due and app-locked)
@@ -1985,8 +1987,9 @@ and back-stack rules.* Only these differ on iOS:
   notifications allowed gives one banner, with them off the owed
   in-app banner, and with its read failing the owed in-app banner;
   a posting that never reaches its handoff within 3 s leaves its request
-  owed, and its late completion is discarded; with a batch's screen open
-  showing only its earlier ask when a later ask arrives, the later ask
+  owed, and a handoff after the 3 s is answered `[]` and removed; with
+  a batch's screen open showing only its earlier ask when a later ask
+  arrives, the later ask
   stays owed, and when that screen displays the later ask, the later ask
   stops being owed; a handoff 3.5 s after its posting for a request
   still owed is answered `[]`, removed, and the owed in-app banner
