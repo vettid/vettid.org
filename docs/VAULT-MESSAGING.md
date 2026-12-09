@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.2
-date: 2026-12-07
+version: 0.100.3
+date: 2026-12-09
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,26 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.8, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.3: erratum, 2026-12-09, for the owner's approval. The lead's
+    rulings on vettid-vault #354 (Ground Control #22513, #22874) and #365
+    (#20202, #25119). §3.4.1, new paragraph "Epochs at a resolve": at
+    `connection.rotation.resolve`, every epoch of P whose signer is the
+    dropped key, or a key Q followed only through the dropped statement,
+    is ended at once: it stops being current, nothing of Q's is sealed
+    under it (a durable message waits for an epoch under the kept key and
+    is sealed again then, §8.3; an ephemeral one is not sent), a message
+    under it is refused (`rejected_ik`) and audited, without suspending,
+    and Q starts a reconnect under the kept key when no epoch under it is
+    current. Before this, §3.4.1 said nothing about epochs at a resolve,
+    and a vault kept the dropped copy's epoch current: it took that
+    copy's messages and sealed its own to it until the next handshake
+    (found by the blind pair on vettid-vault #352, shown by #354's test).
+    §3.4 points to it. §6.6 "Fork detection": a reconnect is judged at
+    `hs.fin` only when §3.4.1 Table B admits its `hs.init`; one from an
+    ancestor or rejected `ik` is refused at the `hs.init` and is not fork
+    evidence (a refused `hs.init` is not authenticated). That was Table
+    B's text already; §6.6's sentence read as if every reconnect were
+    answered. Vaults only.
   - 0.100.2: erratum, 2026-12-07, for the owner's approval. The lead's
     rulings on relay-key rotation found by the release 29 random pair
     with rotation (Ground Control #23806, #23870 and #23875, on #23267
@@ -5861,7 +5881,8 @@ sig_new = Ed25519(new_ik, "vettid/vms/2/rotate" || m)
   any refusal of an earlier relay key, and relay keys have the same rule
   (§3.4.1 rule C). After `connection.rotation.resolve`,
   the dropped statement is remembered and a later copy of it is refused, not
-  treated as a new conflict. *Residual:* the carrier, or a
+  treated as a new conflict, and (0.100.3) every epoch with the dropped
+  successor is ended at once (§3.4.1 "Epochs at a resolve"). *Residual:* the carrier, or a
   replaying host that holds an old copy of a vault, can after any
   rotation of that vault send a second successor to each of its
   connections and so suspend all of them until each is verified again
@@ -6090,6 +6111,31 @@ R29-K9 below in the same write and, its flag being clear, **ended**, not
 demoted: a later message under it is fork evidence and Q suspends, with
 K9's audit entry. S5 drops an honest P's open answers at its rotation, so
 an honest P never sends under it.
+
+(0.100.3) **Epochs at a resolve.** At `connection.rotation.resolve`, in
+the same write that drops one successor (§3.4, rule C), Q **ends** every
+epoch of P, current, earlier or pending, whose signer is the dropped key
+or a key Q followed only through the dropped statement (its links lead
+back to P's chain only through the dropped key). The copy holding that
+key is not P, and the member has just said so.
+- It stops being current at once, and none of its keys is used to send
+  again. Q seals nothing to P under it: a durable message in Q's outbox
+  sealed under it and not yet deposited, and any new one, waits for an
+  epoch under the kept key and is sealed again then (§8.3 "Re-sealed at a
+  key change", with the same inner `id`); an ephemeral one is not sent.
+- A message under it is refused `rejected_ik` (`drop.peer_key`), whatever
+  its deposit time, and Q does not suspend for it: the member has already
+  resolved the conflict, and the dropped copy is expected to go on
+  sending for a while.
+- When no epoch under the kept key, or under a key before the conflict
+  that the kept key follows, is current, Q starts a reconnect under the
+  kept key (H5, restart; §6.6), and its outgoing messages to P wait for
+  it as for any reconnect.
+- Open handshakes pinned to the dropped key were abandoned by H5 at the
+  suspension; an answer Q made under it that arrives later is dropped.
+Before 0.100.3 §3.4.1 said nothing about epochs at a resolve, and a
+vault kept such an epoch current: it took the dropped copy's messages as
+the connection's and sealed its own to it until the next handshake.
 
 (0.87.1) **Epochs abandoned while pending, at P's `identity.rotate`**
 (step 4's finding C). An epoch Q began and abandoned while pending keeps
@@ -12045,8 +12091,14 @@ reconnect `hs.init` naming a replaced-line epoch whose `sig_I` verified
 at `hs.fin`. Traffic the restored peer sent before its crash and that
 arrives late (the relay holds up to 14 days, unordered and redelivered)
 has an earlier `ts` and is processed normally. A reconnect is judged at
-`hs.fin`: the vault answers the `hs.init`, and when `hs.fin` verifies it
+`hs.fin` (0.100.3) when §3.4.1 Table B admits its `hs.init`: the vault answers the `hs.init`, and when `hs.fin` verifies it
 suspends instead of activating (no state changes before `sig_I`, below, except as "The links of a refused reconnect" says).
+(0.100.3) A reconnect `hs.init` whose `from.ik` Table B refuses (an
+ancestor or a rejected `ik`) is refused at the `hs.init`, before anything
+is minted or answered, and is not fork evidence: a refused `hs.init` is
+not authenticated, and answering it would give tokens to a key P has
+replaced. A copy that sends session traffic or a rekey under a
+replaced-line epoch is still caught here, by its messages.
 **Precedence:** a `ctx` naming a replaced-line epoch is never accepted as
 a restore; it is a fork sign, subject to the `ts` rule (one whose inner
 `ts` is not later than the accepted reconnect's is refused,
