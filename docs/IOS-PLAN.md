@@ -1764,16 +1764,23 @@ and back-stack rules.* Only these differ on iOS:
     - **no in-app banner** has appeared for it, unobscured, in the
       active foreground (one chosen but never presented, or covered
       when it would show, does not count);
-    - **no system banner** was handed to the system for it: its
-      notification was answered with a banner and not removed, which
-      is all the app can observe. It gets none when notifications are
-      not allowed, the banner style is None, none was posted under §6.7
-      "When", its notification was a batch's list-only update in place
-      (0.1.95), or its posting was removed or replaced before the
-      handoff.
+    - **no system banner** was delivered for it. A system banner is
+      delivered when a notification still posted for it is handed over
+      with the banner among its options and no known setting prevents a
+      banner (notifications allowed, the banner style not None); that is
+      all the app can observe, and a removal after the handoff (the
+      background, a read, a lock) does not undo it. None is delivered
+      when notifications are not allowed, the banner style is None, none
+      was posted under §6.7 "When", its notification was a batch's
+      list-only update in place (0.1.95), or its posting was removed or
+      replaced before the handoff.
 
     While a presentation for it is pending (its notification's wait, or
-    a posting not yet handed over), it waits for that outcome. While it
+    a posting not yet handed over), it waits for that outcome, for at
+    most 3 s after the posting; a posting that has not reached its
+    handoff by then, or that is removed, delivered nothing. A completion
+    that comes later, or one begun before the app lock, a hold or the
+    owed requests' clearing, is discarded. While it
     is owed and its entry is open, it gets its in-app banner, whose
     **View** opens it, the next time that banner can show: the scene
     active, none of the screens under "Unchanged" in front, no sheet,
@@ -1783,29 +1790,38 @@ and back-stack rules.* Only these differ on iOS:
     the scene becomes active, or the hold, the daily check or the app
     lock ends. The lock, hold, daily-check, app-lock, expiry and
     answered checks are read when it shows. Owed requests show one at a
-    time, **the soonest to expire first**, the next when the banner
+    time, **the soonest to expire first** (one with no `exp` after those
+    with one; ties by arrival, oldest first), the next when the banner
     before it goes. That order is for this recovery only: a request
     that gets a system banner is still not queued (above). When its
     owed banner appears, the request's kept choice becomes the in-app
-    banner's, so a later notification for its `ref`, a replay included,
-    is answered `[.list, .sound]`.
+    banner's: a later notification for its `ref` is answered as for any
+    request the in-app banner was for, after the lock, hold, daily-check,
+    app-lock and expiry checks: `[.list, .sound]`, a batch's update in
+    place list only with no sound (0.1.95), and §6.7's replay after a
+    later passed check the usual options, as for any replay.
 
     A request stops being owed once:
     - a banner of either kind has been delivered for it, as above;
     - it leaves the open list (answered, expired or withdrawn);
-    - **its own request screen** (a later ask: its batch's screen, after
-      the ask arrived) has been in front, unobscured, in the active
+    - **its own request screen** has shown it, after it arrived, in
+      front, unobscured, in the active
       foreground, as the 1 s guard reads "in front": the scene active,
       not under the app lock, the daily check's cover or a call screen.
-      That is the owner's decision a: the member has seen it, so a
+      Only the `ref` whose request that screen displayed stops being
+      owed; a batch's screen counts for each ask it displays, so having
+      viewed an earlier ask of the batch does not clear a later one that
+      arrived after. That is the owner's decision a: the member has seen it, so a
       request opened from the list and left undecided gets no banner
       afterwards.
 
     **A passed daily check** (not an unlock's own) ends the held or due
     state with §6.7's replay (0.1.76). An owed request's banner waits
-    for that replay's read. An ask the replay hands over with a banner
-    is no longer owed; one it does not (notifications off, for example)
-    gets its owed in-app banner.
+    until the replay has handed over its asks, or its read has failed;
+    each of its postings is a pending presentation as above. An ask the
+    replay delivers a banner for is no longer owed; one it does not
+    (notifications off, the read failed, for example) gets its owed
+    in-app banner, after the open list is checked again.
 
     **What owed survives:** it is kept in memory, per account, bounded
     by the open list. The app lock, a hold, the daily check and the
@@ -1835,8 +1851,8 @@ and back-stack rules.* Only these differ on iOS:
     says (its in-app banner and a later ask with none posted, 0.1.95,
     above); §6.7's replay of waiting asks after a passed check (0.1.76)
     carries a replay mark in `userInfo`, gets the usual options and no
-    in-app banner, unless its request's owed in-app banner has appeared
-    (then `[.list, .sound]`, 0.1.96). These
+    in-app banner (0.1.96: it is waited for, above, so it comes before
+    an owed banner). These
     unchanged cases come before the choice and the wait, after the lock,
     hold, due, app lock and expiry checks. Before phase P the wait
     guards today's order, where the feed item's notification can come
@@ -1956,8 +1972,14 @@ and back-stack rules.* Only these differ on iOS:
   style None, then its entry: the in-app banner; a batch's later ask on
   the Approvals list with the first ask's notification still posted
   gets its in-app banner on leaving; a passed check's replay with
-  notifications allowed gives one banner, and with them off the owed
-  in-app banner; a posting replaced before its handoff leaves its
+  notifications allowed gives one banner, with them off the owed
+  in-app banner, and with its read failing the owed in-app banner;
+  a posting that never reaches its handoff within 3 s leaves its request
+  owed, and its late completion is discarded; with a batch's earlier
+  ask's screen open when a later ask arrives, the later ask stays owed;
+  two owed requests with the same `exp` show oldest first; after an
+  owed banner, a batch's update in place for that ask is list only with
+  no sound; a posting replaced before its handoff leaves its
   request owed; a request with a system banner delivered while on the
   list gets no second banner on leaving. The absence of a system banner on a device is a
   manual check.
