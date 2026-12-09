@@ -1,8 +1,8 @@
 ---
 title: STAGING-TIME-SCALE
 status: draft, approved by the owner 2026-10-18
-version: 0.1.8
-date: 2026-11-12
+version: 0.1.9
+date: 2026-12-09
 owner: Al Liebl (Mesmer)
 component: vault (enclave, release constants), member API, apps (Android, iOS), dev stack
 related:
@@ -14,6 +14,7 @@ related:
   - VAULT-LOCK.md (0.1.2) (the idle lock), AGENT-PLAN.md (0.1.6) (the dev stack's held-vault test)
   - vettid-vault `main` f0976ee (read only: `enclave/releasecfg/*.json`, `releasecfg.go` and the timer constants)
 changelog:
+  - 0.1.9: VAULT-MESSAGING 0.100.4. New N18: the rekey fallback's 48 hours (§6.3.1) and, for §8.3 "Told when it cannot be opened", the record of owed relay ids (up to 58 days from the relay's `deposited_at`) and of told ones (16 days) and the rolling 24-hour window of notices are not scaled: they are waits between two vaults, tied to the relay's 14-day hold (N6), like N8.
   - 0.1.8: VAULT-MESSAGING 0.90.2. New N17: the telling's waits after a relay-key rotation stay real time (the vault's 13 days from its anchor before it ends its old mailbox's collects, never before its second write, the 60-day keep after each `201`, the 60-day re-deposit cutoff after the first telling, the pin and its `message.delivery_unconfirmed` deadline 60 days after a follow, and the 76-day dedupe, on the vault's clock from its telling's `201`), since they are tied to the relay's grace. S19 and S22 point to it; S22 keeps the hold and RK6's and RK10's 60-day waits, which are scaled. Values change on staging: the pin and its deadline, scaled under 0.1.7, now stay real time.
   - 0.1.7: VAULT-MESSAGING 0.90.0 (owner decisions 2026-11-12). S21: S1's 60-day cap for relay-key rotation between vaults (§3.4.2 RK13). S22: the 60-day hold of deposits refused `mailbox_unknown` (§3.4.2 RK14). Both are the vault's own waits and are divided by `time_scale`. S22 also covers the 60-day waits of RK6 and RK10 for a side not in its own S1, and the telling's 60 days after a follow. RK13's 16-day window and the telling's rolling 60-day keeping window after each `201` follow the relay's times and stay real time.
   - 0.1.6: VAULT-MESSAGING 0.85.4. S18–S20: the relay-key gate's 30-day deadline and §3.4.1 S1's 30 days before an unfollowed recipient goes `stale` (the vault's, and a device's for its own key) are a party's own waits and are divided by `time_scale` (30 h at 24)
@@ -141,6 +142,7 @@ scale does not divide it again (§6 T6).
 | N15 | Push: blobs 90 days, renewal after 30 days, retired gateway keys 400 days | vault, gateway | as listed | The gateway's lifetimes |
 | N16 | Approval challenge life (0.82.0; the challenger's `exp`, and the receiver's cap of 24 h) | service-vault (challenger), vault (receiver) | `exp` up to 24 h; the cap is 24 h | Consistent with T4 (nothing between vaults is scaled). Service-vault has no `time_scale`; on staging the ServiceVault-staging deployment config sets its approval TTL (`SV_APPROVAL_TTL`) to at most 1 h, and service-vault refuses a longer value when it runs on the staging channel, so `exp` is short. The receiver's 24 h is a bound, not a wait. Staging to production gives at most 1 h; production to staging can hold a place up to 24 h, accepted |
 | N17 | The telling after a relay-key rotation (VAULT-MESSAGING 0.90.2, §3.4.2 RK14): a vault ends its collects of its old mailbox 13 days after its anchor (the start of its first rotate attempt away from that mailbox not refused with the relay's own `400` or `401`; the relay's 14-day grace less a day), and never before its second write; a sender keeps each deposit 60 days after its `201`, and deposits a pinned entry again only within 60 days of the first telling that covered it; a followed mailbox's entries are pinned until its `relay.mailbox.closed` or 60 days after the follow, and then told `message.delivery_unconfirmed`; the vault's dedupe of its old mailbox lasts 76 days on the vault's clock from its telling's `201` | vault | as listed | They are tied to the relay's 14-day grace and message retention, which are real time (N6). Scaled, the pin would end long before the telling could come |
+| N18 | (VAULT-MESSAGING 0.100.4) Between vaults: the rekey fallback's 48 hours from a rekey `hs.init`'s `201` (§6.3.1 "The rekey fallback"); the up to 58 days from the relay's `deposited_at` a vault keeps each relay id it owes in `relay.deposit.unopened` (inside the sender's 60-day keep, N17) and the 16 days it keeps each one told, and the rolling 24-hour window of at most 8 notices admitted per peer (§8.3 "Told when it cannot be opened") | vault | as listed | Waits between two vaults that the other vault relies on (T4, as N8); the 16 days follow the relay's 14-day hold (N6), the 58 days the sender's keep |
 
 Shorter than an hour, and so never scaled: per-minute rate limits, the
 10-minute request windows and 5-minute approvals of access sessions, the
