@@ -40,9 +40,10 @@ changelog:
     never accepted as a `ctx`, a message under it refused `rejected_ik`
     without suspending and never fork evidence, the mark kept across a
     restart. A current epoch from before the split stops being current
-    (the copy holds its keys too) but stays a reconnect `ctx`; once an
-    epoch of the kept line is confirmed, later deposits under it are
-    refused `superseded_epoch`. Until an epoch of the kept line is
+    (the copy holds its keys too) but stays a reconnect `ctx`; session
+    traffic under it that the existing checks admit, deposited after P's
+    first accepted message of the kept line, is refused
+    `superseded_epoch`. Until an epoch of the kept line is
     current, Q sends as after a demotion of its current epoch (held
     durable messages, sealed again by §8.3; the reconnect after a
     demotion, which skips rejected epochs). Q records each followed relay
@@ -6127,7 +6128,8 @@ else, Q checks the relay key it has on record for P. With each relay key
 it follows, by an update (§3.4.2 RK5) or by a reconnect's `relay_links`
 (RK8), Q records the follow's **provenance**: the epoch signer of the
 epoch the message traveled under or established, and the `ik` its
-identity links reached. The provenance is kept with the relay key while
+identity links reached (with none, the `ik` the update was judged
+under, RK5). The provenance is kept with the relay key while
 it is on record, across a restart and whatever earlier relay keys are
 pruned. If the provenance of the relay key on record is rejected by this
 resolve (the signer, or the `ik` reached, is the dropped key or reached
@@ -6162,15 +6164,30 @@ or kept only as history) by its epoch signer (Terms):
   the dropped key holds its keys too. If it is current, it stops being
   current at the resolve, so Q seals nothing more under it. That adds no
   demotion, and restores no eligibility the epoch had already lost. It is
-  not rejected: a message under it is judged as before, and it stays
-  eligible as a reconnect's `ctx`, until an epoch whose signer is the kept
-  key or a key Q followed from it is confirmed. From then on a message
-  under an epoch from before the split, deposited after the message that
-  confirmed that epoch (positions as in Terms, "Cut-off"), is refused
-  `superseded_epoch`; it is not fork evidence. An honest P sends nothing
-  new under it once it has activated the new epoch, and its messages
-  deposited before are still taken. *Residual:* until then the copy can
-  send as P under it, as before any resolve.
+  not rejected. Naming it as a `ctx` keeps the eligibility §6.6 gives it
+  (Q's reconnect after a demotion, below, and a service's restore,
+  "Accepting `ctx`"), with every check that goes with it; a restore from
+  before the split has the conflict's `old_ik` or an ancestor as its
+  `from.ik`, which Table B refuses, so only P can name it from the kept
+  line. **The kept-line cut-off.** The first message from P that Q
+  accepts after the resolve under an epoch whose signer is the kept key
+  or a key Q followed from it (whichever role Q had in that epoch, and
+  whether it was already confirmed at the resolve) fixes the
+  **kept-line cut-off**: its mailbox, `msg_id` and `deposited_at`. Q
+  records it in the write that accepts that message, keeps it across a
+  restart for as long as it keeps keys of an epoch from before the split,
+  and never moves it. Session traffic under an epoch from before the
+  split is first judged by rule C and every check that already applies to
+  that epoch (a demotion, R29-K9, rule E and §6.6 "Fork detection"); a
+  message those admit that was deposited after the kept-line cut-off (in
+  the same mailbox of Q by `msg_id`, in another by `deposited_at`, as in
+  Terms, "Cut-off") is then refused `superseded_epoch` and is not fork
+  evidence; one deposited before it is processed as usual. An honest P
+  sends nothing new under such an epoch after that message: P's deposits
+  to a mailbox are in order (§8.4), and at the activation P seals its
+  waiting durable messages again under the new epoch (§8.3); at most an
+  ephemeral in flight then is refused. *Residual:* until the kept-line
+  cut-off the copy can send as P under it, as before any resolve.
 - **Sending after the resolve.** While Q has no current epoch with P
   whose signer is the kept key or a key Q followed from it, Q's sending to
   P is as "After a demotion of the current epoch" says: only handshake
@@ -12061,8 +12078,8 @@ carries:
   only once its confirmed epoch reaches the reconnect's epoch, and the
   initiator adopts those of the `hs.resp` only at confirmation, §6.3.1);
 - `ctx` = the stored `epoch_id` of the initiator's last epoch (the
-  exceptions after a demotion and after strict F1: "Accepting `ctx`",
-  below);
+  exceptions after a demotion, after strict F1 and (0.100.3) after a
+  resolve: "Accepting `ctx`", below);
 - `rotations`: the initiator's rotation statements since the last epoch,
   including any the responder may already have followed through
   `identity.rotate` (0.69.1). A suspended connection (§3.4) neither
@@ -15074,7 +15091,7 @@ device belongs to the unlock it ends.
 | `connection.get` | `{connection_id}` | `<connection>` |
 | `connection.update` | `{connection_id, version, alias?, note?, tags?, favorite?, archived?}` (at least one) | `{version}` |
 | `connection.remove` | `{connection_id}` | `{}` |
-| `connection.rotation.resolve` (0.33.0, release R; the holder only) | `{connection_id, new_ik}` | `{}`: keeps that successor of the connection's identity key and drops the other, which is remembered (§3.4); `not_found` when the connection has no conflict or `new_ik` is neither candidate; `forbidden` to a desktop or an agent |
+| `connection.rotation.resolve` (0.33.0, release R; the holder only) | `{connection_id, new_ik}` | `{}`: keeps that successor of the connection's identity key and drops the other, which is remembered (§3.4); `not_found` when the connection has no conflict, `new_ik` is neither candidate, or a relay fork is recorded ((0.100.3) one the resolve itself records included, §3.4.1 "Epochs at a resolve"); `forbidden` to a desktop or an agent |
 | `connection.removed` (V↔V) | — | `{}` |
 | `connection.event` | — | `{connection_id, event: "added" \| "removed" \| "stale" \| "rekeyed" \| "reconnected" \| "failed" \| "profile", pending_id?, reason?}`; `profile`: the connection's shared profile changed (§10.8); `failed`: an outgoing request ended without a connection other than by its member's decline (§6.4, 0.10.4); `reason`, with `failed`: `declined` when the peer declined (0.10.5), absent for an expiry or an aborted handshake; (0.90.0) with `stale`: `relay_moved` when both sides' rotated mailboxes ended before either reached the other (§3.4.2 RK14), absent otherwise; `pending_id` with `added` on the inviter's side names the request it came from (on the accepter's side `connection_id` is the accept's) |
 | `block.add` | `{connection_id \| pending_id, note?}` (exactly one of the ids) | `{block_id}` |
