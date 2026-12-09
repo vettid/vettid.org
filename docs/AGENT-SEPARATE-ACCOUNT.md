@@ -957,8 +957,8 @@ in this mode.
       service makes `key/` (0.1.10) with `NtCreateFile` and
       `FILE_CREATE`, `FILE_DIRECTORY_FILE` and `FILE_OPEN_REPARSE_POINT`,
       relative to its handle on the slot's folder (the folder holding
-      the run's `work/`, `tmp/`, `secret/` and `key/` under the
-      service's state folder, opened without following a link, checked
+      the run's folders, `work/`, `tmp/`, `secret/`, `key/` and the
+      others this section names, under the service's state folder, opened without following a link, checked
       to be a folder owned by the service with its list, and held while
       the slot is in use; its parents are the state folder's, which an
       administrator provisions); the create fails if anything is at
