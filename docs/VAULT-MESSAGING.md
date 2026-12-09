@@ -33,8 +33,8 @@ changelog:
   - 0.100.4: erratum, 2026-12-09, for the owner's approval. The lead's
     ruling on the split found by the random pair (al-cal's traces, 11
     seeds in 10,000 runs; Ground Control #25251, #25254) and the owner's
-    decision a on tell and re-seal (#25027), revised after round 1 of the
-    lead's blind pair on vettid/vettid.org#737. One side made current an
+    decision a on tell and re-seal (#25027), revised after rounds 1–3 of
+    the lead's blind pair on vettid/vettid.org#737. One side made current an
     epoch the other had abandoned while pending (S5, or a crossing);
     each rekey under it was refused silently or could not be opened,
     expired after 16 days and was followed by another rekey under the
@@ -59,7 +59,8 @@ changelog:
     `relay.deposit.unopened {mailbox, msg_ids}` (§10, §10.2): a vault
     that drops a peer vault's session-mode deposit `unknown_kid`, made on
     a standing token it issued to that connection, owes the sender that
-    relay id (up to 58 days, at most 2,000 per peer) and tells it in
+    relay id (up to 58 days from its `deposited_at`, at most 2,000 per
+    peer) and tells it in
     notices of up to 64 ids, at most 8 admitted a day per peer, only
     under an eligible epoch (its current one, under which the sender has
     sent since it became current and since the newest drop still owed)
@@ -78,7 +79,7 @@ changelog:
     sent back by a notice is told only `message.delivery_unconfirmed`,
     once, and not after a delivery receipt; no new text. The fallback
     with no reconnect token during "No reconnect while carried tokens
-    wait" is deferred, not `stale`. Revised after round 2 too. §3.4.1 "Epochs at a resolve" residual, §6.5
+    wait" is deferred, not `stale`. §3.4.1 "Epochs at a resolve" residual, §6.5
     "Key retention" and §10.9's `drop.unknown_kid` point to it; §8.3
     Residuals lists what stays untold. §6.3.2 gains rows RF1 and RF2
     (tests: gap). Vaults only.
@@ -7167,9 +7168,9 @@ each recipient Q).
     message under the epoch the peer abandoned before any repair
     reaches it, and an answer can be dropped at `T` in a locked side's
     own mailbox (§8.3 Residuals, "Relay hold"). The first is owed by the
-    peer and told only once the peer's current epoch is eligible, which
-    needs a message of the side's under it after that drop, so in a split
-    only once the two sides share a current epoch; it is then sealed again
+    peer, and each new notice needs a qualifying message of the side's
+    processed after the newest still-owed drop; delayed evidence can still
+    give a notice the side cannot open. Once told, it is sealed again
     (§8.3 "Told when it cannot be opened"). A notice sealed under an
     epoch the side no longer keeps is lost, audited only. The second is
     not seen by the sender.
@@ -11097,7 +11098,8 @@ pending epoch").
   tries are bounded by "The reconnect bound" like any reconnect's: a try
   that expires unanswered is followed by the next, naming the same
   epoch, and the third failed try, a `quota_exceeded` for the reconnect
-  token, or a missing reconnect token makes the connection `stale`. **At
+  token, or a missing reconnect token (outside the carried-tokens wait,
+  above) makes the connection `stale`. **At
   most one fallback reconnect per current epoch:** the vault records the
   id of the current epoch it started one for (or for which an open or
   pending reconnect counted as it), and neither trigger starts a second
@@ -11557,7 +11559,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | RK1 ((0.90.0) as built: the reconnect after a demotion, its guard, `rekey_replaced_by_reconnect`, `B` from the queued `hs.fin`, rekey answers holding no reconnect) | §3.4.2 RK1; §6.3.1; §6.5; §6.6 "Between two persons" | r29_oldcopy_test.go: TestR29DemotedHoldsMessagesUntilNewEpoch, TestR29DemotedNoSecondReconnectWhilePending; r29_review4_test.go: TestR29ReconnectNamingKeepsPendingReconnect, TestR29ReconnectNamingPendingBeforeTokenCheck; (0.90.6) the gap once noted here (`rekey_replaced_by_reconnect` and a rekey answer not holding the reconnect) is closed: r29_rk1_test.go: TestR29RK1RekeyReplacedByReconnect, TestR29RK1RekeyAnswerHoldsNoReconnect, TestR29RK1BFromTheQueuedFin |
 | (0.90.6) relay.address.update refused until rule U | §3.4.1 rule U, A5; §10.2 | relayupdate_refused_test.go: TestRelayAddressUpdateRefusedFromEveryPeer, TestRelayAddressUpdateResendAuditedOnce, TestRelayAddressUpdateFromOldCopyRedirectsNothing (tests with vettid-vault #246, #247) |
 | (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged after the first short collect; at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
-| (0.100.4) RF2, told when it cannot be opened: owed ids (58 days), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
+| (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
 
 ### 6.4 Connections and invitations
 
@@ -14449,14 +14451,15 @@ lifetimes. P below is the vault that could not open the deposit, Q the
 vault that made it.
 
 **Eligible epoch.** An epoch is **eligible** at a vault when it is the
-vault's current epoch with the peer and the vault has accepted under it
-a message from the peer that sets its received flag (§6.3.1 "The
-received flag"), processed after the epoch became current and, at P,
-after the newest `unknown_kid` drop whose id P still owes Q (below): any
-such drop shows that Q was then sending under another epoch. A message
-that both makes the epoch current (a confirmation, §6.3.1) and sets its
-flag counts. Whenever the current epoch becomes eligible (at its
-activation, or in the write that later sets its flag), the vault judges
+vault's current epoch with the peer and the vault has accepted under it,
+after it became current and (at P) after the newest `unknown_kid` drop
+whose id P still owes Q (below), a message from the peer of a kind that
+sets the received flag (§6.3.1 "The received flag"): any such drop
+shows that Q was then sending under another epoch. A message that both
+makes the epoch current (a confirmation, §6.3.1) and sets its flag
+counts. Whenever the current epoch becomes eligible (at its activation,
+in the write that later sets its flag, or, at P, in the write that
+accepts the first such message after that drop), the vault judges
 again, in that write, its held notice ids and its held resends (below).
 - **What P owes Q.** When P drops a collected message `unknown_kid` (a
   session-mode envelope whose `recipient_kid` names no epoch P keeps
@@ -14472,8 +14475,9 @@ again, in that write, its held notice ids and its held resends (below).
     toward a device nothing is owed (§6.3.1 "Devices and agents");
   - P does not already owe or record as told that `mailbox` and
     `msg_id`.
-  An owed id is kept until it is told, for at most 58 days from its
-  collect (inside Q's 60-day keep, §3.4.2 RK14 step 3), and at most 2,000
+  An owed id is kept until it is told, for at most 58 days from the
+  relay's `deposited_at` for it (inside Q's 60-day keep, §3.4.2 RK14
+  step 3, which runs from Q's `201`), and at most 2,000
   per peer (`keep_entries`, §7.3: Q cannot act on more; past that the
   oldest is dropped). A told id is kept 16 days (`T` and 2 days, past
   which the relay no longer redelivers it). An owed id dropped untold is
@@ -14500,10 +14504,11 @@ again, in that write, its held notice ids and its held resends (below).
   reconnect with Q ends, and when a slot of the window frees, even with
   the epoch unchanged. A queued notice is not sealed again at a key
   change ("Re-sealed at a key change"); before its first deposit P
-  checks the conditions again, the window aside, and if they fail (for
-  example a reconnect started after it was queued, or the epoch changed)
-  the notice is dropped unsent, its ids go back to owed, and the slot is
-  not refunded. The bound is on notices, not ids: up to 512 ids a day
+  checks again only that the epoch it was sealed under is still current,
+  that no reconnect of P's with Q is open or pending and that the
+  connection is not `stale`. If not, the notice is dropped unsent, its
+  ids go back to owed, the slot is not refunded, and P judges the owed
+  ids again in that write. The bound is on notices, not ids: up to 512 ids a day
   per peer, more than a day of a busy connection at §7.3's rates for the
   member's own messages, while a split's notices stay a few deposits of
   the standing token's quota a day; an id that waits stays owed and is
@@ -14513,14 +14518,19 @@ again, in that write, its held notice ids and its held resends (below).
   before; P's internal audit notes each notice (`unopened_told`, with
   its `msg_ids`). A notice Q cannot open becomes owed at Q like any
   other drop; an opened notice that names a deposit Q does not keep (a
-  notice included) is ignored.
+  notice included) is ignored. Eligibility is evidence, not proof: each
+  new admission needs a qualifying message processed after the newest
+  still-owed drop, but delayed evidence, or a notice admitted before a
+  later drop, can still give a notice Q cannot open. The rate and
+  retention bounds above still apply.
 - **Q keeps what it deposited.** Q uses the keep of §3.4.2 RK14 step 3
   (each entry the relay accepted into a peer vault's mailbox, with its
   `msg_id`, for 60 days after the `201`), which covers the relay's 14
   days; no second keep is added. (0.100.4) The keep also records, with
-  each deposit, the mailbox it went to, the epoch it was sealed under,
-  the entry's told mark (below) and whether its one notice resend is
-  used.
+  each deposit, the mailbox it went to and the epoch it was sealed
+  under, and with the entry the told mark (below) and whether its one
+  notice resend is used: those two marks are the entry's, shared by all
+  its deposits.
 - **Q acts on a notice** that opens under an epoch with P that
   `acceptFrom` admits (§3.4.1, steps 1 to 5), so only the peer's keys can
   make it (but see the copy, below). For each id Q looks, among the
@@ -14548,9 +14558,17 @@ again, in that write, its held notice ids and its held resends (below).
     (`seq` is per epoch and direction, §5.3). It also carries its
     local-delete state (§8.3 "A local delete") with the time of its first
     `201`, whose 60-day cutoff applies only to an entry the member
-    deleted, as §3.4.2 RK14 step 3 says, and its told mark. No other
-    cutoff of the keep goes with it: it is bounded by its `exp` and by
-    "At deposit" when it is released (case 2 past 16 days). A `delivered`
+    deleted, as §3.4.2 RK14 step 3 says; an entry that §3.4.2 RK14 step
+    5's cutoff of a first mailbox telling already covers keeps that
+    cutoff, and ends at it as that step says (told
+    `message.delivery_unconfirmed`, or audited); and its told mark. No
+    other entry gets a new 60-day deadline: it is bounded by its `exp`
+    and by case 2. **Case 2 is judged** when the notice is processed, at
+    each housekeeping while the resend is held or waits for a token, at
+    an unlock, and by "At deposit" at its release: once its `ts` is more
+    than 16 days old the entry ends (case 2), told
+    `message.delivery_unconfirmed` as "No silent failure" says. Nothing
+    is sent under an ineligible epoch. A `delivered`
     or `read` `message.receipt`, or a local delete, applies to its inner
     `id` wherever the entry is: a receipt ends a waiting resend, unsent
     and untold. P's inner-`id` dedupe (§8.2) drops the resend if P did
@@ -14581,7 +14599,7 @@ again, in that write, its held notice ids and its held resends (below).
   `message.delivery_unconfirmed`, never `message.not_delivered`, once
   per inner `id`, and only while it has no `delivered` or `read`
   receipt ("The member's notice", below). Whatever ends it (case 10,
-  case 2, the local-delete cutoff, the connection's end) tells it so,
+  case 2, a first telling's cutoff, the connection's end) tells it so,
   once; not told are an expired one (`drop.held_expired`), one already
   told, one the member deleted, and upkeep, receipts and attachment
   statuses (audited only, §3.4.2 RK14 step 3, "Told or audited"). The
@@ -14686,8 +14704,9 @@ been delivered) and for the late window at deposit (above),
 an entry sent back by a peer's `relay.deposit.unopened` ("Told when it
 cannot be opened"), case 10 included, is told only
 `message.delivery_unconfirmed` whatever ends it, once per inner `id`
-(its told mark), and not at all once a `delivered` or `read` receipt
-for it has come. A message already told
+(its told mark, written with the crash rule of "Told when it cannot be
+opened": twice, never not at all), and not at all once a `delivered` or
+`read` receipt for it has come. A message already told
 `delivery_unconfirmed` at its late deposit is not told again by any later
 end of it (removal, mailbox gone, refusal, `stale`, suspension,
 `held_unsealable`, the 16-day window): that end is only audited, since
@@ -14750,17 +14769,23 @@ decision #8099 a).
   as `message.delivery_unconfirmed` (before
   0.88.10 such an entry was refused by the peer, untold).
 - (0.100.4) "Told when it cannot be opened" leaves these untold: an id
-  still owed 58 days after its collect, or dropped at the 2,000 owed ids
+  still owed 58 days after its `deposited_at`, or dropped at the 2,000 owed ids
   per peer (`unopened_untold`); a notice that is itself lost: dropped at
   `T` while Q is locked, or sealed under an epoch Q no longer keeps (Q
   drops it `unknown_kid`, and its own notice about it names a deposit P
   does not keep), audited only; a deposit that left Q's keep before the
   notice came (60 days after its `201`, or ended by a receipt); and a
   deposit the relay drops at `T` unread ("Relay hold", above), which P
-  never sees. In a cross split neither current epoch is eligible, so no
-  notice flows until the two sides share one; nothing here bounds that
-  time from the start of the split (§6.3.1 "The rekey fallback" aims to
-  end it).
+  never sees. A deposit P could not open but counted within
+  `last_msg_id` of its `relay.mailbox.closed` (§3.4.2 RK14): if Q
+  processes that telling and drops the kept deposit before P's notice
+  arrives, the notice is ignored and the entry is lost untold; no later
+  notice recovers it. Each new admission of a notice needs a qualifying
+  message from Q processed after the newest still-owed drop, but delayed
+  evidence or a notice already admitted can still give one Q cannot
+  open; the rate and retention bounds still apply, and nothing here
+  bounds the time from the start of a split (§6.3.1 "The rekey fallback"
+  aims to end it).
 
 Flushes SHOULD be coalesced over a window of about 100 ms. Devices apply the
 same rule to their local storage.
