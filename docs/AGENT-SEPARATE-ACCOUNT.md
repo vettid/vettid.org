@@ -7,7 +7,7 @@ owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.29) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.30) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
   - 0.1.10: 2026-12-09, erratum, the lead's call from what
@@ -16,16 +16,22 @@ changelog:
     `key/`, two changes of wording, no change of what is allowed:
     (1) the service makes `key/` with `NtCreateFile` and `FILE_CREATE`
     (with `FILE_DIRECTORY_FILE` and `FILE_OPEN_REPARSE_POINT`, relative
-    to the held slot folder), not `CreateDirectory`: it fails, as
-    `CreateDirectory` does, if anything is at that path, and it never
-    follows a link in the path; (2) the `key/` entry removal opens
-    `key/` with `FILE_OPEN_REPARSE_POINT` and **without backup
-    semantics** (no `FILE_FLAG_BACKUP_SEMANTICS` and no
-    `FILE_OPEN_FOR_BACKUP_INTENT`), as every open of the run folders
-    does: with backup intent, a caller holding the backup or restore
-    privilege passes every list, and in CI a test process holding
-    `SeBackupPrivilege` emptied a folder the real service could not;
-    what the service reaches is what the lists grant it.
+    to the service's held handle on the slot's folder, now defined),
+    not `CreateDirectory`: the create fails, as `CreateDirectory` does,
+    if anything is at that path, and never follows a link at `key/`;
+    (2) the `key/` entry removal opens `key/` with
+    `FILE_OPEN_REPARSE_POINT` and **without backup semantics** (no
+    `FILE_FLAG_BACKUP_SEMANTICS` and no `FILE_OPEN_FOR_BACKUP_INTENT`),
+    and (3) a sentence says that every open the service makes of a
+    slot's run folders and what is in them is made that way (the
+    launcher's opens of `cwd`, §2, and the elevated repair are not
+    changed): with backup intent, an enabled backup or restore
+    privilege can grant requested rights before the access list is
+    checked, and in CI a test process holding `SeBackupPrivilege`
+    emptied a folder the real service could not; what the service
+    reaches is what the lists grant it. The service holds no backup or
+    restore privilege (§3), so nothing it may do changes. AGENT-PLAN
+    0.1.30.
   - 0.1.9: 2026-12-09, erratum, the lead's call from what
     vettid/vettid-agent#90 (A3.10c part 2b, the service's start of a
     run) measured on windows-2025 (#90 reviewed blind: Opus,
@@ -950,7 +956,12 @@ in this mode.
       `SYNCHRONIZE`) on the folder itself, inherited by nothing. The
       service makes `key/` (0.1.10) with `NtCreateFile` and
       `FILE_CREATE`, `FILE_DIRECTORY_FILE` and `FILE_OPEN_REPARSE_POINT`,
-      relative to the held slot folder, which fails if anything is at
+      relative to its handle on the slot's folder (the folder holding
+      the run's `work/`, `tmp/`, `secret/` and `key/` under the
+      service's state folder, opened without following a link, checked
+      to be a folder owned by the service with its list, and held while
+      the slot is in use; its parents are the state folder's, which an
+      administrator provisions); the create fails if anything is at
       that path and never follows a link; that failure is `key/`'s creation
       failing ("an access list"), and the slot stays out of use until
       the start pass or the elevated repair has removed what is there.
@@ -966,7 +977,15 @@ in this mode.
       point, sets its list through that handle to the same without the
       logon SID's entry, and reads it back through the same handle; a
       failure of any of these refuses the run as "an access list". So
-      the program can add nothing to `key/`. It opens the key by its
+      the program can add nothing to `key/`. **(0.1.10) Every open the
+      service makes of a slot's run folders and what is in them** (at
+      their making and grant, the entry removal, the run's end and the
+      start pass) is an `NtCreateFile` relative to its handle on the
+      slot's folder, or on a folder opened from it, with
+      `FILE_OPEN_REPARSE_POINT` and without backup semantics; where this
+      note names `FILE_FLAG_OPEN_REPARSE_POINT` for those opens, it is
+      that. The launcher's opens (§2) and the elevated repair are not
+      covered by this sentence. It opens the key by its
       full path through the file's own entry (the restricted token
       keeps `SeChangeNotifyPrivilege`, which bypasses the traverse
       check; whether that read works is owed to #77). **The program
