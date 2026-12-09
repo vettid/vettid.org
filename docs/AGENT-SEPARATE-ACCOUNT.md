@@ -12,21 +12,30 @@ related:
 changelog:
   - 0.1.9: 2026-12-09, erratum, the lead's call from what
     vettid/vettid-agent#90 (A3.10c part 2b, the service's start of a
-    run) measured on windows-2025; reviewed blind (Opus, codex-test).
-    §2 step 9, two changes, neither widening what passes: (1) the
-    service closes the server ends of the run's pipes together with
-    its launcher handles, before the launcher-gone check: a named
+    run) measured on windows-2025 (#90 reviewed blind: Opus,
+    codex-test, GC #24633). §2 step 9, two changes; what proves the
+    launcher gone is unchanged (an open failing with
+    `ERROR_INVALID_PARAMETER`, or a process with another creation
+    time), and neither change lets the program reach the launcher:
+    (1) the service closes the server ends of the report pipe and, while open, the secret pipe (not the program's standard
+    input or output) together with its launcher handles, before the
+    launcher-gone check: a named
     pipe's server end was measured keeping a reference to its exited
     client, which stayed openable by its id with its creation time
     while a system-wide sweep found no handle to it or its threads,
     and closing the report pipe let it go; (2) a read of the same
     creation time is read again every 10 ms for up to 2 s, because
-    that reference can be released a little after the close
-    (measured: 0 s or about 10 ms in every successful run); a pass
-    seen only after the 2 s refuses, the same creation time at 2 s
-    refuses as "the lock", and every other result still refuses at
-    once. 0.1.8's single read, with the pipes open, would have
-    refused every run. AGENT-PLAN 0.1.29.
+    that reference can be released a little after the close (in the
+    measured runs: on the first read, or after one retry about 10 ms
+    later); either proof within the 2 s passes, a proof seen only
+    after the 2 s refuses, the same creation time still found at the
+    end of the 2 s refuses as "the lock", and an unreadable creation
+    time or any other failed open still refuses at once. Said
+    plainly, a launcher kept by another holder now passes if that
+    holder lets go within the 2 s, where 0.1.8 refused it at the
+    single read; the launcher is still gone before the program's
+    resume. In the measured setup, 0.1.8's single read with the
+    pipes open would have refused every run. AGENT-PLAN 0.1.29.
   - 0.1.8: 2026-12-08, erratum, owner decision (GC #24510, after
     vettid/vettid-agent#87 and vettid/vettid.org#729 merged): a working
     folder holding only links no longer runs unheld. §3 (c): when the
@@ -154,7 +163,7 @@ changelog:
     handle made the run refuse; without the close the program took
     the launcher's unrestricted token, rounds 5b and 5d; said plainly,
     a handle to the launcher held by a process the service does not
-    control refuses the run), matches the
+    control through the 2 s of step 9 refuses the run), matches the
     SID with the token's, checks the job, thread
     and image, grants the secret last by its way (`file` granted last,
     `stdin` written after the resume, `env` over the secret pipe after
@@ -540,9 +549,10 @@ in this mode.
        Ground Control #22597). After the launcher's report it waits for
        the launcher's exit and reads its exit code through the handle
        the create returned (0 required); then it **closes every handle
-       it holds to the launcher's process and threads, and (0.1.9) the
-       server ends of the run's pipes** (a named pipe's server end keeps
-       a reference to its client's process, measured below), and checks
+       it holds to the launcher's process and threads, and (0.1.9) the server ends of the report pipe and, while open, the
+       secret pipe** (not the program's standard input or output, which the run
+       still needs; a named pipe's server end keeps a reference to its
+       client's process, measured below), and checks
        that the launcher is gone: an open of its process id for
        `SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION` (the second, to
        read a creation time; this mask is design: round 5e's check
@@ -552,15 +562,19 @@ in this mode.
        the record. **(0.1.9) While the open finds the same creation
        time, the service reads again every 10 ms for up to 2 s**: a
        pass (either result above) within the 2 s goes on; a pass seen
-       only after them refuses. **Any other result refuses the run as
+       only after the 2 s refuses. **Any other result refuses the run as
        "the lock"**: the same creation time at the end of the 2 s, a
        creation time that cannot be read, or an open that fails any
        other way (access denied included), these last two at once,
        without a second read; the program is never resumed (the job
-       ends it). The time the check took is kept with the run. **Said plainly:** a
+       ends it). The time the check took is kept with the run; the 2 s
+       bound what is accepted, and the refusal itself may come a few
+       ms after them (measured: 2.002 to 2.008 s). **Said plainly:** a
        process the service does not control that holds a handle to the
-       launcher (an administrator's tool, an antivirus scanner) keeps
-       it there, and the run is refused; that is a refused run, never
+       launcher (an administrator's tool, an antivirus scanner) through
+       the 2 s keeps it there, and the run is refused; one that lets go
+       within them is not told apart from the pipes' late release, and
+       the run goes on with the launcher gone; that is a refused run, never
        a resumed program with the launcher reachable. Measured: before
        the close, a system-wide handle sweep (about 50,000 handles,
        with `SeDebugPrivilege`) found exactly two holders, the
@@ -582,8 +596,9 @@ in this mode.
        sweep with `SeDebugPrivilege` found no handle to it or its
        threads and its first thread was gone; closing the service's run
        objects one at a time showed that closing the report pipe let
-       it go. With the pipes closed first, the check passed at 0 s or
-       after one more read (about 10 ms) in every successful run, and
+       it go. With the pipes closed first, the check passed on the
+       first read, or after one retry about 10 ms later, in the
+       measured runs, and
        the held-handle test hook still refuses as "the lock" after the
        2 s, with the program never run. Every check of the program
        below comes after this one. **Right after it**, for the runner-owned key file, the
@@ -599,8 +614,8 @@ in this mode.
     process and first-thread lists given at creation, reports, with
     the logon SID it reads from its own token, and exits. The service
     then reads the launcher's exit code (0 required), closes its
-    launcher handles and the run's pipes and confirms the launcher
-    gone (step 9), makes the
+    launcher handles and the report and secret pipes and confirms the
+    launcher gone (step 9), makes the
     `key/` entry removal for the runner-owned key file, checks that the
     reported SID equals the one it read from the token, that the job
     holds exactly the program, and the program's thread and image,
@@ -1338,7 +1353,8 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   list's entry), so **the program must never run while the launcher
   exists**: the program stays suspended until the service has read
   the launcher's exit code, closed every handle it holds to the
-  launcher, and confirmed the launcher gone (§2 step 9; measured,
+  launcher and (0.1.9) the report and secret pipes, and confirmed the
+  launcher gone (§2 step 9; measured,
   round 5e: after that, every open of the launcher by the resumed
   program failed). Any other logon of the runner holds a different
   logon SID and gets no open of the launcher (measured: every open
@@ -1854,9 +1870,9 @@ alone. The open
   value is). The service waits for the
   launcher's exit, reads its exit code through the launcher's creation
   handle, then closes every handle it holds to the launcher's process
-  and threads and **confirms the launcher gone** (§2 step 9; a
-  launcher still there refuses the run, and the program is never
-  resumed), then, for the runner-owned key file, makes the `key/`
+  and threads and (0.1.9) the report and secret pipes, and **confirms
+  the launcher gone** (§2 step 9; a launcher still there at the end of
+  the 2 s refuses the run, and the program is never resumed), then, for the runner-owned key file, makes the `key/`
   entry removal (§2), and **waits until the job's
   process list is exactly the program** (a belt: the GUI-subsystem
   launcher has no conhost). **The service resumes the program only if
@@ -2032,8 +2048,9 @@ alone. The open
   runner's hive found loaded, or any result other than not found,
   at the hive check before the secret-pipe write or the last one
   (refused with the hive's own text, owed); the `key/` entry removal
-  failing; the launcher's exit code other than 0; the launcher still there after
-  the service closed its handles, its creation time unreadable, or
+  failing; the launcher's exit code other than 0; the launcher still there 2 s
+  after the service closed its handles and the report and secret
+  pipes (0.1.9), its creation time unreadable, or
   another failed open, access denied included (§2 step 9). Then the slot goes through its
   usual cleanup. **The setup steps before the launcher starts (the
   lead's call):** the job with its UI limits, the desktop, the station
