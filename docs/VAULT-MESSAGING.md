@@ -74,8 +74,11 @@ changelog:
     inner `id` and `ts` (and the next `seq` of the epoch it is sealed
     under); it is sealed again under an eligible current epoch other
     than the one it went under, or held until one, bounded by `exp`,
-    case 2 (judged at housekeeping and unlock) and "At deposit"; a notice about an entry whose resend is used ends it
-    (new case 10, `drop.undelivered_unopened`, §10.9). A member message
+    case 2 (judged at housekeeping and unlock), a kept first-telling
+    cutoff and "At deposit"; a notice about the resend's own deposit
+    ends it (new case 10, `drop.undelivered_unopened`, §10.9), and one
+    about a deposit made before the resend was reserved is ignored. A
+    member message
     sent back by a notice is told only `message.delivery_unconfirmed`,
     once, and not after a delivery receipt; no new text. The fallback
     with no reconnect token during "No reconnect while carried tokens
@@ -14393,8 +14396,9 @@ The same applies when the connection ends while the entry waits:
    neither current nor one it still holds (§3.4.2 RK3): it is not
    deposited with any key, and is audited `drop.undelivered_key_gone` (#20787 item 2);
 10. (0.100.4) the peer told, with `relay.deposit.unopened`, that it could
-   not open a deposit of an entry whose one resend on such a notice is
-   already used ("Told when it cannot be opened", below): audited
+   not open the deposit of an entry's one resend on such a notice (or a
+   later re-deposit of that resend), not an earlier deposit ("Told when
+   it cannot be opened", below): audited
    `drop.undelivered_unopened`. It may still
    have been delivered by another copy, so a member message is told only
    `message.delivery_unconfirmed` (below).
@@ -14529,8 +14533,9 @@ again, in that write, its held notice ids and its held resends (below).
   (each entry the relay accepted into a peer vault's mailbox, with its
   `msg_id`, for 60 days after the `201`), which covers the relay's 14
   days; no second keep is added. (0.100.4) The keep also records, with
-  each deposit, the mailbox it went to and the epoch it was sealed
-  under, and with the entry the told mark (below) and whether its one
+  each deposit, the mailbox it went to, the epoch it was sealed under
+  and whether it is a deposit of the notice resend (or a later
+  re-deposit of it), and with the entry the told mark (below) and whether its one
   notice resend is used: those two marks are the entry's, shared by all
   its deposits.
 - **Q acts on a notice** that opens under an epoch with P that
@@ -14547,9 +14552,13 @@ again, in that write, its held notice ids and its held resends (below).
   dropped first, by §8.2's dedupe. For each deposit found, in the write
   that processes the notice, the deposit leaves the keep (so a replayed
   notice for it finds nothing), and:
-  - **If the entry's notice resend is already used**, the entry ends,
-    case 10 (`drop.undelivered_unopened`), told or audited as "No silent
-    failure" says. It is never held again.
+  - **If the entry's notice resend is already used**: if the deposit
+    found is the resend's own (or a later re-deposit of it), the entry
+    ends, case 10 (`drop.undelivered_unopened`), told or audited as "No
+    silent failure" says, and it is never held again; if it is a deposit
+    made before the resend was reserved (an earlier copy, for example in
+    another mailbox of P's), the id is ignored, without audit, and the
+    entry goes on as it is (that deposit still leaves the keep).
   - **Otherwise the one resend is reserved:** in that same write the
     entry goes back into Q's outbox to P as a waiting durable entry,
     marked resend used, so a restart resumes the same resend and never
@@ -14570,10 +14579,7 @@ again, in that write, its held notice ids and its held resends (below).
     an unlock, and by "At deposit" at its release: once its `ts` is more
     than 16 days old the entry ends (case 2), told
     `message.delivery_unconfirmed` as "No silent failure" says. A held
-    resend is never released under an ineligible epoch. A notice id
-    naming an earlier deposit of an entry whose reserved resend has not
-    yet been deposited is ignored (it does not end the entry as case 10).
-    A `delivered`
+    resend is never released under an ineligible epoch. A `delivered`
     or `read` `message.receipt`, or a local delete, applies to its inner
     `id` wherever the entry is: a receipt ends a waiting resend, unsent
     and untold. P's inner-`id` dedupe (§8.2) drops the resend if P did
