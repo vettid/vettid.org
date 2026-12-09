@@ -76,8 +76,8 @@ changelog:
     than the one it went under, or held until one, bounded by `exp`,
     case 2 (judged at housekeeping and unlock), a kept first-telling
     cutoff and "At deposit"; a notice about the resend's own deposit
-    ends it (new case 10, `drop.undelivered_unopened`, §10.9), and one
-    about a deposit made before the resend was reserved is ignored. A
+    (or a later re-deposit of it) ends it (new case 10, `drop.undelivered_unopened`, §10.9), and one
+    about any other deposit of the entry is ignored. A
     member message
     sent back by a notice is told only `message.delivery_unconfirmed`,
     once, and not after a delivery receipt; no new text. The fallback
@@ -8623,10 +8623,10 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      be sealed again under the current epoch (the send key of the epoch
      it went under may be gone), with its inner `id`, its `msg_id` and
      its `201`'s time, (0.100.4) the mailbox it went to, the epoch it
-     was sealed under, its told mark and whether its notice resend is
-     used (§8.3 "Told when it cannot be opened"). It is kept in the vault's state like the outbox.
+     was sealed under, its told mark, whether its notice resend is
+     used, and whether this deposit is a deposit of that resend (§8.3 "Told when it cannot be opened"). It is kept in the vault's state like the outbox.
      A re-deposit (step 5) is kept again under its new `msg_id` and
-     `201`, and also carries the time of its first `201` (for a local
+     `201`, (0.100.4) with its source deposit's resend mark, and also carries the time of its first `201` (for a local
      delete, above) and the cutoff of the first telling that covered it
      (step 5).
    - (0.90.2) **The cap** (owner decision 2026-11-12): at most 2,000
@@ -14555,9 +14555,10 @@ again, in that write, its held notice ids and its held resends (below).
   - **If the entry's notice resend is already used**: if the deposit
     found is the resend's own (or a later re-deposit of it), the entry
     ends, case 10 (`drop.undelivered_unopened`), told or audited as "No
-    silent failure" says, and it is never held again; if it is a deposit
-    made before the resend was reserved (an earlier copy, for example in
-    another mailbox of P's), the id is ignored, without audit, and the
+    silent failure" says, and it is never held again; if it is any other
+    deposit (one made before the resend was reserved, or a re-deposit of
+    one: an earlier copy, for example in another mailbox of P's), the id
+    is ignored, without audit, and the
     entry goes on as it is (that deposit still leaves the keep).
   - **Otherwise the one resend is reserved:** in that same write the
     entry goes back into Q's outbox to P as a waiting durable entry,
