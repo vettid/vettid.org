@@ -1,15 +1,32 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
-version: 0.1.8
-date: 2026-12-08
+version: 0.1.9
+date: 2026-12-09
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.28) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.29) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.9: 2026-12-09, erratum, the lead's call from what
+    vettid/vettid-agent#90 (A3.10c part 2b, the service's start of a
+    run) measured on windows-2025; reviewed blind (Opus, codex-test).
+    §2 step 9, two changes, neither widening what passes: (1) the
+    service closes the server ends of the run's pipes together with
+    its launcher handles, before the launcher-gone check: a named
+    pipe's server end was measured keeping a reference to its exited
+    client, which stayed openable by its id with its creation time
+    while a system-wide sweep found no handle to it or its threads,
+    and closing the report pipe let it go; (2) a read of the same
+    creation time is read again every 10 ms for up to 2 s, because
+    that reference can be released a little after the close
+    (measured: 0 s or about 10 ms in every successful run); a pass
+    seen only after the 2 s refuses, the same creation time at 2 s
+    refuses as "the lock", and every other result still refuses at
+    once. 0.1.8's single read, with the pipes open, would have
+    refused every run. AGENT-PLAN 0.1.29.
   - 0.1.8: 2026-12-08, erratum, owner decision (GC #24510, after
     vettid/vettid-agent#87 and vettid/vettid.org#729 merged): a working
     folder holding only links no longer runs unheld. §3 (c): when the
@@ -523,17 +540,24 @@ in this mode.
        Ground Control #22597). After the launcher's report it waits for
        the launcher's exit and reads its exit code through the handle
        the create returned (0 required); then it **closes every handle
-       it holds to the launcher's process and threads**, and checks that
-       the launcher is gone: an open of its process id for
+       it holds to the launcher's process and threads, and (0.1.9) the
+       server ends of the run's pipes** (a named pipe's server end keeps
+       a reference to its client's process, measured below), and checks
+       that the launcher is gone: an open of its process id for
        `SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION` (the second, to
        read a creation time; this mask is design: round 5e's check
        opened for `SYNCHRONIZE`) must fail with `ERROR_INVALID_PARAMETER`,
        or open a process whose creation time differs from the one the
        service read at step 6, right after the create, and wrote into
-       the record. **Any other result refuses the run as "the lock"**:
-       the same creation time, a creation time that cannot be read, or
-       an open that fails any other way (access denied included); the
-       program is never resumed (the job ends it). **Said plainly:** a
+       the record. **(0.1.9) While the open finds the same creation
+       time, the service reads again every 10 ms for up to 2 s**: a
+       pass (either result above) within the 2 s goes on; a pass seen
+       only after them refuses. **Any other result refuses the run as
+       "the lock"**: the same creation time at the end of the 2 s, a
+       creation time that cannot be read, or an open that fails any
+       other way (access denied included), these last two at once,
+       without a second read; the program is never resumed (the job
+       ends it). The time the check took is kept with the run. **Said plainly:** a
        process the service does not control that holds a handle to the
        launcher (an administrator's tool, an antivirus scanner) keeps
        it there, and the run is refused; that is a refused run, never
@@ -551,8 +575,18 @@ in this mode.
        token and impersonated through the held thread. A test hook that
        keeps one `SYNCHRONIZE` handle open makes the check read "still
        there", and the run is refused without the program's resume
-       (s3, measured). Every check of the program below comes after
-       this one. **Right after it**, for the runner-owned key file, the
+       (s3, measured). **Measured again with the service's start of a
+       run (0.1.9, vettid/vettid-agent#90, windows-2025):** with the
+       report pipe's server end still open, the exited launcher stayed
+       openable by its id with its creation time, though a system-wide
+       sweep with `SeDebugPrivilege` found no handle to it or its
+       threads and its first thread was gone; closing the service's run
+       objects one at a time showed that closing the report pipe let
+       it go. With the pipes closed first, the check passed at 0 s or
+       after one more read (about 10 ms) in every successful run, and
+       the held-handle test hook still refuses as "the lock" after the
+       2 s, with the program never run. Every check of the program
+       below comes after this one. **Right after it**, for the runner-owned key file, the
        service makes the `key/` entry removal ("Files a run creates",
        below); a failure refuses the run as "an access list".
 
@@ -565,7 +599,8 @@ in this mode.
     process and first-thread lists given at creation, reports, with
     the logon SID it reads from its own token, and exits. The service
     then reads the launcher's exit code (0 required), closes its
-    launcher handles and confirms the launcher gone (step 9), makes the
+    launcher handles and the run's pipes and confirms the launcher
+    gone (step 9), makes the
     `key/` entry removal for the runner-owned key file, checks that the
     reported SID equals the one it read from the token, that the job
     holds exactly the program, and the program's thread and image,
