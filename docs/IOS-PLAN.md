@@ -1,9 +1,10 @@
 ---
 title: IOS-PLAN
 status: approved (owner, 2026-10-17)
-version: 0.1.95
-date: 2026-12-08
+version: 0.1.96
+date: 2026-12-09
 changelog:
+  - 0.1.96: erratum, 2026-12-09 (owner decision a, Ground Control #24815; the blind reviews of vettid/vettid-ios#396, rounds 9 and 10, and of vettid/vettid.org#734). §4.12, one banner per request: **a time-critical request that got neither banner is owed its in-app banner.** 0.1.94 chose once, at the entry or the wait, with no queue, so a request whose in-app banner could not show (the Approvals list, a request screen, a full-screen flow, a sheet or call screen, the scene not active, held, due or app-locked) and whose notification delivered no banner (notifications not allowed, banner style None, none posted, a batch's list-only update, a posting replaced before its handoff) was on the indicator and the list only, against the owner's no-silent-failure rule. Owed is decided by outcome: the request gets its in-app banner the next time it can show, while open, the soonest to expire first. It stops being owed when a banner of either kind is delivered, when it leaves the open list, or when its own request screen has been in front, unobscured (owner decision a: a request the member opened and left undecided gets no banner afterwards). A passed check's replay is waited for. The app lock, a hold and the background keep what is owed; a vault lock, an account change, a wipe and the process's end clear it. The 2 s wait's "no in-app banner when the entry comes", "no queue" and the replay's "no in-app banner" are qualified. Tests added. ID19 points to it. ANDROID-PLAN is unchanged. No new text.
   - 0.1.95: erratum, 2026-12-08 (owner decision a, Ground Control #23992; the lead's ruling #24064; codex-test's review #24027 of 0.1.94; the blind trio's fixes on vettid/vettid.org#730). §4.12, one banner per request. (1) **A batch's later ask:** 0.1.94 said it gets no in-app banner, against its own "batches unchanged" and the shipped app (vettid/vettid-ios#389). A time-critical later ask gets an in-app banner of its own, once per ask, judged by its own `ref` whatever the batch's earlier choice was; its **View** opens that ask, Its notification, when it updates one still posted, stays the list-only update in place of §6.7, no system banner and no sound, and then its banner replaces one already showing, the batch's own or another request's; when none is posted, the later ask goes through the choice as a new request does, so it never gets both banners (owner decision a). For a later ask, "its entry kept" is the ask kept into its batch's entry. §6.7 "In front", ID19 and I2.6 say the update has no sound. (2) **A choice made when a notification's 2 s wait runs out with no entry** is kept by `ref`, so an entry arriving later gets no in-app banner. With no entry it is kept for the process's life, at most 256 such choices, the oldest dropped first; the app has no `exp` before the entry, and a stale choice can only stop a second banner for its own `ref`. A choice dropped at the cap, or from phase P lost with the process, can let one request get both banners: an accepted residual. A wait that ends in `[]` records no choice. (3) **The device test's** "View stays tappable" is for a single request with no other notification arriving during its banner, including the longer VoiceOver and Switch Control time; the two-request residual, the batch's later ask, the cap, the `[]` wait and the marked replay against an unmarked repeat have their own tests. ANDROID-PLAN is unchanged. No new text.
   - 0.1.94: erratum, 2026-12-07, for the owner's approval (owner decisions a, Ground Control #23914 and #23935, from the iPhone 16e run of #19752; the lead's rulings for the order and the wait). §4.12, one banner per request: while the app is in front a request gets at most one of the in-app banner and a system banner, since the system banner had covered **View** for most of the in-app banner's 10 s. A request the in-app banner is for keeps its sound: `willPresent` answers `[.list, .sound]` for it in both phases, by its `ref`, from the choice until its entry leaves the open list. There is no queue of in-app banners, so a request arriving during another's banner gets a system banner, which may cover the first banner's **View**; when that system banner cannot show (notifications not allowed, banner style None, none posted), the newer request's in-app banner replaces the first. A Focus, a scheduled summary or a lost push can still leave a request on the indicator and the list only, an accepted residual. A notification before its entry, in either phase, waits for it up to 2 s; a lock, hold, due check, the app lock or an expired request then remove it, as does the scene no longer being active before phase P, while from phase P a push in the background shows. Requests with no in-app banner, batches (judged by the batch; a later ask makes no new banner) and §6.7's replay (0.1.76, no in-app banner) are unchanged. §6.7 "In front", ID19 and I2.6 point to it; ANDROID-PLAN is unchanged. A test clause. No new text.
   - 0.1.93: 2026-12-03, **for the owner's approval** (ANDROID-PLAN 0.1.151, VAULT-MESSAGING 0.99.0 §11.10.1, VAULT-RELEASES 0.1.37 §7.1; owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's decisions of 2026-12-04, GC #23178). The iPhone requires the release transparency log as Android does. A manifest is trusted only with a valid DSSE envelope and its Rekor v1 `dsse` entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1); the timestamp token is not checked. "Logged publicly" appears on the attestation screen. §4.22 says where the check and the pinned values live on the iPhone, and that no production build ships without it. The attestation screen and §6.9's record hold the log, its index and the integrated time. The blind pair's round 1 fixes (vettid/vettid.org#706): the vectors include the mutation-only ones under the synthetic test log key, test manifest key and TrustedRoot, loaded through a test-only path, as on Android. The blind pair's round 2 fixes: the synthetic test path is in the test target only, and I0.1's release check fails a Release or Staging archive that contains the synthetic root or keys. The blind pair's round 3 fixes: the release check's scan names its encodings, with the positive pins as the real control. Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1 only (revising #8538 a), so no v2 profile, no Ed25519 checkpoint and no v2 vectors; adding a v2 profile later is an app update plus a spec change.
@@ -732,7 +733,7 @@ the Mac agent does not reopen them.
 | ID16 | **Real iPhone on staging before VA2** | Wait for VA2 (a staging release that pins `<team>.com.vettid.app.staging`). Not recommended: pointing a `com.vettid.app` build at staging, which today's staging images would accept | — | I1 exit |
 | ID17 | **App lock** | ANDROID-PLAN D6 on iOS: **Face ID / Touch ID** or **iPhone passcode** (`LAPolicy.deviceOwnerAuthentication`); a UI gate only that protects no data at rest (0.1.44; 0.1.46, owner decision of 2026-10-28: **no data key**; a Secure Enclave key (`.biometryCurrentSet` or `.devicePasscode`) gates the prompt with a fresh challenge each time, as Android's prompt key does, so a new face or finger is noticed; the app keeps no vault content on the phone, §6.9; the timeout and lock rules: §6.6 (0.1.60)), never in place of the PIN or the password | — | I1.6 |
 | ID18 | **Contact with Apple at attestation** | Say it in Help → Privacy: "When you set up, move or recover a vault, your iPhone asks Apple to vouch for the VettID app. Apple learns that VettID was set up on an iPhone, nothing about your vault." (`attestKey` reaches Apple's servers; assertions do not.) | Silence | I1.5 |
-| ID19 | **A separate approvals indicator** (owner, 2026-10-27) | ANDROID-PLAN D9 on iOS (§4.12): a toolbar item beside the bell while something waits for the member's decision, with its count; time-critical from arrival (sign-ins shown neutral) for sign-in and approval challenges, session requests and `approval.pending`, else in the last 2 minutes, with the time left; a tap opens the Approvals list; a short banner with View for a new time-critical request while the app is open; from phase P a request's notification opens that request, `.timeSensitive` for approval challenges and session requests but not for sign-ins; a sign-in's countdown is neutral. Before APNs (ID12) the indicator, the banner and, while the app is open, a request's local notification are the only cues; (0.1.94) a request the in-app banner is for gets its notification's sound with no system banner (§4.12); (0.1.95) a batch's later ask updated in place is list only, no sound, though its in-app banner shows | — | I2.3 |
+| ID19 | **A separate approvals indicator** (owner, 2026-10-27) | ANDROID-PLAN D9 on iOS (§4.12): a toolbar item beside the bell while something waits for the member's decision, with its count; time-critical from arrival (sign-ins shown neutral) for sign-in and approval challenges, session requests and `approval.pending`, else in the last 2 minutes, with the time left; a tap opens the Approvals list; a short banner with View for a new time-critical request while the app is open; from phase P a request's notification opens that request, `.timeSensitive` for approval challenges and session requests but not for sign-ins; a sign-in's countdown is neutral. Before APNs (ID12) the indicator, the banner and, while the app is open, a request's local notification are the only cues; (0.1.94) a request the in-app banner is for gets its notification's sound with no system banner (§4.12); (0.1.95) a batch's later ask updated in place is list only, no sound, though its in-app banner shows; (0.1.96) a time-critical request that got neither banner is owed its in-app banner, shown when it next can, unless its own screen was shown | — | I2.3 |
 
 ## 3. Design language
 
@@ -1692,8 +1693,9 @@ and back-stack rules.* Only these differ on iOS:
     as the choice is kept, however the banner closed.
   - **A system banner** goes to every other request, with the usual
     options, including one that arrives while another request's in-app
-    banner shows: there is no queue of in-app banners (Android's
-    snackbars queue; the iPhone's do not), so that system banner may
+    banner shows: there is no queue of in-app banners for a request that gets a system
+    banner (Android's snackbars queue; the iPhone's do not; a request that
+    gets neither banner is owed one, 0.1.96, below), so that system banner may
     cover the first banner's **View**, as a message's or a security
     notification's may, and the first request stays on the indicator
     and the Approvals list. When that request would itself get the
@@ -1736,7 +1738,9 @@ and back-stack rules.* Only these differ on iOS:
     the background or inactive, and none of them holding, then gets the
     usual options, since there a push must show. With no entry by then
     it answers with the usual options, and the request gets no in-app
-    banner when its entry comes. (0.1.95, the lead's ruling #24064) That
+    banner when its entry comes, unless no system banner was delivered
+    for it: then it is owed its banner when its entry comes (0.1.96,
+    below). (0.1.95, the lead's ruling #24064) That
     choice is kept by `ref` like any other; while no entry has come it
     is kept for the process's life, at most 256 such choices, the oldest
     dropped first (an accepted residual, above); a choice whose entry
@@ -1750,15 +1754,117 @@ and back-stack rules.* Only these differ on iOS:
     its batch, and removed only when no ask of it is still open. The
     wait is to be verified on an iPhone (that an answer given up to 2 s
     late is honored).
+  - (0.1.96; owner decision a, Ground Control #24815; the blind
+    reviews of vettid/vettid.org#734) **A request that got neither
+    banner is owed its in-app banner.** Owed is decided by outcome, not
+    at the choice. A request that was time-critical from arrival (a
+    batch's later ask on its own `ref`) is **owed** once its entry is
+    kept (a later ask, kept into its batch's entry) and no banner of
+    either kind has been delivered for it:
+    - **no in-app banner** has appeared for it, unobscured, in the
+      active foreground (one chosen but never presented, or covered
+      when it would show, does not count);
+    - **no system banner** was delivered for it. A system banner is
+      delivered when a notification still posted for it is handed over
+      with the banner among its options and the notification settings,
+      read and known, allow a banner (notifications allowed, the banner
+      style not None); while that settings read is still pending, the
+      delivery is not yet confirmed and the request waits as for a
+      pending presentation (below); that is
+      all the app can observe, and a removal after the handoff (the
+      background, a read, a lock) does not undo it. None is delivered
+      when notifications are not allowed, the banner style is None, none
+      was posted under §6.7 "When", its notification was a batch's
+      list-only update in place (0.1.95), or its posting was removed or
+      replaced before the handoff.
+
+    While a presentation for it is pending (its notification's wait, or
+    a posting not yet handed over), it waits for that outcome, for at
+    most 3 s after the posting; a posting that has not reached its
+    handoff by then, or is removed before its handoff, delivered
+    nothing, and so does a settings read still unknown then. A handoff
+    (`willPresent`) that comes after those 3 s, for a request still
+    owed, is answered `[]` and its notification removed; one that comes
+    after the owed banner appeared is answered as for any request the
+    in-app banner was for (below). A handoff or settings read begun
+    before the app lock, a hold or the owed requests' clearing is
+    discarded. While it
+    is owed and its entry is open, it gets its in-app banner, whose
+    **View** opens it, the next time that banner can show: the scene
+    active, none of the screens under "Unchanged" in front, no sheet,
+    call screen or full-screen flow over the shell, and not locked,
+    held, due for the daily check or app-locked. So it shows when the
+    member leaves the list or a screen, a sheet, call or flow closes,
+    the scene becomes active, or the hold, the daily check or the app
+    lock ends. The lock, hold, daily-check, app-lock, expiry and
+    answered checks are read when it shows. Owed requests show one at a
+    time, **the soonest to expire first** (one with no `exp` after those
+    with one; ties by arrival, oldest first), the next when the banner
+    before it goes. That order is for this recovery only: a request
+    that gets a system banner is still not queued (above). When its
+    owed banner appears, the request's kept choice becomes the in-app
+    banner's: a later notification for its `ref` is answered as for any
+    request the in-app banner was for, after the lock, hold, daily-check,
+    app-lock and expiry checks: `[.list, .sound]`, a batch's update in
+    place list only with no sound (0.1.95), and §6.7's replay after a
+    later passed check the usual options, as for any replay.
+
+    A request stops being owed once:
+    - a banner of either kind has been delivered for it, as above;
+    - it leaves the open list (answered, expired or withdrawn);
+    - **its own request screen** has shown it, after it arrived, in
+      front, unobscured, in the active
+      foreground, as the 1 s guard reads "in front": the scene active,
+      not under the app lock, the daily check's cover or a call screen.
+      Only the `ref` whose request that screen displayed stops being
+      owed; a batch's screen counts for each ask it displays, so having
+      viewed an earlier ask of the batch does not clear a later one that
+      arrived after. That is the owner's decision a: the member has seen it, so a
+      request opened from the list and left undecided gets no banner
+      afterwards.
+
+    **A passed daily check** (not an unlock's own) ends the held or due
+    state with §6.7's replay (0.1.76). An owed request's banner waits
+    until the replay is settled: its read has failed, or each of its
+    postings has reached its handoff or one of the ends above (removed
+    before its handoff, or the 3 s passed); each is a pending
+    presentation as above. An ask the
+    replay delivers a banner for is no longer owed; one it does not
+    (notifications off, the read failed, for example) gets its owed
+    in-app banner, after the open list is checked again.
+
+    **What owed survives:** it is kept in memory, per account, bounded
+    by the open list. The app lock, a hold, the daily check and the
+    background keep it. A list that is temporarily unavailable is not a
+    removal: what is owed is checked against the open list again before
+    anything shows. A vault lock, an account change or a wipe clears it,
+    and so does the end of the process.
+
+    **Accepted residuals** (the request stays on the indicator and the
+    Approvals list until it expires):
+    - a system banner that a Focus or a scheduled summary hid without
+      the app knowing counts as delivered;
+    - from phase P, a late or lost push is not observed by the app;
+    - owed requests lost with the process or cleared by a vault lock;
+    - with many owed requests at once, one can expire before its turn;
+    - a settings read slower than 3 s counts a system banner that did
+      show as undelivered, so its owed in-app banner can follow it.
+
+    The extension beyond the owner's question (sheets, call screens,
+    full-screen flows, the scene not active, held, due and app-locked)
+    follows the owner's no-silent-failure rule. No new text.
   - **Unchanged:** a request the app shows no in-app banner for (not
     time-critical, the Approvals list, a request screen or a full-screen
     flow in front, the scene not active, the banner unable to show in
-    the front window) keeps the rules below and §6.7; a later ask of a
+    the front window) keeps the rules below and §6.7, except that a
+    time-critical one that got no system banner either is owed its
+    in-app banner (0.1.96, above); a later ask of a
     batch's notification is an update in place, list only, as §6.7
     says (its in-app banner and a later ask with none posted, 0.1.95,
     above); §6.7's replay of waiting asks after a passed check (0.1.76)
     carries a replay mark in `userInfo`, gets the usual options and no
-    in-app banner. These
+    in-app banner (0.1.96: it is waited for, above, so it comes before
+    an owed banner). These
     unchanged cases come before the choice and the wait, after the lock,
     hold, due, app lock and expiry checks. Before phase P the wait
     guards today's order, where the feed item's notification can come
@@ -1864,7 +1970,36 @@ and back-stack rules.* Only these differ on iOS:
   usual options); a late notification for a `ref` whose banner closed
   (sound and list only) and for an answered or expired one (`[]`,
   removed); the entry and the 2 s deadline at the same moment (the
-  handler called once). The absence of a system banner on a device is a
+  handler called once). (0.1.96) Owed banners: with notifications not
+  allowed, a time-critical request arriving on the Approvals list gets
+  its in-app banner on leaving; the same after opening that request's
+  own screen and backing out gets none; one arriving on another
+  request's screen with the banner style None gets it on leaving; one
+  arriving under a sheet gets it when the sheet closes; one whose
+  request screen showed only under the app lock's cover still gets it;
+  the app lock and a hold keep it, and an account change, a wipe or a
+  vault lock clears it; two owed requests show one after the other,
+  the soonest to expire first; one answered on another device or
+  expired while owed gets none; a wait that runs out with the banner
+  style None, then its entry: the in-app banner; a batch's later ask on
+  the Approvals list with the first ask's notification still posted
+  gets its in-app banner on leaving; a passed check's replay with
+  notifications allowed gives one banner, with them off the owed
+  in-app banner, and with its read failing the owed in-app banner;
+  a posting that never reaches its handoff within 3 s leaves its request
+  owed, and a handoff after the 3 s is answered `[]` and removed; with
+  a batch's screen open showing only its earlier ask when a later ask
+  arrives, the later ask
+  stays owed, and when that screen displays the later ask, the later ask
+  stops being owed; a handoff 3.5 s after its posting for a request
+  still owed is answered `[]`, removed, and the owed in-app banner
+  follows; a settings read still pending at the handoff that then
+  reads the banner style None leaves the request owed;
+  two owed requests with the same `exp` show oldest first; after an
+  owed banner, a batch's update in place for that ask is list only with
+  no sound; a posting replaced before its handoff leaves its
+  request owed; a request with a system banner delivered while on the
+  list gets no second banner on leaving. The absence of a system banner on a device is a
   manual check.
 
 ### 4.13 Service connections (0.1.43)
