@@ -23,18 +23,20 @@ changelog:
     pipe's server end was measured keeping a reference to its exited
     client, which stayed openable by its id with its creation time
     while a system-wide sweep found no handle to it or its threads,
-    and closing the report pipe let it go; (2) a read of the same
-    creation time is read again every 10 ms for up to 2 s, because
+    and closing the report pipe let it go; (2) while the open finds
+    the same creation time, it is read again every 10 ms for up to
+    2 s, because
     that reference can be released a little after the close (in the
     measured runs: on the first read, or after one retry about 10 ms
     later); either proof within the 2 s passes, a proof seen only
     after the 2 s refuses, the same creation time still found at the
     end of the 2 s refuses as "the lock", and an unreadable creation
     time or any other failed open still refuses at once. Said
-    plainly, a launcher kept by another holder now passes if that
-    holder lets go within the 2 s, where 0.1.8 refused it at the
-    single read; the launcher is still gone before the program's
-    resume. In the measured setup, 0.1.8's single read with the
+    plainly, if another process holding the launcher lets go during
+    the wait, the run can go on only if the service confirms the
+    launcher gone within the 2 s, where 0.1.8 refused at the single
+    read; otherwise the run is refused. The launcher is still gone
+    before the program's resume. In the measured setup, 0.1.8's single read with the
     pipes open would have refused every run. AGENT-PLAN 0.1.29.
   - 0.1.8: 2026-12-08, erratum, owner decision (GC #24510, after
     vettid/vettid-agent#87 and vettid/vettid.org#729 merged): a working
@@ -163,7 +165,8 @@ changelog:
     handle made the run refuse; without the close the program took
     the launcher's unrestricted token, rounds 5b and 5d; said plainly,
     a handle to the launcher held by a process the service does not
-    control through the 2 s of step 9 refuses the run), matches the
+    control (0.1.9: until the end of step 9's 2 s) refuses the run),
+    matches the
     SID with the token's, checks the job, thread
     and image, grants the secret last by its way (`file` granted last,
     `stdin` written after the resume, `env` over the secret pipe after
@@ -567,15 +570,16 @@ in this mode.
        creation time that cannot be read, or an open that fails any
        other way (access denied included), these last two at once,
        without a second read; the program is never resumed (the job
-       ends it). The time the check took is kept with the run; the 2 s
-       bound what is accepted, and the refusal itself may come a few
-       ms after them (measured: 2.002 to 2.008 s). **Said plainly:** a
-       process the service does not control that holds a handle to the
-       launcher (an administrator's tool, an antivirus scanner) through
-       the 2 s keeps it there, and the run is refused; one that lets go
-       within them is not told apart from the pipes' late release, and
-       the run goes on with the launcher gone; that is a refused run, never
-       a resumed program with the launcher reachable. Measured: before
+       ends it). The time the check took is kept with the run. The
+       2 s bound what is accepted; the refusal itself may come a few
+       ms after the 2 s (measured: 2.002 to 2.008 s). **Said plainly:**
+       a process the service does not control that holds a handle to
+       the launcher (an administrator's tool, an antivirus scanner)
+       through the 2 s keeps it there, and the run is refused: a
+       refused run, never a resumed program with the launcher
+       reachable. If such a process lets go during the wait, the run
+       can go on only if the service confirms the launcher gone within
+       the 2 s; otherwise the run is refused. Measured: before
        the close, a system-wide handle sweep (about 50,000 handles,
        with `SeDebugPrivilege`) found exactly two holders, the
        service's own process and thread handles, and not the job,
