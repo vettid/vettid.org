@@ -2444,7 +2444,9 @@ and vectors. On the iPhone:
   open TestFlight. If it's installed, open it yourself; if not, install
   it from the App Store."
   The device test exercises the open with TestFlight present and
-  absent.
+  absent. As on Android (ANDROID-PLAN 0.1.153, the availability rule), before
+  a change leaves installed builds unable to check the release list,
+  TestFlight already offers each configuration a newer build that can.
 - **A refusal while a line reads "Not checked"** (0.1.97): after the
   last line, with no line "Failed" and one or more "Not checked", the
   notice's body is ANDROID-PLAN's "The checks that ran passed, but this

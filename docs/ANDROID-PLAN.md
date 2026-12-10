@@ -8737,9 +8737,10 @@ VAULT-MESSAGING §11.10.1 "The release log check". On Android:
     VettID's own F-Droid repository is used instead of F-Droid proper,
     the F-Droid address changes by erratum. **Availability:** the
     pull request that pins a channel checks its routing, and that each
-    of its addresses is meant to serve that channel's application id
-    under VettID's signer; the first pinned release's delivery at each
-    address is checked after it is published. Before a change to the
+    of its addresses serves, or is set up to serve, that channel's
+    application id under VettID's signer; the release procedure checks
+    the first pinned release's delivery at each address after it is
+    published, and the release is not announced until each serves it. Before a change to the
     release list or the log's pins leaves installed builds unable to
     check it (the case this message is for), every address those
     builds open already serves a build with the same application id and
