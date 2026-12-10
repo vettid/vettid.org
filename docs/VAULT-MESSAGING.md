@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.5
+version: 0.100.6
 date: 2026-12-10
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,29 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.6: erratum, 2026-12-10, for the owner's approval (the lead's
+    blind pair on vettid/vettid-vault#366, RF1, Ground Control #25506,
+    #25508; revised after rounds 1 to 3 of the blind pair on
+    vettid/vettid.org#739). §12.2, new "The unlock's drain", in place of
+    "the first collect after an unlock that returns fewer than `max`
+    messages" for `B` (§6.3.1 Lifetimes), the rekey fallback and §3.4.1
+    S9, and in A3. A fixed threshold `t` = unlock + 90 s; each mailbox
+    in the set (the current one until RK14 ends its collects) reaches a
+    drain point at its first long-poll collect started 180 s or more
+    after the unlock that is short (a mailbox never short keeps it open,
+    as A3 assumes none is); the drain completes once
+    every mailbox has, and every message deposited by `t` is processed,
+    and stays complete until the vault locks. The rules are first
+    judged at the end of that batch and then in every later batch while
+    unlocked. While the drain is open, or with more than one mailbox,
+    and while S9 waits, the vault collects by long-poll. S9's wait starts
+    at the same kind of boundary, from the refusal (`r` + 90 s, collects
+    from `r` + 180 s, a set not empty), so it never starts while Q's
+    token may be held. Residuals: a
+    lost collect answer, a lease held past 180 s or by another
+    collector, a mailbox that always fails, unlocks all under 180 s
+    (each keeps the rules waiting). Needs a vault
+    release. No new text.
   - 0.100.5: erratum, 2026-12-10, for the owner's approval (the blind
     pair's rounds 2 and 3 on vettid/vettid-vault#354, Ground Control
     #25312, #25343; revised after rounds 1 to 3 of the lead's blind pair on
@@ -7118,9 +7141,15 @@ each recipient Q).
   good (the second live bug of release 28, vettid-vault `0ee0078`).
 - **S9, a sign of a fork.** If P gets `token_revoked` for a token Q
   issued to an earlier key of P while that key is still P's key for Q,
-  and Q's token for P's current key has not arrived 24 hours after P's
-  first collect after that refusal that returns fewer than `max`
-  messages (§12.2), Q
+  and Q's token for P's current key has not arrived 24 hours after the
+  end of P's first batch, not before the unlock's drain completes
+  ((0.100.6) §12.2 "The unlock's drain"), after which, with `r` the time
+  of the refusal by P's clock, the set of mailboxes is not empty, every
+  mailbox in it has returned a long-poll collect started at least 180 s
+  after `r` with fewer than `max` messages, and every message collected
+  whose `deposited_at` is not later than `r` + 90 s has been processed
+  (if P locks first, the same after the next unlock; a mailbox never
+  short keeps it waiting, and no warning is given meanwhile), Q
   has followed someone else's update: P audits
   `connection.fork_suspected` (`ref` = `relay_revoked`) with a feed item
   (NEW, for wording approval with the app PRs: "<connection name> may
@@ -7731,8 +7760,8 @@ harness. This argument does not replace that check.
   at least once and in any order, until it is acked or `T` = 14 days
   pass. Tokens, quotas and the denylist work as §7 says. Nothing is lost
   except by `T`.
-- **A3, presence.** Each vault unlocks, finishes a collect that returns
-  fewer than `max` messages and deposits its outbox at least once every
+- **A3, presence.** Each vault unlocks, completes its unlock's drain
+  ((0.100.6) §12.2) and deposits its outbox at least once every
   `U` ≤ 4 days. A **hop** (a deposit until the peer processes it) then
   takes at most `U`. A **round** (`hs.init`, `hs.resp`, `hs.fin`,
   `hs.confirm`) takes at most 4`U` ≤ 16 days. The lifetimes then hold
@@ -11064,7 +11093,7 @@ peer on an earlier release ("No upgrade: release 29 starts clean", below; §3.4.
 |---|---|
 | An initiator's handshake awaiting `hs.resp` | 16 days from `hs.init` (§6.6 "After a restore": 7 days); (0.100.4) a vault's rekey toward a peer vault: 48 hours, then "The rekey fallback" (below) |
 | A responder's answer awaiting `hs.fin` (`L`) | 16 days from its `hs.resp` |
-| An initiator's pending epoch awaiting confirmation (`B`) | 32 days from `hs.fin` (`L` + `T` + 2 days), judged only after the first collect after an unlock that returns fewer than `max` messages (§12.2); (0.90.13) once passed, in a batch that carries a message under the epoch, at the end of that batch |
+| An initiator's pending epoch awaiting confirmation (`B`) | 32 days from `hs.fin` (`L` + `T` + 2 days), judged only after the unlock's drain ((0.100.6) §12.2 "The unlock's drain"); (0.90.13) once passed, in a batch that carries a message under the epoch, at the end of that batch |
 | A responder's confirmed epoch while not current (below) | keys: up to 48 days from the first activation that superseded it, and 16 days (§6.5) once it stops being the confirmed epoch; id: until it stops being the confirmed epoch or the connection ends |
 
 The 48 days come from the 30-day life of a standing token (§6.6), not
@@ -11226,9 +11255,11 @@ pending epoch").
   relay has not yet accepted is not judged: its wait is §8.6's (a
   token, a refresh, the backoff), not the peer's. The 48 hours run on the
   vault's own clock from that `201`, time spent locked included, but are
-  judged only after the first collect after an unlock that returns fewer
-  than `max` messages (§12.2), as `B` is, so that an `hs.resp` waiting in
-  the vault's own mailbox is processed first. In that write the vault
+  not judged before the unlock's drain completes ((0.100.6) §12.2 "The
+  unlock's drain"): first at the end of the batch in which it
+  completes, and from then on at the end of every batch while the vault
+  stays unlocked, so that an `hs.resp` waiting in the vault's own
+  mailbox is processed first. In that write the vault
   starts a reconnect (§6.6) naming its current epoch (after a demotion,
   the one §3.4.1 names), and from then on it starts no rekey with the
   peer under that same current epoch.
@@ -11732,7 +11763,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | R29-T3 ((0.88.2) a rekey `hs.init` answered once; a duplicate `hs.fin` ignored) | §6.5 | r29_t1_test.go: TestR29DuplicateRekeyInitAnsweredOnce, TestR29RedeliveredFinIsIgnored |
 | RK1 ((0.90.0) as built: the reconnect after a demotion, its guard, `rekey_replaced_by_reconnect`, `B` from the queued `hs.fin`, rekey answers holding no reconnect) | §3.4.2 RK1; §6.3.1; §6.5; §6.6 "Between two persons" | r29_oldcopy_test.go: TestR29DemotedHoldsMessagesUntilNewEpoch, TestR29DemotedNoSecondReconnectWhilePending; r29_review4_test.go: TestR29ReconnectNamingKeepsPendingReconnect, TestR29ReconnectNamingPendingBeforeTokenCheck; (0.90.6) the gap once noted here (`rekey_replaced_by_reconnect` and a rekey answer not holding the reconnect) is closed: r29_rk1_test.go: TestR29RK1RekeyReplacedByReconnect, TestR29RK1RekeyAnswerHoldsNoReconnect, TestR29RK1BFromTheQueuedFin |
 | (0.90.6) relay.address.update refused until rule U | §3.4.1 rule U, A5; §10.2 | relayupdate_refused_test.go: TestRelayAddressUpdateRefusedFromEveryPeer, TestRelayAddressUpdateResendAuditedOnce, TestRelayAddressUpdateFromOldCopyRedirectsNothing (tests with vettid-vault #246, #247) |
-| (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged after the first short collect; at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
+| (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged from the unlock's drain on ((0.100.6) §12.2); at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
 | (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
 
 ### 6.4 Connections and invitations
@@ -32264,6 +32295,58 @@ check. A held vault may still be locked by any trigger of §12.3.
   4. drain the outbox;
   5. start collecting;
   6. renew the lease while unlocked (§11.1).
+- (0.100.6) **The unlock's drain.** Let `u` be the time of the
+  unlock by the vault's clock and `t` = `u` + 90 s (the skew
+  RELAY-PROTOCOL §4.1 allows).
+  - **The set.** The mailboxes the vault collects from: always its
+    current one; its own old mailbox while §3.4.2 RK14 collects it; a
+    pending relay key's new one from the rotate's success (§3.4). The
+    set is taken at each batch. A mailbox other than the current one
+    leaves it when answered `mailbox_unknown` or when RK14 ends its
+    collects; the messages already collected from it stay to be
+    processed. The current mailbox leaves it only when RK14 ends its
+    collects (a key refused, §3.4.2); an ordinary `mailbox_unknown` for
+    it is waited out (above), and the drain stays open meanwhile. With
+    no mailbox left, the drain needs only the messages already
+    collected to be processed; S9 (§3.4.1) does not start its wait while
+    the set is empty, since nothing can arrive.
+  - **A mailbox's drain point** is its first long-poll collect started
+    at least 180 s after `u` that returns fewer than `max` messages. A
+    failed collect is not one. Its collected-to time (§3.4.1 "Order of
+    processing") is then at least `t`, so that rule holds back nothing
+    deposited by `t` once every mailbox in the set has one. With the
+    relay's visibility timeout of 60 s (RELAY-PROTOCOL §6.3, vettid-relay)
+    and a wait of at most 25 s, measured on the vault's clock, 180 s is
+    also past every lease a collect the relay admitted before the unlock
+    could hold (a collect still in transit is the lost-answer residual
+    below).
+    A mailbox that never returns fewer than `max` messages keeps the
+    drain open, as A3 assumes none does.
+  - **It completes** at the end of the first batch after which every
+    mailbox in the set has reached its drain point and every message
+    collected whose `deposited_at` is not later than `t` has been
+    processed (a rule-T deferral, §3.4.1, counts as processed). Later
+    deposits and later collects do not move `t` or a drain point. Once
+    complete, it stays complete until the vault locks.
+  - **Collects.** While the drain is open, and while the vault collects
+    from more than one mailbox, it collects by long-poll, also when it
+    otherwise uses a WebSocket (a development option, RELAY-PROTOCOL
+    §6.4; the enclave always uses the long-poll), and while S9 waits for
+    short collects (§3.4.1), since a WebSocket session never shows a
+    short collect. A lock closes any WebSocket session.
+  - **Residual.** A message leased to a collect whose answer the vault
+    did not receive, or held by a collect made before the unlock past
+    180 s (a relay with a longer visibility timeout), or by another
+    collector of the mailbox (an old copy, §3.4.1 Residuals), is collectable again
+    only when its lease ends and may be processed after the drain. A
+    mailbox that fails every collect, or (with a mailbox in the set)
+    unlocks that all last under 180 s, keep the drain open, and the rules below are not judged
+    meanwhile: they wait, which is the safe side.
+  - **The rules judged after it** (`B`, §6.3.1 "The rekey fallback",
+    §3.4.1 S9) are not judged before it completes. Each is first judged
+    at the end of the batch in which it completes, after that batch's
+    messages, and from then on as its own section says, in every later
+    batch while the vault stays unlocked.
 
 #### 12.2.1 Shared connections (0.27.2, as built)
 
