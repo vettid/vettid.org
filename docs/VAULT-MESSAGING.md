@@ -32,7 +32,7 @@ related:
 changelog:
   - 0.100.6: erratum, 2026-12-10, for the owner's approval (the lead's
     blind pair on vettid/vettid-vault#366, RF1, Ground Control #25506,
-    #25508; revised after rounds 1 and 2 of the blind pair on
+    #25508; revised after rounds 1 to 3 of the blind pair on
     vettid/vettid.org#739). §12.2, new "The unlock's drain", in place of
     "the first collect after an unlock that returns fewer than `max`
     messages" for `B` (§6.3.1 Lifetimes), the rekey fallback and §3.4.1
@@ -45,7 +45,10 @@ changelog:
     and stays complete until the vault locks. The rules are first
     judged at the end of that batch and then in every later batch while
     unlocked. While the drain is open, or with more than one mailbox,
-    and while S9 waits, the vault collects by long-poll. Residuals: a
+    and while S9 waits, the vault collects by long-poll. S9's wait starts
+    at the same kind of boundary, from the refusal (`r` + 90 s, collects
+    from `r` + 180 s, a set not empty), so it never starts while Q's
+    token may be held. Residuals: a
     lost collect answer, a lease held past 180 s or by another
     collector, a mailbox that always fails, unlocks all under 180 s
     (each keeps the rules waiting). Needs a vault
@@ -7138,12 +7141,15 @@ each recipient Q).
   good (the second live bug of release 28, vettid-vault `0ee0078`).
 - **S9, a sign of a fork.** If P gets `token_revoked` for a token Q
   issued to an earlier key of P while that key is still P's key for Q,
-  and Q's token for P's current key has not arrived 24 hours after P's
-  end of the first batch, not before the unlock's drain completes
-  ((0.100.6) §12.2 "The unlock's drain"), after which every mailbox in
-  the set has returned a long-poll collect, started after the refusal,
-  with fewer than `max` messages (if P locks first, the end of the next
-  unlock's drain), Q
+  and Q's token for P's current key has not arrived 24 hours after the
+  end of P's first batch, not before the unlock's drain completes
+  ((0.100.6) §12.2 "The unlock's drain"), after which, with `r` the time
+  of the refusal by P's clock, the set of mailboxes is not empty, every
+  mailbox in it has returned a long-poll collect started at least 180 s
+  after `r` with fewer than `max` messages, and every message collected
+  whose `deposited_at` is not later than `r` + 90 s has been processed
+  (if P locks first, the same after the next unlock; a mailbox never
+  short keeps it waiting, and no warning is given meanwhile), Q
   has followed someone else's update: P audits
   `connection.fork_suspected` (`ref` = `relay_revoked`) with a feed item
   (NEW, for wording approval with the app PRs: "<connection name> may
@@ -32302,7 +32308,8 @@ check. A held vault may still be locked by any trigger of §12.3.
     collects (a key refused, §3.4.2); an ordinary `mailbox_unknown` for
     it is waited out (above), and the drain stays open meanwhile. With
     no mailbox left, the drain needs only the messages already
-    collected to be processed.
+    collected to be processed; S9 (§3.4.1) does not start its wait while
+    the set is empty, since nothing can arrive.
   - **A mailbox's drain point** is its first long-poll collect started
     at least 180 s after `u` that returns fewer than `max` messages. A
     failed collect is not one. Its collected-to time (§3.4.1 "Order of
@@ -32310,7 +32317,9 @@ check. A held vault may still be locked by any trigger of §12.3.
     deposited by `t` once every mailbox in the set has one. With the
     relay's visibility timeout of 60 s (RELAY-PROTOCOL §6.3, vettid-relay)
     and a wait of at most 25 s, measured on the vault's clock, 180 s is
-    also past every lease a collect made before the unlock could hold.
+    also past every lease a collect the relay admitted before the unlock
+    could hold (a collect still in transit is the lost-answer residual
+    below).
     A mailbox that never returns fewer than `max` messages keeps the
     drain open, as A3 assumes none does.
   - **It completes** at the end of the first batch after which every
@@ -32330,8 +32339,8 @@ check. A held vault may still be locked by any trigger of §12.3.
     180 s (a relay with a longer visibility timeout), or by another
     collector of the mailbox (an old copy, §3.4.1 Residuals), is collectable again
     only when its lease ends and may be processed after the drain. A
-    mailbox that fails every collect, or unlocks that all last under
-    180 s, keep the drain open, and the rules below are not judged
+    mailbox that fails every collect, or (with a mailbox in the set)
+    unlocks that all last under 180 s, keep the drain open, and the rules below are not judged
     meanwhile: they wait, which is the safe side.
   - **The rules judged after it** (`B`, §6.3.1 "The rekey fallback",
     §3.4.1 S9) are not judged before it completes. Each is first judged
