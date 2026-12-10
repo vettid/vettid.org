@@ -32,7 +32,7 @@ related:
 changelog:
   - 0.100.5: erratum, 2026-12-10, for the owner's approval (the blind
     pair's rounds 2 and 3 on vettid/vettid-vault#354, Ground Control
-    #25312, #25343; revised after round 1 of the lead's blind pair on
+    #25312, #25343; revised after rounds 1 to 3 of the lead's blind pair on
     vettid/vettid.org#738). §3.4, `connection.rotation.resolve`, new
     "The proposed kept chain": the resolve builds, without changing the
     connection, the chain Q would keep. If Q followed the chosen
@@ -72,11 +72,14 @@ changelog:
     `identity.rotate_resolve_refused` (audit and feed item, priority
     `high`). New member-facing text (NEW, for wording approval with the
     app PRs): the refused resolve's feed item, "<connection name>'s key
-    change couldn't be confirmed. The connection stays paused. Compare
-    the fingerprints with <connection name> again. If it still can't be
-    confirmed, you and <connection name> each remove the connection,
-    then connect again with a new invitation and check the safety
-    code." Needs a vault release; the apps render the new feed item
+    change couldn't be confirmed. The connection stays paused. Check
+    with <connection name> that you chose the fingerprint their app
+    shows. If you did, don't choose the other one: you and <connection
+    name> each remove the connection, then connect again with a new
+    invitation and check the safety code." The relay fork's feed item
+    also replaces a refused resolve's (rule C, "Relay links"); the
+    refusal's item carries the two candidates (§10.8). New residual: an
+    epoch on an added seen path is treated as from before the split. Needs a vault release; the apps render the new feed item
     (app PRs).
   - 0.100.4: erratum, 2026-12-09, for the owner's approval. The lead's
     ruling on the split found by the random pair (al-cal's traces, 11
@@ -6030,8 +6033,8 @@ sig_new = Ed25519(new_ik, "vettid/vms/2/rotate" || m)
   chain when Q followed neither statement), the seen path step 1 built,
   as far as it got, and the chosen `new_ik`. The classification is
   computed from the evidence before any write, so step 2 can use it
-  even when the proposed chain is not admissible; step 2 never picks a
-  bridge to complete itself. A key is reachable independently only
+  even when the proposed chain is not admissible; step 2 uses no link that
+  step 1 did not reach. A key is reachable independently only
   through links whose path passes through neither a key rejected by an
   earlier resolve nor the newly dropped successor; earlier rejections
   never give independence. A seen path can establish independence
@@ -6059,10 +6062,11 @@ sig_new = Ed25519(new_ik, "vettid/vms/2/rotate" || m)
      refusal's), as the relay-fork case does, with that entry's (§10.8),
      which says (NEW, for wording approval with the app PRs)
      "<connection name>'s key change couldn't be confirmed. The
-     connection stays paused. Compare the fingerprints with <connection
-     name> again. If it still can't be confirmed, you and <connection
-     name> each remove the connection, then connect again with a new
-     invitation and check the safety code." Both candidates' key
+     connection stays paused. Check with <connection name> that you
+     chose the fingerprint their app shows. If you did, don't choose
+     the other one: you and <connection name> each remove the
+     connection, then connect again with a new invitation and check the
+     safety code." Both candidates' key
      fingerprints stay available to the member's apps while the conflict
      remains, so a later resolve can be tried. An app should show the
      refusal on its conflict screen, not only in the feed (a note for
@@ -6085,11 +6089,16 @@ sig_new = Ed25519(new_ik, "vettid/vms/2/rotate" || m)
   every pending epoch of Q's with P (§6.3.1, H5), so the commit finds
   none. The epochs Q abandoned while pending, like its other epochs of
   P, are classified in the commit write by "Epochs at a resolve"
-  (rejected, or from before the split with the kept-line cut-off); none
-  is demoted from the start, and R29-K9 does not run for them at the
-  resolve. The added links cause no handshake restarts of their own; H5
-  applies once, for the resolve's final identity change, within the
-  existing resolve rules.
+  (rejected, or from before the split with the kept-line cut-off, or
+  neither, staying abandoned); none is demoted from the start, and
+  R29-K9 does not run for them at the resolve. The added links cause no
+  handshake restarts of their own; H5 applies once, for the resolve's
+  final identity change, within the existing resolve rules. *Residual:*
+  an epoch signed by a key on an added seen path and set up after that
+  link's message is not demoted by position; it is treated as from
+  before the split (kept-line cut-off), so a copy holding that older
+  key can send as P until the cut-off, as §3.4's residual says for the
+  conflict's `old_ik`.
 
   A desktop or an agent is answered `forbidden`. (0.69.1) The rule applies
   to every statement a receiver checks, whether it arrives in
@@ -6350,7 +6359,7 @@ key was followed and has no recorded provenance
 (a record from before 0.100.3), Q cannot tell which mailbox is P's. In
 one write Q then **records a relay fork** (rule C, "Relay links":
 audited `connection.fork_suspected` with `ref` = `relay`, whose feed item
-replaces the conflict's), answers `not_found`, and changes nothing else;
+replaces the conflict's or a refused resolve's, §3.4 "Order"), answers `not_found`, and changes nothing else;
 the exit is a new invitation, and a later resolve is answered `not_found`
 as while any relay fork is recorded. The relay key Q took at connect has
 no follow and needs no provenance. (0.100.5) Otherwise, if the proposed
@@ -6748,7 +6757,8 @@ as seen too (§3.4.2 RK12).
   (§6.6 "Fork detection", `connection.fork_suspected` with `ref` =
   `relay`). While a relay fork is recorded, `connection.rotation.resolve`
   answers `not_found`, also if an identity conflict is recorded too, and
-  the feed item says (NEW, for wording approval with the app PRs) "<connection name> may be
+  the feed item, which replaces the conflict's or a refused resolve's
+  (§3.4 "Order"), says (NEW, for wording approval with the app PRs) "<connection name> may be
   running from two copies of its data. The connection is paused. Ask
   <connection name> to replace their vault's keys first, then connect
   again with a new invitation." The only exit is a new invitation.
@@ -19519,7 +19529,8 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `urgent`), `identity.rotation_failed` (priority `high`, `ref` =
   `recovery`, or the `transfer_id` after a transfer) and `identity.rotate_conflict` (priority `high`,
   `connection_id`) (§11.14.11), (0.100.5) `identity.rotate_resolve_refused`
-  (priority `high`, `connection_id`; it replaces the conflict's item or
+  (priority `high`, `connection_id`, with the conflict item's two
+  candidates; it replaces the conflict's item or
   an earlier refusal's, §3.4 "Order"), (0.72.0) `connection.fork_suspected`
   (priority `high`, `connection_id`, or (0.90.6) `device_id` for a
   device's relay conflict, §3.4.1 rule C; §6.6; no feed item for
