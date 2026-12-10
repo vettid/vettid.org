@@ -4,7 +4,7 @@ status: draft
 version: 0.1.152
 date: 2026-12-10
 changelog:
-  - 0.1.152: erratum, 2026-12-10 (the lead's ruling, Ground Control #25605, on card GC #8503). §4's release log check, "No production build ships without the check": "the release build task" is now the Gradle task `:app:checkReleaseLogPinned`, run before signing on every release path (the README's release steps and the F-Droid recipe). It is not part of `:app:assembleRelease`, which every pull request's CI builds unsigned. CI expects the task to fail while production is unpinned and to pass once the values land.
+  - 0.1.152: erratum, 2026-12-10 (the lead's rulings, Ground Control #25605 and its revision after the blind pair on vettid/vettid.org#740, card GC #8503). §4's release log check, "No production build ships without the check": "the release build task" is the Gradle task `:app:checkReleaseLogPinned`, and it fails secure: every production release build depends on it, so a build of an unpinned production fails on any machine and in F-Droid's rebuild, and only CI may skip it, with `-PvettidAllowUnpinnedProduction=true`, so that pull requests still assemble the unsigned release APKs. A new bullet, "CI and the gate": while production is unpinned, CI requires the task's own failure; the pull request that lands the values makes CI require success. IOS-PLAN is unchanged.
   - 0.1.151: 2026-12-03, **for the owner's approval** (owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's decisions of 2026-12-04, GC #23178; VAULT-MESSAGING 0.99.0 §11.10.1 "The release log check", VAULT-RELEASES 0.1.37 §7.1; IOS-PLAN 0.1.93). The app trusts a release manifest only with a valid entry in the release transparency log: a DSSE envelope over the manifest and its Rekor v1 `dsse` entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1, from the first build). The RFC 3161 timestamp is not checked. The attestation screen gains check line 2, "Logged publicly" (the lines after it move down by one; a refusal now comes after line 10). New §4 "The release log check" covers the pinned values and their CI checks, the messages and the tests. No production build ships without it. The attestation screen and "What the phone keeps" show and hold the log, its index and the integrated time. The blind pair's round 1 fixes (vettid/vettid.org#706): the test vectors are marked live or mutation-only, the latter under the synthetic test log key, test manifest key and TrustedRoot of `testdata/release-log/`; tests assert the check's own reason; the v2 `validFor.end` vector only with a v2 profile; the deliberate staging entries the monitor reports are named as expected. The blind pair's round 2 fixes: the synthetic test path is in the test source set only, and CI fails a release or staging APK that contains the synthetic root or keys. The blind pair's round 3 fixes: the CI scan's encodings (raw, SPKI DER, base64, hex), with the positive pins as the real control. Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1 only (revising #8538 a), so no v2 profile, no Ed25519 checkpoint and no v2 vectors; adding a v2 profile later is an app update plus a spec change. (Note: the v2 vectors, the `validFor.end` one included, were dropped with v2 by owner decision #23178. Final pair: a `hashedrekord` entry maps to "could not be checked", and only a `dsse` entry of another `apiVersion` to "Update the app".)
   - 0.1.150: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; IOS-PLAN 0.1.92). §4 "The approvals indicator", 9, *The 1 s guard*: a request screen also takes no decision for 1 s when a notification tap had to wait for a screen to go away (the app lock, the daily owner check, the vault's unlock screen, a cold start, the release gate), and when it is already open as the app lock, the daily check or the vault's unlock lifts; everything else stays live. §4 "Access requests" and decision 6: the iPhone's length rule (the preselected length never exceeds the requested one, except a request under a minute, offered as 1 minute; any row may still be chosen; Allow sends the rounded-down length) is noted as a difference until Android matches it (card #21566). No new text.
   - 0.1.149: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21443; VAULT-MESSAGING 0.98.1; IOS-PLAN 0.1.91). §4 "Video in calls (C4)": **Voice only** takes effect at once and stays pending until an update carries it, and the call is not ended (the lead's ruling #21315); "Couldn't change the call. It's still going." is shown only for a change the member asked for, once per failed change (#21380 item 8); the app feeds black frames into the enabled track when the camera is off (#21242); the camera stops when the app goes to the background, not when a system dialog covers it (#21334); while video is on the call screen holds `SecureWindow()` (owner decision a, #21358); the SDP rules of VAULT-MESSAGING 0.98.1 "Sections" (codec preferences, so no `flexfec`; the reused video section; `port 0`; no direction attribute). No new text. #21355's camera text does not apply to Android (the lead's ruling #21467): Android has no app-wide camera usage text, since the system dialog carries none, and the per-use rationale "To show your face in a call…" stays.
@@ -8637,15 +8637,25 @@ VAULT-MESSAGING §11.10.1 "The release log check". On Android:
   Never fetched, never overridable in a release build, and changed only
   by an app release.
 - **No production build ships without the check.** (0.1.152) The
-  Gradle task `:app:checkReleaseLogPinned` fails without both values for
-  the production channel, and every release path runs it before signing:
-  the README's release steps and the F-Droid build recipe (docs/fdroid).
-  It is a task of its own, not part of `:app:assembleRelease`, because
-  every pull request's CI assembles the unsigned release APKs (signing
-  is outside Gradle) and would fail until the production values land. CI
-  runs the task and expects it to fail while production is unpinned, so
-  it cannot silently go away; once the values land, CI expects it to
-  pass.
+  Gradle task `:app:checkReleaseLogPinned` fails unless both production
+  values are set (the approved TrustedRoot and cutover serial 1), with a
+  message naming the missing value. It fails secure: every production
+  release build (`fullRelease` and `fossRelease`, so
+  `:app:assembleRelease` too) depends on it, and so fails while
+  production is unpinned, on a developer's machine, in a release
+  procedure and in F-Droid's rebuild of a tag alike. Only CI may skip
+  the dependency, with the Gradle property
+  `-PvettidAllowUnpinnedProduction=true`, so that every pull request
+  can still assemble the unsigned release APKs before the values land;
+  no release procedure or recipe passes it. F-Droid publishes VettID's
+  signed FOSS APK only if its own rebuild, gate included, matches (§7).
+- **CI and the gate.** While production is unpinned, CI runs
+  `:app:checkReleaseLogPinned` on its own and requires that it ran and
+  failed with that message; a success, a missing task or any other
+  build failure fails CI. The pull request that lands the production
+  values changes CI to require success, with that expectation written
+  in the workflow, not derived from the values, so a value removed later
+  fails CI. Staging keeps its own channel checks.
 - **CI** checks that the bundled root is, byte for byte, a file in
   vettid.org `vault/release-log/<channel>/` on `master`. Like the
   `check*Apk` tasks for hosts today, it also checks that a release or
