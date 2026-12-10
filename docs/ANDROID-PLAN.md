@@ -8650,9 +8650,17 @@ VAULT-MESSAGING §11.10.1 "The release log check". On Android:
   non-publishing CI job that tests unsigned APKs (the pull request and
   branch workflow) may skip the dependency, by passing
   `-PvettidAllowUnpinnedProduction=true` on its own command line. The
-  build honors it only there: it is ignored, and the build fails, if
-  the property comes from any `gradle.properties` file or an
-  environment variable, or if the build does not run in GitHub Actions.
+  build honors it only when the value `true` is among Gradle's
+  command-line project properties of that invocation
+  (`gradle.startParameter.projectProperties`), no
+  `ORG_GRADLE_PROJECT_vettidAllowUnpinnedProduction` environment variable
+  or `org.gradle.project.vettidAllowUnpinnedProduction` system property
+  is set, and the job is that CI job (`GITHUB_ACTIONS` is `true` and
+  `GITHUB_JOB` is `android`, as in vettid-android
+  `.github/workflows/ci.yml`; a guard against accidents, not a control).
+  If Gradle sees the property any other way, for example from a
+  `gradle.properties` file, or it is requested outside that job, the
+  build fails.
   CI fails if a committed `gradle.properties` sets it. APKs from that
   job are never signed, uploaded or published; every distribution path
   builds its artifact with the gate on. F-Droid's recipe
