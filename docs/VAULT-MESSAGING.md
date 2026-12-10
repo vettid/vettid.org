@@ -32,20 +32,22 @@ related:
 changelog:
   - 0.100.6: erratum, 2026-12-10, for the owner's approval (the lead's
     blind pair on vettid/vettid-vault#366, RF1, Ground Control #25506,
-    #25508). §12.2, new "The unlock's drain": the rules judged "after the
-    first collect after an unlock that returns fewer than `max`
-    messages" are judged at the end of the batch in which the unlock's
-    drain completes. With more than one mailbox that is every mailbox's
-    first such collect since the unlock, and every message deposited
-    before the earliest of their collected-to times processed (§3.4.1
-    "Order of processing"); a finite boundary, so a busy mailbox or new
-    arrivals cannot keep it open. Over a WebSocket (a development
-    option; the enclave uses the long-poll) the vault makes that collect
-    by long-poll first, since a WebSocket batch never shows a drain.
-    Messages leased before the unlock and not acked come back one
-    visibility timeout later and may arrive after the drain: a residual,
-    as before. Used by §6.3.1's `B` (Lifetimes), the rekey fallback and
-    §3.4.1 S9. Needs a vault release. No new text.
+    #25508; revised after round 1 of the blind pair on
+    vettid/vettid.org#739). §12.2, new "The unlock's drain", in place of
+    "the first collect after an unlock that returns fewer than `max`
+    messages" for `B` (§6.3.1 Lifetimes), the rekey fallback and §3.4.1
+    S9, and in A3. A fixed threshold `t` = unlock + 90 s; each mailbox
+    in the set (the current one always, which never leaves it) reaches
+    a drain point at its first long-poll collect started 180 s or more
+    after the unlock that is short or returns a message deposited after
+    `t`, so a busy mailbox reaches it too; the drain completes once
+    every mailbox has, and every message deposited by `t` is processed,
+    and stays complete until the vault locks. The rules are first
+    judged at the end of that batch and then in every later batch while
+    unlocked. While the drain is open, or with more than one mailbox,
+    the vault collects by long-poll. Residuals: a lost collect answer,
+    a lease over about 150 s, a mailbox that always fails. Needs a vault
+    release. No new text.
   - 0.100.5: erratum, 2026-12-10, for the owner's approval (the blind
     pair's rounds 2 and 3 on vettid/vettid-vault#354, Ground Control
     #25312, #25343; revised after rounds 1 to 3 of the lead's blind pair on
@@ -7135,9 +7137,11 @@ each recipient Q).
 - **S9, a sign of a fork.** If P gets `token_revoked` for a token Q
   issued to an earlier key of P while that key is still P's key for Q,
   and Q's token for P's current key has not arrived 24 hours after P's
-  first unlock's drain completed after that refusal ((0.100.6) §12.2
-  "The unlock's drain"; while unlocked, the first collect after the
-  refusal that returns fewer than `max` messages), Q
+  end of the first batch, after that refusal and not before the
+  unlock's drain completes ((0.100.6) §12.2 "The unlock's drain"), after
+  which every mailbox in the set has reached a drain point by a collect
+  started after the refusal (if P locks first, at the end of the next
+  unlock's drain), Q
   has followed someone else's update: P audits
   `connection.fork_suspected` (`ref` = `relay_revoked`) with a feed item
   (NEW, for wording approval with the app PRs: "<connection name> may
@@ -7748,8 +7752,8 @@ harness. This argument does not replace that check.
   at least once and in any order, until it is acked or `T` = 14 days
   pass. Tokens, quotas and the denylist work as §7 says. Nothing is lost
   except by `T`.
-- **A3, presence.** Each vault unlocks, finishes a collect that returns
-  fewer than `max` messages and deposits its outbox at least once every
+- **A3, presence.** Each vault unlocks, completes its unlock's drain
+  ((0.100.6) §12.2) and deposits its outbox at least once every
   `U` ≤ 4 days. A **hop** (a deposit until the peer processes it) then
   takes at most `U`. A **round** (`hs.init`, `hs.resp`, `hs.fin`,
   `hs.confirm`) takes at most 4`U` ≤ 16 days. The lifetimes then hold
@@ -11243,9 +11247,11 @@ pending epoch").
   relay has not yet accepted is not judged: its wait is §8.6's (a
   token, a refresh, the backoff), not the peer's. The 48 hours run on the
   vault's own clock from that `201`, time spent locked included, but are
-  judged only at the end of the batch in which the unlock's drain
-  completes ((0.100.6) §12.2 "The unlock's drain"), as `B` is, so that an
-  `hs.resp` waiting in the vault's own mailbox is processed first. In that write the vault
+  not judged before the unlock's drain completes ((0.100.6) §12.2 "The
+  unlock's drain"): first at the end of the batch in which it
+  completes, and from then on at the end of every batch while the vault
+  stays unlocked, so that an `hs.resp` waiting in the vault's own
+  mailbox is processed first. In that write the vault
   starts a reconnect (§6.6) naming its current epoch (after a demotion,
   the one §3.4.1 names), and from then on it starts no rekey with the
   peer under that same current epoch.
@@ -32281,27 +32287,48 @@ check. A held vault may still be locked by any trigger of §12.3.
   4. drain the outbox;
   5. start collecting;
   6. renew the lease while unlocked (§11.1).
-- (0.100.6) **The unlock's drain.** It completes in the first batch
-  after which:
-  - every mailbox the vault collects from (§3.4.1 "Order of
-    processing": a vault's own old mailbox while RK14 collects it, a
-    pending relay key's new one) has returned a long-poll collect,
-    started after the unlock, with fewer than `max` messages; a mailbox
-    answered `mailbox_unknown`, or whose collects RK14 has ended, leaves
-    the set; and
-  - every message those mailboxes returned that was deposited before
-    the earliest of their collected-to times (§3.4.1) has been
-    processed.
-
-  It is a fixed boundary: messages deposited later, and later full
-  collects, do not move it. A vault that collects over a WebSocket (a
-  development option, RELAY-PROTOCOL §6.4; the enclave uses the
-  long-poll) first makes that collect over the long-poll, with `wait`
-  = 0, since a WebSocket batch never shows a drain. A message leased to
-  a session before the unlock and not acked comes back one visibility
-  timeout later (RELAY-PROTOCOL §6.3) and may arrive after the drain: a
-  residual, as before 0.100.6. A rule judged at the drain (`B`, §6.3.1
-  "The rekey fallback", §3.4.1 S9) is judged at the end of that batch.
+- (0.100.6) **The unlock's drain.** Let `u` be the time of the
+  unlock by the vault's clock and `t` = `u` + 90 s (the skew
+  RELAY-PROTOCOL §4.1 allows).
+  - **The set.** The mailboxes the vault collects from: always its
+    current one; its own old mailbox while §3.4.2 RK14 collects it; a
+    pending relay key's new one from the rotate's success (§3.4). The
+    set is taken at each batch. A mailbox other than the current one
+    leaves it when answered `mailbox_unknown` or when RK14 ends its
+    collects; the messages already collected from it stay to be
+    processed. The current mailbox never leaves it: its
+    `mailbox_unknown` is waited out (above), and the drain stays open
+    meanwhile. The set is never empty.
+  - **A mailbox's drain point** is its first long-poll collect started
+    at least 180 s after `u` that returns fewer than `max` messages or
+    returns a message whose `deposited_at` is later than `t` (collects
+    return the oldest first, RELAY-PROTOCOL §6.3), so a busy mailbox
+    reaches it too. A failed collect is not one. 180 s is past every
+    lease a collect made before the unlock could hold (a 25 s wait and
+    a 60 s visibility timeout), and past `t` plus the 90 s of §3.4.1
+    "Order of processing", so that rule holds back nothing deposited by
+    `t`.
+  - **It completes** at the end of the first batch after which every
+    mailbox in the set has reached its drain point and every message
+    collected whose `deposited_at` is not later than `t` has been
+    processed (a rule-T deferral, §3.4.1, counts as processed). Later
+    deposits and later collects do not move `t` or a drain point. Once
+    complete, it stays complete until the vault locks.
+  - **Collects.** While the drain is open, and while the vault collects
+    from more than one mailbox, it collects by long-poll, also when it
+    otherwise uses a WebSocket (a development option, RELAY-PROTOCOL
+    §6.4; the enclave always uses the long-poll), since a WebSocket
+    session never shows a short collect.
+  - **Residual.** A message leased to a collect whose answer the vault
+    did not receive, or to a session before the unlock with a lease over
+    about 150 s, is collectable again when its lease ends and may be
+    processed after the drain. A mailbox that fails every collect keeps
+    the drain open, and the rules below are not judged meanwhile.
+  - **The rules judged after it** (`B`, §6.3.1 "The rekey fallback",
+    §3.4.1 S9) are not judged before it completes. Each is first judged
+    at the end of the batch in which it completes, after that batch's
+    messages, and from then on as its own section says, in every later
+    batch while the vault stays unlocked.
 
 #### 12.2.1 Shared connections (0.27.2, as built)
 
