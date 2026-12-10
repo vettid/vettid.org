@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.4
-date: 2026-12-09
+version: 0.100.5
+date: 2026-12-10
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,18 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.5: erratum, 2026-12-10 (the blind pair's rounds 2 and 3 on
+    vettid/vettid-vault#354, Ground Control #25312, #25343). §3.4 and
+    §10.4, `connection.rotation.resolve`: (1) when the conflict's
+    `old_ik` was reached only through links Q kept as seen, the resolve
+    first adds the verified seen path from Q's current `ik` to `old_ik`
+    to the chain, then the kept statement; (2) it also answers
+    `not_found`, changing nothing and keeping the suspension (audited
+    `rotation_resolve_gap`), when no single continuous seen path to
+    `old_ik` exists, a fork lies on it, or the kept `new_ik` is a key
+    already on the chain or already rejected; (3) the members' way on
+    is then a new invitation and safety code (§6.4) or removing the
+    connection. No new text.
   - 0.100.4: erratum, 2026-12-09, for the owner's approval. The lead's
     ruling on the split found by the random pair (al-cal's traces, 11
     seeds in 10,000 runs; Ground Control #25251, #25254) and the owner's
@@ -5940,6 +5952,15 @@ sig_new = Ed25519(new_ik, "vettid/vms/2/rotate" || m)
   one the resolve itself records included, §3.4.1 "Epochs at a
   resolve"), which keeps that successor and drops the
   other; or they reconnect with a new invitation and safety code (§6.4).
+  (0.100.5) When the conflict's `old_ik` was reached only through links
+  Q kept as seen (§3.4.1 rule C), the resolve first adds to Q's chain the
+  verified seen path from Q's current `ik` to `old_ik`, then the kept
+  statement. It also answers `not_found`, changes nothing and keeps the
+  suspension (audited `rotation_resolve_gap`) when no single continuous
+  seen path to `old_ik` exists, a fork lies on it, or the kept `new_ik`
+  is a key already on the resulting chain or already rejected; the
+  members' way on is then a new invitation and safety code (§6.4), or
+  removing the connection.
   A desktop or an agent is answered `forbidden`. (0.69.1) The rule applies
   to every statement a receiver checks, whether it arrives in
   `identity.rotate` or in the `rotations` of a reconnect `hs.init` or
@@ -15580,7 +15601,7 @@ device belongs to the unlock it ends.
 | `connection.get` | `{connection_id}` | `<connection>` |
 | `connection.update` | `{connection_id, version, alias?, note?, tags?, favorite?, archived?}` (at least one) | `{version}` |
 | `connection.remove` | `{connection_id}` | `{}` |
-| `connection.rotation.resolve` (0.33.0, release R; the holder only) | `{connection_id, new_ik}` | `{}`: keeps that successor of the connection's identity key and drops the other, which is remembered (§3.4); `not_found` when the connection has no conflict, `new_ik` is neither candidate, or a relay fork is recorded ((0.100.3) one the resolve itself records included, §3.4.1 "Epochs at a resolve"); `forbidden` to a desktop or an agent |
+| `connection.rotation.resolve` (0.33.0, release R; the holder only) | `{connection_id, new_ik}` | `{}`: keeps that successor of the connection's identity key and drops the other, which is remembered (§3.4); `not_found` when the connection has no conflict, `new_ik` is neither candidate, or a relay fork is recorded ((0.100.3) one the resolve itself records included, §3.4.1 "Epochs at a resolve"), or ((0.100.5) audited `rotation_resolve_gap`) no single continuous seen path leads to the conflict's `old_ik`, a fork lies on it, or the kept `new_ik` is already on the chain or rejected (§3.4); `forbidden` to a desktop or an agent |
 | `connection.removed` (V↔V) | — | `{}` |
 | `connection.event` | — | `{connection_id, event: "added" \| "removed" \| "stale" \| "rekeyed" \| "reconnected" \| "failed" \| "profile", pending_id?, reason?}`; `profile`: the connection's shared profile changed (§10.8); `failed`: an outgoing request ended without a connection other than by its member's decline (§6.4, 0.10.4); `reason`, with `failed`: `declined` when the peer declined (0.10.5), absent for an expiry or an aborted handshake; (0.90.0) with `stale`: `relay_moved` when both sides' rotated mailboxes ended before either reached the other (§3.4.2 RK14), absent otherwise; `pending_id` with `added` on the inviter's side names the request it came from (on the accepter's side `connection_id` is the accept's) |
 | `block.add` | `{connection_id \| pending_id, note?}` (exactly one of the ids) | `{block_id}` |
@@ -18856,6 +18877,9 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `vault.pin_changed` (a `pin.change` applied, §11.14.9; no `ref`),
   `identity.rotate_resolved` (`connection_id`, `ref` = the accepted
   key's fingerprint; §3.4, `connection.rotation.resolve`),
+  (0.100.5) `rotation_resolve_gap` (`connection_id`, `ref` = the
+  fingerprint of the `new_ik` the member chose; a resolve refused
+  because the kept successor cannot be joined to the chain, §3.4),
   `device.unlinked_sent` (`ref` = `transfer_id`: a transfer's held
   `device.unlinked{transferred}` notice was sent, §11.14.10),
   `connection.request.approved` and `connection.request.declined`
