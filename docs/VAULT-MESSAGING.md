@@ -32328,7 +32328,7 @@ check. A held vault may still be locked by any trigger of §12.3.
   - **Residual.** A message leased to a collect whose answer the vault
     did not receive, or held by a collect made before the unlock past
     180 s (a relay with a longer visibility timeout), or by another
-    collector of the mailbox (§3.4.1 "An old copy"), is collectable again
+    collector of the mailbox (an old copy, §3.4.1 Residuals), is collectable again
     only when its lease ends and may be processed after the drain. A
     mailbox that fails every collect, or unlocks that all last under
     180 s, keep the drain open, and the rules below are not judged
