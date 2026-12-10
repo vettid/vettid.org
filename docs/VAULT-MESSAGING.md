@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.5
+version: 0.100.6
 date: 2026-12-10
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,22 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.6: erratum, 2026-12-10, for the owner's approval (the lead's
+    blind pair on vettid/vettid-vault#366, RF1, Ground Control #25506,
+    #25508). §12.2, new "The unlock's drain": the rules judged "after the
+    first collect after an unlock that returns fewer than `max`
+    messages" are judged at the end of the batch in which the unlock's
+    drain completes. With more than one mailbox that is every mailbox's
+    first such collect since the unlock, and every message deposited
+    before the earliest of their collected-to times processed (§3.4.1
+    "Order of processing"); a finite boundary, so a busy mailbox or new
+    arrivals cannot keep it open. Over a WebSocket (a development
+    option; the enclave uses the long-poll) the vault makes that collect
+    by long-poll first, since a WebSocket batch never shows a drain.
+    Messages leased before the unlock and not acked come back one
+    visibility timeout later and may arrive after the drain: a residual,
+    as before. Used by §6.3.1's `B` (Lifetimes), the rekey fallback and
+    §3.4.1 S9. Needs a vault release. No new text.
   - 0.100.5: erratum, 2026-12-10, for the owner's approval (the blind
     pair's rounds 2 and 3 on vettid/vettid-vault#354, Ground Control
     #25312, #25343; revised after rounds 1 to 3 of the lead's blind pair on
@@ -7119,8 +7135,9 @@ each recipient Q).
 - **S9, a sign of a fork.** If P gets `token_revoked` for a token Q
   issued to an earlier key of P while that key is still P's key for Q,
   and Q's token for P's current key has not arrived 24 hours after P's
-  first collect after that refusal that returns fewer than `max`
-  messages (§12.2), Q
+  first unlock's drain completed after that refusal ((0.100.6) §12.2
+  "The unlock's drain"; while unlocked, the first collect after the
+  refusal that returns fewer than `max` messages), Q
   has followed someone else's update: P audits
   `connection.fork_suspected` (`ref` = `relay_revoked`) with a feed item
   (NEW, for wording approval with the app PRs: "<connection name> may
@@ -11064,7 +11081,7 @@ peer on an earlier release ("No upgrade: release 29 starts clean", below; §3.4.
 |---|---|
 | An initiator's handshake awaiting `hs.resp` | 16 days from `hs.init` (§6.6 "After a restore": 7 days); (0.100.4) a vault's rekey toward a peer vault: 48 hours, then "The rekey fallback" (below) |
 | A responder's answer awaiting `hs.fin` (`L`) | 16 days from its `hs.resp` |
-| An initiator's pending epoch awaiting confirmation (`B`) | 32 days from `hs.fin` (`L` + `T` + 2 days), judged only after the first collect after an unlock that returns fewer than `max` messages (§12.2); (0.90.13) once passed, in a batch that carries a message under the epoch, at the end of that batch |
+| An initiator's pending epoch awaiting confirmation (`B`) | 32 days from `hs.fin` (`L` + `T` + 2 days), judged only after the unlock's drain ((0.100.6) §12.2 "The unlock's drain"); (0.90.13) once passed, in a batch that carries a message under the epoch, at the end of that batch |
 | A responder's confirmed epoch while not current (below) | keys: up to 48 days from the first activation that superseded it, and 16 days (§6.5) once it stops being the confirmed epoch; id: until it stops being the confirmed epoch or the connection ends |
 
 The 48 days come from the 30-day life of a standing token (§6.6), not
@@ -11226,9 +11243,9 @@ pending epoch").
   relay has not yet accepted is not judged: its wait is §8.6's (a
   token, a refresh, the backoff), not the peer's. The 48 hours run on the
   vault's own clock from that `201`, time spent locked included, but are
-  judged only after the first collect after an unlock that returns fewer
-  than `max` messages (§12.2), as `B` is, so that an `hs.resp` waiting in
-  the vault's own mailbox is processed first. In that write the vault
+  judged only at the end of the batch in which the unlock's drain
+  completes ((0.100.6) §12.2 "The unlock's drain"), as `B` is, so that an
+  `hs.resp` waiting in the vault's own mailbox is processed first. In that write the vault
   starts a reconnect (§6.6) naming its current epoch (after a demotion,
   the one §3.4.1 names), and from then on it starts no rekey with the
   peer under that same current epoch.
@@ -11732,7 +11749,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | R29-T3 ((0.88.2) a rekey `hs.init` answered once; a duplicate `hs.fin` ignored) | §6.5 | r29_t1_test.go: TestR29DuplicateRekeyInitAnsweredOnce, TestR29RedeliveredFinIsIgnored |
 | RK1 ((0.90.0) as built: the reconnect after a demotion, its guard, `rekey_replaced_by_reconnect`, `B` from the queued `hs.fin`, rekey answers holding no reconnect) | §3.4.2 RK1; §6.3.1; §6.5; §6.6 "Between two persons" | r29_oldcopy_test.go: TestR29DemotedHoldsMessagesUntilNewEpoch, TestR29DemotedNoSecondReconnectWhilePending; r29_review4_test.go: TestR29ReconnectNamingKeepsPendingReconnect, TestR29ReconnectNamingPendingBeforeTokenCheck; (0.90.6) the gap once noted here (`rekey_replaced_by_reconnect` and a rekey answer not holding the reconnect) is closed: r29_rk1_test.go: TestR29RK1RekeyReplacedByReconnect, TestR29RK1RekeyAnswerHoldsNoReconnect, TestR29RK1BFromTheQueuedFin |
 | (0.90.6) relay.address.update refused until rule U | §3.4.1 rule U, A5; §10.2 | relayupdate_refused_test.go: TestRelayAddressUpdateRefusedFromEveryPeer, TestRelayAddressUpdateResendAuditedOnce, TestRelayAddressUpdateFromOldCopyRedirectsNothing (tests with vettid-vault #246, #247) |
-| (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged after the first short collect; at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
+| (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged at the unlock's drain ((0.100.6) §12.2); at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
 | (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
 
 ### 6.4 Connections and invitations
@@ -32264,6 +32281,27 @@ check. A held vault may still be locked by any trigger of §12.3.
   4. drain the outbox;
   5. start collecting;
   6. renew the lease while unlocked (§11.1).
+- (0.100.6) **The unlock's drain.** It completes in the first batch
+  after which:
+  - every mailbox the vault collects from (§3.4.1 "Order of
+    processing": a vault's own old mailbox while RK14 collects it, a
+    pending relay key's new one) has returned a long-poll collect,
+    started after the unlock, with fewer than `max` messages; a mailbox
+    answered `mailbox_unknown`, or whose collects RK14 has ended, leaves
+    the set; and
+  - every message those mailboxes returned that was deposited before
+    the earliest of their collected-to times (§3.4.1) has been
+    processed.
+
+  It is a fixed boundary: messages deposited later, and later full
+  collects, do not move it. A vault that collects over a WebSocket (a
+  development option, RELAY-PROTOCOL §6.4; the enclave uses the
+  long-poll) first makes that collect over the long-poll, with `wait`
+  = 0, since a WebSocket batch never shows a drain. A message leased to
+  a session before the unlock and not acked comes back one visibility
+  timeout later (RELAY-PROTOCOL §6.3) and may arrive after the drain: a
+  residual, as before 0.100.6. A rule judged at the drain (`B`, §6.3.1
+  "The rekey fallback", §3.4.1 S9) is judged at the end of that batch.
 
 #### 12.2.1 Shared connections (0.27.2, as built)
 
