@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.4
-date: 2026-12-09
+version: 0.100.5
+date: 2026-12-10
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,57 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.5: erratum, 2026-12-10, for the owner's approval (the blind
+    pair's rounds 2 and 3 on vettid/vettid-vault#354, Ground Control
+    #25312, #25343; revised after rounds 1 to 3 of the lead's blind pair on
+    vettid/vettid.org#738). §3.4, `connection.rotation.resolve`, new
+    "The proposed kept chain": the resolve builds, without changing the
+    connection, the chain Q would keep. If Q followed the chosen
+    statement, its chain stays; if it followed the other, the prefix
+    through the conflict's `old_ik` and the chosen statement; if
+    it followed neither, its chain, a verified seen path from its
+    current `ik` to `old_ik` (exactly one admissible successor at each
+    step, identical copies counted once, two distinct admissible ones a fork, the walk stopping at `old_ik`)
+    and the chosen statement. Admissible: links join, no key twice, no
+    key rejected before or by this resolve; the reason is the first
+    failing step's. New "Transitive rejection": the
+    dropped successor is rejected, keys reachable from it only when
+    reachable exclusively through it, independence never through an
+    earlier-rejected key; computed before any write, so the
+    relay-provenance check can use it on a chain that is not admissible;
+    a seen link from a rejected key leaves the seen set only at a
+    successful commit; earlier rejections stay; one classification
+    feeds the relay-provenance and epoch-signer checks. New "Order":
+    the earlier answers (nothing written); build and check (no change); the 0.100.3 relay-provenance check,
+    whose relay fork takes precedence; if not admissible, `not_found`,
+    nothing changed, the suspension kept, audited
+    `identity.rotate_resolve_refused` with a reason (`no_path`, `fork`,
+    `repeat`, `rejected`) and the conflict's feed item replaced in the
+    same write (both fingerprints stay available; an app shows the
+    refusal on its conflict screen); otherwise one write commits the
+    chain (`ik` and `kem` together), the rejections, the seen-set
+    removals, the dropped statement's record and the epoch
+    classification. New "Added links": not followed one by one, the
+    per-link rules do not run, no handshake restarts of their own. The
+    way on, here and in the older sentence: remove
+    the connection on both sides and connect again with a new invitation
+    and safety code (§6.4 "Already connected"), also in §3.4.1 S1.
+    §3.4.1: Terms
+    "rejected" and "Epochs at a resolve" point to it and classify
+    against the committed chain. §10.4: the resolve row's `not_found`
+    when the proposed kept chain is not admissible. §10.8 and §10.9:
+    `identity.rotate_resolve_refused` (audit and feed item, priority
+    `high`). New member-facing text (NEW, for wording approval with the
+    app PRs): the refused resolve's feed item, "<connection name>'s key
+    change couldn't be confirmed. The connection stays paused. Check
+    with <connection name> that you chose the fingerprint their app
+    shows. If you did, don't choose the other one: you and <connection
+    name> each remove the connection, then connect again with a new
+    invitation and check the safety code." The relay fork's feed item
+    also replaces a refused resolve's (rule C, "Relay links"); the
+    refusal's item carries the two candidates (§10.8). New residual: an
+    epoch on an added seen path is treated as from before the split. Needs a vault release; the apps render the new feed item
+    (app PRs).
   - 0.100.4: erratum, 2026-12-09, for the owner's approval. The lead's
     ruling on the split found by the random pair (al-cal's traces, 11
     seeds in 10,000 runs; Ground Control #25251, #25254) and the owner's
@@ -5938,8 +5989,117 @@ sig_new = Ed25519(new_ik, "vettid/vms/2/rotate" || m)
   (answered `{}`, or `not_found` when the connection has no conflict,
   `new_ik` is neither candidate, or a relay fork is recorded, (0.100.3)
   one the resolve itself records included, §3.4.1 "Epochs at a
-  resolve"), which keeps that successor and drops the
-  other; or they reconnect with a new invitation and safety code (§6.4).
+  resolve", or (0.100.5) the proposed kept chain is not admissible,
+  below), which keeps that successor and drops the
+  other; or they remove the connection on both sides and connect again
+  with a new invitation and safety code (§6.4 "Already connected").
+  (0.100.5) **The proposed kept chain.** The resolve builds, without
+  changing the connection, the chain Q would keep:
+  - **Q followed the chosen statement.** Q's chain as it is: its tip and
+    the links Q followed after the chosen statement are kept.
+  - **Q followed the other statement.** Q's chain through the conflict's
+    `old_ik`, then the chosen statement. (Every link Q followed after
+    `old_ik` continues the dropped line, so none of it is kept; should a
+    followed key equal the chosen `new_ik`, the chain fails `repeat`.
+    Links from the chosen `new_ik` that Q kept as seen stay seen, and are
+    followed later as §3.4's chain rules say.)
+  - **Q followed neither** (the conflict's `old_ik` is Q's current `ik`,
+    or was reached only through links Q kept as seen, §3.4.1 rule C).
+    Only here does Q need a path: Q's chain, then a verified seen path
+    from Q's current `ik` to the conflict's `old_ik` (empty when `old_ik`
+    is the current `ik`), then the chosen statement. At each step of the
+    path Q's retained links must hold exactly one admissible successor
+    (for the walk, a successor is admissible unless its `new_ik` is the
+    dropped `new_ik` or was rejected by an earlier resolve; this
+    resolve's rejections are checked on the built chain, reason
+    `rejected`); identical copies of one statement count once, and two
+    distinct admissible successors at a step before `old_ik` are an
+    unresolved fork. The walk stops at `old_ik`, before its competing
+    successors: there the member's choice selects the successor.
+
+  The proposed chain is **admissible** when adjacent links join (each
+  link's `old_ik` equals the previous link's `new_ik`), no key occurs on
+  it twice, and no key on it was rejected by an earlier resolve or is
+  rejected by this one ("Transitive rejection", below). A chain that is
+  not admissible has the reason of its first failing step: `no_path`
+  (no retained link continues the path), `fork` (two distinct admissible
+  continuations), `repeat` (a key already on the chain) or `rejected` (a
+  rejected key).
+
+  **Transitive rejection.** Using its followed links and the seen links
+  it retains, Q finds the keys reachable through the dropped successor,
+  and those reachable independently through the kept line. The kept
+  line here is Q's chain through the conflict's `old_ik` (all of Q's
+  chain when Q followed neither statement), the seen path step 1 built,
+  as far as it got, and the chosen `new_ik`. The classification is
+  computed from the evidence before any write, so step 2 can use it
+  even when the proposed chain is not admissible; step 2 uses no link that
+  step 1 did not reach. A key is reachable independently only
+  through links whose path passes through neither a key rejected by an
+  earlier resolve nor the newly dropped successor; earlier rejections
+  never give independence. A seen path can establish independence
+  without becoming followed. The dropped `new_ik` is rejected; a key
+  reachable from it is newly rejected only when it is reachable
+  exclusively through it. Every earlier rejection is kept, and the
+  dropped statement is recorded apart from the later links of its line
+  (a later copy of it is refused, below). In the successful commit
+  (step 4), and only there, a seen link whose `old_ik` is rejected is
+  removed from the seen set. This one classification feeds both checks of §3.4.1
+  "Epochs at a resolve": the relay-provenance check and the epoch
+  signers (Terms, "rejected").
+
+  **Order.** The resolve:
+  0. answers `forbidden` to a desktop or an agent, and `not_found` when
+     the connection has no conflict, `new_ik` is neither candidate, or a
+     relay fork is recorded; nothing is written;
+  1. builds and checks the proposed kept chain, which changes nothing;
+  2. runs the relay-provenance check of §3.4.1 "Epochs at a resolve"
+     (0.100.3), whose relay-fork outcome takes precedence over the rest;
+  3. if the proposed chain is not admissible, answers `not_found`,
+     changes nothing else and keeps the suspension: in one write it
+     audits `identity.rotate_resolve_refused` (`ref` with the reason,
+     §10.9) and replaces the conflict's feed item (or an earlier
+     refusal's), as the relay-fork case does, with that entry's (§10.8),
+     which says (NEW, for wording approval with the app PRs)
+     "<connection name>'s key change couldn't be confirmed. The
+     connection stays paused. Check with <connection name> that you
+     chose the fingerprint their app shows. If you did, don't choose
+     the other one: you and <connection name> each remove the
+     connection, then connect again with a new invitation and check the
+     safety code." Both candidates' key
+     fingerprints stay available to the member's apps while the conflict
+     remains, so a later resolve can be tried. An app should show the
+     refusal on its conflict screen, not only in the feed (a note for
+     ANDROID-PLAN.md and IOS-PLAN.md). The members' way on, if the
+     fingerprints still don't match, is to remove the connection on both
+     sides and connect again with a new invitation and safety code (§6.4
+     "Already connected");
+  4. otherwise commits, in one write, the kept chain (its tip's `new_ik`
+     and `new_kem` become the stored `ik` and `kem` together), the
+     rejections, the removals from the seen set and the dropped
+     statement's record, and the classification of P's epochs
+     by §3.4.1 "Epochs at a resolve", made against the committed chain,
+     the added links included.
+
+  **Added links.** The links the commit adds to Q's chain (a seen path
+  and the chosen statement) become followed links
+  (§3.4.1 Terms) without being followed one by one: the per-link rules
+  of §3.4.1 ("Epochs after an `ik` link", "Pending epochs at a link")
+  do not run for them. The conflict's suspension has already abandoned
+  every pending epoch of Q's with P (§6.3.1, H5), so the commit finds
+  none. The epochs Q abandoned while pending, like its other epochs of
+  P, are classified in the commit write by "Epochs at a resolve"
+  (rejected, or from before the split with the kept-line cut-off, or
+  neither, staying abandoned); none is demoted from the start, and
+  R29-K9 does not run for them at the resolve. The added links cause no
+  handshake restarts of their own; H5 applies once, for the resolve's
+  final identity change, within the existing resolve rules. *Residual:*
+  an epoch signed by a key on an added seen path and set up after that
+  link's message is not demoted by position; it is treated as from
+  before the split (kept-line cut-off), so a copy holding that older
+  key can send as P until the cut-off, as §3.4's residual says for the
+  conflict's `old_ik`.
+
   A desktop or an agent is answered `forbidden`. (0.69.1) The rule applies
   to every statement a receiver checks, whether it arrives in
   `identity.rotate` or in the `rotations` of a reconnect `hs.init` or
@@ -5996,7 +6156,8 @@ these rules hold against anyone but the relay and its host (§13.5).
   message carries, each checked by rule C and resolved as in §3.4);
   **ancestor** (the `old_ik` of a followed link); **rejected** (the
   `new_ik` of a statement dropped at `connection.rotation.resolve`, §3.4,
-  or any `ik` reached only through one); **unknown** (any other).
+  or any `ik` reached only through one, (0.100.5) as §3.4 "Transitive
+  rejection" finds it); **unknown** (any other).
 - **Epoch signer.** Q records with each epoch of P the P-side `ik` that
   signed its handshake and the position of the message that established
   it at Q.
@@ -6181,9 +6342,10 @@ demoted: a later message under it is fork evidence and Q suspends, with
 K9's audit entry. S5 drops an honest P's open answers at its rotation, so
 an honest P never sends under it.
 
-(0.100.3) **Epochs at a resolve.** In the write of
-`connection.rotation.resolve` (§3.4, rule C), before it changes anything
-else, Q checks the relay key it has on record for P. With each relay key
+(0.100.3) **Epochs at a resolve.** At `connection.rotation.resolve`
+(§3.4, rule C), (0.100.5) after building the proposed kept chain (§3.4
+"Order", step 1), which changes nothing, and before it changes anything,
+Q checks the relay key it has on record for P. With each relay key
 it follows, by an update (§3.4.2 RK5) or by a reconnect's `relay_links`
 (RK8), Q records the follow's **provenance**: the epoch signer of the
 epoch the message traveled under or established, and the `ik` its
@@ -6192,17 +6354,22 @@ under, RK5). The provenance is kept with the relay key while
 it is on record, across a restart and whatever earlier relay keys are
 pruned. If the provenance of the relay key on record is rejected by this
 resolve (the signer, or the `ik` reached, is the dropped key or reached
-only through it), or the key was followed and has no recorded provenance
+only through it, (0.100.5) by §3.4 "Transitive rejection"), or the
+key was followed and has no recorded provenance
 (a record from before 0.100.3), Q cannot tell which mailbox is P's. In
-that write Q then **records a relay fork** (rule C, "Relay links":
+one write Q then **records a relay fork** (rule C, "Relay links":
 audited `connection.fork_suspected` with `ref` = `relay`, whose feed item
-replaces the conflict's), answers `not_found`, and changes nothing else;
+replaces the conflict's or a refused resolve's, §3.4 "Order"), answers `not_found`, and changes nothing else;
 the exit is a new invitation, and a later resolve is answered `not_found`
 as while any relay fork is recorded. The relay key Q took at connect has
-no follow and needs no provenance. Otherwise, in
-the same write, Q classifies **every** epoch record of P it keeps
+no follow and needs no provenance. (0.100.5) Otherwise, if the proposed
+kept chain is not admissible, the resolve answers `not_found` as §3.4
+"Order" step 3 says. Otherwise, in the write that commits the kept chain
+(step 4), Q classifies **every** epoch record of P it keeps
 (current, earlier, pending, abandoned while pending, demoted, destroyed,
-or kept only as history) by its epoch signer (Terms):
+or kept only as history) by its epoch signer (Terms), against the
+committed chain, the added links included (an `ik` on an added seen path
+is then an ancestor of the conflict's `old_ik`):
 - **Rejected epochs.** An epoch whose signer is **rejected** (Terms: the
   dropped `new_ik`, or any `ik` reached only through it) is marked
   **rejected at resolve**. The mark is kept with the record, across a
@@ -6590,7 +6757,8 @@ as seen too (§3.4.2 RK12).
   (§6.6 "Fork detection", `connection.fork_suspected` with `ref` =
   `relay`). While a relay fork is recorded, `connection.rotation.resolve`
   answers `not_found`, also if an identity conflict is recorded too, and
-  the feed item says (NEW, for wording approval with the app PRs) "<connection name> may be
+  the feed item, which replaces the conflict's or a refused resolve's
+  (§3.4 "Order"), says (NEW, for wording approval with the app PRs) "<connection name> may be
   running from two copies of its data. The connection is paused. Ask
   <connection name> to replace their vault's keys first, then connect
   again with a new invitation." The only exit is a new invitation.
@@ -6854,7 +7022,8 @@ each recipient Q).
   of P's), and the suspension stands (#20719). S1's end does not make
   it `stale` or replaceable. Suspended for an identity conflict (rule
   C), its §3.4 exits stand: the member's `connection.rotation.resolve`,
-  or a new invitation with the safety code (§6.4); if the resolve keeps
+  or removing the connection on both sides and connecting again with a
+  new invitation and safety code (§6.4 "Already connected"); if the resolve keeps
   the connection, it is marked `stale` there, and the member is told as
   for any stale connection, with `connection.stale`'s feed item, not
   S9's (#20787 item 3, #20889). Suspended as a fork (§6.6 "Fork
@@ -15580,7 +15749,7 @@ device belongs to the unlock it ends.
 | `connection.get` | `{connection_id}` | `<connection>` |
 | `connection.update` | `{connection_id, version, alias?, note?, tags?, favorite?, archived?}` (at least one) | `{version}` |
 | `connection.remove` | `{connection_id}` | `{}` |
-| `connection.rotation.resolve` (0.33.0, release R; the holder only) | `{connection_id, new_ik}` | `{}`: keeps that successor of the connection's identity key and drops the other, which is remembered (§3.4); `not_found` when the connection has no conflict, `new_ik` is neither candidate, or a relay fork is recorded ((0.100.3) one the resolve itself records included, §3.4.1 "Epochs at a resolve"); `forbidden` to a desktop or an agent |
+| `connection.rotation.resolve` (0.33.0, release R; the holder only) | `{connection_id, new_ik}` | `{}`: keeps that successor of the connection's identity key and drops the other, which is remembered (§3.4); `not_found` when the connection has no conflict, `new_ik` is neither candidate, or a relay fork is recorded ((0.100.3) one the resolve itself records included, §3.4.1 "Epochs at a resolve"), or (0.100.5) the proposed kept chain is not admissible (§3.4); `forbidden` to a desktop or an agent |
 | `connection.removed` (V↔V) | — | `{}` |
 | `connection.event` | — | `{connection_id, event: "added" \| "removed" \| "stale" \| "rekeyed" \| "reconnected" \| "failed" \| "profile", pending_id?, reason?}`; `profile`: the connection's shared profile changed (§10.8); `failed`: an outgoing request ended without a connection other than by its member's decline (§6.4, 0.10.4); `reason`, with `failed`: `declined` when the peer declined (0.10.5), absent for an expiry or an aborted handshake; (0.90.0) with `stale`: `relay_moved` when both sides' rotated mailboxes ended before either reached the other (§3.4.2 RK14), absent otherwise; `pending_id` with `added` on the inviter's side names the request it came from (on the accepter's side `connection_id` is the accept's) |
 | `block.add` | `{connection_id \| pending_id, note?}` (exactly one of the ids) | `{block_id}` |
@@ -18856,6 +19025,11 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `vault.pin_changed` (a `pin.change` applied, §11.14.9; no `ref`),
   `identity.rotate_resolved` (`connection_id`, `ref` = the accepted
   key's fingerprint; §3.4, `connection.rotation.resolve`),
+  (0.100.5) `identity.rotate_resolve_refused` (`connection_id`, `ref` =
+  `<fingerprint>:<reason>`, the fingerprint of the `new_ik` the member
+  chose, reason `no_path`, `fork`, `repeat` or `rejected`: a resolve
+  answered `not_found` because the proposed kept chain is not
+  admissible, §3.4; also a feed item, §10.8),
   `device.unlinked_sent` (`ref` = `transfer_id`: a transfer's held
   `device.unlinked{transferred}` notice was sent, §11.14.10),
   `connection.request.approved` and `connection.request.declined`
@@ -19354,7 +19528,10 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   attempts were used), `recovery.counter_unavailable` (priority
   `urgent`), `identity.rotation_failed` (priority `high`, `ref` =
   `recovery`, or the `transfer_id` after a transfer) and `identity.rotate_conflict` (priority `high`,
-  `connection_id`) (§11.14.11), (0.72.0) `connection.fork_suspected`
+  `connection_id`) (§11.14.11), (0.100.5) `identity.rotate_resolve_refused`
+  (priority `high`, `connection_id`, with the conflict item's two
+  candidates; it replaces the conflict's item or
+  an earlier refusal's, §3.4 "Order"), (0.72.0) `connection.fork_suspected`
   (priority `high`, `connection_id`, or (0.90.6) `device_id` for a
   device's relay conflict, §3.4.1 rule C; §6.6; no feed item for
   `connection.restored_reconnect`), (0.50.0; needs a vault release)
