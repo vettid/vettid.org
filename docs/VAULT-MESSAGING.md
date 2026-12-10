@@ -37,8 +37,7 @@ changelog:
     "The proposed kept chain": the resolve builds, without changing the
     connection, the chain Q would keep. If Q followed the chosen
     statement, its chain stays; if it followed the other, the prefix
-    through the conflict's `old_ik`, the chosen statement and any
-    continuous admissible followed suffix from the chosen `new_ik`; if
+    through the conflict's `old_ik` and the chosen statement; if
     it followed neither, its chain, a verified seen path from its
     current `ik` to `old_ik` (exactly one admissible successor at each
     step, identical copies counted once, two distinct ones a fork) and
@@ -5986,8 +5985,10 @@ sig_new = Ed25519(new_ik, "vettid/vms/2/rotate" || m)
   - **Q followed the chosen statement.** Q's chain as it is: its tip and
     the links Q followed after the chosen statement are kept.
   - **Q followed the other statement.** Q's chain through the conflict's
-    `old_ik`, then the chosen statement, then any continuous admissible
-    suffix of followed links from the chosen `new_ik`.
+    `old_ik`, then the chosen statement. (Every link Q followed after
+    `old_ik` continues the dropped line, so none of it is kept; links
+    from the chosen `new_ik` that Q kept as seen stay seen, and are
+    followed later as rule C says.)
   - **Q followed neither** (the conflict's `old_ik` is Q's current `ik`,
     or was reached only through links Q kept as seen, §3.4.1 rule C).
     Only here does Q need a path: Q's chain, then a verified seen path
@@ -6040,14 +6041,16 @@ sig_new = Ed25519(new_ik, "vettid/vms/2/rotate" || m)
      by §3.4.1 "Epochs at a resolve", made against the committed chain,
      the added links included.
 
-  **Added links.** The links the commit adds to Q's chain (a seen path,
-  the chosen statement and the suffix after it) become followed links
+  **Added links.** The links the commit adds to Q's chain (a seen path
+  and the chosen statement) become followed links
   (§3.4.1 Terms) without being followed one by one: the per-link rules
   of §3.4.1 ("Epochs after an `ik` link", "Pending epochs at a link")
   do not run for them. Instead, in the commit write, any pending epoch
   of Q's with P whose `sig_R` was made by a key now strictly behind the
-  tip is abandoned, as "Pending epochs at a link" does (one that
-  "Epochs at a resolve" marks rejected takes that rule instead), and
+  tip is abandoned, as "Pending epochs at a link" does, and is
+  demoted from the start; R29-K9 does not run for it, and no carrying
+  message keeps it (one that "Epochs at a resolve" marks rejected takes
+  that rule instead), and
   Q's current epochs are classified by "Epochs at a resolve".
 
   A desktop or an agent is answered `forbidden`. (0.69.1) The rule applies
