@@ -45,6 +45,7 @@
  * failed send gives it up, with an audit entry that says so and why; only
  * then does the marker go.
  */
+import { createHash } from 'node:crypto';
 import type { DynamoDBRecord, DynamoDBStreamEvent } from 'aws-lambda';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
@@ -222,17 +223,19 @@ async function settleOwed(m: MemberItem): Promise<boolean> {
   }
   /**
    * Giving up is final: the decision is written first (`notice_pending:
-   * 'given_up'` and why), so that no later run mails the change; then the
-   * audit entry, then the marker goes. A failure after the decision is
-   * tried again from it: the audit entry, at worst twice.
+   * 'given_up'`, why and when), so that no later run mails the change; then
+   * the audit entry, then the marker goes. A failure after the decision is
+   * tried again from it; the audit entry has the decision's time and a key
+   * of the change, so it is written once however often that happens.
    */
-  const gaveUp = async (why: { reason: string; error?: string }) => {
-    await audit('system', 'member.name_change_not_mailed', guid, { ...ids, reason: why.reason, ...(why.error ? { error: why.error } : {}) });
+  const gaveUp = async (why: { reason: string; error?: string; at?: string }) => {
+    const once = why.at ? { at: why.at, key: createHash('sha256').update(`name_change_not_mailed|${guid}|${ids.vault_id}|${ids.seq}`).digest('hex').slice(0, 12) } : undefined;
+    await audit('system', 'member.name_change_not_mailed', guid, { ...ids, reason: why.reason, ...(why.error ? { error: why.error } : {}) }, once);
     await noteApplied(guid, of, 'REMOVE name_change_applied.notice_pending, name_change_applied.given_up');
     return true;
   };
   const giveUp = async (reason: 'rejected' | 'send_failed' | 'no_address', error?: string) => {
-    const why = { reason, ...(error ? { error } : {}) };
+    const why = { reason, ...(error ? { error } : {}), at: new Date(Date.now()).toISOString() };
     await noteApplied(guid, of, 'SET name_change_applied.notice_pending = :g, name_change_applied.given_up = :why', { ':g': 'given_up', ':why': why });
     return gaveUp(why);
   };

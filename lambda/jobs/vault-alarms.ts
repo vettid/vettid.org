@@ -289,14 +289,19 @@ const fields = (d: Done): Done => ({
   ...(d.audited === true ? { audited: true } : {}),
 });
 
+/** The further of two outcomes of one alarm: an audited one over one that is not. */
+const further = (a: Done | undefined, b: Done | undefined): Done | undefined => (a?.audited ? a : b?.audited ? b : (a ?? b));
+
 /**
- * What became of an alarm: its record, or, where writing that failed, what
- * its owed entry keeps instead (`kept` false: the record is still to be
- * written, and until then the alarm stays owed).
+ * What became of an alarm, as far as it got: its record, merged with what
+ * its owed entry keeps where writing the record failed. `kept`: the record
+ * covers that (else it is still to be written, and until then the alarm
+ * stays owed).
  */
 async function doneBefore(vaultId: string, alarmId: string): Promise<(Done & { kept: boolean }) | undefined> {
-  const sent = (await ddb.send(new GetCommand({ TableName: table.ratelimits(), Key: { key: sentKey(vaultId, alarmId) }, ConsistentRead: true }))).Item as Done | undefined;
-  if (sent) return { ...fields(sent), kept: true };
+  const sentItem = (await ddb.send(new GetCommand({ TableName: table.ratelimits(), Key: { key: sentKey(vaultId, alarmId) }, ConsistentRead: true }))).Item as Done | undefined;
+  const sent = sentItem ? fields(sentItem) : undefined;
+  if (sent?.audited) return { ...sent, kept: true };
   const owed = (
     await ddb.send(
       new GetCommand({
@@ -308,7 +313,8 @@ async function doneBefore(vaultId: string, alarmId: string): Promise<(Done & { k
       }),
     )
   ).Item?.[owedName(vaultId, alarmId)] as Owed | undefined;
-  return owed?.done ? { ...fields(owed.done), kept: false } : undefined;
+  const done = further(sent, owed?.done ? fields(owed.done) : undefined);
+  return done ? { ...done, kept: done === sent } : undefined;
 }
 
 /** A write after something that cannot be taken back: logged when it fails, as a retry would do that again. */
@@ -346,10 +352,17 @@ async function recordDone(vaultId: string, alarmId: string, done: Done): Promise
   return false;
 }
 
-/** No longer owed, once what became of it is recorded (from `done`, what its owed entry kept, if need be). */
-async function release(vaultId: string, alarmId: string, done?: Done): Promise<boolean> {
-  const sent = (await ddb.send(new GetCommand({ TableName: table.ratelimits(), Key: { key: sentKey(vaultId, alarmId) }, ConsistentRead: true }))).Item;
-  if (!sent && done && !(await recordDone(vaultId, alarmId, done))) return false;
+/**
+ * No longer owed, once its record covers what became of it. Only under the
+ * vault's lock, from a fresh read (never from what a scan saw: a run may
+ * have kept an outcome in the entry since). Writes the record from what the
+ * entry keeps if need be; with no outcome at all, or a record that cannot
+ * be written, the alarm stays owed. Whether it is no longer owed.
+ */
+async function release(vaultId: string, alarmId: string): Promise<boolean> {
+  const done = await doneBefore(vaultId, alarmId);
+  if (!done) return false;
+  if (!done.kept && !(await recordDone(vaultId, alarmId, fields(done)))) return false;
   await unowe(vaultId, alarmId);
   return true;
 }
@@ -504,7 +517,7 @@ async function notice(row: AlarmRow, alarmId: string, onRow: boolean): Promise<'
   const day = dayOf(Math.floor(Date.now() / 1000));
   const before = await doneBefore(vaultId, alarmId);
   if (before?.audited && !onRow) {
-    await release(vaultId, alarmId, before.kept ? undefined : fields(before));
+    await release(vaultId, alarmId);
     return 'claimed_elsewhere';
   }
 
@@ -513,7 +526,8 @@ async function notice(row: AlarmRow, alarmId: string, onRow: boolean): Promise<'
     const { mailed, reason, error } = done;
     if (!done.audited) {
       await audit('system', 'vault.alarm_email', row.user_guid ?? '', { vault_id: vaultId, kind, alarm_id: alarmId, mailed, ...(reason ? { reason } : {}), ...(error ? { error } : {}) });
-      kept = (await recordDone(vaultId, alarmId, { ...fields(done), audited: true })) || kept;
+      // A record without the audit does not cover this.
+      kept = await recordDone(vaultId, alarmId, { ...fields(done), audited: true });
     } else if (!kept) {
       kept = await recordDone(vaultId, alarmId, fields(done));
     }
@@ -576,7 +590,10 @@ async function workWaiting(row: Waiting): Promise<boolean> {
     if (!id) return false;
     // An owed alarm is mailed from what was owed when no row names it any more.
     const out = await handleAlarm(row.vault_id, id, row.owed ? (row as AlarmRow) : undefined, row.owed === true);
-    if (row.owed && out === 'claimed_elsewhere') return release(row.vault_id, id, row.done);
+    if (row.owed && out === 'claimed_elsewhere') {
+      // Under the lock, from a fresh read: not from the scan's copy of the entry.
+      return (await withLock(lockKey(row.vault_id), () => release(row.vault_id, id))) === true;
+    }
     if (out === 'busy' && !row.owed) {
       // Left pending: owed, from the row as it is (the scan does not show whose it is).
       const live = await readRow(row.vault_id);

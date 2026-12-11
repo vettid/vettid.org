@@ -22,8 +22,8 @@ export class FakeDdb {
   readonly stream: Item[] = [];
   /** Return true for a call to fail it. */
   fail: (c: Call) => boolean = () => false;
-  /** Runs before a call is evaluated (a concurrent writer). */
-  before: (c: Call) => void = () => undefined;
+  /** Runs before a call is evaluated (a concurrent writer); a promise it returns is awaited first. */
+  before: (c: Call) => void | Promise<unknown> = () => undefined;
   pageSize = 100;
 
   constructor(private readonly keys: Record<string, string>, private readonly streamOf: string) {
@@ -41,12 +41,15 @@ export class FakeDdb {
       ddb.on(cmd).callsFake((i: any) => {
         const c: Call = { op, table: i.TableName, input: i };
         this.calls.push(c);
-        this.before(c);
-        if (this.fail(c)) throw boom();
-        const t = this.tables.get(i.TableName);
-        if (!t) throw err('ResourceNotFoundException', i.TableName);
-        const key = (i.Key ?? i.Item)?.[this.keys[i.TableName]];
-        return f(i, t, key);
+        const go = () => {
+          if (this.fail(c)) throw boom();
+          const t = this.tables.get(i.TableName);
+          if (!t) throw err('ResourceNotFoundException', i.TableName);
+          const key = (i.Key ?? i.Item)?.[this.keys[i.TableName]];
+          return f(i, t, key);
+        };
+        const waits = this.before(c);
+        return waits instanceof Promise ? waits.then(go) : go();
       });
     const check = (i: any, row: Item | undefined) => {
       if (i.ConditionExpression && !evaluate(i.ConditionExpression, row ?? {}, i)) throw err('ConditionalCheckFailedException');
