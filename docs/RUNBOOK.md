@@ -80,27 +80,35 @@ they start and when they end; staging has the alarms without a recipient.
 
 | Alarm `vettid-org-…` | Means |
 |---|---|
-| `job-silent-<job>` | No finished run of a scheduled task: an error, a timeout, throttling, a disabled schedule, or a run that could not do part of its work (a vault's queue refused a message, a release notice could not be emailed, the release log could not be read). The five-minute tasks (`vault-attempts`, `cleanup-start-over`) after 20 minutes or a little more, the fifteen-minute ones (`verifications`, `cleanup-requests`) after an hour, the daily ones (`cleanup-daily`, `vault-notices`) after 26 hours. |
+| `job-silent-<job>` | No finished run of a scheduled task: an error, a timeout, throttling, a disabled schedule, or a run that could not do part of its work (a vault's queue refused a message, a release notice could not be emailed, the release log could not be read). The five-minute tasks (`vault-attempts`, `cleanup-start-over`) after 20 to 30 minutes (29 when one was stopped on staging to try it), the fifteen-minute ones (`verifications`, `cleanup-requests`, `vault-alarms-waiting`, `vault-names-waiting`) after an hour or a little more, the daily ones (`cleanup-daily`, `vault-notices`) after 26 hours. |
 | `job-errors-<job>` | A stream job (`members-stream`, `vault-alarms`, `vault-names`) failed. The stream retries a record 3 times. |
 | `stream-failures` | A stream job gave up on a record: the queue `vettid-org-stream-failures` holds a message. It emails once, however many follow. |
-| `recovery-attempt-notice-failing`, `recovery-cancel-notice-failing` | `vault-attempts` runs, but its emails to members fail (3 of the last 6 runs). |
+| `vault-alarms-waiting`, `vault-names-waiting` | An email about a copied credential or a deleted vault, or a name change, has been waiting on a vault's row for more than half an hour: the stream did not handle it and neither could the 15-minute check. OK when none is waiting. |
+| `recovery-attempt-notice-failing`, `recovery-cancel-notice-failing` | Emails to members about their recovery fail, in `vault-attempts` or while the member's app asks (in 3 of the last 6 five-minute periods). |
+| `request-mail-failing` | A "we have your request" email failed. It is not sent again by itself: "Membership requests", `request-mail-backfill.ts`. |
+| `vault-notices-refused` | SES refused a member's address (or every address) for a release notice. Tried again at each daily run; OK when a run has none. |
 
 A task writes the metric `VettID/Jobs` `JobDone` (dimension `Job`) when a
 run finishes. `job-silent-…` reads its absence, so **a new one is in ALARM
 from its first deploy until the task's first finished run**: minutes, but up
-to a day for the two daily tasks. The pause watcher has its own alarm
+to a day for the two daily tasks. The `…-waiting` and `vault-notices-refused`
+alarms read a count that every run writes, and keep their state between runs. The pause watcher has its own alarm
 (`vault-service-watch-silent`), and the mailing list's sweep alarms on
 errors ("Mailing list").
 
+**The order of a deploy** that changes `lib/vault/access.ts`:
+`VettidOrgVaultStack` first, then `VettidOrgMemberApiStack`. The other way
+round the jobs are refused by the vault account's tables until it follows.
+
 **After a deploy:** set `SINCE` to when the deploy finished, wait 20
-minutes, and look for a run since then of the first four (the daily two: the
+minutes, and look for a run since then of the first six (the daily two: the
 next day, with a `SINCE` less than 24 hours old). Then check that the streams are read: **a stream that is not read
 runs nothing, so no alarm sees it.** Each must be `Enabled`, and its last
 result must not name a problem.
 
 ```bash
 SINCE=2026-12-11T12:10:00Z
-for j in verifications cleanup-requests cleanup-start-over vault-attempts cleanup-daily vault-notices; do
+for j in verifications cleanup-requests cleanup-start-over vault-attempts vault-alarms-waiting vault-names-waiting cleanup-daily vault-notices; do
   echo "$j $(aws cloudwatch get-metric-statistics --namespace VettID/Jobs --metric-name JobDone --dimensions Name=Job,Value=$j \
     --start-time $SINCE --end-time $(date -u +%FT%TZ) --period 60 --statistics Sum --query 'sum(Datapoints[].Sum)')"
 done
@@ -113,19 +121,26 @@ the function named after the job; `cleanup-…` are all `CleanupJob`).
 `AccessDeniedException` on a vault table or queue means the vault account's
 policies lag: deploy `VettidOrgVaultStack`.
 
-**An OK does not say that a member got the email.** These jobs mark a notice
-as taken before they send it. Where a run fails between the two, the next one
-finds it taken, succeeds and sends nothing:
+**What finishes by itself, and what does not.** The jobs record an email
+after it was sent, so a failed run is tried again and loses none; where the
+record itself fails, a member can get an email twice.
 
-- `vault-alarms` and `members-stream`: after any `job-errors-…`, find the
-  failed run in the log and check that member's row and the audit log. The
-  "we have your request" email is only logged when it fails, with no alarm.
-- `vault-notices`: the same, for a run that died rather than one whose email
-  failed. An address that SES refuses raises no alarm: look for
-  `MessageRejected` in its log.
-- `vault-attempts` does not count a failure met while the app itself asks for
-  its recovery's state, so its alarm can stay quiet. It gives up on a notice after 2 to 4 hours and then reads OK:
-  look for `notice abandoned` in its log.
+- `vault-alarms`, `vault-names`: the row keeps its mark (`alarm_pending`,
+  `name_change_pending`) until the work is done. After `job-errors-…` or
+  `stream-failures`, fix the cause; the 15-minute check does the rest.
+  Nothing has to be replayed. While one waits, look at its vault row and the
+  function's log (`vault_id` and the error name). Do not set or remove a mark
+  by hand: every write to a row that has one starts the job.
+- A deleted vault's row stamped `alarm.handled_at` has no mark any more: if
+  the follow-up that removes it gave up, see "Vault attachment sweep".
+- `members-stream`: nothing looks again after the stream's 3 retries. "Your
+  account is ready" and the deletion's confirmation need the replay below;
+  "we have your request" has its own alarm and command (above).
+- `vault-notices`: the next daily run sends what is missing, while the notice
+  is due.
+- The recovery emails are given up after 2 to 4 hours: after one of their
+  alarms, look for `notice abandoned` in the logs of `vault-attempts` and the
+  vault routes. The alarm then reads OK.
 
 **A record the stream gave up on** stays in the stream for 24 hours, and the
 queue's message (kept 14 days) says where; it holds nothing of the record
@@ -141,15 +156,21 @@ IT=$(aws dynamodbstreams get-shard-iterator --stream-arn $STREAM --shard-id $SHA
   --shard-iterator-type AT_SEQUENCE_NUMBER --sequence-number $SEQ --query ShardIterator --output text)
 # Personal data: in memory only. One record; if batchSize is more than 1, read on up to endSequenceNumber.
 (umask 077; aws dynamodbstreams get-records --shard-iterator $IT --limit 1 --query '{Records: Records}' > /dev/shm/records.json)
+# For the two vault jobs, keep only the records the stream would have given them: an invoke skips its filters,
+# and the shard holds every other write to the table. MARK is alarm_pending or name_change_pending.
+(umask 077; jq --arg m $MARK '{Records: [.Records[] | select(.dynamodb.NewImage[$m].BOOL == true)]}' \
+  /dev/shm/records.json > /dev/shm/marked.json && mv /dev/shm/marked.json /dev/shm/records.json)
 ```
 
-Once the cause is fixed, run the job on it again. This skips the stream's
-filters, and it can email a member a second time about a name change. An
-answer with `FunctionError` means that it failed again: keep the message.
+Once the cause is fixed, run the job on it again (for the two vault jobs the
+check has usually done it by then, and the run finds nothing to do). An
+answer with `FunctionError` means that it failed again: keep the message. The
+output goes to a file: `lambda invoke` prints that answer itself, and
+`/dev/stdout` would mix the two.
 
 ```bash
-aws lambda invoke --function-name $FN --cli-binary-format raw-in-base64-out --payload file:///dev/shm/records.json /dev/stdout
-rm /dev/shm/records.json
+(umask 077; aws lambda invoke --function-name $FN --cli-binary-format raw-in-base64-out --payload file:///dev/shm/records.json /dev/shm/out.json)
+cat /dev/shm/out.json; rm /dev/shm/records.json /dev/shm/out.json
 ```
 
 Delete the message only after checking that the work was done (the email in
@@ -1850,7 +1871,8 @@ role's `dynamodb:Scan` statement).
   retries ran out; delete it by hand
   (`aws dynamodb delete-item $P --table-name $T --key '{"vault_id":{"S":"<vault_id>"}}' --condition-expression '#s = :d AND attribute_not_exists(att_sweep_pending)' …`).
   Without `handled_at` the deletion email has not been handled yet
-  (`alarm_pending` set) or was never recorded: see "Vault alarms" in
+  (`alarm_pending` set: the job's 15-minute check takes it up, alarm
+  `vault-alarms-waiting`) or was never recorded: see "Vault alarms" in
   MEMBER-API and the `vault-alarms` function's log first.
 - Never delete objects under another vault's prefix, and never delete a
   row that is not `deleted`.
@@ -2719,11 +2741,12 @@ the vault row; the `VaultNamesJob` Lambda (role
 `invalid`, `too_soon`: one applied change per 30 days, from the member
 row's `name_changed_at`), audits `member.name_change` or
 `member.name_change_refused`, emails the member after an applied change,
-writes `name_change_result` and invokes the account push. A failed run
-puts `name_change_pending` back, so the stream retries; a request stuck
-with `name_change_pending = true` (the stream's retries exhausted) is
-retried by removing the flag and setting it again, in two updates (an
-update that changes nothing makes no stream record). Like the alarm mailer, it has no event source until
+writes `name_change_result`, removes `name_change_pending` in the same
+write, and invokes the account push. A failed run leaves the row as it is;
+the stream retries, and after that the job's own check, every 15 minutes,
+takes up whatever has been pending for more than 10. A request pending for
+more than half an hour raises `vault-names-waiting` ("Background jobs"):
+fix the cause, and leave the flag alone. Like the alarm mailer, it has no event source until
 the vaults stream ARN is in context. No admin route edits names; if one
 is ever added, it must push the snapshot as the job does.
 
