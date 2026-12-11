@@ -21,8 +21,11 @@ changelog:
     `member.name_change_not_mailed`). The daily limit of alarm emails
     counts the alarms mailed, each once. The check reads the table in
     parts from a random one on, works each page as it comes and starts
-    nothing after 75 s; a DynamoDB or SES call of these jobs fails after
-    10 s. The pointer row goes before the vault row, and
+    nothing after 75 s; each try of a DynamoDB or SES call of these jobs
+    waits at most 10 s for an answer. The check owes an alarm before it
+    tries it; what became of an alarm whose record cannot be written is
+    kept in its owed entry. A name change's email given up is marked so
+    first (`notice_pending: "given_up"`). The pointer row goes before the vault row, and
     stays when it names a setup code; a vault row whose record cannot be
     written stays pending. Events about a row without a
     member are audited without `subject`. "Vault release notices": a
@@ -1757,8 +1760,11 @@ parent treats as done, and is not processed twice.
   each on its own. It reads the table in 8 parts (a parallel scan's
   segments), from a random one on, works each page before it reads the
   next, and starts nothing, neither a row nor a page, 75 s after it
-  started; each DynamoDB or SES call of the job fails after 10 s (3
-  tries at most), so a run ends and reports within its 120 s.
+  started. Each try of a DynamoDB or SES call of the job waits at most
+  10 s for an answer (3 tries at most): that bounds a call that hangs,
+  not the whole run. A run that overruns its 120 s anyway is ended by
+  Lambda; its lock expires, and the silent-job alarm sees the missing
+  finished run.
   `VaultNameChangesWaiting` counts the requests still pending after it
   (or not reached) and older than 30 minutes, and one for each part it
   did not read to the end, with an alarm. A lock
@@ -1789,7 +1795,10 @@ parent treats as done, and is not processed twice.
   up: audited as `member.name_change_not_mailed` (`vault_id`, `seq`,
   `reason`: `rejected` or `send_failed`, `error`: the error's name; at
   once, `no_address`, for a member row without one), and only then does
-  the marker go.
+  the marker go. The decision is written first (`notice_pending:
+  "given_up"` with `given_up: {reason, error?}`), so that no later run
+  mails the change even when only the marker's removal fails; a later
+  run then writes the audit entry (at worst twice) and removes it.
 - **Email.** After an applied change the member is emailed with the
   system mailer: "The name on your VettID account was changed from …
   to … in your VettID app; your connections now see it. If this
@@ -3100,10 +3109,16 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   that settles the alarm removes it there last. The check reads that item
   as well as the rows: an owed alarm that no row names any more is mailed
   and audited from what is owed, and no row is touched; one found settled
-  is removed. Lost is only an alarm whose every stream record failed
-  before it could be owed (the ratelimits table refusing that write for
-  the stream's tries: alarm `stream-failures`) and that a newer alarm
-  replaced before the check came round to it. The item holds a few
+  is removed. The check owes an alarm as well, from the row it read
+  under the lock, before it tries it or leaves it pending. When the
+  record of what became of an alarm (`vault-alarm-sent#…`) cannot be
+  written, the owed entry keeps it (`done`), no run mails the alarm
+  again, and it stays owed until the check has written the record. Lost
+  is only an alarm that a newer one replaced before any run owed it:
+  every stream record of it failed first (the ratelimits table refusing
+  that write for the stream's tries: alarm `stream-failures`) or expired
+  unread (the stream more than 24 hours behind), and the check had not
+  come round to it. The item holds a few
   thousand alarms (DynamoDB's 400 KB); past that, runs fail and alarm.
 - **An email SES refuses** (`MessageRejected`, 2.14.2) leaves the alarm
   pending (and owed) and is tried by every check; any other failed send
@@ -3121,6 +3136,9 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   the day is chosen once per run, for the check and the count); further
   alarms are recorded on the row but not mailed. If an email went out and the count could not be written, the
   limit lets one more through: it never holds back an email by mistake.
+  Rollback: the code before 2.14.2 reads only the item's `count`, not
+  the set, so after a rollback on the same UTC day that vault's alarms
+  of that day count from zero, and up to four more can be mailed.
 - **Audit:** `vault.alarm_email` (`vault_id`, `kind`, `alarm_id`,
   `mailed`; when not mailed, `reason`: `rate_limited`, `no_member`,
   `rejected`, `send_failed` (2.14.2, with `error`) or `unknown_kind`). Without a `user_guid` on the row the

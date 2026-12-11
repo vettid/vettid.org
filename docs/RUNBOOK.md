@@ -123,10 +123,13 @@ member API account, `vettid-org-ratelimits` or `vettid-org-staging-ratelimits`):
 
 ```bash
 V=<vault_id>; A=<alarm_id>; RL=vettid-org-ratelimits; NOW=$(date +%s)
-aws dynamodb put-item --table-name $RL --item "{\"key\":{\"S\":\"vault-alarm-sent#$V#$A\"},\"mailed\":{\"BOOL\":false},\"reason\":{\"S\":\"suppressed\"},\"audited\":{\"BOOL\":true},\"expires_at\":{\"N\":\"$((NOW + 30*86400))\"}}"
+# The second write only if the first succeeded and reads back.
+aws dynamodb put-item --table-name $RL --item "{\"key\":{\"S\":\"vault-alarm-sent#$V#$A\"},\"mailed\":{\"BOOL\":false},\"reason\":{\"S\":\"suppressed\"},\"audited\":{\"BOOL\":true},\"expires_at\":{\"N\":\"$((NOW + 30*86400))\"}}" &&
+[ "$(aws dynamodb get-item --consistent-read --table-name $RL --key "{\"key\":{\"S\":\"vault-alarm-sent#$V#$A\"}}" --query 'Item.audited.BOOL' --output text)" = True ] &&
 aws dynamodb update-item $P --table-name $T --key "{\"vault_id\":{\"S\":\"$V\"}}" \
   --update-expression 'SET alarm.handled_at = :now REMOVE alarm_pending' --condition-expression 'alarm.alarm_id = :id AND alarm_pending = :t' \
-  --expression-attribute-values "{\":now\":{\"N\":\"$NOW\"},\":id\":{\"S\":\"$A\"},\":t\":{\"BOOL\":true}}"
+  --expression-attribute-values "{\":now\":{\"N\":\"$NOW\"},\":id\":{\"S\":\"$A\"},\":t\":{\"BOOL\":true}}" &&
+echo suppressed || echo "NOT suppressed: look before trying again"
 ```
 
 Note each in the owner's log: such an alarm has no audit entry. For a
@@ -178,13 +181,15 @@ job below.
   ("A record the stream gave up on"). While one waits, look at its vault row
   and the function's log (`vault_id` and the error name). Do not set or
   remove a mark by hand: every write to a row that has one starts the job.
-  *Lost:* a copied-credential alarm whose stream records all failed before it
-  could be owed (the ratelimits table refusing writes) and that a newer alarm
-  replaced before the check came round: only a replay finds it. The email
+  *Lost:* a copied-credential alarm that a newer alarm replaced before any run
+  owed it: its stream records all failed first (the ratelimits table refusing
+  writes; only a replay finds it) or expired unread (the stream more than 24
+  hours behind: nothing finds it), and the check had not come round. The email
   about a name change whose vault row was deleted before it went out, if the
   member never changes the name again (its `name_change_applied.notice_pending`
-  stays). A name change's email whose record failed twice is sent again only
-  at the member's next name change.
+  stays), and a name change whose records expired unread and whose row went
+  before the check came round. A name change's email whose record failed
+  twice is sent again only at the member's next name change.
 - A malformed marked row (an `alarm_id` that is not a ULID, a `seq` that is
   not a positive integer, a `vault_id` of another form) is never worked on,
   and keeps the waiting alarm on. Only a fault of the host writes one. Find
