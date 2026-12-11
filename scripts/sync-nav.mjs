@@ -92,7 +92,8 @@ function renderMenu(currentPath) {
       continue;
     }
     items.push(`  <span class="nav-menu-group">${item.label}</span>`);
-    for (const c of item.children) items.push(`  ${link(c, currentPath, 'nav-menu-sub')}`);
+    const landing = item.landing ? [{ label: item.landing, href: item.href }] : [];
+    for (const c of [...landing, ...item.children]) items.push(`  ${link(c, currentPath, 'nav-menu-sub')}`);
   }
   return [
     '<div class="nav-menu" id="navMenu">',
