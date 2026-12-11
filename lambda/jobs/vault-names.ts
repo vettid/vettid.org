@@ -35,7 +35,9 @@
  * weeks later: an audit entry or an email twice, not never. What is still lost:
  * the email (or both) of a change whose vault row went, or was replaced by
  * an unmarked one, before a run could finish, if the member never sends
- * another name change: nothing else brings a run for that member.
+ * another name change: nothing else brings a run for that member; and a
+ * request whose stream records expired unread (the stream more than 24
+ * hours behind) and whose row is gone before the check came round.
  *
  * An email SES refuses (`MessageRejected`) is tried again by every check,
  * any other failed send by the stream and then the check, and either holds
@@ -218,12 +220,23 @@ async function settleOwed(m: MemberItem): Promise<boolean> {
     });
     await note('audit', 'SET name_change_applied.audited_at = :now');
   }
-  // The audit entry first: until the marker goes, a failure here is tried again.
-  const giveUp = async (reason: 'rejected' | 'send_failed' | 'no_address', error?: string) => {
-    await audit('system', 'member.name_change_not_mailed', guid, { ...ids, reason, ...(error ? { error } : {}) });
-    await noteApplied(guid, of, 'REMOVE name_change_applied.notice_pending');
+  /**
+   * Giving up is final: the decision is written first (`notice_pending:
+   * 'given_up'` and why), so that no later run mails the change; then the
+   * audit entry, then the marker goes. A failure after the decision is
+   * tried again from it: the audit entry, at worst twice.
+   */
+  const gaveUp = async (why: { reason: string; error?: string }) => {
+    await audit('system', 'member.name_change_not_mailed', guid, { ...ids, reason: why.reason, ...(why.error ? { error: why.error } : {}) });
+    await noteApplied(guid, of, 'REMOVE name_change_applied.notice_pending, name_change_applied.given_up');
     return true;
   };
+  const giveUp = async (reason: 'rejected' | 'send_failed' | 'no_address', error?: string) => {
+    const why = { reason, ...(error ? { error } : {}) };
+    await noteApplied(guid, of, 'SET name_change_applied.notice_pending = :g, name_change_applied.given_up = :why', { ':g': 'given_up', ':why': why });
+    return gaveUp(why);
+  };
+  if (of.notice_pending === 'given_up') return gaveUp(of.given_up ?? { reason: 'send_failed' });
   if (!m.email) return giveUp('no_address');
   try {
     await sendMail(m.email, 'The name on your VettID account was changed', changedMail(`${of.first_name} ${of.last_name}`, `${m.first_name} ${m.last_name}`));

@@ -6,9 +6,11 @@ import { S3Client } from '@aws-sdk/client-s3';
 
 /**
  * A function that must end on its own before its timeout (the mail jobs:
- * lib/stacks/member-api-stack.ts) sets AWS_REQUEST_TIMEOUT_MS: a DynamoDB or
- * SES call that hangs then fails after that long, instead of running into
- * the function's timeout. The SDK tries a call up to 3 times.
+ * lib/stacks/member-api-stack.ts) sets AWS_REQUEST_TIMEOUT_MS: it bounds how
+ * long each try of a DynamoDB or SES call waits for an answer (the SDK tries
+ * a call up to 3 times), not the whole run. A run that overruns anyway is
+ * ended by the function's timeout; its lock expires, and the silent-job
+ * alarm sees the missing finished run.
  */
 export function requestTimeout(): { requestHandler?: { requestTimeout: number; connectionTimeout: number; throwOnRequestTimeout: true } } {
   const ms = Number(process.env.AWS_REQUEST_TIMEOUT_MS);
