@@ -4,7 +4,7 @@ status: draft
 version: 0.1.154
 date: 2026-12-11
 changelog:
-  - 0.1.154: erratum, 2026-12-11 (owner-approved card GC #25793; owner decision b, GC #19650, 2026-11-27). §7 "Signing and the two distributions" records that VettID is never distributed through Google Play: F-Droid proper first, VettID's own F-Droid repository only as its fallback, and direct installs from `https://vettid.org/download/` (0.1.153), all the `foss` APK signed by VettID's own key. What the section says about Play is kept as the record of the decision and applies to no build VettID publishes. No new text.
+  - 0.1.154: erratum, 2026-12-11 (owner-approved card GC #25793; owner decision b, GC #19650, 2026-11-27). §7 "Signing and the two distributions" records that VettID is never distributed through Google Play: F-Droid proper first, VettID's own F-Droid repository only as its fallback, and direct installs from `https://vettid.org/download/` (0.1.153). Production's F-Droid and direct APKs are `fossRelease`; the staging app is `fullStaging`. Whether a direct `full` production APK (Google push) is also published stays open under card GC #19654. What the section says about Play is kept as the record of the decision and applies to no published build; the app's two Play sentences (the "Installed from" explanation, the transfer confirmation) are named as now false and owed a rewording and an app change. No new text here.
   - 0.1.153: erratum, 2026-12-10, **for the owner's approval of the text** (owner-approved card GC #25724; the blind pair on vettid/vettid-android#500). Two gaps in §4. (1) **The update link.** `release_log_update_app` asked for "a link to where this build was installed from" with no label and no addresses. It now has a button, **Get the update** (`release_log_update_app_link`), opening an update source for the build, an address built in: every staging build opens VettID's staging download page; a production build installed by an F-Droid client opens VettID's F-Droid page; any other production build opens VettID's download page on vettid.org. Its addresses are checked when a channel is pinned, and before a change leaves installed builds unable to check the release list, every address they open already serves a newer build that can. When an address cannot be opened, a notice says so (`release_log_update_app_open_failed`). There is no Play branch (owner, 2026-11-27, GC #19650 b). (2) **A refusal while a line reads "Not checked".** A refusal after line 10 was described only with every line "Passed", and neither approved body is true when a line was not checked (line 2 in a build whose channel is not pinned): it now has a body of its own, "The checks that ran passed, but this phone refused the release: <reason>" (`settings_attestation_refused_unchecked_body`), with the same four reasons; the test clauses cover pinned and unpinned builds and each address. IOS-PLAN 0.1.97 takes both. Three new texts.
   - 0.1.152: erratum, 2026-12-10 (the lead's rulings, Ground Control #25605 and its revision after the blind pair on vettid/vettid.org#740, card GC #8503). §4's release log check, "No production build ships without the check": "the release build task" is the Gradle task `:app:checkReleaseLogPinned`, and it fails secure: every production release build depends on it, so a build of an unpinned production fails on any machine and in F-Droid's rebuild, through each variant's `pre<Variant>Build`, and only a non-publishing CI job may skip it, explicitly on its own command line (`-PvettidAllowUnpinnedProduction=true`, never inherited from a properties file or the environment), to test unsigned APKs until the production values land. A new bullet, "CI and the gate": while production is unpinned, CI requires the task's own failure; the pull request that lands the values makes CI require success and removes the exception. IOS-PLAN is unchanged.
   - 0.1.151: 2026-12-03, **for the owner's approval** (owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's decisions of 2026-12-04, GC #23178; VAULT-MESSAGING 0.99.0 §11.10.1 "The release log check", VAULT-RELEASES 0.1.37 §7.1; IOS-PLAN 0.1.93). The app trusts a release manifest only with a valid entry in the release transparency log: a DSSE envelope over the manifest and its Rekor v1 `dsse` entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1, from the first build). The RFC 3161 timestamp is not checked. The attestation screen gains check line 2, "Logged publicly" (the lines after it move down by one; a refusal now comes after line 10). New §4 "The release log check" covers the pinned values and their CI checks, the messages and the tests. No production build ships without it. The attestation screen and "What the phone keeps" show and hold the log, its index and the integrated time. The blind pair's round 1 fixes (vettid/vettid.org#706): the test vectors are marked live or mutation-only, the latter under the synthetic test log key, test manifest key and TrustedRoot of `testdata/release-log/`; tests assert the check's own reason; the v2 `validFor.end` vector only with a v2 profile; the deliberate staging entries the monitor reports are named as expected. The blind pair's round 2 fixes: the synthetic test path is in the test source set only, and CI fails a release or staging APK that contains the synthetic root or keys. The blind pair's round 3 fixes: the CI scan's encodings (raw, SPKI DER, base64, hex), with the positive pins as the real control. Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1 only (revising #8538 a), so no v2 profile, no Ed25519 checkpoint and no v2 vectors; adding a v2 profile later is an app update plus a spec change. (Note: the v2 vectors, the `validFor.end` one included, were dropped with v2 by owner decision #23178. Final pair: a `hashedrekord` entry maps to "could not be checked", and only a `dsse` entry of another `apiVersion` to "Update the app".)
@@ -9244,14 +9244,30 @@ schema for the cache and the request verb belong to the location batch.
 VettID is not distributed through Google Play, now or later. Android
 installs come from F-Droid proper first, from VettID's own F-Droid
 repository only if F-Droid proper cannot take the app, and directly
-from `https://vettid.org/download/` (staging: `/download/staging/`,
-§4 "The release log check", 0.1.153). Each is the `foss` APK signed by
-VettID's own key, which is never given to Google. What this section
-says below about Google Play (Play App Signing, the key Google would
-hold, "Installed from: Google Play (signed by Google)", a transfer
-between a Play install and a VettID-signed one, what can be checked
-about a Play install) is kept as the record of how option (a) was
-chosen, and applies to no build VettID publishes.
+from `https://vettid.org/download/` (§4 "The release log check",
+0.1.153). Production's F-Droid APK and the direct download's update
+are `fossRelease`; the staging app (`com.vettid.app.staging`, from
+`/download/staging/`) is `fullStaging`, as §4 Notification modes, 4
+says. Every one is signed by VettID's own keys, never given to Google.
+**Open (owner):** whether VettID also publishes a direct `full`
+production APK, the only production build with Google push (FCM mode
+(b)), is asked under card GC #19654; until it is answered no published
+production build carries FCM, and §4's "`full` (Google Play and
+VettID's own releases)" and "a `full` direct build" below describe
+that option, not a published build.
+
+Every statement in this section about Google Play is kept as the
+record of how option (a) was chosen and applies to no build VettID
+publishes: Play App Signing and the key Google would hold, the signer
+class `google_play` (never pinned), the Play certificate's later
+release and its App Links digest, the Play listing, "both
+distributions", and release 1 not waiting for the Play account.
+**Member text that is now false:** the app as built (vettid-android
+#116) still shows Play in the "Installed from" row's explanation ("The
+Google Play version is signed by Google…") and in the transfer
+confirmation's halves. They are owed a rewording for the owner's
+approval and an app change (a follow-up card), and are not to be shown
+in new builds as written.
 
 **Versions.** Both distributions of a release have the same
 `versionCode` and `versionName`, and each release is a tag
