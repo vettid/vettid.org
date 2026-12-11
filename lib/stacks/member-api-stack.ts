@@ -596,7 +596,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     const noticeFailing = (id: string, name: string, metricName: string, what: string) =>
       jobAlarms.push(new cloudwatch.Alarm(this, id, {
         alarmName: resourceName(config, name),
-        alarmDescription: `${metricName}: for half an hour the job vault-attempts has not been able to tell a member about ${what} (email, audit or a table write). It is tried again for 2 to 4 hours, then given up, and the OK then does not mean the member was told (RUNBOOK "Background jobs").`,
+        alarmDescription: `${metricName}: for half an hour VettID has not been able to tell a member about ${what} (email, audit or a table write), in the job vault-attempts or while the member's app asked. It is tried again for 2 to 4 hours, then given up, and the OK then does not mean the member was told (RUNBOOK "Background jobs").`,
         metric: heldMetric(metricName),
         threshold: 1,
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
