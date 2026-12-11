@@ -10,8 +10,10 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
+import { JOBS, JobName } from '../../lambda/shared/job-done';
 import { AppConfig, ORG, accountPushFunctionName, enrollCodeKeyParamName, hostName, releaseLogBaseUrl, resourceName, timeScaleEnv, vaultServiceParamName } from '../config';
 import { ApiFunction } from '../constructs/api-function';
+import { coversSchedule, silentJobAlarm, streamFailures, streamJobAlarm } from '../constructs/job-alarms';
 import { HttpRouteGroup } from '../constructs/route-group';
 import { publishRef, readRef } from '../constructs/ssm-refs';
 import { tableEnv, tableGrant } from '../constructs/table-grants';
@@ -303,13 +305,26 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     const job = (id: string, entry: string, timeout = cdk.Duration.minutes(5), roleName?: string) =>
       new ApiFunction(this, id, { entry, environment: env, timeout, roleName }).fn;
 
+    // A job that stops must not be silent: every schedule below has an alarm
+    // on a missing finished run, and every stream job one on its errors and
+    // on the records it gave up on (lib/constructs/job-alarms.ts; the test
+    // job-alarms.test.ts refuses a schedule or a stream without one).
+    const jobAlarms: cloudwatch.Alarm[] = [];
+    const silent = (id: string, rule: events.Rule, jobName: JobName, period: cdk.Duration, periods: number, means: string) =>
+      jobAlarms.push(silentJobAlarm(this, id, { config, rule, job: jobName, period, periods, means }));
+    const failures = streamFailures(this, config);
+    jobAlarms.push(failures.alarm);
+    const streamJob = (id: string, fn: lambda.IFunction, name: string, means: string) =>
+      jobAlarms.push(streamJobAlarm(this, id, { config, fn, name, means }));
+
     const verifications = job('VerificationsJob', 'lambda/jobs/verifications.ts');
     g(verifications, 'members', ['Query', 'UpdateItem'], true);
     sesIdentity(verifications, ['GetEmailIdentity']);
-    new events.Rule(this, 'VerificationsSchedule', {
+    const verificationsRule = new events.Rule(this, 'VerificationsSchedule', {
       schedule: events.Schedule.rate(cdk.Duration.minutes(15)),
       targets: [new targets.LambdaFunction(verifications)],
     });
+    silent('VerificationsSilent', verificationsRule, JOBS.verifications, cdk.Duration.minutes(15), 4, 'people who verified their email address stay marked unverified');
 
     const cleanup = job('CleanupJob', 'lambda/jobs/cleanup.ts', cdk.Duration.minutes(5), vaultApiRoleName(config, 'cleanup'));
     g(cleanup, 'members', ['Query', 'DeleteItem'], true);
@@ -355,19 +370,22 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       resources: [`arn:${this.partition}:dynamodb:${this.region}:${this.account}:table/${resourceName(config, 'ratelimits')}`],
       conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['acctdel-held#*'] } },
     }));
-    new events.Rule(this, 'CleanupSchedule', {
+    const cleanupRule = new events.Rule(this, 'CleanupSchedule', {
       schedule: events.Schedule.cron({ minute: '0', hour: '7' }), // 07:00 UTC daily
       targets: [new targets.LambdaFunction(cleanup)],
     });
+    // 26 hours: a daily run that starts late or is retried is not news.
+    silent('CleanupDailySilent', cleanupRule, JOBS.cleanupDaily, cdk.Duration.hours(1), 26, 'due account deletions, expired requests and lapsed subscriptions are not processed');
     // Withdrawn membership requests (MEMBER-API 2.6.0 "Withdrawing a
     // request"): the public route only marks the row; this job, which
     // already holds the rights to delete rows, Cognito users and SES
     // identities, removes what the request created, every 15 minutes. The
     // daily run removes requests declined more than 30 days ago the same way.
-    new events.Rule(this, 'RequestRemovalSchedule', {
+    const removalRule = new events.Rule(this, 'RequestRemovalSchedule', {
       schedule: events.Schedule.rate(cdk.Duration.minutes(15)),
       targets: [new targets.LambdaFunction(cleanup, { event: events.RuleTargetInput.fromObject({ task: 'requests' }) })],
     });
+    silent('CleanupRequestsSilent', removalRule, JOBS.cleanupRequests, cdk.Duration.minutes(15), 4, 'withdrawn membership requests are not removed');
     // A removal that is not finished must not be silent (EMF from the
     // cleanup job; RUNBOOK "Membership requests").
     const removalMetric = (metricName: string) =>
@@ -434,10 +452,11 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // `delete` for each start-over past its 24 h. 2.10.0: the same run sends
     // `delete_resume` for a deletion the vault marked (`deleting_at`) and
     // that stopped, and writes the metric DeletionResumesPending (EMF).
-    new events.Rule(this, 'StartOverSchedule', {
+    const startOverRule = new events.Rule(this, 'StartOverSchedule', {
       schedule: events.Schedule.rate(cdk.Duration.minutes(5)),
       targets: [new targets.LambdaFunction(cleanup, { event: events.RuleTargetInput.fromObject({ task: 'start_over' }) })],
     });
+    silent('CleanupStartOverSilent', startOverRule, JOBS.cleanupStartOver, cdk.Duration.minutes(5), 4, 'vault deletions that are due or that stopped are not carried out');
     // A due start-over is carried out only for an active account; the run
     // writes what it held, by reason, at every run (EMF from the cleanup
     // job). Two of the reasons must not be silent. Three runs in a row: one
@@ -519,8 +538,11 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
         batchSize: 10,
         retryAttempts: 3,
         bisectBatchOnError: true,
+          onFailure: new sources.SqsDlq(failures.queue),
       }),
     );
+
+    streamJob('MembersStreamMailerErrors', mailer, 'members-stream', 'a member may not get the email that their account is ready, that their request arrived, or that their account will be deleted');
 
     // Credential-clone alarms and deletion notices (VAULT-MESSAGING 0.9.0 §3.5.9, §11.5, §12.5): the
     // enclave host records a content-free alarm on the vault row; this
@@ -534,6 +556,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // after putting the record kept for 90 days (MEMBER-API 2.11.0).
     vaultGrants(alarms, 'vault-alarms');
     alarms.addToRolePolicy(sesSend);
+    streamJob('VaultAlarmMailerErrors', alarms, 'vault-alarms', 'a member may not be emailed that their credential was copied or that their vault was deleted');
     // Name changes from the vault (MEMBER-API 2.2.0, VAULT-MESSAGING 0.18.0
     // §10.8, §11.5): the enclave host records the vault's name request on the
     // vault row; this job, fed only the stream records that carry
@@ -551,6 +574,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     names.addToRolePolicy(sesSend);
     accountPush.grantInvoke(names);
     names.addEnvironment('ACCOUNT_PUSH_FN', accountPush.functionName);
+    streamJob('VaultNamesErrors', names, 'vault-names', 'a name change sent by a vault may not be applied');
     // Counted recovery attempts (MEMBER-API 2.7.0, release R): the backstop
     // that mails the member for every attempt whatever the phone does
     // (lambda/jobs/vault-attempts.ts). A schedule, not a stream of the
@@ -562,10 +586,27 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     g(attempts, 'audit', ['PutItem']);
     vaultGrants(attempts, 'vault-attempts');
     attempts.addToRolePolicy(sesSend);
-    new events.Rule(this, 'VaultAttemptsSchedule', {
+    const attemptsRule = new events.Rule(this, 'VaultAttemptsSchedule', {
       schedule: events.Schedule.rate(cdk.Duration.minutes(5)),
       targets: [new targets.LambdaFunction(attempts)],
     });
+    silent('VaultAttemptsSilent', attemptsRule, JOBS.vaultAttempts, cdk.Duration.minutes(5), 4, 'a member may not be emailed about an attempt to recover their vault');
+    // The job runs, but its emails keep failing. A failed notice is tried
+    // again once its claim is 5 minutes old, so every run or every other
+    // one: 3 failed runs of the last 6.
+    const noticeFailing = (id: string, name: string, metricName: string, what: string) =>
+      jobAlarms.push(new cloudwatch.Alarm(this, id, {
+        alarmName: resourceName(config, name),
+        alarmDescription: `${metricName}: for half an hour the job vault-attempts has not been able to tell a member about ${what} (email, audit or a table write). It is tried again for about 2 hours, then given up (RUNBOOK "Background jobs").`,
+        metric: heldMetric(metricName),
+        threshold: 1,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        evaluationPeriods: 6,
+        datapointsToAlarm: 3,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      }));
+    noticeFailing('RecoveryAttemptNoticeFailing', 'recovery-attempt-notice-failing', 'RecoveryAttemptNoticeFailures', 'an attempt to recover their vault');
+    noticeFailing('RecoveryCancelNoticeFailing', 'recovery-cancel-notice-failing', 'RecoveryCancelNoticeFailures', 'a recovery canceled from their phone');
     // Release notices (VAULT-RELEASES §3.5, §10.2; W8): daily, emails the
     // members whose vault is sealed to an ending release (90/30/7/1 days
     // before ends_at, then "ended") or to one an urgent security release
@@ -580,10 +621,11 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // The stage's own public release log (generated from its signed manifest):
     // the notes links and summaries in every email, and urgent security releases.
     notices.addEnvironment('RELEASE_LOG_URL', releaseLogBaseUrl(config));
-    new events.Rule(this, 'VaultNoticeSchedule', {
+    const noticesRule = new events.Rule(this, 'VaultNoticeSchedule', {
       schedule: events.Schedule.cron({ minute: '0', hour: '15' }), // 15:00 UTC daily: daytime in the Americas and Europe
       targets: [new targets.LambdaFunction(notices)],
     });
+    silent('VaultNoticesSilent', noticesRule, JOBS.vaultNotices, cdk.Duration.hours(1), 26, 'members are not emailed that their vault release is ending or has an urgent fix');
 
     // A pause must not be forgotten (RUNBOOK "Pausing the vault service"):
     // every 5 minutes the watcher writes VaultServicePaused (EMF, no
@@ -592,7 +634,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // emailed by VettidOrgAuditStack's rule (both stages).
     const watch = job('VaultServiceWatch', 'lambda/jobs/vault-service-watch.ts', cdk.Duration.seconds(30));
     readSwitch(watch);
-    new events.Rule(this, 'VaultServiceWatchSchedule', {
+    const watchRule = new events.Rule(this, 'VaultServiceWatchSchedule', {
       schedule: events.Schedule.rate(cdk.Duration.minutes(5)),
       targets: [new targets.LambdaFunction(watch)],
     });
@@ -635,6 +677,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       datapointsToAlarm: 4,
       treatMissingData: cloudwatch.TreatMissingData.BREACHING,
     });
+    coversSchedule(watchSilent, watchRule);
     // Production's main account is the management account, home of the
     // security-alerts topic (VettidOrgAuditStack). Staging's account has no
     // topic: there the parameter-change emails are the notice.
@@ -650,6 +693,10 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       pausedAlarms[0].addOkAction(action); // "resumed"; the 24 h alarm's OK would say it twice
       watchSilent.addAlarmAction(action);
       watchSilent.addOkAction(action); // the watch is back
+      for (const a of jobAlarms) {
+        a.addAlarmAction(action);
+        a.addOkAction(action);
+      }
     }
 
     // The vaults stream is in the vault account (cross-account event source:
@@ -671,6 +718,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
           batchSize: 10,
           retryAttempts: 3,
           bisectBatchOnError: true,
+          onFailure: new sources.SqsDlq(failures.queue),
           filters: [
             lambda.FilterCriteria.filter({ eventName: lambda.FilterRule.isEqual('MODIFY'), dynamodb: { NewImage: { alarm_pending: { BOOL: lambda.FilterRule.isEqual(true) } } } }),
             // MEMBER-API 2.7.1 (VAULT-HOST-PROTOCOL P15): a deleted vault's
@@ -695,6 +743,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
           batchSize: 10,
           retryAttempts: 3,
           bisectBatchOnError: true,
+          onFailure: new sources.SqsDlq(failures.queue),
           filters: [lambda.FilterCriteria.filter({ eventName: lambda.FilterRule.isEqual('MODIFY'), dynamodb: { NewImage: { name_change_pending: { BOOL: lambda.FilterRule.isEqual(true) } } } })],
         }),
       );

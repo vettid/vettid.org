@@ -341,7 +341,7 @@ describe('cleanup job: start-overs (MEMBER-API 2.1.0, VAULT-MESSAGING 0.16.0 §1
     ] });
     expect(await run()).toEqual({ executed: 0, retried: 0 });
     const lines = log.mock.calls.map((c) => c[0]);
-    expect(lines).toHaveLength(3); // 2.10.0: and the deletion resume's own EMF line after them
+    expect(lines).toHaveLength(4); // 2.10.0: and the deletion resume's own EMF line after them; then the finished run's
     expect(lines[0]).toBe('{"startOvers":{"executed":0,"retried":0}}');
     const emf = JSON.parse(lines[1]);
     expect(emf).toMatchObject({ StartOverHeldNotActive: 2, StartOverHeldNoMember: 1, StartOverHeldReadError: 1 });
@@ -356,6 +356,7 @@ describe('cleanup job: start-overs (MEMBER-API 2.1.0, VAULT-MESSAGING 0.16.0 §1
       '{"startOvers":{"executed":0,"retried":0}}',
       expect.stringContaining('"StartOverHeldNotActive":0,"StartOverHeldNoMember":0,"StartOverHeldReadError":0'),
       expect.stringContaining('"DeletionResumesPending":0'),
+      expect.stringContaining('"Job":"cleanup-start-over"'),
     ]);
   });
 

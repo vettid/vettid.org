@@ -1,0 +1,121 @@
+/**
+ * Every background job has an alarm: a Lambda on a schedule, one on a
+ * missing finished run (lib/constructs/job-alarms.ts); a Lambda fed by a
+ * table stream, one on its errors and one on the records it gave up on. A
+ * job added without them fails here.
+ */
+import * as cdk from 'aws-cdk-lib';
+import { Template } from 'aws-cdk-lib/assertions';
+import * as route53 from 'aws-cdk-lib/aws-route53';
+import { loadConfig, ORG } from '../lib/config';
+import { COVERS } from '../lib/constructs/job-alarms';
+import { VettidOrgMemberApiStack } from '../lib/stacks/member-api-stack';
+import { VettidOrgSignupStack } from '../lib/stacks/signup-stack';
+import { JOBS, JOBS_NAMESPACE, JOB_DONE, jobDone } from '../lambda/shared/job-done';
+
+type Res = { Type: string; Properties: any; Metadata?: Record<string, unknown> };
+const TOPIC = `:sns:us-east-1:${ORG.management}:vettid-org-security-alerts`;
+const of = (t: Template, type: string) => t.findResources(type) as Record<string, Res>;
+
+/** The schedules with a Lambda target: logical id, and the target functions' logical ids. */
+const schedules = (t: Template) =>
+  Object.entries(of(t, 'AWS::Events::Rule'))
+    .filter(([, r]) => r.Properties.ScheduleExpression)
+    .map(([id, r]) => ({ id, rule: r.Properties, fns: (r.Properties.Targets as any[]).map((x) => x.Arn?.['Fn::GetAtt']?.[0]).filter((f) => of(t, 'AWS::Lambda::Function')[f]) }))
+    .filter((r) => r.fns.length);
+const alarms = (t: Template) => Object.values(of(t, 'AWS::CloudWatch::Alarm'));
+const errorsAlarm = (t: Template, fn: string) =>
+  alarms(t).find((a) => a.Properties.Namespace === 'AWS/Lambda' && a.Properties.MetricName === 'Errors' && a.Properties.Dimensions?.[0]?.Value?.Ref === fn);
+
+const app = new cdk.App({ context: { vaultsStreamArn: 'arn:aws:dynamodb:us-east-1:369484479783:table/vettid-org-vaults/stream/2026-10-05T00:00:00.000' } });
+const env = { account: ORG.management, region: 'us-east-1' };
+const member = Template.fromStack(new VettidOrgMemberApiStack(app, 'MemberApi', { config: loadConfig(app.node), env }));
+
+describe('member API jobs', () => {
+  test('every schedule that runs a Lambda is named by one alarm on missing data', () => {
+    const rules = schedules(member);
+    expect(rules).toHaveLength(7);
+    for (const r of rules) {
+      const covering = alarms(member).filter((a) => a.Metadata?.[COVERS] === r.id);
+      expect({ rule: r.id, alarms: covering.length }).toEqual({ rule: r.id, alarms: 1 });
+      expect(covering[0].Properties).toMatchObject({ TreatMissingData: 'breaching', ComparisonOperator: 'LessThanThreshold', Threshold: 1, Statistic: 'SampleCount' });
+    }
+  });
+
+  test.each([
+    [JOBS.verifications, 'rate(15 minutes)', undefined, 900, 4],
+    [JOBS.cleanupDaily, 'cron(0 7 * * ? *)', undefined, 3600, 26],
+    [JOBS.cleanupRequests, 'rate(15 minutes)', 'requests', 900, 4],
+    [JOBS.cleanupStartOver, 'rate(5 minutes)', 'start_over', 300, 4],
+    [JOBS.vaultAttempts, 'rate(5 minutes)', undefined, 300, 4],
+    [JOBS.vaultNotices, 'cron(0 15 * * ? *)', undefined, 3600, 26],
+  ])('%s: its own schedule, and longer than one run apart', (job, schedule, task, period, periods) => {
+    const a = alarms(member).find((x) => x.Properties.AlarmName === `vettid-org-job-silent-${job}`)!;
+    expect(a.Properties).toMatchObject({
+      Namespace: JOBS_NAMESPACE, MetricName: JOB_DONE, Dimensions: [{ Name: 'Job', Value: job }],
+      Period: period, EvaluationPeriods: periods, DatapointsToAlarm: periods,
+    });
+    const rule = of(member, 'AWS::Events::Rule')[a.Metadata![COVERS] as string].Properties;
+    expect(rule.ScheduleExpression).toBe(schedule);
+    expect(rule.Targets[0].Input).toBe(task ? JSON.stringify({ task }) : undefined);
+  });
+
+  test('every JOBS name has its alarm', () => {
+    const named = alarms(member).filter((a) => a.Properties.MetricName === JOB_DONE).map((a) => a.Properties.Dimensions[0].Value);
+    expect(named.sort()).toEqual(Object.values(JOBS).sort());
+  });
+
+  test('every stream source reports the records it gives up on, and its function alarms on errors', () => {
+    const sources = Object.values(of(member, 'AWS::Lambda::EventSourceMapping'));
+    expect(sources).toHaveLength(3);
+    const [queue] = Object.keys(of(member, 'AWS::SQS::Queue'));
+    for (const s of sources) {
+      expect(s.Properties.DestinationConfig).toEqual({ OnFailure: { Destination: { 'Fn::GetAtt': [queue, 'Arn'] } } });
+      expect(errorsAlarm(member, s.Properties.FunctionName.Ref)?.Properties).toMatchObject({ Threshold: 1, EvaluationPeriods: 1, Statistic: 'Sum' });
+    }
+    expect(alarms(member).find((a) => a.Properties.AlarmName === 'vettid-org-stream-failures')!.Properties).toMatchObject({
+      Namespace: 'AWS/SQS', MetricName: 'ApproximateNumberOfMessagesVisible', Dimensions: [{ Name: 'QueueName', Value: { 'Fn::GetAtt': [queue, 'QueueName'] } }], Threshold: 1,
+    });
+  });
+
+  test.each([
+    ['recovery-attempt-notice-failing', 'RecoveryAttemptNoticeFailures'],
+    ['recovery-cancel-notice-failing', 'RecoveryCancelNoticeFailures'],
+  ])('%s: 3 failed runs of the last 6', (name, metric) => {
+    expect(alarms(member).find((a) => a.Properties.AlarmName === `vettid-org-${name}`)!.Properties).toMatchObject({
+      Namespace: 'VettID/MemberApi', MetricName: metric, Statistic: 'Maximum', Period: 300, EvaluationPeriods: 6, DatapointsToAlarm: 3, Threshold: 1, TreatMissingData: 'notBreaching',
+    });
+  });
+
+  test('in production each of them emails the owner, when it starts and when it ends', () => {
+    const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-)/.test(a.Properties.AlarmName));
+    expect(mine).toHaveLength(6 + 3 + 1 + 2);
+    for (const a of mine) {
+      expect(JSON.stringify(a.Properties.AlarmActions)).toContain(TOPIC);
+      expect(JSON.stringify(a.Properties.OKActions)).toContain(TOPIC);
+    }
+  });
+});
+
+test('the mailing list sweep alarms on its errors', () => {
+  const s = new cdk.App();
+  const zone = new route53.PublicHostedZone(new cdk.Stack(s, 'SignupZone', { env }), 'Zone', { zoneName: 'test.example.com' });
+  const t = Template.fromStack(new VettidOrgSignupStack(s, 'Signup', { hostedZone: zone, env }));
+  const rules = schedules(t);
+  expect(rules).toHaveLength(1);
+  for (const r of rules) for (const fn of r.fns) expect(errorsAlarm(t, fn)).toBeDefined();
+});
+
+test('jobDone writes one embedded-metric line with the Job dimension', () => {
+  const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    jobDone(JOBS.vaultAttempts, 1_700_000_000_000);
+    expect(log.mock.calls.map(([l]) => JSON.parse(l as string))).toEqual([{
+      _aws: { Timestamp: 1_700_000_000_000, CloudWatchMetrics: [{ Namespace: 'VettID/Jobs', Dimensions: [['Job']], Metrics: [{ Name: 'JobDone', Unit: 'Count' }] }] },
+      Job: 'vault-attempts',
+      JobDone: 1,
+    }]);
+  } finally {
+    log.mockRestore();
+  }
+});

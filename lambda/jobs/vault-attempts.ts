@@ -16,15 +16,17 @@
  *
  * Writes RecoveryAttemptsUnnoticed (EMF): the attempts it found unnoticed,
  * RecoveryAttemptNoticeFailures: those whose notice failed this run
- * (retried at the next), and RecoveryCancelsUnnoticed: the cancels from the
- * phone it found unnoticed. Runs under its own fixed-name role
+ * (retried at the next), RecoveryCancelsUnnoticed: the cancels from the
+ * phone it found unnoticed, and RecoveryCancelNoticeFailures: those whose
+ * notice failed this run. Two alarms watch the failures. Runs under its own fixed-name role
  * (lib/vault/access.ts, consumer `vault-attempts`).
  */
 import { sweepAppCancels, sweepAttempts } from '../member/vault';
+import { JOBS, jobDone } from '../shared/job-done';
 
 export const NAMESPACE = 'VettID/MemberApi';
 
-export function emf(found: number, failed: number, cancelsFound: number, now: number): string {
+export function emf(found: number, failed: number, cancelsFound: number, cancelsFailed: number, now: number): string {
   return JSON.stringify({
     _aws: {
       Timestamp: now,
@@ -35,12 +37,14 @@ export function emf(found: number, failed: number, cancelsFound: number, now: nu
           { Name: 'RecoveryAttemptsUnnoticed', Unit: 'Count' },
           { Name: 'RecoveryAttemptNoticeFailures', Unit: 'Count' },
           { Name: 'RecoveryCancelsUnnoticed', Unit: 'Count' },
+          { Name: 'RecoveryCancelNoticeFailures', Unit: 'Count' },
         ],
       }],
     },
     RecoveryAttemptsUnnoticed: found,
     RecoveryAttemptNoticeFailures: failed,
     RecoveryCancelsUnnoticed: cancelsFound,
+    RecoveryCancelNoticeFailures: cancelsFailed,
   });
 }
 
@@ -49,6 +53,7 @@ type Counts = { found: number; noticed: number; failed: number };
 export const handler = async (): Promise<Counts & { cancels: Counts }> => {
   const r = await sweepAttempts();
   const cancels = await sweepAppCancels();
-  console.log(emf(r.found, r.failed, cancels.found, Date.now()));
+  console.log(emf(r.found, r.failed, cancels.found, cancels.failed, Date.now()));
+  jobDone(JOBS.vaultAttempts);
   return { ...r, cancels };
 };

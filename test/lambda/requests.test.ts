@@ -397,7 +397,7 @@ describe('cleanup: removing withdrawn requests (every 15 minutes)', () => {
     ddb.on(QueryCommand).callsFake((input) => (input.TableName === 'members' && input.ExpressionAttributeValues?.[':w'] === 'withdrawn' ? { Items: items } : { Items: [] }));
   const run = () => cleanup.handler({ task: 'requests' });
   const deletes = () => ddb.commandCalls(TransactWriteCommand).map((c) => c.args[0].input.TransactItems!);
-  const emf = () => logged.map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((l) => l._aws);
+  const emf = () => logged.map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((l) => l._aws && !l.Job);
 
   beforeEach(() => {
     ddb.on(GetCommand, { TableName: 'list' }).resolves({});
@@ -739,7 +739,7 @@ describe('things named by the address (the email marker, the sign-in user) are d
   const userDeletes = () => idp.commandCalls(AdminDeleteUserCommand).map((c) => c.args[0].input);
   const markerDeletes = () => memberDeletes().filter((i) => String(i.Key!.user_guid).startsWith('email:'));
   const txs = () => ddb.commandCalls(TransactWriteCommand).map((c) => c.args[0].input.TransactItems!.map((i) => i.Delete));
-  const emf = () => logged.map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((l) => l._aws);
+  const emf = () => logged.map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((l) => l._aws && !l.Job);
 
   describe('DELETE /admin/members/{id}', () => {
     const account = { user_guid: G, email: ADDR, first_name: 'Ada', last_name: 'Lovelace', state: 'registered', account_status: 'active', email_verified: true };

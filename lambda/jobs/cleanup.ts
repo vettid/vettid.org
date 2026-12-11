@@ -55,6 +55,7 @@ import { randomBytes } from 'node:crypto';
 import { deletionEmf, deletionHeldMail, enableIfActive, firstDeletionRun, scheduledRun } from '../shared/account-deletion';
 import { audit } from '../shared/audit';
 import { cognito, ddb, env, ses, table } from '../shared/aws';
+import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
 
 const STALE_DAYS = 14;
@@ -1361,12 +1362,15 @@ export const handler = async (event?: { task?: string }) => {
     // 2.10.0: deletions the vault marked and that stopped. A failure here
     // never undoes the start-overs above; the metric line is written anyway.
     let resumes: DeletionResumes = { sent: 0, pending: 0 };
+    let swept = true;
     try {
       resumes = await resumeDeletions(Math.floor(Date.now() / 1000));
     } catch (e) {
+      swept = false;
       console.error('deletion resume sweep failed', (e as Error).name);
     }
     console.log(deletionResumeEmf(resumes, Date.now()));
+    if (swept) jobDone(JOBS.cleanupStartOver);
     return r;
   }
   // The fifteen-minute schedule (MEMBER-API 2.6.0): withdrawn requests only.
@@ -1374,6 +1378,7 @@ export const handler = async (event?: { task?: string }) => {
     const r = await removeWithdrawn(Date.now());
     console.log(removalEmf(r.failures, r.abandoned, Date.now()));
     console.log(JSON.stringify({ withdrawn: r }));
+    jobDone(JOBS.cleanupRequests);
     return r;
   }
   const now = new Date().toISOString();
@@ -1671,5 +1676,6 @@ export const handler = async (event?: { task?: string }) => {
     }
   }
   console.log(JSON.stringify({ deleted, reclaimed, expired, vaultRetries, declined, failures, incomplete }));
+  jobDone(JOBS.cleanupDaily);
   return { deleted, reclaimed, expired, vaultRetries, declined, failures, incomplete };
 };

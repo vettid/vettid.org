@@ -44,6 +44,7 @@
 import { DeleteCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { audit } from '../shared/audit';
 import { ddb, env, table } from '../shared/aws';
+import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
 import { memberByGuid } from '../shared/members';
 import type { MemberItem } from '../shared/model';
@@ -375,5 +376,6 @@ export async function handler(): Promise<Counts> {
     }
   }
   console.log(JSON.stringify({ msg: 'vault notices', ...counts }));
+  jobDone(JOBS.vaultNotices);
   return counts;
 }

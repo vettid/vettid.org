@@ -27,6 +27,11 @@ npm run deploy:all                                # everything
   them in `.calls-archives/` (not committed); `VETTID_CALLS_ARCHIVES=<dir>`
   keeps them elsewhere, for the fetch and the synth alike. Without them a
   staging synth fails and says so ("Calling service" below).
+- **Before a production deploy, diff every stack in both production
+  accounts** (the default profile, and `--profile vault-prod`): a member
+  API change can need `VettidOrgVaultStack` too, whose table policies name
+  the member API's roles. **After it,** every background job must show a
+  finished run before the deploy is called done ("Background jobs" below).
 - Deploy what you merge, from an up-to-date master with `npm ci`'d
   dependencies and the default `cdk.out`. A daily check alerts when
   production differs from master ("Production drift" below).
@@ -63,6 +68,69 @@ turning that off in code (or the console) first.
 | `VettidOrgPushDataStack` | Only with context `pushStages`. Management account, for both channels: the key `alias/vettid-org-push` (the secrets `vettid-org/<stage>/push/{apns,fcm,blob-keys}` under it are created by the operator, not by a stack), the log groups `/vettid-org/<stage>/push-service` (14 days), the zone `push.staging.vettid.org`, the alarm topic `vettid-org-push-alerts`. Stateful. See "Push gateway". |
 | `VettidOrgPushStack` | Only with `pushImage` or `stagingPushImage`. push.vettid.org and push.staging.vettid.org: one Fargate service per channel (2 tasks) in the relay's cluster, behind the relay's ALB (host rule, own certificate, own target group), task role, security group, alarms. No state. |
 | `VettidOrgStagePushDelegationStack` | **Staging only**, once context `stagingPushZoneNs` is set: the one NS record delegating push.staging.vettid.org to the management account's zone. |
+
+## Background jobs
+
+On 2026-12-11 the job `VaultAttemptsJob` failed on every run for 80
+minutes after a production deploy and nothing said so. Since then every
+schedule and every table stream that starts a Lambda in the member API has
+an alarm, and `test/job-alarms.test.ts` fails for one without. Production's
+alarms email the security alerts, when they start and when they end;
+staging has the alarms without a recipient.
+
+| Alarm `vettid-org-…` | Means |
+|---|---|
+| `job-silent-<job>` | No finished run of a scheduled task: an error, a timeout, throttling or a disabled schedule. The five-minute tasks (`vault-attempts`, `cleanup-start-over`) after 20 minutes, the fifteen-minute ones (`verifications`, `cleanup-requests`) after an hour, the daily ones (`cleanup-daily`, `vault-notices`) after 26 hours. |
+| `job-errors-<job>` | A stream job (`members-stream`, `vault-alarms`, `vault-names`) failed. The stream retries a record 3 times. |
+| `stream-failures` | A stream job gave up on a record: the queue `vettid-org-stream-failures` holds a message. |
+| `recovery-attempt-notice-failing`, `recovery-cancel-notice-failing` | `vault-attempts` runs, but its emails to members fail (3 of the last 6 runs). |
+
+A task writes the metric `VettID/Jobs` `JobDone` (dimension `Job`) when a
+run finishes. `job-silent-…` reads its absence, so **a new one is in ALARM
+from its first deploy until the task's first finished run**: minutes, but up
+to a day for the two daily tasks. The pause watcher has its own alarm
+(`vault-service-watch-silent`), and the mailing list's sweep alarms on
+errors ("Mailing list").
+
+After a deploy, the finished runs of the last hour (the daily two: look for
+their next run):
+
+```bash
+for j in verifications cleanup-requests cleanup-start-over vault-attempts cleanup-daily vault-notices; do
+  echo "$j $(aws cloudwatch get-metric-statistics --namespace VettID/Jobs --metric-name JobDone --dimensions Name=Job,Value=$j \
+    --start-time $(date -u -d '-1 hour' +%FT%TZ) --end-time $(date -u +%FT%TZ) --period 3600 --statistics Sum --query 'sum(Datapoints[].Sum)')"
+done
+aws cloudwatch describe-alarms --alarm-name-prefix vettid-org- --state-value ALARM --query 'MetricAlarms[].AlarmName'
+```
+
+**When one alarms:** read the function's log (`VettidOrgMemberApiStack`,
+the function named after the job; `cleanup-…` are all `CleanupJob`).
+`AccessDeniedException` on a vault table means the vault account's policies
+lag: deploy `VettidOrgVaultStack`. The scheduled tasks pick up what they
+missed at their next good run.
+
+**A record the stream gave up on** stays in the stream for 24 hours; the
+queue's message says where, and holds nothing of the record itself. Fix the
+cause, then run the job on it again:
+
+```bash
+Q=$(aws sqs get-queue-url --queue-name vettid-org-stream-failures --query QueueUrl --output text)
+aws sqs receive-message --queue-url $Q --max-number-of-messages 10 --query 'Messages[].[ReceiptHandle,Body]' --output text
+# From the body: requestContext.functionArn (FN) and DDBStreamBatchInfo: streamArn, shardId, startSequenceNumber, batchSize.
+# For a stream of the vault account, add --profile vault-prod to the two dynamodbstreams calls.
+IT=$(aws dynamodbstreams get-shard-iterator --stream-arn $STREAM --shard-id $SHARD \
+  --shard-iterator-type AT_SEQUENCE_NUMBER --sequence-number $SEQ --query ShardIterator --output text)
+umask 077; aws dynamodbstreams get-records --shard-iterator $IT --limit $SIZE --query '{Records: Records}' > /dev/shm/records.json   # personal data: not on disk
+aws lambda invoke --function-name $FN --cli-binary-format raw-in-base64-out --payload file:///dev/shm/records.json /dev/stdout
+rm /dev/shm/records.json
+aws sqs delete-message --queue-url $Q --receipt-handle "$RECEIPT"
+```
+
+Each job claims a notice before it sends it, so running a record twice sends nothing twice. A direct invocation skips the event source's filters, so check that the
+records are the ones the job handles (for `vault-alarms`, `alarm_pending`
+true). After 24 hours the record is gone: for `vault-alarms` and
+`vault-names` the row keeps its flag (`alarm_pending`,
+`name_change_pending`), and the next write to the row runs the job again.
 
 ## Production drift
 
