@@ -18,6 +18,8 @@ export const JOBS = {
   cleanupStartOver: 'cleanup-start-over',
   vaultAttempts: 'vault-attempts',
   vaultNotices: 'vault-notices',
+  vaultAlarmsWaiting: 'vault-alarms-waiting',
+  vaultNamesWaiting: 'vault-names-waiting',
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 

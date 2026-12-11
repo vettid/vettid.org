@@ -372,13 +372,26 @@ describe('members stream: "we have your request"', () => {
     expectCleanLogs();
   });
 
+  test('a failed send is counted once for the alarm (it is not tried again); a sent one is not', async () => {
+    const failures = () => logged.filter((l) => l.includes('"RequestMailFailures":1'));
+    ddb.on(UpdateCommand).resolves({});
+    await run(rec(row, { ...row, email_verified: false }));
+    expect(failures()).toHaveLength(0);
+    ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'MessageRejected' }));
+    await run(rec(row, { ...row, email_verified: false }));
+    expect(failures()).toHaveLength(1);
+    expect(JSON.parse(failures()[0])._aws.CloudWatchMetrics).toEqual([{ Namespace: 'VettID/MemberApi', Dimensions: [[]], Metrics: [{ Name: 'RequestMailFailures', Unit: 'Count' }] }]);
+  });
+
   test('an approved, verified request still gets "account ready" (unchanged)', async () => {
+    ddb.on(GetCommand, { TableName: 'members' }).resolves({ Item: { ...row, state: 'registered' } });
     ddb.on(UpdateCommand).resolves({});
     await run(rec({ ...row, state: 'registered' }, row));
     expect(mails().map((m) => m.Content!.Simple!.Subject!.Data)).toEqual(['Your VettID account is ready']);
   });
 
   test('a request approved while its flag lagged (state and flag in one write) gets "account ready" only, never "we have your request" first', async () => {
+    ddb.on(GetCommand, { TableName: 'members' }).resolves({ Item: { ...row, state: 'registered' } });
     ddb.on(UpdateCommand).resolves({});
     await run(rec({ ...row, state: 'registered' }, { ...row, email_verified: false }));
     expect(mails().map((m) => m.Content!.Simple!.Subject!.Data)).toEqual(['Your VettID account is ready']);

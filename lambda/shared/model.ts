@@ -43,7 +43,7 @@ export interface MemberItem {
    * it replaced, so a retried job run recognizes its own change
    * (lambda/jobs/vault-names.ts).
    */
-  name_change_applied?: { vault_id: string; seq: number; first_name: string; last_name: string };
+  name_change_applied?: { vault_id: string; seq: number; first_name: string; last_name: string; mailed_at?: string };
   /**
    * MEMBER-API 2.6.0, requests only. True when the request's own
    * CreateEmailIdentity call succeeded: only then is the address's SES

@@ -115,12 +115,16 @@ export const VAULT_API_ACCESS: Record<VaultApiConsumer, VaultApiAccess> = {
     readsVaultsStream: false,
   },
   // Credential-clone alarms and deletion notices (§11.5, §12.5), fed by the
-  // vaults stream; may only clear the alarm flag and delete a deleted
-  // vault's rows. MEMBER-API 2.11.0: before it deletes a deleted vault's
+  // vaults stream, and every 15 minutes a Scan for alarms still pending
+  // (three attributes only); reads the row (the stream brings it whole
+  // anyway), may only clear the alarm flag, stamp the alarm and delete a
+  // deleted vault's rows. MEMBER-API 2.11.0: before it deletes a deleted vault's
   // row it puts the record kept for 90 days (`vdeleted#<vault_id>`, the
   // vault's app public keys), and no other item of the request table.
   'vault-alarms': {
     tables: [
+      { table: 'vaults', actions: ['GetItem'] },
+      { table: 'vaults', actions: ['Scan'], attributes: ['vault_id', 'alarm', 'alarm_pending'], projectionOnly: true },
       { table: 'vaults', actions: ['UpdateItem'], attributes: ['vault_id', 'alarm', 'alarm_pending'] },
       { table: 'vaults', actions: ['DeleteItem'] },
       { table: 'vault-requests', actions: ['PutItem'], leadingKeys: ['vdeleted#*'] },
@@ -216,15 +220,17 @@ export const VAULT_API_ACCESS: Record<VaultApiConsumer, VaultApiAccess> = {
     readsVaultsStream: false,
   },
   // Name changes from the vault (MEMBER-API 2.2.0, VAULT-MESSAGING 0.18.0
-  // §10.8, §11.5), fed by the vaults stream: reads the member's pointer row,
-  // clears `name_change_pending` (and puts it back after a failure) and
-  // writes `name_change_result`. `name_change` is listed only because the
-  // claim's condition names `name_change.seq` (dynamodb:Attributes covers
+  // §10.8, §11.5), fed by the vaults stream, and every 15 minutes a Scan for
+  // requests still pending (three attributes only): reads the vault row and
+  // the member's pointer row, clears `name_change_pending` and writes
+  // `name_change_result`. `name_change` is listed only because the last
+  // write's condition names `name_change.seq` (dynamodb:Attributes covers
   // every attribute a request names); the job never sets it. The snapshot
   // goes out through account-push, which this job invokes.
   'vault-names': {
     tables: [
       { table: 'vaults', actions: ['GetItem'] },
+      { table: 'vaults', actions: ['Scan'], attributes: ['vault_id', 'name_change', 'name_change_pending'], projectionOnly: true },
       { table: 'vaults', actions: ['UpdateItem'], attributes: ['vault_id', 'name_change', 'name_change_pending', 'name_change_result'] },
     ],
     sendsToControlQueues: false,

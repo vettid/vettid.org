@@ -1726,21 +1726,55 @@ describe('members stream mailer', () => {
   const rec = (img: Record<string, unknown>) => ({ eventName: 'MODIFY', dynamodb: { NewImage: marshall(img) } });
   const ready = { user_guid: 'g1', email: 'm@x.org', first_name: 'Evil\nhttps://phish', state: 'registered', account_status: 'active', email_verified: true };
 
-  test('the once-only claim re-checks the live row (never recreates a deleted member)', async () => {
-    ddb.on(UpdateCommand).resolves({});
-    ses.on(SendEmailCommand).resolves({});
-    await stream.handler({ Records: [rec(ready)] } as any, {} as any, () => undefined);
-    const claim = ddb.commandCalls(UpdateCommand)[0].args[0].input;
-    expect(claim.ConditionExpression).toContain('attribute_exists(user_guid)');
-    expect(claim.ConditionExpression).toContain('account_status = :active');
+  const handle = (img: Record<string, unknown> = ready) => stream.handler({ Records: [rec(img)] } as any, {} as any, () => undefined);
+  let live: Record<string, unknown> | undefined;
+  beforeEach(() => {
+    live = ready;
+    ddb.on(GetCommand, { TableName: 'members' } as any).callsFake((i) => { expect(i.ConsistentRead).toBe(true); return { Item: live }; });
+  });
+
+  test('the mark is set after the email went out, and re-checks the live row (never recreates a deleted member)', async () => {
+    const order: string[] = [];
+    ses.on(SendEmailCommand).callsFake(() => { order.push('send'); return {}; });
+    ddb.on(UpdateCommand).callsFake(() => { order.push('mark'); return {}; });
+    await handle();
+    expect(order).toEqual(['send', 'mark']);
+    const mark = ddb.commandCalls(UpdateCommand)[0].args[0].input;
+    expect(mark.ConditionExpression).toContain('attribute_exists(user_guid)');
+    expect(mark.ConditionExpression).toContain('account_status = :active');
     const text = ses.commandCalls(SendEmailCommand)[0].args[0].input.Content!.Simple!.Body!.Text!.Data!;
     expect(text).not.toContain('phish'); // no member-supplied text in system email
   });
 
-  test('if the claim fails (deleted/suspended/already sent) nothing is emailed', async () => {
-    ddb.on(UpdateCommand).rejects(ccf());
-    await stream.handler({ Records: [rec(ready)] } as any, {} as any, () => undefined);
+  // Before: the claim, put ahead of the send, failed for these.
+  test.each([
+    ['deleted', undefined], ['suspended', { ...ready, account_status: 'suspended' }], ['sent already', { ...ready, welcome_sent: true }],
+    ['not registered', { ...ready, state: 'rejected' }], ['not verified', { ...ready, email_verified: false }],
+  ])('a row that has changed since the record (%s): nothing is emailed or written', async (_n, row) => {
+    live = row;
+    await handle();
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(0);
+    expect(ddb.commandCalls(UpdateCommand)).toHaveLength(0);
+  });
+
+  test('a failed send throws and writes nothing (a write would start the job again); the retry sends one', async () => {
+    ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'ThrottlingException' }));
+    for (let i = 0; i < 3; i++) await expect(handle()).rejects.toThrow('x');
+    expect(ddb.commandCalls(UpdateCommand)).toHaveLength(0);
+    ses.reset();
+    ses.on(SendEmailCommand).resolves({});
+    ddb.on(UpdateCommand).resolves({});
+    await handle();
+    expect(ses.commandCalls(SendEmailCommand)).toHaveLength(1);
+    expect(ddb.commandCalls(UpdateCommand)).toHaveLength(1);
+  });
+
+  test('a mark that cannot be written throws (the retry sends again: at least once); a row changed meanwhile does not', async () => {
+    ses.on(SendEmailCommand).resolves({});
+    ddb.on(UpdateCommand).rejects(Object.assign(new Error('x'), { name: 'InternalServerError' }));
+    await expect(handle()).rejects.toThrow('x');
+    ddb.on(UpdateCommand).rejects(ccf());
+    await expect(handle()).resolves.toBeUndefined();
   });
 });
 
@@ -1751,25 +1785,34 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
     vault_id: VID, user_guid: 'g1', state: 'unlocked',
     alarm: { kind: 'credential_clone', alarm_id: AID, at: 1_790_000_000 }, alarm_pending: true, ...extra,
   });
-  const rec = (img: Record<string, unknown>, eventName = 'MODIFY') => ({ eventName, dynamodb: { NewImage: marshall(img, { removeUndefinedValues: true }) } });
+  /** The stream record of a write, which is also the row as it is now. */
+  const rec = (img: Record<string, unknown>, eventName = 'MODIFY') => {
+    live = img;
+    return { eventName, dynamodb: { NewImage: marshall(img, { removeUndefinedValues: true }) } };
+  };
   const updates = () => ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input).filter((i) => i.TableName === 'vaults');
   const audits = () => ddb.commandCalls(PutCommand).map((c) => c.args[0].input).filter((i) => i.TableName === 'audit').map((i) => i.Item!);
   let count: number;
+  let live: Record<string, unknown> | undefined;
 
   beforeEach(() => {
     count = 0;
+    ddb.on(DeleteCommand).resolves({});
+    ddb.on(GetCommand, { TableName: 'vaults' } as any).callsFake((i) => { expect(i.ConsistentRead).toBe(true); return { Item: live }; });
+    // The records of sent emails are in test/lambda/pending-jobs.test.ts; here each run is a new alarm.
+    ddb.on(GetCommand, { TableName: 'rl' } as any).callsFake((i) => (i.Key.key.startsWith('vault-alarm-mail#') ? { Item: { count } } : {}));
     ddb.on(UpdateCommand, { TableName: 'rl' } as any).callsFake(() => ({ Attributes: { count: ++count } }));
     ddb.on(UpdateCommand, { TableName: 'vaults' } as any).resolves({});
     ddb.on(GetCommand, { TableName: 'members' } as any).resolves({ Item: { user_guid: 'g1', email: 'm@x.org', account_status: 'active' } });
     ses.on(SendEmailCommand).resolves({});
   });
 
-  test('claims first (conditional on the alarm id), then mails the member and audits; no secrets in the mail', async () => {
-    await alarms.handler({ Records: [rec(row())] } as any, {} as any, () => undefined);
-    const [claim, stamp] = updates();
-    expect(claim).toMatchObject({ Key: { vault_id: VID }, UpdateExpression: 'REMOVE alarm_pending', ExpressionAttributeValues: { ':t': true, ':id': AID } });
-    expect(claim.ConditionExpression).toBe('alarm_pending = :t AND alarm.alarm_id = :id');
-    expect(stamp.UpdateExpression).toBe('SET alarm.emailed_at = :now');
+  test('mails the member and audits, then clears the mark with emailed_at in one write; no secrets in the mail', async () => {
+    await alarms.handler({ Records: [rec(row())] } as any);
+    expect(updates()).toEqual([expect.objectContaining({
+      Key: { vault_id: VID }, UpdateExpression: 'SET alarm.emailed_at = :now REMOVE alarm_pending', ConditionExpression: 'alarm.alarm_id = :id',
+      ExpressionAttributeValues: { ':now': expect.any(Number), ':id': AID },
+    })]);
     const sent = ses.commandCalls(SendEmailCommand)[0].args[0].input;
     expect(sent.Destination!.ToAddresses).toEqual(['m@x.org']);
     const text = sent.Content!.Simple!.Body!.Text!.Data!;
@@ -1793,9 +1836,13 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(0);
   });
 
-  test('a lost claim (already mailed, or replaced by a newer alarm) sends nothing', async () => {
-    ddb.on(UpdateCommand, { TableName: 'vaults' } as any).rejects(ccf());
-    expect(await alarms.processRecord(rec(row()))).toBe('claimed_elsewhere');
+  test('an alarm that is settled, replaced by a newer one, or whose row is gone sends nothing', async () => {
+    const record = rec(row());
+    for (const now of [undefined, row({ alarm_pending: undefined }), row({ alarm: { kind: 'credential_clone', alarm_id: '01JABCDEFGHJKMNPQRSTVWXYZ1', at: 1 } })]) {
+      live = now;
+      expect(await alarms.processRecord(record)).toBe('claimed_elsewhere');
+    }
+    expect(updates()).toHaveLength(0);
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(0);
     expect(audits()).toHaveLength(0);
   });
@@ -1816,19 +1863,19 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
     expect(await alarms.processRecord(rec(row({ user_guid: undefined })))).toBe('not_mailed');
   });
 
-  test('unknown alarm kinds are claimed and audited but never mailed', async () => {
+  test('unknown alarm kinds are audited and stamped handled, never mailed', async () => {
     expect(await alarms.processRecord(rec(row({ alarm: { kind: 'other', alarm_id: AID, at: 1 } })))).toBe('not_mailed');
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(0);
     expect(audits()[0].detail).toMatchObject({ reason: 'unknown_kind' });
+    expect(updates().map((u) => u.UpdateExpression)).toEqual(['SET alarm.handled_at = :now REMOVE alarm_pending']);
   });
 
-  test('a transient send failure puts alarm_pending back and rethrows (the stream retries)', async () => {
+  // Before: it put alarm_pending back, which started the job again at once.
+  test('a transient send failure writes nothing to the row and rethrows (the stream retries)', async () => {
     ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'Throttling' }));
     const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(alarms.handler({ Records: [rec(row())] } as any, {} as any, () => undefined)).rejects.toThrow('x');
-    const restore = updates()[1];
-    expect(restore).toMatchObject({ UpdateExpression: 'SET alarm_pending = :t', ExpressionAttributeValues: { ':t': true, ':id': AID } });
-    expect(restore.ConditionExpression).toContain('alarm.alarm_id = :id');
+    await expect(alarms.handler({ Records: [rec(row())] } as any)).rejects.toThrow('x');
+    expect(updates()).toHaveLength(0);
     expect(JSON.stringify(err.mock.calls)).not.toContain('m@x.org');
     expect(audits()).toHaveLength(0);
     err.mockRestore();
@@ -1838,7 +1885,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
     ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'MessageRejected' }));
     const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(await alarms.processRecord(rec(row()))).toBe('not_mailed');
-    expect(updates()).toHaveLength(1); // the claim only
+    expect(updates().map((u) => u.UpdateExpression)).toEqual(['SET alarm.handled_at = :now REMOVE alarm_pending']);
     expect(audits()[0].detail).toMatchObject({ mailed: false, reason: 'rejected' });
     err.mockRestore();
   });
@@ -1847,7 +1894,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
     const del = (extra: Record<string, unknown> = {}) => row({ state: 'deleted', alarm: { kind: 'vault_deleted', alarm_id: AID, at: 1_790_000_000 }, ...extra });
     const deletes = () => ddb.commandCalls(DeleteCommand).map((c) => c.args[0].input).filter((i) => i.TableName === 'vaults');
 
-    test('mails the member, then removes the vault row and the pointer naming it; never rate-limited', async () => {
+    test('mails the member, then removes the pointer naming the vault and the vault row; never rate-limited', async () => {
       ddb.on(DeleteCommand).resolves({});
       for (let i = 0; i < 6; i++) expect(await alarms.processRecord(rec(del()))).toBe('mailed');
       expect(count).toBe(0); // no rate limit
@@ -1855,7 +1902,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
       expect(ses.commandCalls(SendEmailCommand)[0].args[0].input.Content!.Simple!.Subject!.Data).toBe('Your VettID vault was deleted');
       expect(text).toContain('cannot be restored');
       expect(text).not.toContain(VID);
-      const [rowDel, ptrDel] = deletes();
+      const [ptrDel, rowDel] = deletes();
       expect(rowDel).toMatchObject({ Key: { vault_id: VID }, ConditionExpression: '#s = :deleted AND attribute_not_exists(att_sweep_pending)', ExpressionAttributeValues: { ':deleted': 'deleted' } });
       expect(ptrDel).toMatchObject({ Key: { vault_id: 'user#g1' }, ConditionExpression: 'current_vault_id = :id', ExpressionAttributeValues: { ':id': VID } });
       expect(audits()[0].detail).toMatchObject({ kind: 'vault_deleted', mailed: true });
@@ -1934,7 +1981,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
         ddb.on(PutCommand, { TableName: 'requests' } as any).rejects(Object.assign(new Error('x'), { name: 'ProvisionedThroughputExceededException' }));
         const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
         const swept = { vault_id: VID, user_guid: 'g1', state: 'deleted', app_key: KEY, alarm: { kind: 'vault_deleted', alarm_id: AID, at: 1_790_000_000, handled_at: 1_790_000_100 } };
-        await expect(alarms.handler({ Records: [rec(swept)] } as any, {} as any, () => undefined)).rejects.toThrow('x');
+        await expect(alarms.handler({ Records: [rec(swept)] } as any)).rejects.toThrow('x');
         expect(deletes()).toHaveLength(0);
         expect(err.mock.calls).toEqual([['vault tombstone not written', JSON.stringify({ vault_id: VID, error: 'ProvisionedThroughputExceededException' })]]);
         err.mockRestore();
@@ -1946,7 +1993,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
         const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
         expect(await alarms.processRecord(rec(del({ app_key: KEY })))).toBe('mailed');
         expect(deletes().map((d) => d.Key!.vault_id)).toEqual(['user#g1']);
-        expect(updates().filter((u) => u.UpdateExpression === 'SET alarm.handled_at = :now')).toHaveLength(1);
+        expect(updates().filter((u) => u.UpdateExpression === 'SET alarm.handled_at = :now REMOVE alarm_pending')).toHaveLength(1);
         expect(err.mock.calls).toEqual([['vault tombstone not written', JSON.stringify({ vault_id: VID, error: 'ProvisionedThroughputExceededException' })]]);
         err.mockRestore();
       });
@@ -1963,7 +2010,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
         expect(ses.commandCalls(SendEmailCommand)).toHaveLength(1);
         // 2.11.0: the image shows the sweep pending, so the row's delete (and its record) wait for the follow-up.
         expect(deletes().map((d) => d.Key!.vault_id)).toEqual(['user#g1']);
-        const stamp = updates().find((u) => u.UpdateExpression === 'SET alarm.handled_at = :now')!;
+        const stamp = updates().find((u) => u.UpdateExpression === 'SET alarm.handled_at = :now REMOVE alarm_pending')!;
         expect(stamp).toMatchObject({ Key: { vault_id: VID }, ConditionExpression: 'alarm.alarm_id = :id', ExpressionAttributeValues: { ':id': AID } });
         expect(typeof stamp.ExpressionAttributeValues![':now']).toBe('number');
         expect(JSON.stringify(stamp)).not.toContain('state');
@@ -1974,16 +2021,16 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
         ddb.on(DeleteCommand, { Key: { vault_id: 'user#g1' } } as any).resolves({});
         ddb.on(GetCommand, { TableName: 'members' } as any).resolves({});
         expect(await alarms.processRecord(rec(del({ att_sweep_pending: true })))).toBe('not_mailed');
-        expect(updates().filter((u) => u.UpdateExpression === 'SET alarm.handled_at = :now')).toHaveLength(1);
+        expect(updates().filter((u) => u.UpdateExpression === 'SET alarm.handled_at = :now REMOVE alarm_pending')).toHaveLength(1);
       });
 
       test('a row removed at once (no sweep pending, as before release A) is not stamped', async () => {
         ddb.on(DeleteCommand).resolves({});
         expect(await alarms.processRecord(rec(del()))).toBe('mailed');
-        expect(updates().filter((u) => u.UpdateExpression === 'SET alarm.handled_at = :now')).toHaveLength(0);
+        expect(updates().filter((u) => u.UpdateExpression === 'SET alarm.handled_at = :now REMOVE alarm_pending')).toHaveLength(0);
       });
 
-      test('the follow-up (sweep done, notice handled): the row goes under the same condition; nothing is mailed or claimed', async () => {
+      test('the follow-up (sweep done, notice handled): the row goes under the same condition; nothing is mailed or written', async () => {
         ddb.on(DeleteCommand).resolves({});
         expect(await alarms.processRecord(rec(swept()))).toBe('removed');
         expect(deletes()).toEqual([expect.objectContaining({ Key: { vault_id: VID }, ConditionExpression: '#s = :deleted AND attribute_not_exists(att_sweep_pending)' })]);
@@ -1996,7 +2043,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
         ddb.on(DeleteCommand).resolves({});
         const r = await Promise.all([
           alarms.processRecord(rec(swept({ att_sweep_pending: true }))),
-          alarms.processRecord(rec(swept({ alarm: { kind: 'vault_deleted', alarm_id: AID, at: 1 } }))), // the claim's own record
+          alarms.processRecord(rec(swept({ alarm: { kind: 'vault_deleted', alarm_id: AID, at: 1 } }))), // not handled yet
           alarms.processRecord(rec(swept({ state: 'locked' }))),
           alarms.processRecord(rec(swept({ alarm: { kind: 'credential_clone', alarm_id: AID, at: 1, handled_at: 2 } }))),
           alarms.processRecord(rec(swept({ vault_id: 'user#g1' }))),

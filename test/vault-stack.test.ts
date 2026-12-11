@@ -561,7 +561,33 @@ describe('cross-account access (VAULT-RELEASES §8.1)', () => {
     expect(attrsOf('member-vault-names"')).toEqual(['vault_id', 'name_change', 'name_change_pending', 'name_change_result']);
     for (const role of ['member-vault"', 'member-cleanup"', 'member-vault-alarms"', 'member-account-push"']) expect(attrsOf(role)).not.toEqual(expect.arrayContaining(['name_change']));
     const reads = vaults.Properties.Replicas[0].ResourcePolicy.PolicyDocument.Statement.filter((s: any) => str(s.Condition).includes('member-vault-names"') && !str(s.Action).match(/PutItem|UpdateItem/));
-    expect(reads.map((s: any) => s.Action)).toEqual(['dynamodb:GetItem']);
+    expect(reads.map((s: any) => s.Action)).toEqual(['dynamodb:GetItem', 'dynamodb:Scan']);
+  });
+
+  test('the 15-minute checks: each job may scan the vault rows for its own three attributes only, on both sides', () => {
+    for (const [c, attributes] of [
+      ['vault-alarms', ['vault_id', 'alarm', 'alarm_pending']],
+      ['vault-names', ['vault_id', 'name_change', 'name_change_pending']],
+    ] as const) {
+      const narrow = { 'ForAllValues:StringEquals': { 'dynamodb:Attributes': attributes }, StringEqualsIfExists: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' }, Null: { 'dynamodb:Attributes': 'false' } };
+      const role = resources(api, 'AWS::IAM::Role').find(([, r]) => r.Properties.RoleName === vaultApiRoleName(config, c))![0];
+      const own = resources(api, 'AWS::IAM::Policy').filter(([, p]) => str(p.Properties.Roles).includes(role)).flatMap(([, p]) => p.Properties.PolicyDocument.Statement);
+      const scans = own.filter((s: any) => str(s.Action).includes('dynamodb:Scan'));
+      expect(scans.map((s: any) => s.Condition)).toEqual([narrow]);
+      for (const s of [prod, synth('staging', [])]) {
+        const vaults = resources(s.json, 'AWS::DynamoDB::GlobalTable').find(([, t]) => /^vettid-org-(staging-)?vaults$/.test(t.Properties.TableName))![1];
+        const mine = vaults.Properties.Replicas[0].ResourcePolicy.PolicyDocument.Statement.filter((x: any) => str(x.Condition).includes(`member-${c}"`) && str(x.Action).includes('dynamodb:Scan'));
+        expect(mine.map((x: any) => x.Condition)).toEqual([{ ArnEquals: { 'aws:PrincipalArn': expect.any(String) }, ...narrow }]);
+      }
+    }
+  });
+
+  test('the vaults table\'s resource policy stays under DynamoDB\'s 20 KB', () => {
+    for (const s of [prod, synth('staging', [])]) {
+      const vaults = resources(s.json, 'AWS::DynamoDB::GlobalTable').find(([, t]) => /^vettid-org-(staging-)?vaults$/.test(t.Properties.TableName))![1];
+      const size = str(vaults.Properties.Replicas[0].ResourcePolicy.PolicyDocument).length;
+      expect(size).toBeLessThan(20_000);
+    }
   });
 
   test('the member API roles the resource policies name exist with exactly those names', () => {

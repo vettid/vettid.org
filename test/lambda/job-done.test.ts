@@ -19,6 +19,8 @@ const cleanup = require('../../lambda/jobs/cleanup').handler;
 const verifications = require('../../lambda/jobs/verifications').handler;
 const attempts = require('../../lambda/jobs/vault-attempts').handler;
 const notices = require('../../lambda/jobs/vault-notices').handler;
+const vaultAlarms = require('../../lambda/jobs/vault-alarms').handler;
+const vaultNames = require('../../lambda/jobs/vault-names').handler;
 /* eslint-enable */
 
 const ddb = mockClient(DynamoDBDocumentClient);
@@ -46,6 +48,8 @@ const tasks: [string, () => Promise<unknown>][] = [
   ['cleanup-start-over', () => cleanup({ task: 'start_over' })],
   ['vault-attempts', () => attempts()],
   ['vault-notices', () => notices()],
+  ['vault-alarms-waiting', () => vaultAlarms({ task: 'waiting' })],
+  ['vault-names-waiting', () => vaultNames({ task: 'waiting' })],
 ];
 
 test.each(tasks)('%s: one line, last, and only its own name', async (job, run) => {

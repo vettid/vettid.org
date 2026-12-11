@@ -12,6 +12,7 @@ import { COVERS } from '../lib/constructs/job-alarms';
 import { VettidOrgMemberApiStack } from '../lib/stacks/member-api-stack';
 import { VettidOrgSignupStack } from '../lib/stacks/signup-stack';
 import { JOBS, JOBS_NAMESPACE, JOB_DONE, jobDone } from '../lambda/shared/job-done';
+import { LOCK_SECONDS } from '../lambda/shared/pending-jobs';
 
 type Res = { Type: string; Properties: any; Metadata?: Record<string, unknown> };
 const TOPIC = `:sns:us-east-1:${ORG.management}:vettid-org-security-alerts`;
@@ -40,7 +41,7 @@ const member = Template.fromStack(new VettidOrgMemberApiStack(app, 'MemberApi', 
 describe('member API jobs', () => {
   test('every schedule is on, runs one Lambda and is named by one alarm on missing data', () => {
     const rules = schedules(member);
-    expect(rules).toHaveLength(7);
+    expect(rules).toHaveLength(9);
     for (const r of rules) {
       const covering = alarms(member).filter((a) => a.Metadata?.[COVERS] === r.id);
       expect({ rule: r.id, alarms: covering.length }).toEqual({ rule: r.id, alarms: 1 });
@@ -55,6 +56,8 @@ describe('member API jobs', () => {
     [JOBS.cleanupStartOver, 'rate(5 minutes)', 'start_over', 300, 4],
     [JOBS.vaultAttempts, 'rate(5 minutes)', undefined, 300, 4],
     [JOBS.vaultNotices, 'cron(0 15 * * ? *)', undefined, 3600, 26],
+    [JOBS.vaultAlarmsWaiting, 'rate(15 minutes)', 'waiting', 900, 4],
+    [JOBS.vaultNamesWaiting, 'rate(15 minutes)', 'waiting', 900, 4],
   ])('%s: its own schedule, and longer than one run apart', (job, schedule, task, period, periods) => {
     const a = alarms(member).find((x) => x.Properties.AlarmName === `vettid-org-job-silent-${job}`)!;
     expect(a.Properties).toMatchObject({
@@ -95,6 +98,8 @@ describe('member API jobs', () => {
 
   // Written by every run, 0 included: no data says nothing about the count, so the alarm keeps its state.
   test.each([
+    ['vault-alarms-waiting', 'VaultAlarmsWaiting', 900, 'ignore'],
+    ['vault-names-waiting', 'VaultNameChangesWaiting', 900, 'ignore'],
     ['vault-notices-refused', 'VaultNoticesRefused', 3600, 'ignore'],
   ])('%s: one run that counts any is enough', (name, metric, period, missing) => {
     expect(alarms(member).find((a) => a.Properties.AlarmName === `vettid-org-${name}`)!.Properties).toMatchObject({
@@ -103,9 +108,22 @@ describe('member API jobs', () => {
     });
   });
 
+  test('request-mail-failing: each failure', () => {
+    expect(alarms(member).find((a) => a.Properties.AlarmName === 'vettid-org-request-mail-failing')!.Properties).toMatchObject({
+      Namespace: 'VettID/MemberApi', MetricName: 'RequestMailFailures', Statistic: 'Sum', EvaluationPeriods: 1, Threshold: 1, TreatMissingData: 'notBreaching',
+    });
+  });
+
+  test('the lock of the two pending jobs outlasts their timeout', () => {
+    for (const id of ['VaultAlarmMailer', 'VaultNamesJob']) {
+      const fn = Object.entries(of(member, 'AWS::Lambda::Function')).find(([x]) => x.startsWith(id))![1];
+      expect(fn.Properties.Timeout).toBeLessThan(LOCK_SECONDS);
+    }
+  });
+
   test('in production each of them emails the owner, when it starts and when it ends', () => {
-    const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-|vault-notices-refused)/.test(a.Properties.AlarmName));
-    expect(mine).toHaveLength(6 + 3 + 1 + 2 + 1);
+    const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-|vault-(alarms|names)-waiting|vault-notices-refused|request-mail-failing)/.test(a.Properties.AlarmName));
+    expect(mine).toHaveLength(8 + 3 + 1 + 2 + 4);
     for (const a of mine) {
       expect(JSON.stringify(a.Properties.AlarmActions)).toContain(TOPIC);
       expect(JSON.stringify(a.Properties.OKActions)).toContain(TOPIC);
