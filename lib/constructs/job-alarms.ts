@@ -38,7 +38,7 @@ export interface SilentJobAlarmProps {
 export function silentJobAlarm(scope: Construct, id: string, p: SilentJobAlarmProps): cloudwatch.Alarm {
   const alarm = new cloudwatch.Alarm(scope, id, {
     alarmName: resourceName(p.config, `job-silent-${p.job}`),
-    alarmDescription: `No finished run of the job "${p.job}" for ${p.periods} x ${p.period.toHumanString()}: it fails, times out or is not started. Meanwhile ${p.means} (RUNBOOK "Background jobs"). OK when a run finishes.`,
+    alarmDescription: `No finished run of the job "${p.job}" for ${p.periods} x ${p.period.toHumanString()}: it fails, times out, is not started, or could not do part of its work. Meanwhile ${p.means} (RUNBOOK "Background jobs"). OK when a run finishes.`,
     metric: new cloudwatch.Metric({ namespace: JOBS_NAMESPACE, metricName: JOB_DONE, dimensionsMap: { Job: p.job }, statistic: 'SampleCount', period: p.period }),
     threshold: 1,
     comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
@@ -50,11 +50,15 @@ export function silentJobAlarm(scope: Construct, id: string, p: SilentJobAlarmPr
   return alarm;
 }
 
-/** Alarms on any failed run of a function fed by a table stream. */
+/**
+ * Alarms on any failed run of a function fed by a table stream. It cannot
+ * see a stream that is not read at all (no run, so no error): the RUNBOOK's
+ * check after a deploy looks at the event sources.
+ */
 export function streamJobAlarm(scope: Construct, id: string, p: { config: AppConfig; fn: lambda.IFunction; name: string; means: string }): cloudwatch.Alarm {
   return new cloudwatch.Alarm(scope, id, {
     alarmName: resourceName(p.config, `job-errors-${p.name}`),
-    alarmDescription: `The stream job "${p.name}" failed. The stream retries a record 3 times, then gives up on it (alarm ${resourceName(p.config, 'stream-failures')}): ${p.means} (RUNBOOK "Background jobs").`,
+    alarmDescription: `The stream job "${p.name}" failed. The stream retries a record 3 times, then gives up on it (alarm ${resourceName(p.config, 'stream-failures')}): ${p.means}. An OK means no new failure, not that the email went out (RUNBOOK "Background jobs").`,
     metric: p.fn.metricErrors({ statistic: 'Sum', period: cdk.Duration.minutes(5) }),
     threshold: 1,
     comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,

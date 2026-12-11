@@ -456,7 +456,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       schedule: events.Schedule.rate(cdk.Duration.minutes(5)),
       targets: [new targets.LambdaFunction(cleanup, { event: events.RuleTargetInput.fromObject({ task: 'start_over' }) })],
     });
-    silent('CleanupStartOverSilent', startOverRule, JOBS.cleanupStartOver, cdk.Duration.minutes(5), 4, 'vault deletions that are due or that stopped are not carried out');
+    silent('CleanupStartOverSilent', startOverRule, JOBS.cleanupStartOver, cdk.Duration.minutes(5), 4, 'vault deletions that are due or that stopped may not be carried out');
     // A due start-over is carried out only for an active account; the run
     // writes what it held, by reason, at every run (EMF from the cleanup
     // job). Two of the reasons must not be silent. Three runs in a row: one
@@ -538,11 +538,10 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
         batchSize: 10,
         retryAttempts: 3,
         bisectBatchOnError: true,
-          onFailure: new sources.SqsDlq(failures.queue),
+        onFailure: new sources.SqsDlq(failures.queue),
       }),
     );
-
-    streamJob('MembersStreamMailerErrors', mailer, 'members-stream', 'a member may not get the email that their account is ready, that their request arrived, or that their account will be deleted');
+    streamJob('MembersStreamMailerErrors', mailer, 'members-stream', 'a member may not get the email that their account is ready or that their account will be deleted');
 
     // Credential-clone alarms and deletion notices (VAULT-MESSAGING 0.9.0 §3.5.9, §11.5, §12.5): the
     // enclave host records a content-free alarm on the vault row; this
@@ -597,7 +596,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     const noticeFailing = (id: string, name: string, metricName: string, what: string) =>
       jobAlarms.push(new cloudwatch.Alarm(this, id, {
         alarmName: resourceName(config, name),
-        alarmDescription: `${metricName}: for half an hour the job vault-attempts has not been able to tell a member about ${what} (email, audit or a table write). It is tried again for about 2 hours, then given up (RUNBOOK "Background jobs").`,
+        alarmDescription: `${metricName}: for half an hour the job vault-attempts has not been able to tell a member about ${what} (email, audit or a table write). It is tried again for 2 to 4 hours, then given up, and the OK then does not mean the member was told (RUNBOOK "Background jobs").`,
         metric: heldMetric(metricName),
         threshold: 1,
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,

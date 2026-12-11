@@ -17,12 +17,18 @@ type Res = { Type: string; Properties: any; Metadata?: Record<string, unknown> }
 const TOPIC = `:sns:us-east-1:${ORG.management}:vettid-org-security-alerts`;
 const of = (t: Template, type: string) => t.findResources(type) as Record<string, Res>;
 
-/** The schedules with a Lambda target: logical id, and the target functions' logical ids. */
-const schedules = (t: Template) =>
-  Object.entries(of(t, 'AWS::Events::Rule'))
+/** The schedules: logical id, and the logical id of the function each runs. */
+const schedules = (t: Template) => {
+  // The schedules below are read by their shape: one target each, a plain function, and no EventBridge Scheduler.
+  expect(of(t, 'AWS::Scheduler::Schedule')).toEqual({});
+  return Object.entries(of(t, 'AWS::Events::Rule'))
     .filter(([, r]) => r.Properties.ScheduleExpression)
-    .map(([id, r]) => ({ id, rule: r.Properties, fns: (r.Properties.Targets as any[]).map((x) => x.Arn?.['Fn::GetAtt']?.[0]).filter((f) => of(t, 'AWS::Lambda::Function')[f]) }))
-    .filter((r) => r.fns.length);
+    .map(([id, r]) => {
+      const runs = (r.Properties.Targets as any[]).map((x) => !!of(t, 'AWS::Lambda::Function')[x.Arn?.['Fn::GetAtt']?.[0]]);
+      expect({ id, state: r.Properties.State, runs }).toEqual({ id, state: 'ENABLED', runs: [true] });
+      return { id, fn: r.Properties.Targets[0].Arn['Fn::GetAtt'][0] as string };
+    });
+};
 const alarms = (t: Template) => Object.values(of(t, 'AWS::CloudWatch::Alarm'));
 const errorsAlarm = (t: Template, fn: string) =>
   alarms(t).find((a) => a.Properties.Namespace === 'AWS/Lambda' && a.Properties.MetricName === 'Errors' && a.Properties.Dimensions?.[0]?.Value?.Ref === fn);
@@ -32,7 +38,7 @@ const env = { account: ORG.management, region: 'us-east-1' };
 const member = Template.fromStack(new VettidOrgMemberApiStack(app, 'MemberApi', { config: loadConfig(app.node), env }));
 
 describe('member API jobs', () => {
-  test('every schedule that runs a Lambda is named by one alarm on missing data', () => {
+  test('every schedule is on, runs one Lambda and is named by one alarm on missing data', () => {
     const rules = schedules(member);
     expect(rules).toHaveLength(7);
     for (const r of rules) {
@@ -103,7 +109,7 @@ test('the mailing list sweep alarms on its errors', () => {
   const t = Template.fromStack(new VettidOrgSignupStack(s, 'Signup', { hostedZone: zone, env }));
   const rules = schedules(t);
   expect(rules).toHaveLength(1);
-  for (const r of rules) for (const fn of r.fns) expect(errorsAlarm(t, fn)).toBeDefined();
+  expect(errorsAlarm(t, rules[0].fn)).toBeDefined();
 });
 
 test('jobDone writes one embedded-metric line with the Job dimension', () => {

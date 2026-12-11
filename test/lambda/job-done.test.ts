@@ -79,6 +79,15 @@ test('cleanup-start-over: no line when only the sweep of stopped deletions fails
   expect(done()).toEqual([]);
 });
 
+test('vault-notices: no line when the release log cannot be read; a log not published yet is fine', async () => {
+  jest.mocked(global.fetch).mockResolvedValue(new Response('', { status: 503 }));
+  await notices();
+  expect(done()).toEqual([]);
+  jest.mocked(global.fetch).mockResolvedValue(new Response('', { status: 404 }));
+  await notices();
+  expect(done()).toEqual(['vault-notices']);
+});
+
 test('vault-attempts: writes how many cancel notices failed', async () => {
   await attempts();
   const m = logged.map((l) => JSON.parse(l)).find((l) => 'RecoveryCancelNoticeFailures' in l);

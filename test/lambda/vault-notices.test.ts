@@ -129,7 +129,7 @@ describe('the notice job', () => {
     });
     ddb.on(GetCommand).callsFake((i) => ({ Item: members[i.Key.user_guid] }));
     ses.on(SendEmailCommand).resolves({});
-    fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify({ serial: 9, releases: [] }), { status: 200 }));
+    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ serial: 9, releases: [] }), { status: 200 })); // a body is read once
   });
   afterEach(() => jest.restoreAllMocks());
 
@@ -174,11 +174,15 @@ describe('the notice job', () => {
   test('a failed send is retried by the next run; a member who cannot be mailed is skipped', async () => {
     ses.on(SendEmailCommand).rejectsOnce(Object.assign(new Error('x'), { name: 'MessageRejected' })).resolves({});
     delete members.g4;
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const finished = () => log.mock.calls.filter(([l]) => String(l).includes('"JobDone":1')).length;
     const c = await job.handler();
     expect(c.failed).toBe(1);
     expect(c.skipped).toBe(1);
+    expect(finished()).toBe(0); // an email not sent: not a finished run (lib/constructs/job-alarms.ts)
     // (No resetHistory: it would re-arm the mock's "once".)
     const again = await job.handler();
+    expect(finished()).toBe(1);
     expect({ again, keys: [...rl.keys()].length }).toEqual({ again: { sent: 1, skipped: 2, failed: 0 }, keys: 3 });
   });
 
