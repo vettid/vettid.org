@@ -12,7 +12,7 @@ import { COVERS } from '../lib/constructs/job-alarms';
 import { VettidOrgMemberApiStack } from '../lib/stacks/member-api-stack';
 import { VettidOrgSignupStack } from '../lib/stacks/signup-stack';
 import { JOBS, JOBS_NAMESPACE, JOB_DONE, jobDone } from '../lambda/shared/job-done';
-import { LOCK_SECONDS, NOTICES_LOCK_S } from '../lambda/shared/pending-jobs';
+import { CHECK_BUDGET_MS, LOCK_SECONDS, NOTICES_LOCK_S, PENDING_JOB_TIMEOUT_S, REQUEST_TIMEOUT_MS } from '../lambda/shared/pending-jobs';
 
 type Res = { Type: string; Properties: any; Metadata?: Record<string, unknown> };
 const TOPIC = `:sns:us-east-1:${ORG.management}:vettid-org-security-alerts`;
@@ -122,6 +122,14 @@ describe('member API jobs', () => {
     for (const [id, lock] of [['VaultAlarmMailer', LOCK_SECONDS], ['VaultNamesJob', LOCK_SECONDS], ['VaultNoticeJob', NOTICES_LOCK_S]] as const) {
       const fn = Object.entries(of(member, 'AWS::Lambda::Function')).find(([x]) => x.startsWith(id))![1];
       expect(fn.Properties.Timeout).toBeLessThan(lock);
+    }
+  });
+
+  test('the mail jobs end on their own: their check stops in time, and a hung AWS call fails first', () => {
+    expect(CHECK_BUDGET_MS / 1000 + 3 * REQUEST_TIMEOUT_MS / 1000).toBeLessThan(PENDING_JOB_TIMEOUT_S);
+    for (const id of ['VaultAlarmMailer', 'VaultNamesJob', 'VaultNoticeJob']) {
+      const fn = Object.entries(of(member, 'AWS::Lambda::Function')).find(([x]) => x.startsWith(id))![1];
+      expect(fn.Properties.Environment.Variables.AWS_REQUEST_TIMEOUT_MS).toBe('10000');
     }
   });
 

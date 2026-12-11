@@ -1803,9 +1803,11 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
     ddb.on(GetCommand, { TableName: 'vaults' } as any).callsFake((i) => { expect(i.ConsistentRead).toBe(true); return { Item: live }; });
     // The records of sent emails are in test/lambda/pending-jobs.test.ts; here each run is a new alarm.
     ddb.on(GetCommand, { TableName: 'rl' } as any).callsFake((i) => (i.Key.key.startsWith('vault-alarm-mail#') ? { Item: { count } } : {}));
-    ddb.on(UpdateCommand, { TableName: 'rl' } as any).callsFake(() => ({ Attributes: { count: ++count } }));
+    ddb.on(UpdateCommand, { TableName: 'rl' } as any).callsFake((i) => { if (i.Key.key.startsWith('vault-alarm-mail#')) count++; return {}; });
     ddb.on(UpdateCommand, { TableName: 'vaults' } as any).resolves({});
     ddb.on(GetCommand, { TableName: 'members' } as any).resolves({ Item: { user_guid: 'g1', email: 'm@x.org', account_status: 'active' } });
+    // No deletion recorded yet.
+    ddb.on(GetCommand, { TableName: 'requests' } as any).resolves({});
     ses.on(SendEmailCommand).resolves({});
   });
 
@@ -1852,7 +1854,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(alarms.MAX_MAILS_PER_DAY);
     const limited = audits().filter((a) => a.detail.reason === 'rate_limited');
     expect(limited).toHaveLength(2);
-    expect(ddb.commandCalls(UpdateCommand).find((c) => c.args[0].input.TableName === 'rl')!.args[0].input.Key!.key).toMatch(/^vault-alarm-mail#a{32}#\d+$/);
+    expect(ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input.Key!.key).filter((k) => String(k).startsWith('vault-alarm-mail#'))[0]).toMatch(/^vault-alarm-mail#a{32}#\d+$/);
   });
 
   test('member missing: nothing mailed, audited as no_member', async () => {

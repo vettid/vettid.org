@@ -3,7 +3,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { VAULT_API_ACCESS } from '../../lib/vault/access';
-import { Call, FakeDdb, boom, drive, record } from './ddb-fake';
+import { Call, FakeDdb, boom, drive, record, segmentOf } from './ddb-fake';
 
 Object.assign(process.env, {
   TABLE_MEMBERS: 'members', TABLE_AUDIT: 'audit', TABLE_VAULTS: 'vaults', TABLE_RATELIMITS: 'rl', TABLE_VAULT_REQUESTS: 'requests',
@@ -135,7 +135,8 @@ describe('a failure that lasts, then clears', () => {
 
   test.each([
     // 3: the daily limit holds here too (one went out already).
-    ['alarm', at('put', 'rl', 'vault-alarm-sent#'), at('update', 'vaults'), 3],
+    // 4, not 3: the daily count counts this alarm once, however often it is mailed.
+    ['alarm', at('put', 'rl', 'vault-alarm-sent#'), at('update', 'vaults'), 4],
     ['deletion', at('put', 'rl', 'vault-alarm-sent#'), at('delete', 'vaults'), 4],
     ['name', at('update', 'members', 'mailed_at'), at('update', 'vaults'), 4],
   ] as const)('the record that the email went (%s): alone it costs nothing; with the last write it costs one email per run', async (k, rec, last, emails) => {
@@ -148,10 +149,31 @@ describe('a failure that lasts, then clears', () => {
     accepted = 0;
     db.seed('members', { ...db.item('members', 'g1'), first_name: 'Ada', last_name: 'Lovelace', name_changed_at: undefined, name_change_applied: undefined });
     db.seed('vaults', { vault_id: 'user#g1', current_vault_id: VID });
+    db.tables.get('requests')!.clear(); // another deletion
     db.write('vaults', ROW[k]());
     db.fail = (c) => rec(c) || last(c);
     expect(await ok(k)).toEqual({ runs: 4, gaveUp: 1 });
     expect(accepted).toBe(emails); // at least once, on purpose; bounded by the stream's retries
+  });
+
+  test('the deletion notice: once the record of the deleted vault is written, a retry does not mail again', async () => {
+    db.write('vaults', deletion());
+    db.fail = (c) => at('put', 'rl', 'vault-alarm-sent#')(c) || at('delete', 'vaults', `"vault_id":"${VID}"`)(c);
+    expect(await ok('deletion')).toEqual({ runs: 4, gaveUp: 1 });
+    expect(accepted).toBe(1);
+    expect([...db.tables.get('audit')!.values()]).toHaveLength(1);
+    db.fail = () => false;
+    now = NOW + 11 * 60;
+    await check('deletion');
+    expect(vault()).toBeUndefined();
+    expect(accepted).toBe(1);
+  });
+
+  test('the record of an earlier deletion of the same vault id does not count', async () => {
+    db.seed('requests', { request_id: `vdeleted#${VID}`, vault_id: VID, keys: [], deleted_at: NOW - 86_400, cause: 'vault', expires_at: NOW + 1000 });
+    db.write('vaults', deletion());
+    await ok('deletion');
+    expect(accepted).toBe(1);
   });
 
   test('the daily count: a failed write does not fail the run or send again', async () => {
@@ -381,6 +403,45 @@ describe('what an applied name change still owes', () => {
     expect(vault()!.name_change_result).toMatchObject({ seq: 2, status: 'refused' });
   });
 
+  test('an email that keeps failing (not a refusal) is tried for a day, then given up with its error, and stops holding the member', async () => {
+    db.write('vaults', change());
+    sesError = () => named('ThrottlingException');
+    expect(await ok('name')).toEqual({ runs: 4, gaveUp: 1 });
+    now = NOW + 86_399;
+    expect(await check('name')).toEqual({ found: 1, settled: 0, waiting: 1 });
+    expect(db.item('members', 'g1')!.name_change_applied.notice_pending).toBe(true);
+    now = NOW + 86_400;
+    expect(await check('name')).toEqual({ found: 1, settled: 1, waiting: 0 });
+    expect(audits('member.name_change_not_mailed').map((a) => a.detail)).toEqual([{ vault_id: VID, seq: 1, reason: 'send_failed', error: 'ThrottlingException' }]);
+    expect(db.item('members', 'g1')!.name_change_applied).not.toHaveProperty('notice_pending');
+    db.write('vaults', second());
+    await check('name');
+    expect(vault()!.name_change_result).toMatchObject({ seq: 2, status: 'refused' });
+  });
+
+  test('giving up: the audit entry before the marker goes, so a failed audit keeps it owed', async () => {
+    db.write('vaults', change());
+    sesError = () => named('MessageRejected');
+    await ok('name');
+    now = NOW + 86_400;
+    db.fail = at('put', 'audit', 'name_change_not_mailed');
+    expect(await check('name')).toEqual({ found: 1, settled: 0, waiting: 1 });
+    expect(db.item('members', 'g1')!.name_change_applied.notice_pending).toBe(true);
+    db.fail = () => false;
+    expect(await check('name')).toMatchObject({ settled: 1 });
+    expect(audits('member.name_change_not_mailed')).toHaveLength(1);
+  });
+
+  test('the record that the email went is tried twice', async () => {
+    db.write('vaults', change());
+    let n = 0;
+    db.fail = (c) => at('update', 'members', 'mailed_at')(c) && ++n === 1;
+    await ok('name');
+    expect(n).toBe(2);
+    expect(db.item('members', 'g1')!.name_change_applied).toMatchObject({ mailed_at: expect.any(String) });
+    expect(db.item('members', 'g1')!.name_change_applied).not.toHaveProperty('notice_pending');
+  });
+
   test('nobody to email: audited as not mailed, and no longer owed', async () => {
     db.seed('members', { ...db.item('members', 'g1'), email: undefined });
     db.write('vaults', change());
@@ -442,21 +503,102 @@ describe('an alarm replaced before it was mailed', () => {
     expect(vault()!.alarm).toMatchObject({ alarm_id: AID2, emailed_at: NOW });
   });
 
-  test('the lock held: it throws, as the check cannot see it; one still on the row does not', async () => {
-    db.seed('rl', { key: `vault-alarm-lock#${VID}`, owner: 'other', expires_at: NOW + 100 });
-    db.seed('vaults', clone());
-    expect(await alarms.processRecord(record(clone()))).toBe('busy');
-    db.seed('vaults', B());
-    await expect(alarms.processRecord(record(clone()))).rejects.toThrow('replaced');
+  const owed = () => Object.keys(db.item('rl', 'vault-alarm-owed') ?? {}).filter((k) => k !== 'key');
+
+  test.each([
+    ['refused by SES', () => { sesError = () => named('MessageRejected'); }, 'held'],
+    ['the lock held', () => db.seed('rl', { key: `vault-alarm-lock#${VID}`, owner: 'other', expires_at: NOW + 100 }), 'busy'],
+    ['left to the check', () => { now = NOW + 11 * 60; }, 'left_to_check'],
+  ])('%s while current, then replaced: owed, and the check mails it from there', async (_n, cause, out) => {
+    db.write('vaults', clone());
+    cause();
+    expect(await ok('alarm')).toEqual({ runs: 1, gaveUp: 0 }); // the record is done with
+    expect(await alarms.processRecord(record(clone()))).toBe(out);
+    expect(owed()).toEqual([`${VID}#${AID}`]);
+    db.write('vaults', B());
+    await ok('alarm'); // B, mailed or held as A
+    db.tables.get('rl')!.delete(`vault-alarm-lock#${VID}`);
+    sesError = () => null;
+    now = Math.max(now, NOW + 11 * 60);
+    await check('alarm');
+    const mailedA = audits().filter((a) => a.detail.alarm_id === AID);
+    expect(mailedA.map((a) => a.detail)).toEqual([{ vault_id: VID, kind: 'credential_clone', alarm_id: AID, mailed: true }]);
+    expect(owed()).toEqual([]);
+    expect(vault()!.alarm.alarm_id).toBe(AID2);
   });
 
-  test('refused by SES: it throws, until it is a day old', async () => {
+  test('any failed send a day after the alarm gives it up, with the error', async () => {
+    db.write('vaults', clone());
+    sesError = () => named('ThrottlingException');
+    expect(await ok('alarm')).toEqual({ runs: 4, gaveUp: 1 });
+    now = NOW + 86_399;
+    expect(await check('alarm')).toMatchObject({ settled: 0 });
+    now = NOW + 86_400;
+    expect(await check('alarm')).toMatchObject({ settled: 1 });
+    expect(audits().map((a) => a.detail)).toEqual([{ vault_id: VID, kind: 'credential_clone', alarm_id: AID, mailed: false, reason: 'send_failed', error: 'ThrottlingException' }]);
+    expect(owed()).toEqual([]);
+  });
+
+  test('replaced before its first record was handled, then refused: owed, and the check mails it', async () => {
     db.seed('vaults', B());
     sesError = () => named('MessageRejected');
-    await expect(alarms.processRecord(record(clone()))).rejects.toThrow('replaced');
+    expect(await alarms.processRecord(record(clone()))).toBe('held');
+    expect(owed()).toEqual([`${VID}#${AID}`]);
+    sesError = () => null;
+    now = NOW + 11 * 60;
+    await check('alarm');
+    expect(audits().map((a) => [a.detail.alarm_id, a.detail.mailed])).toEqual(expect.arrayContaining([[AID, true]]));
+    expect(owed()).toEqual([]);
+  });
+
+  test('owed and replaced, then refused for a day: given up and audited, no longer owed', async () => {
+    db.write('vaults', clone());
+    sesError = () => named('MessageRejected');
+    await ok('alarm');
+    db.write('vaults', B());
+    await ok('alarm');
     now = NOW + 86_400;
-    expect(await alarms.processRecord(record(clone()))).toBe('not_mailed');
-    expect(audits()[0].detail).toMatchObject({ alarm_id: AID, mailed: false, reason: 'rejected' });
+    await check('alarm');
+    expect(audits().map((a) => [a.detail.alarm_id, a.detail.reason])).toEqual(expect.arrayContaining([[AID, 'rejected']]));
+    expect(owed()).toEqual([]);
+  });
+
+  test('a record whose owed entry cannot be written fails, and sends nothing (the stream retries)', async () => {
+    db.write('vaults', clone());
+    db.fail = at('update', 'rl', 'vault-alarm-owed');
+    expect(await ok('alarm')).toEqual({ runs: 4, gaveUp: 1 });
+    expect(mails()).toBe(0);
+  });
+
+  test('suppressed by hand before the deploy (RUNBOOK): its done record keeps every old image of it from mailing', async () => {
+    db.seed('rl', { key: `vault-alarm-sent#${VID}#${AID}`, mailed: false, reason: 'suppressed', audited: true, expires_at: NOW + 30 * 86_400 });
+    db.seed('vaults', { ...clone(), alarm_pending: undefined, alarm: { kind: 'credential_clone', alarm_id: AID, at: NOW, handled_at: NOW } });
+    expect(await alarms.processRecord(record(clone()))).toBe('claimed_elsewhere');
+    db.seed('vaults', B());
+    expect(await alarms.processRecord(record(clone()))).toBe('claimed_elsewhere');
+    expect(mails()).toBe(0);
+    expect(owed()).toEqual([]);
+  });
+
+  test('a settled alarm is no longer owed; a late image of it owes nothing again', async () => {
+    db.write('vaults', clone());
+    await ok('alarm');
+    expect(owed()).toEqual([]);
+    db.seed('vaults', { ...B(), alarm_pending: undefined });
+    expect(await alarms.processRecord(record(clone()))).toBe('claimed_elsewhere');
+    expect(owed()).toEqual([]);
+  });
+
+  test('an owed entry left behind (its removal failed) is removed by the check', async () => {
+    db.write('vaults', clone());
+    db.fail = (c) => c.op === 'update' && c.table === 'rl' && String(c.input.UpdateExpression).startsWith('REMOVE');
+    await ok('alarm');
+    expect(owed()).toEqual([`${VID}#${AID}`]);
+    db.fail = () => false;
+    now = NOW + 11 * 60;
+    expect(await check('alarm')).toMatchObject({ settled: 1 });
+    expect(owed()).toEqual([]);
+    expect(accepted).toBe(1);
   });
 
   test('mailed, and replaced before its audit entry: the retry audits and does not mail', async () => {
@@ -538,7 +680,8 @@ describe('the host\'s lease renewals of a pending row', () => {
     expect(mails()).toBe(tried);
     db.calls.length = 0;
     expect(await JOB[k].job.processRecord(record(ROW[k]()))).toBe('left_to_check');
-    expect(db.calls.filter((c) => c.op !== 'get')).toEqual([]);
+    // An alarm is owed again (no change if it is): nothing else is written.
+    expect(db.calls.filter((c) => c.op !== 'get').map((c) => c.input.UpdateExpression)).toEqual(k === 'name' ? [] : ['SET #e = if_not_exists(#e, :v)']);
     sesError = () => null;
     expect(await check(k)).toMatchObject({ settled: 1 });
     expect(accepted).toBe(1);
@@ -546,6 +689,31 @@ describe('the host\'s lease renewals of a pending row', () => {
 });
 
 describe('the daily limit counts sent emails', () => {
+  const dayKey = (d = NOW) => `vault-alarm-mail#${VID}#${d - (d % 86_400)}`;
+
+  test('an alarm counts once, also when its count is written twice (the SDK repeats a write whose answer was lost)', async () => {
+    db.before = (c) => {
+      if (c.op === 'update' && c.table === 'rl' && c.input.Key.key === dayKey()) {
+        db.before = () => undefined;
+        db.seed('rl', { key: dayKey(), ids: new Set([AID]) }); // the first try, applied
+      }
+    };
+    db.write('vaults', clone());
+    await ok('alarm');
+    expect(db.item('rl', dayKey())!.ids.size).toBe(1);
+  });
+
+  test('the day is chosen once: an email sent across midnight counts on the day it was checked against', async () => {
+    const late = NOW - (NOW % 86_400) + 86_399;
+    now = late;
+    db.write('vaults', clone({ alarm: { kind: 'credential_clone', alarm_id: AID, at: late } }));
+    ses.on(SendEmailCommand).callsFake(() => { accepted++; now = late + 2; return {}; });
+    await ok('alarm');
+    expect(db.item('rl', dayKey(late))!.ids.size).toBe(1);
+    expect(db.item('rl', dayKey(late + 2))).toBeUndefined();
+  });
+
+
   const send = async (n: number) => {
     const id = AID.slice(0, 25) + 'ABCDEFGH'[n];
     db.write('vaults', clone({ alarm: { kind: 'credential_clone', alarm_id: id, at: NOW } }));
@@ -656,15 +824,47 @@ describe('the 15-minute check', () => {
     expect(logged('JobDone')).toEqual([1]);
   });
 
-  test('it starts at a random row, and stops after 90 seconds; rows not reached wait, and the run still reports', async () => {
-    for (let n = 1; n <= 5; n++) db.seed('vaults', clone({ vault_id: other(n), alarm: { kind: 'credential_clone', alarm_id: AID, at: NOW - 31 * 60 } }));
+  /** The rows in the order the check reads them: the owed alarms, then the scan's segments, from `first` on. */
+  const order = (ids: string[], first: number) => {
+    const parts = [[], ...Array.from({ length: 8 }, (_, n) => ids.filter((id) => segmentOf(id, 8) === n))] as string[][];
+    return [...parts.slice(first), ...parts.slice(0, first)].flat();
+  };
+  const ten = Array.from({ length: 10 }, (_, n) => other(n));
+  const seedTen = () => { for (const id of ten) db.seed('vaults', clone({ vault_id: id, alarm: { kind: 'credential_clone', alarm_id: AID, at: NOW - 31 * 60 } })); };
+  const settled = () => ten.filter((id) => !db.item('vaults', id)!.alarm_pending);
+
+  test.each([0, 0.5, 0.99])('it starts at a random part (Math.random %s), and starts nothing after 75 seconds; the run still reports', async (r) => {
+    seedTen();
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    jest.spyOn(Math, 'random').mockReturnValue(0.65); // the 4th of 5
-    ses.on(SendEmailCommand).callsFake(() => { accepted++; now += 40; return {}; });
-    expect(await check('alarm')).toEqual({ found: 5, settled: 3, waiting: 2 });
-    expect([1, 2, 3, 4, 5].filter((n) => !db.item('vaults', other(n))!.alarm_pending)).toEqual([1, 4, 5]);
-    expect(logged('VaultAlarmsWaiting')).toEqual([2]);
+    jest.spyOn(Math, 'random').mockReturnValue(r);
+    ses.on(SendEmailCommand).callsFake(() => { accepted++; now += 30; return {}; });
+    const c = await check('alarm');
+    // 0, 30, 60 s: three started; at 90 s no more.
+    expect(c.settled).toBe(3);
+    expect(settled().sort()).toEqual(order(ten, Math.floor(r * 9)).slice(0, 3).sort());
+    expect(c.waiting).toBeGreaterThan(0);
+    expect(logged('VaultAlarmsWaiting')).toEqual([c.waiting]);
     expect(logged('JobDone')).toEqual([1]);
+  });
+
+  test('a slow scan counts against the time, and its rows are worked page by page: two slow runs in a row still settle rows', async () => {
+    seedTen();
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    db.before = (c) => { if (c.op === 'scan') now += 30; };
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+    const first = await check('alarm');
+    // Parts read at 30 and 60 s and their rows worked; the third read ends at 90 s, past the time: its rows are not started.
+    const read = order(ten, 0);
+    const inParts = (n: number) => ten.filter((id) => segmentOf(id, 8) < n);
+    expect(first.settled).toBe(inParts(2).length);
+    // No part is read after the time: 3 reads, and the 5 parts left count as waiting.
+    expect(db.calls.filter((c) => c.op === 'scan')).toHaveLength(3);
+    expect(first.waiting).toBe(5 + inParts(3).length - inParts(2).length);
+    expect(logged('JobDone')).toEqual([1]);
+    jest.spyOn(Math, 'random').mockReturnValue(0.5);
+    const second = await check('alarm');
+    expect(second.settled).toBeGreaterThan(0);
+    expect(read.length).toBe(10);
   });
 
   test.each([['missing', undefined], ['a string', '2026'], ['NaN', null], ['in the far future', NOW + 86_400]])('a time that is %s counts as old', async (_n, t) => {

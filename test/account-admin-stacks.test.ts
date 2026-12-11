@@ -517,6 +517,7 @@ describe('VettidOrgMemberApiStack', () => {
       [['dynamodb:PutItem', 'dynamodb:DeleteItem'], ['vault-alarm-lock#*']],
       [['dynamodb:GetItem', 'dynamodb:PutItem'], ['vault-alarm-sent#*']],
       [['dynamodb:GetItem', 'dynamodb:UpdateItem'], ['vault-alarm-mail#*']],
+      [['dynamodb:GetItem', 'dynamodb:UpdateItem'], ['vault-alarm-owed']],
     ]);
     expect(on('VaultNamesJob')).toEqual([[['dynamodb:PutItem', 'dynamodb:DeleteItem'], ['vault-name-lock#*']]]);
     expect(on('VaultNoticeJob')).toEqual([

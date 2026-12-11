@@ -69,7 +69,8 @@ export class FakeDdb {
       return { Attributes: structuredClone(row) };
     });
     on(ScanCommand, 'scan', (i, t) => {
-      const all = [...t.values()];
+      // A parallel scan's segment: the rows whose key hashes to it.
+      const all = [...t.values()].filter((r) => i.TotalSegments === undefined || segmentOf(String(r[this.keys[i.TableName]]), i.TotalSegments) === i.Segment);
       const from = i.ExclusiveStartKey ? i.ExclusiveStartKey.n : 0;
       const names = String(i.ProjectionExpression).split(',').map((s) => s.trim());
       const page = all.slice(from, from + this.pageSize).filter((r) => evaluate(i.FilterExpression, r, i));
@@ -80,6 +81,9 @@ export class FakeDdb {
     });
   }
 }
+
+/** The segment of a parallel scan a key is in. */
+export const segmentOf = (key: string, total: number) => [...key].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 1_000_003, 7) % total;
 
 const path = (p: string, i: any) => p.split('.').map((s) => (s.startsWith('#') ? i.ExpressionAttributeNames[s] : s));
 const get = (row: Item, p: string[]) => p.reduce<any>((o, k) => (o === null || o === undefined ? undefined : o[k]), row);
@@ -130,7 +134,9 @@ function update(expr: string, row: Item, i: any): Item {
         if (parent) delete parent[p[p.length - 1]];
       } else if (verb === 'ADD') {
         const [p, v] = part.trim().split(' ');
-        set(path(p, i), (get(row, path(p, i)) ?? 0) + i.ExpressionAttributeValues[v]);
+        const was = get(row, path(p, i));
+        const add = i.ExpressionAttributeValues[v];
+        set(path(p, i), typeof add === 'object' && typeof add?.size === 'number' ? new Set([...(was ?? []), ...add]) : (was ?? 0) + add);
       } else {
         const m = /^([\w#.]+) = (?:if_not_exists\(([\w#.]+), (:\w+)\)|(:\w+))$/.exec(part.trim());
         if (!m) throw new Error(`fake: update ${part}`);

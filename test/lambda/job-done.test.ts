@@ -4,7 +4,7 @@
  * a missing line (lib/constructs/job-alarms.ts) see nothing else.
  */
 import { mockClient } from 'aws-sdk-client-mock';
-import { DynamoDBDocumentClient, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 
 Object.assign(process.env, {
@@ -33,6 +33,7 @@ beforeEach(() => {
   ddb.reset(); ssm.reset();
   ddb.on(QueryCommand).resolves({ Items: [] });
   ddb.on(ScanCommand).resolves({ Items: [] });
+  ddb.on(GetCommand).resolves({});
   ssm.on(GetParameterCommand).rejects(Object.assign(new Error('nf'), { name: 'ParameterNotFound' }));
   logged = [];
   jest.spyOn(console, 'log').mockImplementation((l) => { logged.push(String(l)); });
@@ -61,6 +62,7 @@ test.each(tasks)('%s: one line, last, and only its own name', async (job, run) =
 test.each(tasks)('%s: a run refused by DynamoDB writes no line', async (_job, run) => {
   ddb.on(QueryCommand).rejects(denied());
   ddb.on(ScanCommand).rejects(denied());
+  ddb.on(GetCommand).rejects(denied());
   await run().catch(() => undefined);
   expect(done()).toEqual([]);
 });

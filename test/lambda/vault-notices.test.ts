@@ -258,6 +258,22 @@ describe('the notice job', () => {
     });
   });
 
+  test.each([
+    ['by hand: told busy', {}, 'busy'],
+    ['scheduled: fails, so that Lambda tries it again', { source: 'aws.events', 'detail-type': 'Scheduled Event' }, 'thrown'],
+  ])('a second run %s', async (_n, event, out) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    rl.set('vault-notices-lock', { key: 'vault-notices-lock', owner: 'other', expires_at: Math.floor(NOW / 1000) + 100 });
+    ddb.on(PutCommand).callsFake((i) => {
+      if (i.ConditionExpression && (rl.get(i.Item.key) as any)?.expires_at > i.ExpressionAttributeValues[':now']) throw Object.assign(new Error('ccf'), { name: 'ConditionalCheckFailedException' });
+      return {};
+    });
+    expect(await job.handler(event).catch(() => 'thrown')).toBe(out);
+    expect(mails()).toHaveLength(0);
+    expect(log).not.toHaveBeenCalled();
+  });
+
   test('one run at a time: a second one sends nothing and writes neither a count nor the finished line', async () => {
     const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);

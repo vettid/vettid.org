@@ -11,7 +11,7 @@ import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
 import { JOBS, JobName } from '../../lambda/shared/job-done';
-import { NOTICES_TIMEOUT_S, PENDING_JOB_TIMEOUT_S } from '../../lambda/shared/pending-jobs';
+import { NOTICES_TIMEOUT_S, PENDING_JOB_TIMEOUT_S, REQUEST_TIMEOUT_MS } from '../../lambda/shared/pending-jobs';
 import { AppConfig, ORG, accountPushFunctionName, enrollCodeKeyParamName, hostName, releaseLogBaseUrl, resourceName, timeScaleEnv, vaultServiceParamName } from '../config';
 import { ApiFunction } from '../constructs/api-function';
 import { coversSchedule, silentJobAlarm, streamFailures, streamJobAlarm } from '../constructs/job-alarms';
@@ -555,10 +555,12 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     const pendingTimeout = cdk.Duration.seconds(PENDING_JOB_TIMEOUT_S); // the job's lock outlasts it
     const alarms = job('VaultAlarmMailer', 'lambda/jobs/vault-alarms.ts', pendingTimeout, vaultApiRoleName(config, 'vault-alarms'));
     g(alarms, 'members', ['GetItem']);
-    // Its lock, the record of what became of an alarm, and the daily count, by key.
+    // Its lock, the record of what became of an alarm, the daily count and the alarms owed, by key.
     tableGrant(this, config, alarms, 'ratelimits', ['PutItem', 'DeleteItem'], { leadingKeys: ['vault-alarm-lock#*'] });
     tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'PutItem'], { leadingKeys: ['vault-alarm-sent#*'] });
     tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'UpdateItem'], { leadingKeys: ['vault-alarm-mail#*'] });
+    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'UpdateItem'], { leadingKeys: ['vault-alarm-owed'] });
+    alarms.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
     g(alarms, 'audit', ['PutItem']);
     // May only clear the alarm flag and delete a deleted vault's rows (§12.5),
     // after putting the record kept for 90 days (MEMBER-API 2.11.0).
@@ -583,6 +585,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     names.addToRolePolicy(sesSend);
     accountPush.grantInvoke(names);
     names.addEnvironment('ACCOUNT_PUSH_FN', accountPush.functionName);
+    names.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
     streamJob('VaultNamesErrors', names, 'vault-names', 'a name change sent by a vault may not be applied');
     // The check behind both streams: a stream that is not read runs nothing
     // and fails nothing, and one that gave up on a record does not come
@@ -660,6 +663,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     g(notices, 'audit', ['PutItem']);
     vaultGrants(notices, 'vault-notices');
     notices.addToRolePolicy(sesSend);
+    notices.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
     // The stage's own public release log (generated from its signed manifest):
     // the notes links and summaries in every email, and urgent security releases.
     notices.addEnvironment('RELEASE_LOG_URL', releaseLogBaseUrl(config));

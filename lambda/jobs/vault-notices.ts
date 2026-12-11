@@ -339,11 +339,18 @@ async function fetchLog(): Promise<{ log: Log; failed: boolean }> {
   }
 }
 
-/** One run at a time (a run by hand next to the daily one would send every notice twice). */
-export async function handler(): Promise<Counts | 'busy'> {
+/**
+ * One run at a time (a run by hand next to the daily one would send every
+ * notice twice). A scheduled run that finds another at work fails, so that
+ * Lambda tries it again later (twice, within minutes); a run by hand is
+ * told 'busy'. Either sends nothing and writes no finished run.
+ */
+export async function handler(event?: { source?: unknown }): Promise<Counts | 'busy'> {
   const r = await withLock('vault-notices-lock', run, NOTICES_LOCK_S);
-  // Sent nothing, and no finished run: the one at work writes that line.
-  if (r === 'busy') console.warn('vault notices: another run is at work');
+  if (r === 'busy') {
+    console.warn('vault notices: another run is at work');
+    if (event?.source === 'aws.events') throw new Error('vault notices: another run is at work');
+  }
   return r;
 }
 

@@ -18,10 +18,11 @@
  * row as it is (lambda/shared/pending-jobs.ts says who tries again, and why
  * nothing is written to the row before the end). One run at a time per
  * vault (a lock), as the alarms of a vault share its daily limit: at most
- * MAX_MAILS_PER_DAY alarm emails go out per vault per day, counted when SES
- * accepted them; further alarms are audited, not mailed. An email that went
- * out but could not be counted does not count: the limit then lets one more
- * through (fail-open, on purpose).
+ * MAX_MAILS_PER_DAY alarm emails go out per vault per UTC day, counted when
+ * SES accepted them, each alarm once (its id in a set); further alarms are
+ * audited, not mailed. An email that went out but could not be counted
+ * does not count: the limit then lets one more through (fail-open, on
+ * purpose).
  *
  * Once only: what became of an alarm (its email accepted by SES, or not to
  * be mailed and why, and that this was audited) is recorded in the
@@ -31,20 +32,22 @@
  * than never.
  *
  * A newer alarm replaces the one on the row, also one that is not mailed
- * yet (another clone alarm, or `vault_deleted`). The stream record of the
- * old one still carries it, so a run that finds its alarm replaced, or the
- * row gone, without such a record, mails it from the stream record and
- * touches no row. Nothing else knows that alarm: the run throws when it
- * cannot finish it, also when the lock is held or SES refuses the email.
- * Lost is an alarm that the stream was done with (4 failed tries, the lock
- * held, or older than CHECK_AFTER_S) and that is replaced before the check
- * has come round to it.
+ * yet (another clone alarm, or `vault_deleted`). So before anything else a
+ * run writes the alarm to what is owed (one item in the ratelimits table,
+ * `vault-alarm-owed`, an attribute per alarm), and the run that settles it
+ * removes it from there last. The check reads that item as well as the
+ * rows: an owed alarm that no row names any more is mailed from what is
+ * owed (or from its stream record), and no row is touched. Lost is only an
+ * alarm whose every stream record failed before it was owed (the
+ * ratelimits table refusing writes for the stream's tries) and that a newer
+ * one replaced before the check came round. The item holds a few thousand
+ * alarms (400 KB); past that a run fails, and the stream retries.
  *
  * An email SES refuses (`MessageRejected`) leaves the alarm pending: every
- * check tries again until the alarm is a day old, and then gives it up
- * (audit: reason `rejected`). A deleted vault's rows wait for that too:
- * until then the vault row answers as a deleted vault does, and a new
- * enrollment is not held up by it.
+ * check tries again. Once the alarm is a day old, any failed send gives it
+ * up (audit: reason `rejected` or `send_failed`, and the error's name). A
+ * deleted vault's rows wait for that too: until then the vault row answers
+ * as a deleted vault does, and a new enrollment is not held up by it.
  *
  * The alarm carries no secrets and neither does the email. Nothing here is
  * a security decision: the vault has already frozen and alerted the app.
@@ -86,7 +89,7 @@
  */
 import type { DynamoDBRecord, DynamoDBStreamEvent } from 'aws-lambda';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
-import { DeleteCommand, GetCommand, PutCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { audit } from '../shared/audit';
 import { ddb, env, table } from '../shared/aws';
 import { count } from '../shared/emf';
@@ -94,8 +97,7 @@ import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
 import { ENROLL_CODE_TTL_S } from '../shared/enroll-code';
 import { vaultPointerKey } from '../shared/members';
-import { CHECK_AFTER_S, REFUSED_FOR_S, checkWaiting, waitedSeconds, withLock } from '../shared/pending-jobs';
-import { hit, peek } from '../shared/ratelimit';
+import { CHECK_AFTER_S, type CheckSource, REFUSED_FOR_S, checkWaiting, scanParts, waitedSeconds, withLock } from '../shared/pending-jobs';
 import type { MemberItem } from '../shared/model';
 import { VAULT_TOMBSTONE_TTL_S, type VaultTombstone, tombstoneCause, tombstoneKey, vaultAppKeys } from '../shared/vault-tombstone';
 
@@ -105,9 +107,11 @@ const DAY_S = 86_400;
 const SENT_TTL_S = 30 * DAY_S;
 
 /** Keys in the ratelimits table (the role may name no others, member-api-stack). */
-const countKey = (vaultId: string) => `vault-alarm-mail#${vaultId}`;
+const countKey = (vaultId: string, day: number) => `vault-alarm-mail#${vaultId}#${day}`;
 const sentKey = (vaultId: string, alarmId: string) => `vault-alarm-sent#${vaultId}#${alarmId}`;
 const lockKey = (vaultId: string) => `vault-alarm-lock#${vaultId}`;
+const OWED_KEY = 'vault-alarm-owed';
+const owedName = (vaultId: string, alarmId: string) => `${vaultId}#${alarmId}`;
 
 /** A pointer naming a setup code is kept this long after it was last written: twice a code's life. */
 export const POINTER_KEEP_S = 2 * ENROLL_CODE_TTL_S;
@@ -198,10 +202,78 @@ async function finish(vaultId: string, alarmId: string, stamp: 'emailed_at' | 'h
 
 /** What became of an alarm (ratelimits table, SENT_TTL_S). */
 interface Done {
-  /** SES accepted the email; else `reason`. */
+  /** SES accepted the email; else `reason` (and for a failed send `error`, its name). */
   mailed: boolean;
   reason?: string;
+  error?: string;
   audited?: boolean;
+}
+
+/** An alarm that is not settled yet, as the item of what is owed keeps it: what mailing it needs. */
+interface Owed {
+  vault_id: string;
+  user_guid?: string;
+  alarm: { kind?: unknown; alarm_id: string; at?: unknown };
+}
+
+/** Before a run does anything else for an alarm (or leaves it to the check): kept apart from the row, which a newer alarm overwrites. */
+async function owe(row: AlarmRow, alarmId: string): Promise<void> {
+  const entry: Owed = {
+    vault_id: row.vault_id,
+    ...(typeof row.user_guid === 'string' ? { user_guid: row.user_guid } : {}),
+    alarm: { kind: row.alarm?.kind, alarm_id: alarmId, at: row.alarm?.at },
+  };
+  await ddb.send(
+    new UpdateCommand({
+      TableName: table.ratelimits(),
+      Key: { key: OWED_KEY },
+      UpdateExpression: 'SET #e = if_not_exists(#e, :v)',
+      ExpressionAttributeNames: { '#e': owedName(row.vault_id, alarmId) },
+      ExpressionAttributeValues: { ':v': entry },
+    }),
+  );
+}
+
+/** Settled: no longer owed. A failure leaves it to the check, which finds it settled. */
+const unowe = (vaultId: string, alarmId: string) =>
+  note('still owed', vaultId, alarmId, () =>
+    ddb.send(
+      new UpdateCommand({
+        TableName: table.ratelimits(),
+        Key: { key: OWED_KEY },
+        UpdateExpression: 'REMOVE #e',
+        ExpressionAttributeNames: { '#e': owedName(vaultId, alarmId) },
+      }),
+    ));
+
+const dayOf = (s: number) => s - (s % DAY_S);
+
+/** The vault's alarm emails of a UTC day: the ids of the alarms (and a count an older release kept). */
+async function mailedOn(vaultId: string, day: number): Promise<number> {
+  const item = (await ddb.send(new GetCommand({ TableName: table.ratelimits(), Key: { key: countKey(vaultId, day) }, ConsistentRead: true }))).Item;
+  const ids = item?.ids;
+  return (typeof ids?.size === 'number' ? ids.size : 0) + (Number(item?.count) || 0);
+}
+
+/** Counts an alarm's email once: a repeat of the same write (the SDK's, or a retry) adds nothing. */
+const countMailed = (vaultId: string, alarmId: string, day: number) =>
+  ddb.send(
+    new UpdateCommand({
+      TableName: table.ratelimits(),
+      Key: { key: countKey(vaultId, day) },
+      UpdateExpression: 'ADD ids :id SET expires_at = if_not_exists(expires_at, :exp)',
+      ExpressionAttributeValues: { ':id': new Set([alarmId]), ':exp': day + DAY_S + 60 },
+    }),
+  );
+
+/**
+ * Whether the deletion this notice is about has its record (2.11.0) already:
+ * that is written only after the notice was handled and audited.
+ */
+async function deletionRecorded(row: AlarmRow): Promise<boolean> {
+  const at = row.alarm?.at;
+  const item = (await ddb.send(new GetCommand({ TableName: table.vaultRequests(), Key: { request_id: tombstoneKey(row.vault_id) }, ConsistentRead: true }))).Item as VaultTombstone | undefined;
+  return !!item && item.deleted_at === (typeof at === 'number' && Number.isFinite(at) ? at : null);
 }
 
 async function doneBefore(vaultId: string, alarmId: string): Promise<Done | undefined> {
@@ -324,12 +396,16 @@ export async function processRecord(rec: DynamoDBRecord): Promise<Outcome> {
   const live = await readRow(image.vault_id);
   if (names(live, alarmId)) {
     if (live.alarm_pending !== true) return 'claimed_elsewhere';
+    // Owed before the record can be done with: a newer alarm may replace this one before it is settled.
+    await owe(image, alarmId);
     if (waitedSeconds(live.alarm?.at, Math.floor(Date.now() / 1000)) >= CHECK_AFTER_S) return 'left_to_check';
+  } else {
+    // Replaced, or the row gone: a late image of an alarm that is settled does nothing.
+    if ((await doneBefore(image.vault_id, alarmId))?.audited) return 'claimed_elsewhere';
+    await owe(image, alarmId);
   }
-  const out = await handleAlarm(image.vault_id, alarmId, image);
-  // Busy or refused, the check will find it, if it is still on the row.
-  if ((out === 'busy' || out === 'held') && !names(await readRow(image.vault_id), alarmId)) throw new Error('vault alarm: replaced, and not mailed yet');
-  return out;
+  // Busy or refused, it is owed: the check takes it up.
+  return handleAlarm(image.vault_id, alarmId, image);
 }
 
 const pendingAlarm = (row: Pick<AlarmRow, 'vault_id' | 'alarm' | 'alarm_pending'>): string | null => {
@@ -358,27 +434,42 @@ async function notice(row: AlarmRow, alarmId: string, onRow: boolean): Promise<'
   const a = row.alarm!;
   const kind = typeof a.kind === 'string' ? a.kind : '';
   const limited = !UNLIMITED.has(kind);
+  // The day is chosen once, for the count read and the count written.
+  const day = dayOf(Math.floor(Date.now() / 1000));
   const before = await doneBefore(vaultId, alarmId);
-  if (before?.audited && !onRow) return 'claimed_elsewhere';
+  if (before?.audited && !onRow) {
+    await unowe(vaultId, alarmId);
+    return 'claimed_elsewhere';
+  }
 
   const end = async (done: Done) => {
-    const { mailed, reason } = done;
+    const { mailed, reason, error } = done;
     if (!done.audited) {
-      await audit('system', 'vault.alarm_email', row.user_guid ?? '', { vault_id: vaultId, kind, alarm_id: alarmId, mailed, ...(reason ? { reason } : {}) });
+      await audit('system', 'vault.alarm_email', row.user_guid ?? '', { vault_id: vaultId, kind, alarm_id: alarmId, mailed, ...(reason ? { reason } : {}), ...(error ? { error } : {}) });
       await recordDone(vaultId, alarmId, { ...done, audited: true });
     }
     if (onRow) {
       if (kind === 'vault_deleted') await removeRows(row, alarmId);
       else await finish(vaultId, alarmId, mailed ? 'emailed_at' : 'handled_at');
     }
+    await unowe(vaultId, alarmId);
     return mailed ? ('mailed' as const) : ('not_mailed' as const);
   };
 
-  if (before) return end({ mailed: before.mailed, ...(before.reason ? { reason: before.reason } : {}), ...(before.audited ? { audited: true } : {}) });
+  if (before) {
+    const { mailed, reason, error, audited } = before;
+    return end({ mailed, ...(reason ? { reason } : {}), ...(error ? { error } : {}), ...(audited ? { audited } : {}) });
+  }
+  if (kind === 'vault_deleted' && (await deletionRecorded(row))) {
+    // Handled and audited before; only what records that failed. Not mailed again.
+    if (onRow) await removeRows(row, alarmId);
+    await unowe(vaultId, alarmId);
+    return 'claimed_elsewhere';
+  }
   const mail = MAILS[kind];
   if (!mail) return end({ mailed: false, reason: 'unknown_kind' });
   if (!row.user_guid) return end({ mailed: false, reason: 'no_member' });
-  if (limited && (await peek(countKey(vaultId), DAY_S)) >= MAX_MAILS_PER_DAY) return end({ mailed: false, reason: 'rate_limited' });
+  if (limited && (await mailedOn(vaultId, day)) >= MAX_MAILS_PER_DAY) return end({ mailed: false, reason: 'rate_limited' });
   const m = (await ddb.send(new GetCommand({ TableName: table.members(), Key: { user_guid: row.user_guid } }))).Item as MemberItem | undefined;
   if (!m?.email) return end({ mailed: false, reason: 'no_member' });
 
@@ -389,47 +480,38 @@ async function notice(row: AlarmRow, alarmId: string, onRow: boolean): Promise<'
     const name = (e as Error).name;
     // Never log the address or the error object.
     console.error('vault alarm mail failed', JSON.stringify({ vault_id: vaultId, alarm_id: alarmId, error: name }));
-    if (name !== 'MessageRejected') throw e;
-    count('VaultAlarmMailsRefused', 1);
-    return waitedSeconds(a.at, Math.floor(Date.now() / 1000)) >= REFUSED_FOR_S ? end({ mailed: false, reason: 'rejected' }) : 'held';
+    const refused = name === 'MessageRejected';
+    if (refused) count('VaultAlarmMailsRefused', 1);
+    // A day after the alarm, whatever the failure: given up, and audited.
+    if (waitedSeconds(a.at, Math.floor(Date.now() / 1000)) >= REFUSED_FOR_S) return end({ mailed: false, reason: refused ? 'rejected' : 'send_failed', error: name });
+    if (!refused) throw e;
+    return 'held';
   }
   await recordDone(vaultId, alarmId, { mailed: true });
-  if (limited) await note('mail not counted', vaultId, alarmId, () => hit(countKey(vaultId), MAX_MAILS_PER_DAY, DAY_S));
+  if (limited) await note('mail not counted', vaultId, alarmId, () => countMailed(vaultId, alarmId, day));
   return end({ mailed: true });
 }
 
-type Waiting = Pick<AlarmRow, 'vault_id' | 'alarm' | 'alarm_pending'>;
+type Waiting = Pick<AlarmRow, 'vault_id' | 'alarm' | 'alarm_pending' | 'user_guid'> & { owed?: true };
 
-/**
- * The rows with an alarm pending, and those the follow-up should have
- * removed (deleted, handled, no sweep pending). Names only the attributes
- * this job's Scan may name (lib/vault/access.ts).
- */
-async function* waitingRows(): AsyncGenerator<Waiting> {
-  let start: Record<string, unknown> | undefined;
-  do {
-    const page = await ddb.send(
-      new ScanCommand({
-        TableName: table.vaults(),
-        ProjectionExpression: 'vault_id, alarm, alarm_pending',
-        FilterExpression: 'alarm_pending = :t OR (#s = :deleted AND alarm.kind = :kind AND attribute_exists(alarm.handled_at) AND attribute_not_exists(att_sweep_pending))',
-        ExpressionAttributeNames: { '#s': 'state' },
-        ExpressionAttributeValues: { ':t': true, ':deleted': 'deleted', ':kind': 'vault_deleted' },
-        Select: 'SPECIFIC_ATTRIBUTES',
-        ExclusiveStartKey: start,
-      }),
-    );
-    yield* (page.Items ?? []) as Waiting[];
-    start = page.LastEvaluatedKey;
-  } while (start);
-}
+/** The alarms owed: one page, the item of what is owed. */
+const owedAlarms: CheckSource<Waiting> = async function* () {
+  const item = (await ddb.send(new GetCommand({ TableName: table.ratelimits(), Key: { key: OWED_KEY }, ConsistentRead: true }))).Item ?? {};
+  const rows = Object.entries(item)
+    .filter(([k]) => k !== 'key')
+    .map(([, v]) => ({ ...(v as Owed), alarm_pending: true, owed: true as const }));
+  yield { rows, more: false };
+};
 
 /** One row of the check; whether it is settled. */
 async function workWaiting(row: Waiting): Promise<boolean> {
   if (row.alarm_pending === true) {
     const id = pendingAlarm(row);
-    const out = id ? await handleAlarm(row.vault_id, id) : 'ignored';
-    return out !== 'busy' && out !== 'held' && out !== 'ignored';
+    if (!id) return false;
+    // An owed alarm is mailed from what was owed when no row names it any more.
+    const out = await handleAlarm(row.vault_id, id, row.owed ? (row as AlarmRow) : undefined);
+    if (row.owed && out === 'claimed_elsewhere') await unowe(row.vault_id, id);
+    return out !== 'busy' && out !== 'held';
   }
   const live = await readRow(row.vault_id);
   return !live || (sweptAndHandled(live) && (await removeVaultRow(live)));
@@ -437,11 +519,28 @@ async function workWaiting(row: Waiting): Promise<boolean> {
 
 /**
  * Every 15 minutes: the alarms and follow-ups the stream did not bring, or
- * gave up on. Writes VaultAlarmsWaiting (EMF) at every run. A row that only
- * waits to be removed counts from when its notice was handled.
+ * gave up on, and the alarms owed. Writes VaultAlarmsWaiting (EMF) at every
+ * run. A row that only waits to be removed counts from when its notice was
+ * handled.
  */
 export async function checkAlarms(): Promise<{ found: number; settled: number; waiting: number }> {
-  const r = await checkWaiting('vault alarm', waitingRows(), (row) => (row.alarm_pending === true ? row.alarm?.at : row.alarm?.handled_at), workWaiting);
+  // The rows with an alarm pending, and those the follow-up should have removed (deleted, handled, no sweep
+  // pending). Names only the attributes this job's Scan may name (lib/vault/access.ts).
+  const rows = scanParts<Waiting>({
+    TableName: table.vaults(),
+    ProjectionExpression: 'vault_id, alarm, alarm_pending',
+    FilterExpression: 'alarm_pending = :t OR (#s = :deleted AND alarm.kind = :kind AND attribute_exists(alarm.handled_at) AND attribute_not_exists(att_sweep_pending))',
+    ExpressionAttributeNames: { '#s': 'state' },
+    ExpressionAttributeValues: { ':t': true, ':deleted': 'deleted', ':kind': 'vault_deleted' },
+    Select: 'SPECIFIC_ATTRIBUTES',
+  });
+  const r = await checkWaiting(
+    'vault alarm',
+    [owedAlarms, ...rows],
+    (row) => (row.alarm_pending === true ? row.alarm?.at : row.alarm?.handled_at),
+    (row) => (row.alarm_pending === true ? `${row.vault_id}#${String(row.alarm?.alarm_id)}` : `removal#${row.vault_id}`),
+    workWaiting,
+  );
   count('VaultAlarmsWaiting', r.waiting);
   jobDone(JOBS.vaultAlarmsWaiting);
   return r;

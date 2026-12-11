@@ -121,14 +121,15 @@ export const VAULT_API_ACCESS: Record<VaultApiConsumer, VaultApiAccess> = {
   // anyway), may only clear the alarm flag, stamp the alarm and delete a
   // deleted vault's rows. MEMBER-API 2.11.0: before it deletes a deleted vault's
   // row it puts the record kept for 90 days (`vdeleted#<vault_id>`, the
-  // vault's app public keys), and no other item of the request table.
+  // vault's app public keys), and no other item of the request table; it
+  // reads that record (2.14.2) to know a notice handled before.
   'vault-alarms': {
     tables: [
       { table: 'vaults', actions: ['GetItem'] },
       { table: 'vaults', actions: ['Scan'], attributes: ['vault_id', 'alarm', 'alarm_pending', 'state', 'att_sweep_pending'], projectionOnly: true },
       { table: 'vaults', actions: ['UpdateItem'], attributes: ['vault_id', 'alarm', 'alarm_pending'] },
       { table: 'vaults', actions: ['DeleteItem'] },
-      { table: 'vault-requests', actions: ['PutItem'], leadingKeys: ['vdeleted#*'] },
+      { table: 'vault-requests', actions: ['GetItem', 'PutItem'], leadingKeys: ['vdeleted#*'] },
     ],
     sendsToControlQueues: false,
     readsVaultsStream: true,

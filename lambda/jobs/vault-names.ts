@@ -29,20 +29,23 @@
  * are done: the write that applies the change also sets
  * `name_change_applied.notice_pending`, and every run for the member, also
  * one for a newer request or another vault, settles that first
- * (`settleOwed`). Each step is recorded (`audited_at`, `mailed_at`), so a
- * retry does not repeat it. Where only such a record fails, the step is
- * repeated: an audit entry or an email twice, not never. What is still lost:
+ * (`settleOwed`). Each step is recorded (`audited_at`, `mailed_at`; tried
+ * twice), so a retry does not repeat it. Where only such a record fails,
+ * the step is repeated at the member's next run, which may be a name change
+ * weeks later: an audit entry or an email twice, not never. What is still lost:
  * the email (or both) of a change whose vault row went, or was replaced by
  * an unmarked one, before a run could finish, if the member never sends
  * another name change: nothing else brings a run for that member.
  *
- * An email SES refuses (`MessageRejected`) is tried again by every check
- * until the change is a day old, and holds the member's next request for
- * that long; then it is given up, with an audit entry that says so.
+ * An email SES refuses (`MessageRejected`) is tried again by every check,
+ * any other failed send by the stream and then the check, and either holds
+ * the member's next request meanwhile. Once the change is a day old any
+ * failed send gives it up, with an audit entry that says so and why; only
+ * then does the marker go.
  */
 import type { DynamoDBRecord, DynamoDBStreamEvent } from 'aws-lambda';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
-import { GetCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { NAME_CHANGE_INTERVAL_MS, NameChangeReason, pushAccountSnapshot } from '../shared/account-snapshot';
 import { audit } from '../shared/audit';
 import { ddb, table } from '../shared/aws';
@@ -51,7 +54,7 @@ import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
 import { vaultPointerKey } from '../shared/members';
 import { normalizeName } from '../shared/names';
-import { CHECK_AFTER_S, REFUSED_FOR_S, checkWaiting, waitedSeconds, withLock } from '../shared/pending-jobs';
+import { CHECK_AFTER_S, REFUSED_FOR_S, checkWaiting, scanParts, waitedSeconds, withLock } from '../shared/pending-jobs';
 import type { MemberItem } from '../shared/model';
 
 const VAULT_ID_RE = /^[0-9a-f]{32}$/;
@@ -193,12 +196,18 @@ async function settleOwed(m: MemberItem): Promise<boolean> {
   if (!of?.notice_pending) return true;
   const ids = { vault_id: of.vault_id, seq: of.seq };
   const now = () => new Date(Date.now()).toISOString();
-  /** Done already, so a failed record may not fail the run: the retry would do it again for certain. */
+  /**
+   * Done already, so a failed record may not fail the run. Tried twice: if
+   * it is not recorded, the step is done again by the member's next run,
+   * which may be a request weeks later.
+   */
   const note = async (what: string, expression: string) => {
-    try {
-      await noteApplied(guid, of, expression, { ':now': now() });
-    } catch (e) {
-      console.error(`name change ${what} not recorded`, JSON.stringify({ ...ids, error: (e as Error).name }));
+    for (let i = 0; i < 2; i++) {
+      try {
+        return await noteApplied(guid, of, expression, { ':now': now() });
+      } catch (e) {
+        console.error(`name change ${what} not recorded`, JSON.stringify({ ...ids, error: (e as Error).name }));
+      }
     }
   };
   if (!of.audited_at) {
@@ -209,8 +218,9 @@ async function settleOwed(m: MemberItem): Promise<boolean> {
     });
     await note('audit', 'SET name_change_applied.audited_at = :now');
   }
-  const giveUp = async (reason: 'rejected' | 'no_address') => {
-    await audit('system', 'member.name_change_not_mailed', guid, { ...ids, reason });
+  // The audit entry first: until the marker goes, a failure here is tried again.
+  const giveUp = async (reason: 'rejected' | 'send_failed' | 'no_address', error?: string) => {
+    await audit('system', 'member.name_change_not_mailed', guid, { ...ids, reason, ...(error ? { error } : {}) });
     await noteApplied(guid, of, 'REMOVE name_change_applied.notice_pending');
     return true;
   };
@@ -221,10 +231,13 @@ async function settleOwed(m: MemberItem): Promise<boolean> {
     const name = (e as Error).name;
     // Never log the address or the error object.
     console.error('name change mail failed', JSON.stringify({ ...ids, error: name }));
-    if (name !== 'MessageRejected') throw e;
-    count('NameChangeMailsRefused', 1);
+    const refused = name === 'MessageRejected';
+    if (refused) count('NameChangeMailsRefused', 1);
+    // A day after the change, whatever the failure: else it would hold the member's later requests for good.
     const changedS = Math.floor(Date.parse(m.name_changed_at ?? '') / 1000);
-    return waitedSeconds(changedS, Math.floor(Date.now() / 1000)) >= REFUSED_FOR_S ? giveUp('rejected') : false;
+    if (waitedSeconds(changedS, Math.floor(Date.now() / 1000)) >= REFUSED_FOR_S) return giveUp(refused ? 'rejected' : 'send_failed', name);
+    if (!refused) throw e;
+    return false;
   }
   await note('mail', 'SET name_change_applied.mailed_at = :now REMOVE name_change_applied.notice_pending');
   return true;
@@ -308,28 +321,17 @@ async function settle(row: NameRow, vaultId: string, seq: number): Promise<'supe
   return (await finish(vaultId, seq, result)) ? { status: result.status, guid } : 'superseded';
 }
 
-/** The rows with a request pending; only the attributes this job's Scan may name (lib/vault/access.ts). */
-async function* pendingRows(): AsyncGenerator<NameRow & { vault_id: string }> {
-  let start: Record<string, unknown> | undefined;
-  do {
-    const page = await ddb.send(
-      new ScanCommand({
-        TableName: table.vaults(),
-        ProjectionExpression: 'vault_id, name_change, name_change_pending',
-        FilterExpression: 'name_change_pending = :t',
-        ExpressionAttributeValues: { ':t': true },
-        Select: 'SPECIFIC_ATTRIBUTES',
-        ExclusiveStartKey: start,
-      }),
-    );
-    yield* (page.Items ?? []) as (NameRow & { vault_id: string })[];
-    start = page.LastEvaluatedKey;
-  } while (start);
-}
-
 /** Every 15 minutes: the requests the stream did not bring, or gave up on. Writes VaultNameChangesWaiting (EMF) at every run. */
 export async function checkNames(): Promise<{ found: number; settled: number; waiting: number }> {
-  const r = await checkWaiting('name change', pendingRows(), (row) => row.name_change?.at, async (row) => {
+  // Only the attributes this job's Scan may name (lib/vault/access.ts).
+  const parts = scanParts<NameRow & { vault_id: string }>({
+    TableName: table.vaults(),
+    ProjectionExpression: 'vault_id, name_change, name_change_pending',
+    FilterExpression: 'name_change_pending = :t',
+    ExpressionAttributeValues: { ':t': true },
+    Select: 'SPECIFIC_ATTRIBUTES',
+  });
+  const r = await checkWaiting('name change', parts, (row) => row.name_change?.at, (row) => `${row.vault_id}#${row.name_change?.seq}`, async (row) => {
     const out = await processPending(row);
     return out !== 'busy' && out !== 'held' && out !== 'ignored';
   });

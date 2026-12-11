@@ -19,7 +19,7 @@
  * ratelimits table does (`withLock`).
  */
 import { randomUUID } from 'node:crypto';
-import { DeleteCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, PutCommand, ScanCommand, type ScanCommandInput } from '@aws-sdk/lib-dynamodb';
 import { ddb, table } from './aws';
 
 /** Longer than a run of either function can last (their timeout, PENDING_JOB_TIMEOUT_S, plus a margin). */
@@ -34,8 +34,16 @@ export const NOTICES_LOCK_S = NOTICES_TIMEOUT_S + 60;
 export const CHECK_AFTER_S = 10 * 60;
 /** A row still waiting this long after a check is counted for the alarm. */
 export const WAITING_TOO_LONG_S = 30 * 60;
-/** The check starts no more rows after this long, so that it ends (and reports) within PENDING_JOB_TIMEOUT_S. */
-export const CHECK_BUDGET_MS = 90_000;
+/**
+ * The check starts no more rows, and reads no more of the table, this long
+ * after it started: what is left of PENDING_JOB_TIMEOUT_S is for the row at
+ * work and the report. A call that hangs fails after REQUEST_TIMEOUT_MS
+ * (3 tries at most).
+ */
+export const CHECK_BUDGET_MS = 75_000;
+export const REQUEST_TIMEOUT_MS = 10_000;
+/** The check reads the table in this many parts (parallel-scan segments), one after the other, from a random one on. */
+export const CHECK_SEGMENTS = 8;
 /**
  * SES `MessageRejected` can mean the member's address or our own sender
  * identity. An email refused so is tried again at every check until what it
@@ -95,44 +103,85 @@ export function waitedSeconds(at: unknown, nowS: number): number {
   return nowS - at;
 }
 
+/** One part of what the check reads, page by page; `more`: another page follows. */
+export type CheckSource<R> = () => AsyncIterable<{ rows: R[]; more: boolean }>;
+
 /**
- * The scheduled check over the rows a scan found: `work` on each that the
- * stream has had its time with, one after the other, a failure logged and
- * not in the way of the next. `work` answers whether the row is settled.
- * It starts at a random row and starts no more after CHECK_BUDGET_MS, so
- * that a few slow rows can neither hold up the same others every time nor
- * keep the run from its report. Returns the counts; `waiting` is for the
- * alarm: rows not settled (or not reached), WAITING_TOO_LONG_S after their
- * request. Only a failed scan throws.
+ * The scheduled check: `work` on each row its sources give that the stream
+ * has had its time with, one after the other, a failure logged and not in
+ * the way of the next. `work` answers whether the row is settled. `id`
+ * names what a row is about: a second row about the same thing (from
+ * another source) is skipped.
+ *
+ * The rows of a page are worked before the next page is read, and the
+ * sources are taken from a random one on, so that a slow table or a few
+ * slow rows can neither hold up the same others every time nor keep the
+ * run from its report: after CHECK_BUDGET_MS (counted from the start,
+ * reading included) it starts nothing more. Returns the counts; `waiting`
+ * is for the alarm: rows not settled (or not reached) WAITING_TOO_LONG_S
+ * after their request, and one for each source it did not read to the end.
+ * A failed read throws.
  */
 export async function checkWaiting<R extends { vault_id: string }>(
   name: string,
-  scan: AsyncIterable<R>,
+  sources: CheckSource<R>[],
   at: (row: R) => unknown,
+  id: (row: R) => string,
   work: (row: R) => Promise<boolean>,
 ): Promise<{ found: number; settled: number; waiting: number }> {
   const started = Date.now();
+  const late = () => Date.now() - started >= CHECK_BUDGET_MS;
   const waited = (row: R) => waitedSeconds(at(row), Math.floor(Date.now() / 1000));
-  const rows: R[] = [];
-  for await (const row of scan) if (waited(row) >= CHECK_AFTER_S) rows.push(row);
-  const first = Math.floor(Math.random() * rows.length);
-  const c = { found: rows.length, settled: 0, waiting: 0 };
-  let skipped = 0;
-  for (const row of [...rows.slice(first), ...rows.slice(0, first)]) {
-    if (Date.now() - started >= CHECK_BUDGET_MS) {
-      skipped++;
-    } else {
-      try {
-        if (await work(row)) {
-          c.settled++;
-          continue;
+  const c = { found: 0, settled: 0, waiting: 0 };
+  const seen = new Set<string>();
+  let notReached = 0;
+  let unread = 0;
+  const first = Math.floor(Math.random() * sources.length);
+  for (const source of [...sources.slice(first), ...sources.slice(0, first)]) {
+    if (late()) {
+      unread++;
+      continue;
+    }
+    for await (const page of source()) {
+      for (const row of page.rows) {
+        if (seen.has(id(row)) || waited(row) < CHECK_AFTER_S) continue;
+        seen.add(id(row));
+        c.found++;
+        if (late()) {
+          notReached++;
+        } else {
+          try {
+            if (await work(row)) {
+              c.settled++;
+              continue;
+            }
+          } catch (e) {
+            console.error(`${name} check: row failed`, JSON.stringify({ vault_id: row.vault_id, error: (e as Error).name }));
+          }
         }
-      } catch (e) {
-        console.error(`${name} check: row failed`, JSON.stringify({ vault_id: row.vault_id, error: (e as Error).name }));
+        if (waited(row) >= WAITING_TOO_LONG_S) c.waiting++;
+      }
+      // Leaving the loop ends the source's reading.
+      if (page.more && late()) {
+        unread++;
+        break;
       }
     }
-    if (waited(row) >= WAITING_TOO_LONG_S) c.waiting++;
   }
-  if (skipped) console.warn(`${name} check: out of time`, JSON.stringify({ found: rows.length, not_reached: skipped }));
+  c.waiting += unread;
+  if (notReached || unread) console.warn(`${name} check: out of time`, JSON.stringify({ found: c.found, not_reached: notReached, parts_unread: unread }));
   return c;
+}
+
+/** A Scan as CHECK_SEGMENTS sources for `checkWaiting`. */
+export function scanParts<R>(input: Omit<ScanCommandInput, 'Segment' | 'TotalSegments' | 'ExclusiveStartKey'>): CheckSource<R>[] {
+  return Array.from({ length: CHECK_SEGMENTS }, (_, segment) =>
+    async function* () {
+      let start: Record<string, unknown> | undefined;
+      do {
+        const page = await ddb.send(new ScanCommand({ ...input, Segment: segment, TotalSegments: CHECK_SEGMENTS, ExclusiveStartKey: start }));
+        start = page.LastEvaluatedKey;
+        yield { rows: (page.Items ?? []) as R[], more: start !== undefined };
+      } while (start);
+    });
 }
