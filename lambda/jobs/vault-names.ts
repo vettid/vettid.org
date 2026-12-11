@@ -45,7 +45,6 @@
  * failed send gives it up, with an audit entry that says so and why; only
  * then does the marker go.
  */
-import { createHash } from 'node:crypto';
 import type { DynamoDBRecord, DynamoDBStreamEvent } from 'aws-lambda';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
@@ -188,6 +187,34 @@ async function noteApplied(guid: string, of: { vault_id: string; seq: number }, 
 }
 
 /**
+ * The time of a give-up kept without one: set once, by whichever run comes
+ * first (a conditional write); every later run reads it back.
+ */
+async function givenUpAt(guid: string, of: { vault_id: string; seq: number; given_up?: unknown }, why: { reason: string; error?: string }): Promise<string> {
+  const at = new Date(Date.now()).toISOString();
+  const has = of.given_up !== undefined;
+  try {
+    await ddb.send(
+      new UpdateCommand({
+        TableName: table.members(),
+        Key: { user_guid: guid },
+        UpdateExpression: has ? 'SET name_change_applied.given_up.#at = :at' : 'SET name_change_applied.given_up = :why',
+        ConditionExpression: `name_change_applied.vault_id = :v AND name_change_applied.seq = :seq AND name_change_applied.notice_pending = :g AND ${has ? 'attribute_not_exists(name_change_applied.given_up.#at)' : 'attribute_not_exists(name_change_applied.given_up)'}`,
+        ...(has ? { ExpressionAttributeNames: { '#at': 'at' } } : {}),
+        ExpressionAttributeValues: { ...(has ? { ':at': at } : { ':why': { ...why, at } }), ':v': of.vault_id, ':seq': of.seq, ':g': 'given_up' },
+      }),
+    );
+    return at;
+  } catch (e) {
+    if (!isCcf(e)) throw e;
+  }
+  const now = (await ddb.send(new GetCommand({ TableName: table.members(), Key: { user_guid: guid }, ConsistentRead: true }))).Item as MemberItem | undefined;
+  const kept = now?.name_change_applied;
+  if (kept?.vault_id === of.vault_id && kept.seq === of.seq && typeof kept.given_up?.at === 'string') return kept.given_up.at;
+  throw new Error('name change give-up time not kept');
+}
+
+/**
  * What the member's last applied change still owes: its audit entry, then
  * its email. False when SES refuses the email and the change is not a day
  * old yet. Reads the names now on the row as the change's new names: only
@@ -226,10 +253,13 @@ async function settleOwed(m: MemberItem): Promise<boolean> {
    * 'given_up'`, why and when), so that no later run mails the change; then
    * the audit entry, then the marker goes. A failure after the decision is
    * tried again from it; the audit entry has the decision's time and a key
-   * of the change, so it is written once however often that happens.
+   * of its own (the event, the member, the change's seq), so it is written
+   * once however often that happens. A decision kept without its time (an
+   * older run's) gets one first, written only if none is there yet.
    */
   const gaveUp = async (why: { reason: string; error?: string; at?: string }) => {
-    const once = why.at ? { at: why.at, key: createHash('sha256').update(`name_change_not_mailed|${guid}|${ids.vault_id}|${ids.seq}`).digest('hex').slice(0, 12) } : undefined;
+    const at = why.at ?? (await givenUpAt(guid, of, why));
+    const once = { at, key: `name_change_not_mailed#${guid}#${ids.seq}` };
     await audit('system', 'member.name_change_not_mailed', guid, { ...ids, reason: why.reason, ...(why.error ? { error: why.error } : {}) }, once);
     await noteApplied(guid, of, 'REMOVE name_change_applied.notice_pending, name_change_applied.given_up');
     return true;

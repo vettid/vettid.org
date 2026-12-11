@@ -109,6 +109,13 @@ export const MAX_MAILS_PER_DAY = 4;
 const DAY_S = 86_400;
 /** How long the record of what became of an alarm is kept: far past any retry. */
 const SENT_TTL_S = 30 * DAY_S;
+/**
+ * An owed entry is never mailed from once its alarm is this old: well
+ * inside SENT_TTL_S, so an entry whose removal failed cannot outlive the
+ * record that says it was settled and be mailed again. The check keeps
+ * such an entry as waiting (and logs it) until it can be released.
+ */
+export const OWED_FOR_S = 7 * DAY_S;
 
 /** Keys in the ratelimits table (the role may name no others, member-api-stack). */
 const countKey = (vaultId: string, day: number) => `vault-alarm-mail#${vaultId}#${day}`;
@@ -164,7 +171,7 @@ interface AlarmRow {
   vault_id: string;
   user_guid?: string;
   state?: unknown;
-  alarm?: { kind?: unknown; alarm_id?: unknown; at?: unknown; handled_at?: unknown };
+  alarm?: { kind?: unknown; alarm_id?: unknown; at?: unknown; emailed_at?: unknown; handled_at?: unknown };
   alarm_pending?: unknown;
   att_sweep_pending?: unknown;
   /** 2.11.0: what the record kept after the row is removed is made of. */
@@ -240,17 +247,23 @@ async function owe(row: AlarmRow, alarmId: string): Promise<void> {
   );
 }
 
-/** Settled: no longer owed. A failure leaves it to the check, which finds it settled. */
-const unowe = (vaultId: string, alarmId: string) =>
-  note('still owed', vaultId, alarmId, () =>
-    ddb.send(
+/** Settled: no longer owed; whether the entry went. A failure leaves it to the check, which finds it settled. */
+async function unowe(vaultId: string, alarmId: string): Promise<boolean> {
+  try {
+    await ddb.send(
       new UpdateCommand({
         TableName: table.ratelimits(),
         Key: { key: OWED_KEY },
         UpdateExpression: 'REMOVE #e',
         ExpressionAttributeNames: { '#e': owedName(vaultId, alarmId) },
       }),
-    ));
+    );
+    return true;
+  } catch (e) {
+    console.error('vault alarm still owed', JSON.stringify({ vault_id: vaultId, alarm_id: alarmId, error: (e as Error).name }));
+    return false;
+  }
+}
 
 const dayOf = (s: number) => s - (s % DAY_S);
 
@@ -356,15 +369,24 @@ async function recordDone(vaultId: string, alarmId: string, done: Done): Promise
  * No longer owed, once its record covers what became of it. Only under the
  * vault's lock, from a fresh read (never from what a scan saw: a run may
  * have kept an outcome in the entry since). Writes the record from what the
- * entry keeps if need be; with no outcome at all, or a record that cannot
- * be written, the alarm stays owed. Whether it is no longer owed.
+ * entry keeps if need be. Where neither keeps an audited outcome, a row
+ * that still names the alarm and is settled (`emailed_at` or `handled_at`)
+ * is the outcome: a run settles the row only after the audit. With no
+ * outcome at all, a record that cannot be written, or an entry that cannot
+ * be removed, the alarm stays owed. Whether it is no longer owed.
  */
 async function release(vaultId: string, alarmId: string): Promise<boolean> {
-  const done = await doneBefore(vaultId, alarmId);
+  let done = await doneBefore(vaultId, alarmId);
+  if (!done?.audited) {
+    const row = await readRow(vaultId);
+    const a = row?.alarm;
+    if (names(row, alarmId) && row.alarm_pending !== true && (typeof a?.emailed_at === 'number' || typeof a?.handled_at === 'number')) {
+      done = { ...(done ? fields(done) : {}), mailed: typeof a?.emailed_at === 'number', audited: true, kept: false };
+    }
+  }
   if (!done) return false;
   if (!done.kept && !(await recordDone(vaultId, alarmId, fields(done)))) return false;
-  await unowe(vaultId, alarmId);
-  return true;
+  return unowe(vaultId, alarmId);
 }
 
 /**
@@ -454,8 +476,11 @@ const sweptAndHandled = (row: AlarmRow) =>
   row.alarm?.kind === 'vault_deleted' &&
   typeof row.alarm.handled_at === 'number';
 
-/** `held`: SES refuses the email; the row stays pending. `left_to_check`: an old record, the scheduled check's. */
-export type Outcome = 'ignored' | 'left_to_check' | 'claimed_elsewhere' | 'busy' | 'held' | 'mailed' | 'not_mailed' | 'removed';
+/**
+ * `held`: SES refuses the email; the row stays pending. `left_to_check`: an old record, the scheduled check's.
+ * `handled_before`: a deletion notice recorded by an earlier run; its entry is no longer owed.
+ */
+export type Outcome = 'ignored' | 'left_to_check' | 'claimed_elsewhere' | 'handled_before' | 'busy' | 'held' | 'mailed' | 'not_mailed' | 'removed';
 
 /** Handle one stream record. Exported for tests. */
 export async function processRecord(rec: DynamoDBRecord): Promise<Outcome> {
@@ -508,7 +533,7 @@ async function handleAlarm(vaultId: string, alarmId: string, image?: AlarmRow, o
 }
 
 /** `onRow`: the alarm is the one pending on its row, which the end of the work is written to. */
-async function notice(row: AlarmRow, alarmId: string, onRow: boolean): Promise<'claimed_elsewhere' | 'held' | 'mailed' | 'not_mailed'> {
+async function notice(row: AlarmRow, alarmId: string, onRow: boolean): Promise<'claimed_elsewhere' | 'handled_before' | 'held' | 'mailed' | 'not_mailed'> {
   const vaultId = row.vault_id;
   const a = row.alarm!;
   const kind = typeof a.kind === 'string' ? a.kind : '';
@@ -543,8 +568,8 @@ async function notice(row: AlarmRow, alarmId: string, onRow: boolean): Promise<'
   if (kind === 'vault_deleted' && (await deletionRecorded(row))) {
     // Handled and audited before; only what records that failed. Not mailed again.
     if (onRow) await removeRows(row, alarmId);
-    await unowe(vaultId, alarmId);
-    return 'claimed_elsewhere';
+    // Settled here: the check counts it so, unless the entry stays (it then tries to release it).
+    return (await unowe(vaultId, alarmId)) ? 'handled_before' : 'claimed_elsewhere';
   }
   const mail = MAILS[kind];
   if (!mail) return end({ mailed: false, reason: 'unknown_kind' });
@@ -588,6 +613,12 @@ async function workWaiting(row: Waiting): Promise<boolean> {
   if (row.alarm_pending === true) {
     const id = pendingAlarm(row);
     if (!id) return false;
+    if (row.owed && waitedSeconds(row.alarm?.at, Math.floor(Date.now() / 1000)) >= OWED_FOR_S) {
+      // Too old to mail from: its record may have expired. Released if it can be, else kept waiting.
+      if ((await withLock(lockKey(row.vault_id), () => release(row.vault_id, id))) === true) return true;
+      console.error('vault alarm owed too long', JSON.stringify({ vault_id: row.vault_id, alarm_id: id }));
+      return false;
+    }
     // An owed alarm is mailed from what was owed when no row names it any more.
     const out = await handleAlarm(row.vault_id, id, row.owed ? (row as AlarmRow) : undefined, row.owed === true);
     if (row.owed && out === 'claimed_elsewhere') {

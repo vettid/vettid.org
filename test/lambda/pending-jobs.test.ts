@@ -465,6 +465,55 @@ describe('what an applied name change still owes', () => {
     expect(db.item('members', 'g1')!.name_change_applied).not.toHaveProperty('notice_pending');
   });
 
+  test('a give-up kept without its time (an older run\'s) gets one once, and is audited once however many checks retry it', async () => {
+    db.write('vaults', change());
+    sesError = () => named('MessageRejected');
+    await ok('name');
+    now = NOW + 86_400;
+    db.fail = (c) => at('update', 'members', 'REMOVE name_change_applied.notice_pending')(c) || at('put', 'audit')(c);
+    await check('name');
+    const m = db.item('members', 'g1')!;
+    expect(m.name_change_applied).toMatchObject({ notice_pending: 'given_up', given_up: { reason: 'rejected', at: expect.any(String) } });
+    db.seed('members', { ...m, name_change_applied: { ...m.name_change_applied, given_up: { reason: 'rejected', error: 'MessageRejected' } } });
+    db.fail = at('update', 'members', 'REMOVE name_change_applied.notice_pending');
+    for (let i = 0; i < 3; i++) { now += 900; await check('name'); }
+    const kept = db.item('members', 'g1')!.name_change_applied.given_up.at;
+    expect(kept).toEqual(expect.any(String));
+    db.fail = () => false;
+    now += 900;
+    await check('name');
+    const given = audits('member.name_change_not_mailed');
+    expect(given).toHaveLength(1);
+    expect(given[0].ts_id).toBe(`${kept}#name_change_not_mailed#g1#1`);
+    expect(db.item('members', 'g1')!.name_change_applied).not.toHaveProperty('notice_pending');
+  });
+
+  test('race: two runs give a time to a give-up kept without one; the one written first counts', async () => {
+    db.write('vaults', change());
+    sesError = () => named('MessageRejected');
+    await ok('name');
+    now = NOW + 86_400;
+    db.fail = (c) => at('update', 'members', 'REMOVE name_change_applied.notice_pending')(c) || at('put', 'audit')(c);
+    await check('name');
+    const m = db.item('members', 'g1')!;
+    db.seed('members', { ...m, name_change_applied: { ...m.name_change_applied, given_up: { reason: 'rejected' } } });
+    db.fail = () => false;
+    const first = '2026-01-01T00:00:00.000Z';
+    let raced = false;
+    db.before = (c) => {
+      if (!raced && c.op === 'update' && c.table === 'members' && JSON.stringify(c.input).includes('given_up.#at')) {
+        raced = true; // the other run's write lands first
+        const now2 = db.item('members', 'g1')!;
+        db.seed('members', { ...now2, name_change_applied: { ...now2.name_change_applied, given_up: { reason: 'rejected', at: first } } });
+      }
+    };
+    now += 900;
+    await check('name');
+    expect(raced).toBe(true);
+    const given = audits('member.name_change_not_mailed');
+    expect(given.map((x) => x.ts_id)).toEqual([`${first}#name_change_not_mailed#g1#1`]);
+  });
+
   test('the record that the email went is tried twice', async () => {
     db.write('vaults', change());
     let n = 0;
@@ -682,8 +731,8 @@ describe('an alarm replaced before it was mailed', () => {
     expect(mails()).toBe(0);
   });
 
-  test('an owed entry without any outcome, whose row is settled: kept, and counted as waiting', async () => {
-    db.seed('vaults', settledA());
+  test('an owed entry without any outcome, whose row names it unstamped: kept, and counted as waiting', async () => {
+    db.seed('vaults', { ...settledA(), alarm: { kind: 'credential_clone', alarm_id: AID, at: NOW - 11 * 60 } });
     owedA();
     now = NOW + 40 * 60;
     expect(await check('alarm')).toMatchObject({ settled: 0, waiting: 1 });
@@ -715,6 +764,43 @@ describe('an alarm replaced before it was mailed', () => {
     expect(await alarms.processRecord(record(clone()))).toBe('claimed_elsewhere');
     expect(mailsOfA()).toBe(1);
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(2); // A once, B by the check
+  });
+
+  test('mailed and settled on its row, but no outcome kept anywhere: the check takes it from the row, and a replacement does not mail it again', async () => {
+    db.seed('vaults', clone());
+    db.fail = (c) => at('put', 'rl', 'vault-alarm-sent#')(c) || at('update', 'rl', 'SET #e.done')(c);
+    expect(await alarms.processRecord(record(clone()))).toBe('mailed');
+    expect(vault()!.alarm).toMatchObject({ alarm_id: AID, emailed_at: NOW });
+    expect(owed()).toEqual([`${VID}#${AID}`]);
+    db.fail = () => false;
+    now = NOW + 11 * 60;
+    expect(await check('alarm')).toMatchObject({ found: 1, settled: 1 });
+    expect(db.item('rl', `vault-alarm-sent#${VID}#${AID}`)).toMatchObject({ mailed: true, audited: true });
+    expect(owed()).toEqual([]);
+    db.seed('vaults', B());
+    expect(await alarms.processRecord(record(clone()))).toBe('claimed_elsewhere');
+    await check('alarm');
+    expect(audits('vault.alarm_email').filter((x) => x.detail.alarm_id === AID)).toHaveLength(1);
+    expect(audits('vault.alarm_email').filter((x) => x.detail.alarm_id === AID2)).toHaveLength(1);
+    expect(mails()).toBe(2); // A once, B once
+  });
+
+  test('an owed entry whose removal fails stays waiting; once its record has expired it is never mailed from again', async () => {
+    db.seed('vaults', clone());
+    db.fail = at('update', 'rl', 'REMOVE #e');
+    expect(await alarms.processRecord(record(clone()))).toBe('mailed');
+    expect(db.item('rl', `vault-alarm-sent#${VID}#${AID}`)).toMatchObject({ mailed: true, audited: true });
+    now = NOW + 11 * 60;
+    expect(await check('alarm')).toMatchObject({ found: 1, settled: 0 });
+    expect(owed()).toEqual([`${VID}#${AID}`]);
+    db.seed('vaults', { ...B(), alarm_pending: undefined, alarm: { kind: 'credential_clone', alarm_id: AID2, at: NOW, emailed_at: NOW } });
+    now = NOW + 31 * 86_400;
+    db.tables.get('rl')!.delete(`vault-alarm-sent#${VID}#${AID}`); // its TTL
+    db.fail = () => false;
+    expect(await check('alarm')).toMatchObject({ waiting: 1 });
+    expect(mails()).toBe(1);
+    expect(audits('vault.alarm_email')).toHaveLength(1);
+    expect(owed()).toEqual([`${VID}#${AID}`]);
   });
 
   test('an alarm settled from its owed entry whose audit fails stays owed', async () => {
@@ -961,6 +1047,18 @@ describe('the deletion notice', () => {
     expect(await check('deletion')).toEqual({ found: 1, settled: 1, waiting: 0 });
     expect(vault()).toBeUndefined();
     expect(db.item('requests', `vdeleted#${VID}`)).toBeDefined();
+    expect(accepted).toBe(0);
+  });
+
+  test('a deletion notice recorded before, still owed: the check settles it in one pass, without mailing it', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0); // the owed item first
+    db.seed('vaults', deletion());
+    db.seed('requests', { request_id: `vdeleted#${VID}`, vault_id: VID, keys: [], deleted_at: NOW, cause: 'vault', expires_at: NOW + 1000 });
+    db.seed('rl', { key: 'vault-alarm-owed', [`${VID}#${AID}`]: { vault_id: VID, user_guid: 'g1', alarm: { kind: 'vault_deleted', alarm_id: AID, at: NOW } } });
+    now = NOW + 11 * 60;
+    expect(await check('deletion')).toMatchObject({ found: 1, settled: 1 });
+    expect(vault()).toBeUndefined();
+    expect(db.item('rl', 'vault-alarm-owed')).not.toHaveProperty(`${VID}#${AID}`);
     expect(accepted).toBe(0);
   });
 
