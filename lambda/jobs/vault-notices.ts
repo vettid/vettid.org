@@ -293,7 +293,10 @@ const mailable = (m: MemberItem | null): m is MemberItem => !!m && typeof m.emai
 interface Counts {
   sent: number;
   skipped: number;
+  /** Not sent; the next run tries again. */
   failed: number;
+  /** Of those, the address itself was refused (SES MessageRejected): it fails the same way every day. */
+  rejected: number;
 }
 
 async function notify(
@@ -319,6 +322,7 @@ async function notify(
       await sendMail(m.email, mail.subject, mail.text);
     } catch (e) {
       counts.failed++;
+      if ((e as Error).name === 'MessageRejected') counts.rejected++;
       console.error('vault notice mail failed', JSON.stringify({ ...detail, error: (e as Error).name }));
       await release(key);
       continue;
@@ -344,7 +348,7 @@ async function fetchLog(): Promise<{ log: Log; failed: boolean }> {
 
 export async function handler(): Promise<Counts> {
   const now = Date.now();
-  const counts: Counts = { sent: 0, skipped: 0, failed: 0 };
+  const counts: Counts = { sent: 0, skipped: 0, failed: 0, rejected: 0 };
   const [active, ...ending] = await Promise.all(['active', 'deprecated', 'retired', 'removed'].map(releasesWithStatus));
   const rows = ending.flat();
   const { log, failed: logFailed } = await fetchLog();
@@ -378,6 +382,7 @@ export async function handler(): Promise<Counts> {
   }
   console.log(JSON.stringify({ msg: 'vault notices', ...counts }));
   // Not a finished run: an email not sent, or urgent releases not looked for. The next run tries again.
-  if (!counts.failed && !logFailed) jobDone(JOBS.vaultNotices);
+  // A refused address does not count: it would hold the alarm on for as long as the notice is due, and hide a job that stopped.
+  if (counts.failed === counts.rejected && !logFailed) jobDone(JOBS.vaultNotices);
   return counts;
 }

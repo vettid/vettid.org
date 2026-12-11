@@ -135,7 +135,7 @@ describe('the notice job', () => {
 
   test('the 30-day notice to members on the retiring release, and "ended" for the removed one; once only', async () => {
     const c = await job.handler();
-    expect(c).toEqual({ sent: 3, skipped: 0, failed: 0 });
+    expect(c).toEqual({ sent: 3, skipped: 0, failed: 0, rejected: 0 });
     const m = mails();
     expect(m.map((x) => x.to).sort()).toEqual(['g1@x.org', 'g2@x.org', 'g4@x.org']);
     const g1 = m.find((x) => x.to === 'g1@x.org')!;
@@ -151,7 +151,7 @@ describe('the notice job', () => {
     for (const x of m) expect(x.text).toContain('never asks for your PIN');
     // Deduplicated: a second run the same day (or a retry) sends nothing.
     ses.resetHistory();
-    expect(await job.handler()).toEqual({ sent: 0, skipped: 3, failed: 0 });
+    expect(await job.handler()).toEqual({ sent: 0, skipped: 3, failed: 0, rejected: 0 });
     expect(mails()).toEqual([]);
     // The claim expires 60 days after the end date (ratelimits TTL).
     const k = [...rl.keys()].find((x) => x.endsWith('#ends_30#g1'))!;
@@ -171,8 +171,17 @@ describe('the notice job', () => {
     expect(mails().filter((x) => x.text.includes('release 3'))[0].subject).toMatch(/^Last day/);
   });
 
+  test('an address SES refuses does not hold back the finished line', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'MessageRejected' }));
+    const c = await job.handler();
+    expect(c.failed).toBeGreaterThan(0);
+    expect(c.rejected).toBe(c.failed);
+    expect(log.mock.calls.filter(([l]) => String(l).includes('"JobDone":1'))).toHaveLength(1);
+  });
+
   test('a failed send is retried by the next run; a member who cannot be mailed is skipped', async () => {
-    ses.on(SendEmailCommand).rejectsOnce(Object.assign(new Error('x'), { name: 'MessageRejected' })).resolves({});
+    ses.on(SendEmailCommand).rejectsOnce(Object.assign(new Error('x'), { name: 'ThrottlingException' })).resolves({});
     delete members.g4;
     const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     const finished = () => log.mock.calls.filter(([l]) => String(l).includes('"JobDone":1')).length;
@@ -183,7 +192,7 @@ describe('the notice job', () => {
     // (No resetHistory: it would re-arm the mock's "once".)
     const again = await job.handler();
     expect(finished()).toBe(1);
-    expect({ again, keys: [...rl.keys()].length }).toEqual({ again: { sent: 1, skipped: 2, failed: 0 }, keys: 3 });
+    expect({ again, keys: [...rl.keys()].length }).toEqual({ again: { sent: 1, skipped: 2, failed: 0, rejected: 0 }, keys: 3 });
   });
 
   test('an urgent security release emails members on the affected releases that still run, once', async () => {

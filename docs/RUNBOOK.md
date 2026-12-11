@@ -94,7 +94,7 @@ errors ("Mailing list").
 
 **After a deploy:** set `SINCE` to when the deploy finished, wait 20
 minutes, and look for a run since then of the first four (the daily two: the
-next day). Then check that the streams are read: **a stream that is not read
+next day, with a `SINCE` less than 24 hours old). Then check that the streams are read: **a stream that is not read
 runs nothing, so no alarm sees it.** Each must be `Enabled`, and its last
 result must not name a problem.
 
@@ -121,8 +121,10 @@ finds it taken, succeeds and sends nothing:
   failed run in the log and check that member's row and the audit log. The
   "we have your request" email is only logged when it fails, with no alarm.
 - `vault-notices`: the same, for a run that died rather than one whose email
-  was refused.
-- `vault-attempts` gives up on a notice after 2 to 4 hours and then reads OK:
+  failed. An address that SES refuses raises no alarm: look for
+  `MessageRejected` in its log.
+- `vault-attempts` does not count a failure met while the app itself asks for
+  its recovery's state, so its alarm can stay quiet. It gives up on a notice after 2 to 4 hours and then reads OK:
   look for `notice abandoned` in its log.
 
 **A record the stream gave up on** stays in the stream for 24 hours, and the

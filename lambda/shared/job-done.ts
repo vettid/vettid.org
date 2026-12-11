@@ -5,7 +5,7 @@
  * absence (lib/constructs/job-alarms.ts), the one signal that covers every
  * way a job can stop: an error, a timeout, throttling, a disabled schedule.
  * So it is written last, and only by a run that did its work: never in a
- * `finally`, and not after a part of the run failed as a whole.
+ * `finally`, and not after a part of it failed (what counts is each handler's).
  */
 export const JOBS_NAMESPACE = 'VettID/Jobs';
 export const JOB_DONE = 'JobDone';

@@ -375,7 +375,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       targets: [new targets.LambdaFunction(cleanup)],
     });
     // 26 hours: a daily run that starts late or is retried is not news.
-    silent('CleanupDailySilent', cleanupRule, JOBS.cleanupDaily, cdk.Duration.hours(1), 26, 'due account deletions, expired requests and lapsed subscriptions are not processed');
+    silent('CleanupDailySilent', cleanupRule, JOBS.cleanupDaily, cdk.Duration.hours(1), 26, 'due account deletions, expired requests and lapsed subscriptions may not be processed');
     // Withdrawn membership requests (MEMBER-API 2.6.0 "Withdrawing a
     // request"): the public route only marks the row; this job, which
     // already holds the rights to delete rows, Cognito users and SES
@@ -624,7 +624,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       schedule: events.Schedule.cron({ minute: '0', hour: '15' }), // 15:00 UTC daily: daytime in the Americas and Europe
       targets: [new targets.LambdaFunction(notices)],
     });
-    silent('VaultNoticesSilent', noticesRule, JOBS.vaultNotices, cdk.Duration.hours(1), 26, 'members are not emailed that their vault release is ending or has an urgent fix');
+    silent('VaultNoticesSilent', noticesRule, JOBS.vaultNotices, cdk.Duration.hours(1), 26, 'members may not be emailed that their vault release is ending or has an urgent fix');
 
     // A pause must not be forgotten (RUNBOOK "Pausing the vault service"):
     // every 5 minutes the watcher writes VaultServicePaused (EMF, no
