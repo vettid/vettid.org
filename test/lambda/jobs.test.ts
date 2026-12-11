@@ -68,6 +68,30 @@ describe('cleanup job', () => {
     expect(msg.request_id).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
   });
 
+  test('a refused send is not a finished run (no JobDone line); the next good run is', async () => {
+    const lines: string[] = [];
+    jest.spyOn(console, 'log').mockImplementation((l) => { lines.push(String(l)); });
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const jobs = () => lines.splice(0).filter((l) => l.includes('"JobDone":1')).map((l) => JSON.parse(l).Job);
+    ddb.on(GetCommand, { TableName: 'instances' } as any).resolves({ Item: liveInst('i1') });
+    ddb.on(UpdateCommand).resolves({});
+    const lease = { instance_id: 'i1', lease_expires_at: nowS() + 60 };
+    const stopped = { vault_id: 'b'.repeat(32), user_guid: 'g1', state: 'locked', sealed_release: R, lease, deleting_at: nowS() - 300 };
+    ddb.on(ScanCommand).callsFake((i) => ({
+      Items: String(i.FilterExpression).includes('deletion_requested_at < :recent') ? [asked({ lease })] : i.FilterExpression === 'attribute_exists(deleting_at) AND #s <> :d' ? [stopped] : [],
+    }));
+    sqs.on(SendMessageCommand).rejects(Object.assign(new Error('x'), { name: 'AccessDenied' }));
+    await cleanup.handler();
+    await cleanup.handler({ task: 'start_over' });
+    expect(sqs.commandCalls(SendMessageCommand)).toHaveLength(2);
+    expect(jobs()).toEqual([]);
+    sqs.on(SendMessageCommand).resolves({});
+    await cleanup.handler();
+    await cleanup.handler({ task: 'start_over' });
+    expect(jobs()).toEqual(['cleanup-daily', 'cleanup-start-over']);
+    jest.restoreAllMocks();
+  });
+
   test('no live instance: a start is requested, nothing is queued', async () => {
     retryScan([asked()]);
     ddb.on(GetCommand, { TableName: 'releases' } as any).resolves({ Item: { release: R, release_number: 3, status: 'active' } });
@@ -341,7 +365,7 @@ describe('cleanup job: start-overs (MEMBER-API 2.1.0, VAULT-MESSAGING 0.16.0 §1
     ] });
     expect(await run()).toEqual({ executed: 0, retried: 0 });
     const lines = log.mock.calls.map((c) => c[0]);
-    expect(lines).toHaveLength(3); // 2.10.0: and the deletion resume's own EMF line after them
+    expect(lines).toHaveLength(4); // 2.10.0: and the deletion resume's own EMF line after them; then the finished run's
     expect(lines[0]).toBe('{"startOvers":{"executed":0,"retried":0}}');
     const emf = JSON.parse(lines[1]);
     expect(emf).toMatchObject({ StartOverHeldNotActive: 2, StartOverHeldNoMember: 1, StartOverHeldReadError: 1 });
@@ -356,6 +380,7 @@ describe('cleanup job: start-overs (MEMBER-API 2.1.0, VAULT-MESSAGING 0.16.0 §1
       '{"startOvers":{"executed":0,"retried":0}}',
       expect.stringContaining('"StartOverHeldNotActive":0,"StartOverHeldNoMember":0,"StartOverHeldReadError":0'),
       expect.stringContaining('"DeletionResumesPending":0'),
+      expect.stringContaining('"Job":"cleanup-start-over"'),
     ]);
   });
 

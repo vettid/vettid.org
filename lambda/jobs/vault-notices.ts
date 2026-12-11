@@ -44,6 +44,7 @@
 import { DeleteCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { audit } from '../shared/audit';
 import { ddb, env, table } from '../shared/aws';
+import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
 import { memberByGuid } from '../shared/members';
 import type { MemberItem } from '../shared/model';
@@ -292,7 +293,10 @@ const mailable = (m: MemberItem | null): m is MemberItem => !!m && typeof m.emai
 interface Counts {
   sent: number;
   skipped: number;
+  /** Not sent; the next run tries again. */
   failed: number;
+  /** Of those, the address itself was refused (SES MessageRejected): it fails the same way every day. */
+  rejected: number;
 }
 
 async function notify(
@@ -318,6 +322,7 @@ async function notify(
       await sendMail(m.email, mail.subject, mail.text);
     } catch (e) {
       counts.failed++;
+      if ((e as Error).name === 'MessageRejected') counts.rejected++;
       console.error('vault notice mail failed', JSON.stringify({ ...detail, error: (e as Error).name }));
       await release(key);
       continue;
@@ -327,25 +332,26 @@ async function notify(
   }
 }
 
-async function fetchLog(): Promise<Log> {
+/** `failed`: the log could not be read, so urgent releases were not looked for. */
+async function fetchLog(): Promise<{ log: Log; failed: boolean }> {
   try {
     const r = await fetch(`${env('RELEASE_LOG_URL')}index.json`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000), redirect: 'error' });
-    if (r.status === 404) return null;
+    if (r.status === 404) return { log: null, failed: false };
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return (await r.json()) as { releases?: unknown };
+    return { log: (await r.json()) as { releases?: unknown }, failed: false };
   } catch (e) {
     // Urgent-release emails wait for the next run; the deadline notices go on, with links but no summaries.
     console.error('release log fetch failed', JSON.stringify({ error: (e as Error).message }));
-    return null;
+    return { log: null, failed: true };
   }
 }
 
 export async function handler(): Promise<Counts> {
   const now = Date.now();
-  const counts: Counts = { sent: 0, skipped: 0, failed: 0 };
+  const counts: Counts = { sent: 0, skipped: 0, failed: 0, rejected: 0 };
   const [active, ...ending] = await Promise.all(['active', 'deprecated', 'retired', 'removed'].map(releasesWithStatus));
   const rows = ending.flat();
-  const log = await fetchLog();
+  const { log, failed: logFailed } = await fetchLog();
   // The newest active release: the one the app offers (VAULT-RELEASES §3.5).
   const newestN = active.length ? Math.max(...active.map((r) => r.release_number)) : 0;
   const newest = newestN ? releaseRef(log, newestN) : undefined;
@@ -375,5 +381,8 @@ export async function handler(): Promise<Counts> {
     }
   }
   console.log(JSON.stringify({ msg: 'vault notices', ...counts }));
+  // Not a finished run: an email not sent, or urgent releases not looked for. The next run tries again.
+  // A refused address does not count: it would hold the alarm on for as long as the notice is due, and hide a job that stopped.
+  if (counts.failed === counts.rejected && !logFailed) jobDone(JOBS.vaultNotices);
   return counts;
 }

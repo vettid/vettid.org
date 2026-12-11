@@ -851,8 +851,13 @@ describe('VettidOrgMemberApiStack', () => {
       for (const w of pol.filter((x: any) => /PutItem|UpdateItem/.test(str(x.Action)))) expect(str(w.Condition ?? {})).not.toContain('recovery_cancelled');
     });
 
-    test('sqs:SendMessage only to vettid-org-vault-control-* queues, and nothing else on SQS', () => {
-      const sqsStmts = stmts().filter((s: any) => str(s.Action).includes('sqs:'));
+    test('sqs:SendMessage only to vettid-org-vault-control-* queues and the stream jobs\' failure queue, and nothing else on SQS', () => {
+      const [failures] = Object.keys(t.findResources('AWS::SQS::Queue'));
+      const toFailures = (s: any) => str(s.Resource) === str({ 'Fn::GetAtt': [failures, 'Arn'] });
+      const all = stmts().filter((s: any) => str(s.Action).includes('sqs:'));
+      expect(all.filter(toFailures)).toHaveLength(3); // the three stream jobs
+      for (const q of all.filter(toFailures)) expect(q.Action).toEqual(['sqs:SendMessage', 'sqs:GetQueueAttributes', 'sqs:GetQueueUrl']);
+      const sqsStmts = all.filter((s: any) => !toFailures(s));
       expect(sqsStmts).toHaveLength(3); // the vault routes, the cleanup job's vault deletions (§12.5), the account push (2.0.0)
       for (const q of sqsStmts) {
         expect(q.Action).toBe('sqs:SendMessage');
@@ -923,8 +928,9 @@ describe('VettidOrgMemberApiStack', () => {
       const memberWrites = own.filter((s: any) => str(s.Action).includes('UpdateItem') && str(s.Resource).includes('table/vettid-org-members'));
       expect(memberWrites).toHaveLength(1);
       expect(memberWrites[0].Condition['ForAllValues:StringEquals']['dynamodb:Attributes']).toEqual(['user_guid', 'first_name', 'last_name', 'name_changed_at', 'name_change_applied', 'updated_at']);
-      // Nothing else: no queue sends (account-push sends), no deletes, no other table writes.
-      expect(str(own)).not.toContain('sqs:');
+      // Nothing else: no vault queue sends (account-push sends; its event source only reports to the failure queue), no deletes, no other table writes.
+      const queues = own.filter((s: any) => str(s.Action).includes('sqs:'));
+      expect(queues.map((s: any) => s.Resource)).toEqual([{ 'Fn::GetAtt': [expect.stringMatching(/^StreamFailures/), 'Arn'] }]);
       expect(own.filter((s: any) => /PutItem|DeleteItem/.test(str(s.Action)) && /vettid-org-(members|vaults)/.test(str(s.Resource)))).toEqual([]);
       expect(own.some((s: any) => str(s.Action).includes('lambda:InvokeFunction'))).toBe(true);
       expect(own.some((s: any) => str(s.Action).includes('ses:SendEmail'))).toBe(true);

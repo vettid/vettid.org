@@ -7,6 +7,7 @@ import { GetEmailIdentityCommand } from '@aws-sdk/client-sesv2';
 import { QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb, ses, table } from '../shared/aws';
 import { nowIso } from '../shared/ids';
+import { JOBS, jobDone } from '../shared/job-done';
 import type { MemberItem } from '../shared/model';
 
 export const handler = async (): Promise<{ checked: number; verified: number }> => {
@@ -51,5 +52,6 @@ export const handler = async (): Promise<{ checked: number; verified: number }> 
     } while (start);
   }
   console.log(JSON.stringify({ checked, verified }));
+  jobDone(JOBS.verifications);
   return { checked, verified };
 };

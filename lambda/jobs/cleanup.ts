@@ -55,6 +55,7 @@ import { randomBytes } from 'node:crypto';
 import { deletionEmf, deletionHeldMail, enableIfActive, firstDeletionRun, scheduledRun } from '../shared/account-deletion';
 import { audit } from '../shared/audit';
 import { cognito, ddb, env, ses, table } from '../shared/aws';
+import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
 
 const STALE_DAYS = 14;
@@ -75,6 +76,13 @@ async function* query(input: ConstructorParameters<typeof QueryCommand>[0]) {
 }
 
 const sqs = new SQSClient({});
+
+/**
+ * Queue sends refused in this run. Each is logged and tried again by a later
+ * run, but a run with one is not a finished one (no jobDone): were every
+ * send refused, nothing else would say so.
+ */
+let sendsFailed = 0;
 
 /** After this long without a `deleted` report, a vault deletion is flagged to operations. */
 export const DELETION_STALE_S = 30 * 86_400;
@@ -162,6 +170,7 @@ export async function requestVaultDeletion(v: VaultRowLite, nowS: number): Promi
     try {
       await sqs.send(new SendMessageCommand({ QueueUrl: inst.queue_url, MessageBody: JSON.stringify(message) }));
     } catch (e) {
+      sendsFailed++;
       console.error('vault delete enqueue failed', JSON.stringify({ vault_id: v.vault_id, error: (e as Error).name }));
       inst = null;
     }
@@ -765,6 +774,7 @@ async function sendDeleteResume(v: VaultRowLite, nowS: number): Promise<boolean>
   try {
     await sqs.send(new SendMessageCommand({ QueueUrl: inst.queue_url, MessageBody: JSON.stringify(message) }));
   } catch (e) {
+    sendsFailed++;
     console.error('vault delete_resume enqueue failed', JSON.stringify({ vault_id: v.vault_id, error: (e as Error).name }));
     return false;
   }
@@ -1352,6 +1362,7 @@ async function removeFromMailingList(email: string): Promise<'removed' | 'kept' 
 }
 
 export const handler = async (event?: { task?: string }) => {
+  sendsFailed = 0;
   // The five-minute schedule (MEMBER-API 2.1.0): start-overs only.
   if (event?.task === 'start_over') {
     const { held, ...r } = await executeStartOvers(Math.floor(Date.now() / 1000));
@@ -1361,12 +1372,15 @@ export const handler = async (event?: { task?: string }) => {
     // 2.10.0: deletions the vault marked and that stopped. A failure here
     // never undoes the start-overs above; the metric line is written anyway.
     let resumes: DeletionResumes = { sent: 0, pending: 0 };
+    let swept = true;
     try {
       resumes = await resumeDeletions(Math.floor(Date.now() / 1000));
     } catch (e) {
+      swept = false;
       console.error('deletion resume sweep failed', (e as Error).name);
     }
     console.log(deletionResumeEmf(resumes, Date.now()));
+    if (swept && !sendsFailed) jobDone(JOBS.cleanupStartOver);
     return r;
   }
   // The fifteen-minute schedule (MEMBER-API 2.6.0): withdrawn requests only.
@@ -1374,6 +1388,7 @@ export const handler = async (event?: { task?: string }) => {
     const r = await removeWithdrawn(Date.now());
     console.log(removalEmf(r.failures, r.abandoned, Date.now()));
     console.log(JSON.stringify({ withdrawn: r }));
+    jobDone(JOBS.cleanupRequests);
     return r;
   }
   const now = new Date().toISOString();
@@ -1671,5 +1686,6 @@ export const handler = async (event?: { task?: string }) => {
     }
   }
   console.log(JSON.stringify({ deleted, reclaimed, expired, vaultRetries, declined, failures, incomplete }));
+  if (!sendsFailed) jobDone(JOBS.cleanupDaily);
   return { deleted, reclaimed, expired, vaultRetries, declined, failures, incomplete };
 };
