@@ -28,8 +28,8 @@ function head(title) {
 async function render() {
   const c = await siteConfig();
   const download = c.androidAppUrl
-    ? el('div', { class: 'actions' }, el('a', { class: 'btn btn-primary', href: c.androidAppUrl, rel: 'noopener noreferrer' }, c.staging ? 'Get the VettID Staging app' : 'Get VettID on Google Play'))
-    : el('p', { class: 'muted' }, c.staging ? 'Ask the VettID team for the staging build of the app.' : "The VettID app isn't on Google Play yet.");
+    ? el('div', { class: 'actions' }, el('a', { class: 'btn btn-primary', href: c.androidAppUrl, rel: 'noopener noreferrer' }, c.staging ? 'Get the VettID Staging app' : 'Get the VettID app'))
+    : el('p', { class: 'muted' }, c.staging ? 'Ask the VettID team for the staging build of the app.' : "The VettID app isn't available yet.");
 
   if (!secret) {
     fill(card,

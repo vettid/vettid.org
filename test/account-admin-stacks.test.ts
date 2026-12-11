@@ -1391,8 +1391,8 @@ describe('VettidOrgAccountSiteStack', () => {
   test('the Android app link comes from context (https only)', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { loadConfig: load } = require('../lib/config');
-    expect(load(new cdk.App({ context: { androidAppUrl: 'https://play.google.com/store/apps/details?id=com.vettid.app' } }).node).androidAppUrl)
-      .toBe('https://play.google.com/store/apps/details?id=com.vettid.app');
+    expect(load(new cdk.App({ context: { androidAppUrl: 'https://vettid.org/download/' } }).node).androidAppUrl)
+      .toBe('https://vettid.org/download/');
     expect(load(new cdk.App({ context: { stage: 'staging', stagingAndroidAppUrl: 'https://example.org/staging.apk' } }).node).androidAppUrl)
       .toBe('https://example.org/staging.apk');
     expect(load(new cdk.App().node).androidAppUrl).toBeUndefined();
