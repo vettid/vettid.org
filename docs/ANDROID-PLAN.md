@@ -9267,7 +9267,7 @@ distributions", and release 1 not waiting for the Play account.
 Google Play version is signed by Google…"), on every F-Droid or direct
 install. It is owed a rewording for the owner's approval and an app
 change (a follow-up card); until then a new build shows the row
-and its card without that sentence (the signing certificate's
+and its card without that explanation (the signing certificate's
 SHA-256 is still shown). The transfer confirmation's Play halves
 are unreachable while `google_play` is never pinned; the confirmation
 itself stays, unchanged.
