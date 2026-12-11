@@ -115,8 +115,9 @@ export const VAULT_API_ACCESS: Record<VaultApiConsumer, VaultApiAccess> = {
     readsVaultsStream: false,
   },
   // Credential-clone alarms and deletion notices (§11.5, §12.5), fed by the
-  // vaults stream, and every 15 minutes a Scan for alarms still pending
-  // (three attributes only); reads the row (the stream brings it whole
+  // vaults stream, and every 15 minutes a Scan for alarms still pending and
+  // for deleted rows whose follow-up is due (five attributes: its filter
+  // names `state` and `att_sweep_pending`); reads the row (the stream brings it whole
   // anyway), may only clear the alarm flag, stamp the alarm and delete a
   // deleted vault's rows. MEMBER-API 2.11.0: before it deletes a deleted vault's
   // row it puts the record kept for 90 days (`vdeleted#<vault_id>`, the
@@ -124,7 +125,7 @@ export const VAULT_API_ACCESS: Record<VaultApiConsumer, VaultApiAccess> = {
   'vault-alarms': {
     tables: [
       { table: 'vaults', actions: ['GetItem'] },
-      { table: 'vaults', actions: ['Scan'], attributes: ['vault_id', 'alarm', 'alarm_pending'], projectionOnly: true },
+      { table: 'vaults', actions: ['Scan'], attributes: ['vault_id', 'alarm', 'alarm_pending', 'state', 'att_sweep_pending'], projectionOnly: true },
       { table: 'vaults', actions: ['UpdateItem'], attributes: ['vault_id', 'alarm', 'alarm_pending'] },
       { table: 'vaults', actions: ['DeleteItem'] },
       { table: 'vault-requests', actions: ['PutItem'], leadingKeys: ['vdeleted#*'] },

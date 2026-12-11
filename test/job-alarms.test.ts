@@ -12,7 +12,7 @@ import { COVERS } from '../lib/constructs/job-alarms';
 import { VettidOrgMemberApiStack } from '../lib/stacks/member-api-stack';
 import { VettidOrgSignupStack } from '../lib/stacks/signup-stack';
 import { JOBS, JOBS_NAMESPACE, JOB_DONE, jobDone } from '../lambda/shared/job-done';
-import { LOCK_SECONDS } from '../lambda/shared/pending-jobs';
+import { LOCK_SECONDS, NOTICES_LOCK_S } from '../lambda/shared/pending-jobs';
 
 type Res = { Type: string; Properties: any; Metadata?: Record<string, unknown> };
 const TOPIC = `:sns:us-east-1:${ORG.management}:vettid-org-security-alerts`;
@@ -108,22 +108,26 @@ describe('member API jobs', () => {
     });
   });
 
-  test('request-mail-failing: each failure', () => {
-    expect(alarms(member).find((a) => a.Properties.AlarmName === 'vettid-org-request-mail-failing')!.Properties).toMatchObject({
-      Namespace: 'VettID/MemberApi', MetricName: 'RequestMailFailures', Statistic: 'Sum', EvaluationPeriods: 1, Threshold: 1, TreatMissingData: 'notBreaching',
+  test.each([
+    ['request-mail-failing', 'RequestMailFailures'],
+    ['vault-alarm-mail-refused', 'VaultAlarmMailsRefused'],
+    ['name-change-mail-refused', 'NameChangeMailsRefused'],
+  ])('%s: each one', (name, metric) => {
+    expect(alarms(member).find((a) => a.Properties.AlarmName === `vettid-org-${name}`)!.Properties).toMatchObject({
+      Namespace: 'VettID/MemberApi', MetricName: metric, Statistic: 'Sum', EvaluationPeriods: 1, Threshold: 1, TreatMissingData: 'notBreaching',
     });
   });
 
-  test('the lock of the two pending jobs outlasts their timeout', () => {
-    for (const id of ['VaultAlarmMailer', 'VaultNamesJob']) {
+  test('the lock of each job that takes one outlasts its timeout', () => {
+    for (const [id, lock] of [['VaultAlarmMailer', LOCK_SECONDS], ['VaultNamesJob', LOCK_SECONDS], ['VaultNoticeJob', NOTICES_LOCK_S]] as const) {
       const fn = Object.entries(of(member, 'AWS::Lambda::Function')).find(([x]) => x.startsWith(id))![1];
-      expect(fn.Properties.Timeout).toBeLessThan(LOCK_SECONDS);
+      expect(fn.Properties.Timeout).toBeLessThan(lock);
     }
   });
 
   test('in production each of them emails the owner, when it starts and when it ends', () => {
-    const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-|vault-(alarms|names)-waiting|vault-notices-refused|request-mail-failing)/.test(a.Properties.AlarmName));
-    expect(mine).toHaveLength(8 + 3 + 1 + 2 + 4);
+    const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-|vault-(alarms|names)-waiting|vault-notices-refused|request-mail-failing|vault-alarm-mail-refused|name-change-mail-refused)/.test(a.Properties.AlarmName));
+    expect(mine).toHaveLength(8 + 3 + 1 + 2 + 6);
     for (const a of mine) {
       expect(JSON.stringify(a.Properties.AlarmActions)).toContain(TOPIC);
       expect(JSON.stringify(a.Properties.OKActions)).toContain(TOPIC);

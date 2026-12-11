@@ -1759,7 +1759,7 @@ describe('members stream mailer', () => {
 
   test('a failed send throws and writes nothing (a write would start the job again); the retry sends one', async () => {
     ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'ThrottlingException' }));
-    for (let i = 0; i < 3; i++) await expect(handle()).rejects.toThrow('x');
+    for (let i = 0; i < 3; i++) await expect(handle()).rejects.toThrow('email not sent');
     expect(ddb.commandCalls(UpdateCommand)).toHaveLength(0);
     ses.reset();
     ses.on(SendEmailCommand).resolves({});
@@ -1795,7 +1795,9 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
   let count: number;
   let live: Record<string, unknown> | undefined;
 
+  afterEach(() => jest.restoreAllMocks());
   beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_790_000_060_000); // a minute after the alarms here
     count = 0;
     ddb.on(DeleteCommand).resolves({});
     ddb.on(GetCommand, { TableName: 'vaults' } as any).callsFake((i) => { expect(i.ConsistentRead).toBe(true); return { Item: live }; });
@@ -1836,12 +1838,10 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(0);
   });
 
-  test('an alarm that is settled, replaced by a newer one, or whose row is gone sends nothing', async () => {
+  test('an alarm that is settled sends nothing (replaced or its row gone: test/lambda/pending-jobs.test.ts)', async () => {
     const record = rec(row());
-    for (const now of [undefined, row({ alarm_pending: undefined }), row({ alarm: { kind: 'credential_clone', alarm_id: '01JABCDEFGHJKMNPQRSTVWXYZ1', at: 1 } })]) {
-      live = now;
-      expect(await alarms.processRecord(record)).toBe('claimed_elsewhere');
-    }
+    live = row({ alarm_pending: undefined });
+    expect(await alarms.processRecord(record)).toBe('claimed_elsewhere');
     expect(updates()).toHaveLength(0);
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(0);
     expect(audits()).toHaveLength(0);
@@ -1864,7 +1864,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
   });
 
   test('unknown alarm kinds are audited and stamped handled, never mailed', async () => {
-    expect(await alarms.processRecord(rec(row({ alarm: { kind: 'other', alarm_id: AID, at: 1 } })))).toBe('not_mailed');
+    expect(await alarms.processRecord(rec(row({ alarm: { kind: 'other', alarm_id: AID, at: 1_790_000_000 } })))).toBe('not_mailed');
     expect(ses.commandCalls(SendEmailCommand)).toHaveLength(0);
     expect(audits()[0].detail).toMatchObject({ reason: 'unknown_kind' });
     expect(updates().map((u) => u.UpdateExpression)).toEqual(['SET alarm.handled_at = :now REMOVE alarm_pending']);
@@ -1874,17 +1874,21 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
   test('a transient send failure writes nothing to the row and rethrows (the stream retries)', async () => {
     ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'Throttling' }));
     const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(alarms.handler({ Records: [rec(row())] } as any)).rejects.toThrow('x');
+    await expect(alarms.handler({ Records: [rec(row())] } as any)).rejects.toThrow('email not sent');
     expect(updates()).toHaveLength(0);
     expect(JSON.stringify(err.mock.calls)).not.toContain('m@x.org');
     expect(audits()).toHaveLength(0);
     err.mockRestore();
   });
 
-  test('a permanent rejection (SES sandbox) is audited and not retried', async () => {
+  // Before: given up at once. SES says the same when our own sender identity is broken.
+  test('a refusal (MessageRejected) of an alarm that is a day old is audited and given up', async () => {
     ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'MessageRejected' }));
     const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect(await alarms.processRecord(rec(row()))).toBe('not_mailed');
+    rec(row());
+    ddb.on(ScanCommand, { TableName: 'vaults' } as any).callsFake(() => ({ Items: [live] }));
+    jest.spyOn(Date, 'now').mockReturnValue((1_790_000_000 + 24 * 3600) * 1000);
+    expect(await alarms.handler({ task: 'waiting' })).toEqual({ found: 1, settled: 1, waiting: 0 });
     expect(updates().map((u) => u.UpdateExpression)).toEqual(['SET alarm.handled_at = :now REMOVE alarm_pending']);
     expect(audits()[0].detail).toMatchObject({ mailed: false, reason: 'rejected' });
     err.mockRestore();
@@ -1904,7 +1908,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
       expect(text).not.toContain(VID);
       const [ptrDel, rowDel] = deletes();
       expect(rowDel).toMatchObject({ Key: { vault_id: VID }, ConditionExpression: '#s = :deleted AND attribute_not_exists(att_sweep_pending)', ExpressionAttributeValues: { ':deleted': 'deleted' } });
-      expect(ptrDel).toMatchObject({ Key: { vault_id: 'user#g1' }, ConditionExpression: 'current_vault_id = :id', ExpressionAttributeValues: { ':id': VID } });
+      expect(ptrDel).toMatchObject({ Key: { vault_id: 'user#g1' }, ConditionExpression: 'current_vault_id = :id AND attribute_not_exists(enroll_live)', ExpressionAttributeValues: { ':id': VID } });
       expect(audits()[0].detail).toMatchObject({ kind: 'vault_deleted', mailed: true });
     });
 
@@ -1925,7 +1929,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
       ddb.on(GetCommand, { TableName: 'members' } as any).resolves({ Item: { user_guid: 'g1', email: 'm@x.org' } });
       ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'Throttling' }));
       const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-      await expect(alarms.processRecord(rec(del()))).rejects.toThrow('x');
+      await expect(alarms.processRecord(rec(del()))).rejects.toThrow('email not sent');
       expect(deletes()).toHaveLength(0);
       err.mockRestore();
     });
@@ -1959,7 +1963,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
         await alarms.processRecord(rec(del({ app_key: KEY, account_deleted_at: 1_789_000_000 })));
         await alarms.processRecord(rec(del({ app_key: KEY, deletion_requested_at: 1_789_000_000 })));
         await alarms.processRecord(rec(del({ app_key: KEY, deletion_requested_at: 1_789_000_000, deletion: { deletion_id: 'x', state: 'executing' } })));
-        await alarms.processRecord(rec(del({ app_key: KEY, user_guid: undefined, alarm: { kind: 'vault_deleted', alarm_id: AID, at: 'n/a' } })));
+        await alarms.processRecord(rec(del({ app_key: KEY, user_guid: undefined, alarm_pending: undefined, alarm: { kind: 'vault_deleted', alarm_id: AID, at: 'n/a', handled_at: 1_790_000_010 } })));
         expect(tombstones().map((t) => t.Item!.cause)).toEqual(['account', 'account', 'start_over', 'vault']);
         expect(tombstones()[3].Item!.deleted_at).toBeNull();
         // A stale app_key_next (not ahead of app_key) is not the vault's key.
@@ -1987,13 +1991,14 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
         err.mockRestore();
       });
 
-      test('a record that cannot be written keeps the row (still deleted), stamped handled for the follow-up, and logs vault_id only', async () => {
+      // Before: the row was stamped handled, and only the follow-up's own retries were left.
+      test('a record that cannot be written throws and leaves the row pending (still deleted), and logs vault_id only', async () => {
         ddb.on(DeleteCommand).resolves({});
         ddb.on(PutCommand, { TableName: 'requests' } as any).rejects(Object.assign(new Error('x'), { name: 'ProvisionedThroughputExceededException' }));
         const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-        expect(await alarms.processRecord(rec(del({ app_key: KEY })))).toBe('mailed');
+        await expect(alarms.processRecord(rec(del({ app_key: KEY })))).rejects.toThrow('x');
         expect(deletes().map((d) => d.Key!.vault_id)).toEqual(['user#g1']);
-        expect(updates().filter((u) => u.UpdateExpression === 'SET alarm.handled_at = :now REMOVE alarm_pending')).toHaveLength(1);
+        expect(updates()).toHaveLength(0);
         expect(err.mock.calls).toEqual([['vault tombstone not written', JSON.stringify({ vault_id: VID, error: 'ProvisionedThroughputExceededException' })]]);
         err.mockRestore();
       });

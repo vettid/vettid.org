@@ -17,7 +17,10 @@
  *    token, no mail) is never mailed from here, whatever is written to its
  *    row later (scripts/ops/request-mail-backfill.ts is the operator's
  *    choice for those). A failed send is not tried again; it is counted
- *    (RequestMailFailures), and an alarm watches the count.
+ *    (RequestMailFailures), and an alarm watches the count. A run killed
+ *    between the claim and the send leaves the token's hash on the row:
+ *    that request got no email, nothing counts it, and the script does not
+ *    list it (it looks for rows without a hash).
  *  - "Your VettID account will be deleted" (MEMBER-API 2.14.0,
  *    ACCOUNT-ADMIN-PLAN §5.4.3): once per account deletion, with the
  *    cancel link, whose token is minted here (sendDeletionConfirmation).

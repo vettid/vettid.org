@@ -564,9 +564,9 @@ describe('cross-account access (VAULT-RELEASES §8.1)', () => {
     expect(reads.map((s: any) => s.Action)).toEqual(['dynamodb:GetItem', 'dynamodb:Scan']);
   });
 
-  test('the 15-minute checks: each job may scan the vault rows for its own three attributes only, on both sides', () => {
+  test('the 15-minute checks: each job may scan the vault rows for its own attributes only, on both sides', () => {
     for (const [c, attributes] of [
-      ['vault-alarms', ['vault_id', 'alarm', 'alarm_pending']],
+      ['vault-alarms', ['vault_id', 'alarm', 'alarm_pending', 'state', 'att_sweep_pending']],
       ['vault-names', ['vault_id', 'name_change', 'name_change_pending']],
     ] as const) {
       const narrow = { 'ForAllValues:StringEquals': { 'dynamodb:Attributes': attributes }, StringEqualsIfExists: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' }, Null: { 'dynamodb:Attributes': 'false' } };

@@ -34,11 +34,12 @@
  * accepted the email a marker is put in the ratelimits table (it expires 60
  * days after the end date), and a notice with a marker is skipped. Whatever
  * fails before the marker is tried again by the next day's run, so a run
- * that stops halfway loses no notice; if only the marker fails, that run
- * sends the email again. Refused addresses (SES MessageRejected) are
- * counted at every run (VaultNoticesRefused), with an alarm: the count is
- * also what shows when SES refuses every address. The apps show the same information at
- * every unlock from the manifest itself (VAULT-MESSAGING §11.10.6), and
+ * that stops halfway loses no notice that is still due then; if only the
+ * marker fails, that run sends the email again. One run at a time. Refused
+ * addresses (SES MessageRejected) are counted at every run
+ * (VaultNoticesRefused), with an alarm: the count is also what shows when
+ * SES refuses every address. The apps show the same information at every
+ * unlock from the manifest itself (VAULT-MESSAGING §11.10.6), and
  * GET /api/vault/status carries it for the account site.
  *
  * Nothing here is a security decision: it reads the routing table and a
@@ -52,6 +53,7 @@ import { count } from '../shared/emf';
 import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
 import { memberByGuid } from '../shared/members';
+import { NOTICES_LOCK_S, withLock } from '../shared/pending-jobs';
 import type { MemberItem } from '../shared/model';
 
 const DAY_MS = 86_400_000;
@@ -337,7 +339,15 @@ async function fetchLog(): Promise<{ log: Log; failed: boolean }> {
   }
 }
 
-export async function handler(): Promise<Counts> {
+/** One run at a time (a run by hand next to the daily one would send every notice twice). */
+export async function handler(): Promise<Counts | 'busy'> {
+  const r = await withLock('vault-notices-lock', run, NOTICES_LOCK_S);
+  // Sent nothing, and no finished run: the one at work writes that line.
+  if (r === 'busy') console.warn('vault notices: another run is at work');
+  return r;
+}
+
+async function run(): Promise<Counts> {
   const now = Date.now();
   const counts: Counts = { sent: 0, skipped: 0, failed: 0, rejected: 0 };
   const [active, ...ending] = await Promise.all(['active', 'deprecated', 'retired', 'removed'].map(releasesWithStatus));

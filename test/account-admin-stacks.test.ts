@@ -513,9 +513,16 @@ describe('VettidOrgMemberApiStack', () => {
       Object.values<any>(t.findResources('AWS::IAM::Policy')).filter((p) => JSON.stringify(p.Properties.Roles).includes(fn))
         .flatMap((p) => p.Properties.PolicyDocument.Statement).filter((x: any) => JSON.stringify(x.Resource).includes('table/vettid-org-ratelimits'))
         .map((x: any) => [[].concat(x.Action), x.Condition['ForAllValues:StringLike']['dynamodb:LeadingKeys']]);
-    expect(on('VaultAlarmMailer')).toEqual([[['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], ['vault-alarm-lock#*', 'vault-alarm-sent#*', 'vault-alarm-mail#*']]]);
+    expect(on('VaultAlarmMailer')).toEqual([
+      [['dynamodb:PutItem', 'dynamodb:DeleteItem'], ['vault-alarm-lock#*']],
+      [['dynamodb:GetItem', 'dynamodb:PutItem'], ['vault-alarm-sent#*']],
+      [['dynamodb:GetItem', 'dynamodb:UpdateItem'], ['vault-alarm-mail#*']],
+    ]);
     expect(on('VaultNamesJob')).toEqual([[['dynamodb:PutItem', 'dynamodb:DeleteItem'], ['vault-name-lock#*']]]);
-    expect(on('VaultNoticeJob')).toEqual([[['dynamodb:GetItem', 'dynamodb:PutItem'], ['vault-notice#*']]]);
+    expect(on('VaultNoticeJob')).toEqual([
+      [['dynamodb:GetItem', 'dynamodb:PutItem'], ['vault-notice#*']],
+      [['dynamodb:PutItem', 'dynamodb:DeleteItem'], ['vault-notices-lock']],
+    ]);
   });
 
   test('jobs are scheduled and the mailer reads the members stream', () => {

@@ -11,7 +11,7 @@ import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
 import { JOBS, JobName } from '../../lambda/shared/job-done';
-import { PENDING_JOB_TIMEOUT_S } from '../../lambda/shared/pending-jobs';
+import { NOTICES_TIMEOUT_S, PENDING_JOB_TIMEOUT_S } from '../../lambda/shared/pending-jobs';
 import { AppConfig, ORG, accountPushFunctionName, enrollCodeKeyParamName, hostName, releaseLogBaseUrl, resourceName, timeScaleEnv, vaultServiceParamName } from '../config';
 import { ApiFunction } from '../constructs/api-function';
 import { coversSchedule, silentJobAlarm, streamFailures, streamJobAlarm } from '../constructs/job-alarms';
@@ -546,7 +546,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     streamJob('MembersStreamMailerErrors', mailer, 'members-stream', 'a member may not get the email that their account is ready or that their account will be deleted');
     // "We have your request" is sent once and not tried again: each failure counts.
     jobAlarms.push(orphanAlarm('RequestMailFailing', 'request-mail-failing', 'RequestMailFailures',
-      'RequestMailFailures: someone asked for membership and did not get the email that we have their request, with the link that withdraws it. It is not tried again by itself: scripts/ops/request-mail-backfill.ts lists and sends such emails. An OK means no new failure (RUNBOOK "Background jobs").'));
+      'RequestMailFailures: someone asked for membership and did not get the email that we have their request, with the link that withdraws it. It is not tried again by itself: scripts/ops/request-mail-backfill.ts finds and sends them, except one whose run was killed before it could send: that is neither counted here nor listed there. An OK means no new failure (RUNBOOK "Background jobs").'));
 
     // Credential-clone alarms and deletion notices (VAULT-MESSAGING 0.9.0 §3.5.9, §11.5, §12.5): the
     // enclave host records a content-free alarm on the vault row; this
@@ -555,10 +555,10 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     const pendingTimeout = cdk.Duration.seconds(PENDING_JOB_TIMEOUT_S); // the job's lock outlasts it
     const alarms = job('VaultAlarmMailer', 'lambda/jobs/vault-alarms.ts', pendingTimeout, vaultApiRoleName(config, 'vault-alarms'));
     g(alarms, 'members', ['GetItem']);
-    // Its lock, the record of a sent email and the daily count, by key.
-    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'PutItem', 'UpdateItem', 'DeleteItem'], {
-      leadingKeys: ['vault-alarm-lock#*', 'vault-alarm-sent#*', 'vault-alarm-mail#*'],
-    });
+    // Its lock, the record of what became of an alarm, and the daily count, by key.
+    tableGrant(this, config, alarms, 'ratelimits', ['PutItem', 'DeleteItem'], { leadingKeys: ['vault-alarm-lock#*'] });
+    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'PutItem'], { leadingKeys: ['vault-alarm-sent#*'] });
+    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'UpdateItem'], { leadingKeys: ['vault-alarm-mail#*'] });
     g(alarms, 'audit', ['PutItem']);
     // May only clear the alarm flag and delete a deleted vault's rows (§12.5),
     // after putting the record kept for 90 days (MEMBER-API 2.11.0).
@@ -590,7 +590,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // more than 10 minutes old and handles them as it handles a record. A
     // schedule on each function, not a third job: a job of its own would
     // need every right the two have, in one role; this way each gains a
-    // Scan of three attributes.
+    // Scan of a few attributes.
     const waitingCheck = (id: string, fn: lambda.Function, jobName: JobName, alarmName: string, metricName: string, what: string) => {
       const rule = new events.Rule(this, `${id}Schedule`, {
         schedule: events.Schedule.rate(cdk.Duration.minutes(15)),
@@ -607,6 +607,13 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
         treatMissingData: cloudwatch.TreatMissingData.IGNORE, // written at every run; no run is the alarm above
       }));
     };
+    // SES refuses an address, or us: the request stays pending and every
+    // check tries again for a day, so this stays on until that ends.
+    const mailsRefused = (id: string, name: string, metricName: string, what: string) =>
+      jobAlarms.push(orphanAlarm(id, name, metricName,
+        `${metricName}: SES refused (MessageRejected) ${what}. Either the member's address or our own sender identity is the reason: look at SES first. Tried again every 15 minutes until it is a day old, then given up and audited (RUNBOOK "Background jobs"). An OK means no refusal in the last hour.`));
+    mailsRefused('VaultAlarmMailsRefused', 'vault-alarm-mail-refused', 'VaultAlarmMailsRefused', 'an email about a copied credential or a deleted vault');
+    mailsRefused('NameChangeMailsRefused', 'name-change-mail-refused', 'NameChangeMailsRefused', 'an email about a changed name');
     waitingCheck('VaultAlarmsWaiting', alarms, JOBS.vaultAlarmsWaiting, 'vault-alarms-waiting', 'VaultAlarmsWaiting', "an email about a copied credential or a deleted vault");
     waitingCheck('VaultNamesWaiting', names, JOBS.vaultNamesWaiting, 'vault-names-waiting', 'VaultNameChangesWaiting', 'a name change sent by a vault');
     // Counted recovery attempts (MEMBER-API 2.7.0, release R): the backstop
@@ -646,9 +653,10 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // before ends_at, then "ended") or to one an urgent security release
     // fixes. Reads the release rows and the sealed-release index only; each
     // notice sent is recorded in the ratelimits table.
-    const notices = job('VaultNoticeJob', 'lambda/jobs/vault-notices.ts', cdk.Duration.minutes(5), vaultApiRoleName(config, 'vault-notices'));
+    const notices = job('VaultNoticeJob', 'lambda/jobs/vault-notices.ts', cdk.Duration.seconds(NOTICES_TIMEOUT_S), vaultApiRoleName(config, 'vault-notices'));
     g(notices, 'members', ['GetItem']);
     tableGrant(this, config, notices, 'ratelimits', ['GetItem', 'PutItem'], { leadingKeys: ['vault-notice#*'] });
+    tableGrant(this, config, notices, 'ratelimits', ['PutItem', 'DeleteItem'], { leadingKeys: ['vault-notices-lock'] });
     g(notices, 'audit', ['PutItem']);
     vaultGrants(notices, 'vault-notices');
     notices.addToRolePolicy(sesSend);

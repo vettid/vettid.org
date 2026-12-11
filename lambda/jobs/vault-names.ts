@@ -17,17 +17,28 @@
  * `name_change_result = {seq, status, reason?}` on the vault row and removes
  * `name_change_pending`. It then asks vettid-org-member-account-push to send
  * the running vault its new snapshot, whose `name_change.last` settles the
- * request.
+ * request. One run at a time per member (a lock).
  *
- * A failed run throws and leaves the vault row as it is: the stream
- * retries, then the 15-minute check takes it up (task `waiting`;
- * lambda/shared/pending-jobs.ts, which also says why nothing is written to
- * the row before the end). A retried run recognizes a change it already
- * applied (the member row's `name_change_applied`), so a retry never turns
- * an applied change into a refusal, and does not email again once SES has
- * accepted the email (`name_change_applied.mailed_at`). Only if that write
- * fails and the last one too does the member get the email a second time.
- * The audit entry is written again by a retry.
+ * A failed run throws and leaves the vault row as it is
+ * (lambda/shared/pending-jobs.ts says who tries again, and why nothing is
+ * written to the row before the end). A retried run recognizes a change it
+ * already applied (the member row's `name_change_applied`), whatever the
+ * account's state is by then.
+ *
+ * The audit entry and the email of an applied change are owed until they
+ * are done: the write that applies the change also sets
+ * `name_change_applied.notice_pending`, and every run for the member, also
+ * one for a newer request or another vault, settles that first
+ * (`settleOwed`). Each step is recorded (`audited_at`, `mailed_at`), so a
+ * retry does not repeat it. Where only such a record fails, the step is
+ * repeated: an audit entry or an email twice, not never. What is still lost:
+ * the email (or both) of a change whose vault row went, or was replaced by
+ * an unmarked one, before a run could finish, if the member never sends
+ * another name change: nothing else brings a run for that member.
+ *
+ * An email SES refuses (`MessageRejected`) is tried again by every check
+ * until the change is a day old, and holds the member's next request for
+ * that long; then it is given up, with an audit entry that says so.
  */
 import type { DynamoDBRecord, DynamoDBStreamEvent } from 'aws-lambda';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
@@ -40,7 +51,7 @@ import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
 import { vaultPointerKey } from '../shared/members';
 import { normalizeName } from '../shared/names';
-import { checkWaiting, withLock } from '../shared/pending-jobs';
+import { CHECK_AFTER_S, REFUSED_FOR_S, checkWaiting, waitedSeconds, withLock } from '../shared/pending-jobs';
 import type { MemberItem } from '../shared/model';
 
 const VAULT_ID_RE = /^[0-9a-f]{32}$/;
@@ -49,9 +60,10 @@ const GUID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const APPLY_ATTEMPTS = 3;
 
 /** Key in the ratelimits table (the role may name no other, member-api-stack). */
-const lockKey = (vaultId: string, seq: number) => `vault-name-lock#${vaultId}#${seq}`;
+const lockKey = (of: string) => `vault-name-lock#${of}`;
 
-export type Outcome = 'ignored' | 'claimed_elsewhere' | 'busy' | 'applied' | 'refused' | 'superseded';
+/** `held`: SES refuses an owed email; the row stays pending. `left_to_check`: an old record, the scheduled check's. */
+export type Outcome = 'ignored' | 'left_to_check' | 'claimed_elsewhere' | 'busy' | 'held' | 'applied' | 'refused' | 'superseded';
 
 interface NameRow {
   vault_id?: unknown;
@@ -96,23 +108,6 @@ async function finish(vaultId: string, seq: number, result: Record<string, unkno
   }
 }
 
-/** SES accepted the email: record it on the member row's change. May not fail the run: a retry would send again. */
-async function recordMailed(guid: string, vaultId: string, seq: number): Promise<void> {
-  try {
-    await ddb.send(
-      new UpdateCommand({
-        TableName: table.members(),
-        Key: { user_guid: guid },
-        UpdateExpression: 'SET name_change_applied.mailed_at = :now',
-        ConditionExpression: 'name_change_applied.vault_id = :v AND name_change_applied.seq = :seq',
-        ExpressionAttributeValues: { ':now': new Date(Date.now()).toISOString(), ':v': vaultId, ':seq': seq },
-      }),
-    );
-  } catch (e) {
-    console.error('name change mail not recorded', JSON.stringify({ vault_id: vaultId, seq, error: (e as Error).name }));
-  }
-}
-
 const getMember = async (guid: string) =>
   (await ddb.send(new GetCommand({ TableName: table.members(), Key: { user_guid: guid }, ConsistentRead: true }))).Item as MemberItem | undefined;
 
@@ -121,22 +116,21 @@ async function isCurrentVault(guid: string, vaultId: string): Promise<boolean> {
   return p.Item?.current_vault_id === vaultId;
 }
 
-type Decision = { status: 'applied'; first: string; last: string; prev: { first_name: string; last_name: string }; done: boolean } | { status: 'refused'; reason: NameChangeReason };
+type Decision = { status: 'applied'; first: string; last: string; done: boolean } | { status: 'refused'; reason: NameChangeReason };
 
 function decide(m: MemberItem | undefined, current: boolean, vaultId: string, seq: number, first: string | null, last: string | null, now: number): Decision {
-  if (!m || !current || m.account_status !== 'active' || (m.state !== 'registered' && m.state !== 'member')) return { status: 'refused', reason: 'account' };
-  // A retried run after this very change was applied.
+  if (!m) return { status: 'refused', reason: 'account' };
+  // A retried run after this very change was applied: whatever has become of the account or the vault since.
   const done = m.name_change_applied;
-  if (done && done.vault_id === vaultId && done.seq === seq) {
-    return { status: 'applied', first: m.first_name, last: m.last_name, prev: { first_name: done.first_name, last_name: done.last_name }, done: true };
-  }
+  if (done && done.vault_id === vaultId && done.seq === seq) return { status: 'applied', first: m.first_name, last: m.last_name, done: true };
+  if (!current || m.account_status !== 'active' || (m.state !== 'registered' && m.state !== 'member')) return { status: 'refused', reason: 'account' };
   if (first === null || last === null || (first === m.first_name && last === m.last_name)) return { status: 'refused', reason: 'invalid' };
   const changed = m.name_changed_at ? Date.parse(m.name_changed_at) : NaN;
   if (Number.isFinite(changed) && now < changed + NAME_CHANGE_INTERVAL_MS) return { status: 'refused', reason: 'too_soon' };
-  return { status: 'applied', first, last, prev: { first_name: m.first_name, last_name: m.last_name }, done: false };
+  return { status: 'applied', first, last, done: false };
 }
 
-/** The member-row write; false when name_changed_at moved (a concurrent change won) or the member is gone. */
+/** The member-row write, which also says that the change's audit entry and email are owed; false when name_changed_at moved (a concurrent change won) or the member is gone. */
 async function apply(m: MemberItem, vaultId: string, seq: number, first: string, last: string, nowIso: string): Promise<boolean> {
   try {
     await ddb.send(
@@ -149,7 +143,7 @@ async function apply(m: MemberItem, vaultId: string, seq: number, first: string,
           ':f': first,
           ':l': last,
           ':now': nowIso,
-          ':a': { vault_id: vaultId, seq, first_name: m.first_name, last_name: m.last_name },
+          ':a': { vault_id: vaultId, seq, first_name: m.first_name, last_name: m.last_name, notice_pending: true },
           ...(m.name_changed_at ? { ':prev': m.name_changed_at } : {}),
         },
       }),
@@ -170,33 +164,105 @@ If this wasn't you, contact support@vettid.org right away.
 — VettID
 `;
 
+/** A write to the record of one applied change; nothing when another change has replaced it, or the member is gone. */
+async function noteApplied(guid: string, of: { vault_id: string; seq: number }, expression: string, values: Record<string, unknown> = {}): Promise<void> {
+  try {
+    await ddb.send(
+      new UpdateCommand({
+        TableName: table.members(),
+        Key: { user_guid: guid },
+        UpdateExpression: expression,
+        ConditionExpression: 'name_change_applied.vault_id = :v AND name_change_applied.seq = :seq',
+        ExpressionAttributeValues: { ...values, ':v': of.vault_id, ':seq': of.seq },
+      }),
+    );
+  } catch (e) {
+    if (!isCcf(e)) throw e;
+  }
+}
+
+/**
+ * What the member's last applied change still owes: its audit entry, then
+ * its email. False when SES refuses the email and the change is not a day
+ * old yet. Reads the names now on the row as the change's new names: only
+ * this job changes them, and never while something is owed.
+ */
+async function settleOwed(m: MemberItem): Promise<boolean> {
+  const guid = m.user_guid;
+  const of = m.name_change_applied;
+  if (!of?.notice_pending) return true;
+  const ids = { vault_id: of.vault_id, seq: of.seq };
+  const now = () => new Date(Date.now()).toISOString();
+  /** Done already, so a failed record may not fail the run: the retry would do it again for certain. */
+  const note = async (what: string, expression: string) => {
+    try {
+      await noteApplied(guid, of, expression, { ':now': now() });
+    } catch (e) {
+      console.error(`name change ${what} not recorded`, JSON.stringify({ ...ids, error: (e as Error).name }));
+    }
+  };
+  if (!of.audited_at) {
+    await audit('system', 'member.name_change', guid, {
+      ...ids,
+      from: { first_name: of.first_name, last_name: of.last_name },
+      to: { first_name: m.first_name, last_name: m.last_name },
+    });
+    await note('audit', 'SET name_change_applied.audited_at = :now');
+  }
+  const giveUp = async (reason: 'rejected' | 'no_address') => {
+    await audit('system', 'member.name_change_not_mailed', guid, { ...ids, reason });
+    await noteApplied(guid, of, 'REMOVE name_change_applied.notice_pending');
+    return true;
+  };
+  if (!m.email) return giveUp('no_address');
+  try {
+    await sendMail(m.email, 'The name on your VettID account was changed', changedMail(`${of.first_name} ${of.last_name}`, `${m.first_name} ${m.last_name}`));
+  } catch (e) {
+    const name = (e as Error).name;
+    // Never log the address or the error object.
+    console.error('name change mail failed', JSON.stringify({ ...ids, error: name }));
+    if (name !== 'MessageRejected') throw e;
+    count('NameChangeMailsRefused', 1);
+    const changedS = Math.floor(Date.parse(m.name_changed_at ?? '') / 1000);
+    return waitedSeconds(changedS, Math.floor(Date.now() / 1000)) >= REFUSED_FOR_S ? giveUp('rejected') : false;
+  }
+  await note('mail', 'SET name_change_applied.mailed_at = :now REMOVE name_change_applied.notice_pending');
+  return true;
+}
+
 /** Handle one stream record. Exported for tests. */
 export async function processRecord(rec: DynamoDBRecord): Promise<Outcome> {
   if (rec.eventName === 'REMOVE' || !rec.dynamodb?.NewImage) return 'ignored';
-  return processPending(unmarshall(rec.dynamodb.NewImage as Parameters<typeof unmarshall>[0]) as NameRow);
+  const row = unmarshall(rec.dynamodb.NewImage as Parameters<typeof unmarshall>[0]) as NameRow;
+  if (pendingIds(row) && waitedSeconds(row.name_change?.at, Math.floor(Date.now() / 1000)) >= CHECK_AFTER_S) return 'left_to_check';
+  return processPending(row);
 }
+
+function pendingIds(row: NameRow): { vaultId: string; seq: number } | null {
+  const seq = row.name_change?.seq;
+  if (row.name_change_pending !== true || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) return null;
+  return typeof row.vault_id === 'string' && VAULT_ID_RE.test(row.vault_id) ? { vaultId: row.vault_id, seq } : null;
+}
+const guidOf = (row: NameRow) => (typeof row.user_guid === 'string' && GUID_RE.test(row.user_guid) ? row.user_guid : null);
 
 /**
  * Handle the request pending on a row (as a stream record or the scheduled
  * check shows it). 'claimed_elsewhere': no longer pending, or replaced by a
- * newer request, which has a record of its own. 'busy': another run is at
- * it, and the row stays pending until that run or a later check finishes it.
+ * newer request, which has a record of its own and settles what this one
+ * still owes. 'busy': another run is at work for the member, and the row
+ * stays pending until a later check.
  */
 async function processPending(seen: NameRow): Promise<Outcome> {
-  const seq = seen.name_change?.seq;
-  if (seen.name_change_pending !== true || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) return 'ignored';
-  if (typeof seen.vault_id !== 'string' || !VAULT_ID_RE.test(seen.vault_id)) return 'ignored';
-  const vaultId = seen.vault_id;
-  const out = await withLock(lockKey(vaultId, seq), async () => {
-    // Read under the lock: the run that held it before may just have finished.
+  const ids = pendingIds(seen);
+  if (!ids) return 'ignored';
+  const { vaultId, seq } = ids;
+  // The lock is per member (what an applied change owes is on the member row); the scan does not show whose the row is.
+  const found = await pendingRow(vaultId, seq);
+  if (!found) return 'claimed_elsewhere';
+  const out = await withLock(lockKey(guidOf(found) ?? vaultId), async () => {
+    // Read again under the lock: the run that held it before may just have finished.
     const row = await pendingRow(vaultId, seq);
-    if (!row) return 'claimed_elsewhere' as const;
-    const stored = row.name_change_result?.seq;
-    if (typeof stored === 'number' && stored > seq) {
-      await finish(vaultId, seq, null);
-      return 'superseded' as const;
-    }
-    return settle(row, vaultId, seq);
+    return row ? settle(row, vaultId, seq) : ('claimed_elsewhere' as const);
   });
   if (typeof out === 'string') return out;
   // Best effort: with no live lease, or on a failure, the next unlock carries the snapshot.
@@ -204,45 +270,36 @@ async function processPending(seen: NameRow): Promise<Outcome> {
   return out.status;
 }
 
-async function settle(row: NameRow, vaultId: string, seq: number): Promise<'superseded' | { status: 'applied' | 'refused'; guid: string | null }> {
-  const guid = typeof row.user_guid === 'string' && GUID_RE.test(row.user_guid) ? row.user_guid : null;
+async function settle(row: NameRow, vaultId: string, seq: number): Promise<'superseded' | 'held' | { status: 'applied' | 'refused'; guid: string | null }> {
+  const guid = guidOf(row);
+  const before = guid ? await getMember(guid) : undefined;
+  if (before && !(await settleOwed(before))) return 'held';
+  const stored = row.name_change_result?.seq;
+  if (typeof stored === 'number' && stored > seq) {
+    await finish(vaultId, seq, null);
+    return 'superseded';
+  }
   const first = normalizeName(row.name_change!.first_name);
   const last = normalizeName(row.name_change!.last_name);
   let decision: Decision = { status: 'refused', reason: 'account' };
-  if (guid && row.state !== 'deleted') {
-    const current = await isCurrentVault(guid, vaultId);
+  if (guid) {
+    const current = row.state !== 'deleted' && (await isCurrentVault(guid, vaultId));
     for (let i = 0; ; i++) {
       const m = await getMember(guid);
       const now = Date.now();
       decision = decide(m, current, vaultId, seq, first, last, now);
       if (decision.status !== 'applied' || decision.done) break;
-      if (await apply(m!, vaultId, seq, decision.first, decision.last, new Date(now).toISOString())) break;
+      if (await apply(m!, vaultId, seq, decision.first, decision.last, new Date(now).toISOString())) {
+        const changed = await getMember(guid);
+        if (changed && !(await settleOwed(changed))) return 'held';
+        break;
+      }
       // name_changed_at moved under us: re-read and decide again (now too_soon, or the member is gone).
       if (i + 1 >= APPLY_ATTEMPTS) throw new Error('name change: member row kept changing');
     }
   }
   let result: { seq: number; status: 'applied' } | { seq: number; status: 'refused'; reason: NameChangeReason };
   if (decision.status === 'applied') {
-    await audit('system', 'member.name_change', guid!, {
-      vault_id: vaultId,
-      seq,
-      from: decision.prev,
-      to: { first_name: decision.first, last_name: decision.last },
-    });
-    const m = await getMember(guid!);
-    const done = m?.name_change_applied;
-    const mailed = !!done?.mailed_at && done.vault_id === vaultId && done.seq === seq;
-    if (m?.email && !mailed) {
-      try {
-        await sendMail(m.email, 'The name on your VettID account was changed', changedMail(`${decision.prev.first_name} ${decision.prev.last_name}`, `${decision.first} ${decision.last}`));
-        await recordMailed(guid!, vaultId, seq);
-      } catch (e) {
-        const name = (e as Error).name;
-        // Never log the address or the error object.
-        console.error('name change mail failed', JSON.stringify({ vault_id: vaultId, seq, error: name }));
-        if (name !== 'MessageRejected') throw e; // transient: retried (permanent, e.g. SES sandbox: not)
-      }
-    }
     result = { seq, status: 'applied' };
   } else {
     await audit('system', 'member.name_change_refused', guid ?? '', { vault_id: vaultId, seq, reason: decision.reason });
@@ -274,7 +331,7 @@ async function* pendingRows(): AsyncGenerator<NameRow & { vault_id: string }> {
 export async function checkNames(): Promise<{ found: number; settled: number; waiting: number }> {
   const r = await checkWaiting('name change', pendingRows(), (row) => row.name_change?.at, async (row) => {
     const out = await processPending(row);
-    return out !== 'busy' && out !== 'ignored';
+    return out !== 'busy' && out !== 'held' && out !== 'ignored';
   });
   count('VaultNameChangesWaiting', r.waiting);
   jobDone(JOBS.vaultNamesWaiting);

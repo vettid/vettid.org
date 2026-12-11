@@ -84,11 +84,26 @@ export class FakeDdb {
 const path = (p: string, i: any) => p.split('.').map((s) => (s.startsWith('#') ? i.ExpressionAttributeNames[s] : s));
 const get = (row: Item, p: string[]) => p.reduce<any>((o, k) => (o === null || o === undefined ? undefined : o[k]), row);
 
-/** `AND`/`OR` without parentheses, comparisons and attribute_(not_)exists. */
+/** Splits at `sep` outside parentheses. */
+function split(expr: string, sep: string): string[] {
+  const out = [''];
+  let depth = 0;
+  for (let k = 0; k < expr.length; k++) {
+    if (expr[k] === '(') depth++;
+    if (expr[k] === ')') depth--;
+    if (!depth && expr.startsWith(sep, k)) { out.push(''); k += sep.length - 1; } else out[out.length - 1] += expr[k];
+  }
+  return out;
+}
+
+/** `OR` of `AND`s, parentheses, comparisons and attribute_(not_)exists. */
 function evaluate(expr: string, row: Item, i: any): boolean {
-  if (/ OR /.test(expr) && / AND /.test(expr)) throw new Error(`fake: mixed condition ${expr}`);
-  if (/ OR /.test(expr)) return expr.split(' OR ').some((e) => evaluate(e, row, i));
-  return expr.split(' AND ').every((e) => {
+  const any = split(expr, ' OR ');
+  if (any.length > 1) return any.some((e) => evaluate(e, row, i));
+  const all = split(expr, ' AND ');
+  if (all.length > 1) return all.every((e) => evaluate(e, row, i));
+  if (/^\(.*\)$/.test(expr.trim())) return evaluate(expr.trim().slice(1, -1), row, i);
+  return [expr].every((e) => {
     const f = /^(attribute_exists|attribute_not_exists)\(([\w#.]+)\)$/.exec(e.trim());
     if (f) return (get(row, path(f[2], i)) !== undefined) === (f[1] === 'attribute_exists');
     const c = /^([\w#.]+) (=|<=|<) (:\w+)$/.exec(e.trim());

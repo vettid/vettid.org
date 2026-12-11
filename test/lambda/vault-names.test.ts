@@ -103,8 +103,9 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
     expect(calls.at(-1)).toMatchObject({ Key: { vault_id: VID }, UpdateExpression: 'SET name_change_result = :r REMOVE name_change_pending', ConditionExpression: 'attribute_exists(vault_id) AND name_change.seq = :seq' });
     expect(members.get('g1')).toMatchObject({
       first_name: 'Grace', last_name: 'Hopper', name_changed_at: new Date(NOW_MS).toISOString(),
-      name_change_applied: { vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace', mailed_at: new Date(NOW_MS).toISOString() },
+      name_change_applied: { vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace', audited_at: new Date(NOW_MS).toISOString(), mailed_at: new Date(NOW_MS).toISOString() },
     });
+    expect(members.get('g1').name_change_applied).not.toHaveProperty('notice_pending');
     const memberUpdate = calls.find((c) => c.TableName === 'members')!;
     expect(memberUpdate.ConditionExpression).toBe('attribute_exists(user_guid) AND attribute_not_exists(name_changed_at)');
     expect(vaults.get(VID).name_change_result).toEqual({ seq: 1, status: 'applied' });
@@ -249,16 +250,24 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
     expect(pushes()).toEqual([{ user_guid: 'g1' }]);
   });
 
-  test('a transient email failure is retried; a permanent rejection (SES sandbox) is not', async () => {
+  // Before: a refusal was given up at once. SES says the same when our own sender identity is broken.
+  test('a transient email failure is retried; a refusal leaves the request pending until the change is a day old', async () => {
     ses.on(SendEmailCommand).rejectsOnce(Object.assign(new Error('x'), { name: 'Throttling' }));
     const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(names.processRecord(rec())).rejects.toThrow('x');
+    await expect(names.processRecord(rec())).rejects.toThrow('email not sent');
     expect(vaults.get(VID)).toEqual(vaultRow());
     expect(JSON.stringify(err.mock.calls)).not.toContain('m@x.org');
     ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'MessageRejected' }));
-    expect(await names.processRecord(rec())).toBe('applied');
+    expect(await names.processRecord(rec())).toBe('held');
+    expect(vaults.get(VID)).toEqual(vaultRow());
+    (Date.now as jest.Mock).mockReturnValue(NOW_MS + DAY - 1000);
+    expect(await names.handler({ task: 'waiting' })).toEqual({ found: 1, settled: 0, waiting: 1 });
+    (Date.now as jest.Mock).mockReturnValue(NOW_MS + DAY);
+    expect(await names.handler({ task: 'waiting' })).toEqual({ found: 1, settled: 1, waiting: 0 });
     expect(vaults.get(VID).name_change_result).toEqual({ seq: 1, status: 'applied' });
-    expect(members.get('g1').name_change_applied.mailed_at).toBeUndefined();
+    expect(members.get('g1').name_change_applied).toEqual({ vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace', audited_at: expect.any(String) });
+    expect(audits.map((a) => a.action)).toEqual(['member.name_change', 'member.name_change_not_mailed']); // each once
+    expect(audits[1]).toMatchObject({ subject: 'g1', detail: { vault_id: VID, seq: 1, reason: 'rejected' } });
     err.mockRestore();
   });
 
