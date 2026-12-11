@@ -17,6 +17,7 @@ Status, as the site states it today:
 - [Use Cases](https://vettid.org/use-cases): Ten use cases, each compared with how the internet works today
 - [Why VettID](https://vettid.org/why): The mission and position: privacy as a right, identity and anonymity as different tools, and how that shapes the architecture
 - [About](https://vettid.org/about): Who builds VettID (founder and architect Al Liebl) and where things stand
+- [Get the VettID app](https://vettid.org/download/): Where the Android app will be published, signed by VettID. No build is published yet; an F-Droid listing is planned, and there is no Google Play version
 
 ## Security
 
