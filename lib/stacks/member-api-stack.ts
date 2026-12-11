@@ -610,10 +610,10 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // members whose vault is sealed to an ending release (90/30/7/1 days
     // before ends_at, then "ended") or to one an urgent security release
     // fixes. Reads the release rows and the sealed-release index only; each
-    // notice is claimed once in the ratelimits table.
+    // notice sent is recorded in the ratelimits table.
     const notices = job('VaultNoticeJob', 'lambda/jobs/vault-notices.ts', cdk.Duration.minutes(5), vaultApiRoleName(config, 'vault-notices'));
     g(notices, 'members', ['GetItem']);
-    g(notices, 'ratelimits', ['PutItem', 'DeleteItem']);
+    tableGrant(this, config, notices, 'ratelimits', ['GetItem', 'PutItem'], { leadingKeys: ['vault-notice#*'] });
     g(notices, 'audit', ['PutItem']);
     vaultGrants(notices, 'vault-notices');
     notices.addToRolePolicy(sesSend);
@@ -624,6 +624,17 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       schedule: events.Schedule.cron({ minute: '0', hour: '15' }), // 15:00 UTC daily: daytime in the Americas and Europe
       targets: [new targets.LambdaFunction(notices)],
     });
+    // Written by every daily run, 0 included: missing data keeps the state,
+    // so the alarm lasts until a run has no refused address.
+    jobAlarms.push(new cloudwatch.Alarm(this, 'VaultNoticesRefused', {
+      alarmName: resourceName(config, 'vault-notices-refused'),
+      alarmDescription: 'VaultNoticesRefused: SES refused the address of a member (or of every member: then look at SES) whose vault release is ending or has an urgent fix, so they were not emailed. Tried again every day while the notice is due (RUNBOOK "Background jobs"). OK when a daily run has no refused address.',
+      metric: new cloudwatch.Metric({ namespace: 'VettID/MemberApi', metricName: 'VaultNoticesRefused', statistic: 'Maximum', period: cdk.Duration.hours(1) }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.IGNORE,
+    }));
     silent('VaultNoticesSilent', noticesRule, JOBS.vaultNotices, cdk.Duration.hours(1), 26, 'members may not be emailed that their vault release is ending or has an urgent fix');
 
     // A pause must not be forgotten (RUNBOOK "Pausing the vault service"):

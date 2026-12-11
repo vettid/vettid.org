@@ -93,9 +93,19 @@ describe('member API jobs', () => {
     });
   });
 
+  // Written by every run, 0 included: no data says nothing about the count, so the alarm keeps its state.
+  test.each([
+    ['vault-notices-refused', 'VaultNoticesRefused', 3600, 'ignore'],
+  ])('%s: one run that counts any is enough', (name, metric, period, missing) => {
+    expect(alarms(member).find((a) => a.Properties.AlarmName === `vettid-org-${name}`)!.Properties).toMatchObject({
+      Namespace: 'VettID/MemberApi', MetricName: metric, Statistic: 'Maximum', Period: period, EvaluationPeriods: 1, Threshold: 1,
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: missing,
+    });
+  });
+
   test('in production each of them emails the owner, when it starts and when it ends', () => {
-    const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-)/.test(a.Properties.AlarmName));
-    expect(mine).toHaveLength(6 + 3 + 1 + 2);
+    const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-|vault-notices-refused)/.test(a.Properties.AlarmName));
+    expect(mine).toHaveLength(6 + 3 + 1 + 2 + 1);
     for (const a of mine) {
       expect(JSON.stringify(a.Properties.AlarmActions)).toContain(TOPIC);
       expect(JSON.stringify(a.Properties.OKActions)).toContain(TOPIC);

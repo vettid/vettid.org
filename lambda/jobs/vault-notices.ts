@@ -30,10 +30,14 @@
  * `sealed_release` is written by the host and advisory, which is fine for
  * notices (§3.5). Deleted vaults are skipped.
  *
- * Each (member, release, end date, milestone) is mailed at most once: a
- * conditional put of a marker in the ratelimits table claims it (it
- * expires 60 days after the end date); a failed send releases the claim,
- * so the next day's run retries. The apps show the same information at
+ * Each (member, release, end date, milestone) is mailed once: after SES
+ * accepted the email a marker is put in the ratelimits table (it expires 60
+ * days after the end date), and a notice with a marker is skipped. Whatever
+ * fails before the marker is tried again by the next day's run, so a run
+ * that stops halfway loses no notice; if only the marker fails, that run
+ * sends the email again. Refused addresses (SES MessageRejected) are
+ * counted at every run (VaultNoticesRefused), with an alarm: the count is
+ * also what shows when SES refuses every address. The apps show the same information at
  * every unlock from the manifest itself (VAULT-MESSAGING §11.10.6), and
  * GET /api/vault/status carries it for the account site.
  *
@@ -41,9 +45,10 @@
  * public page, and sends system email (SES; members are verified
  * identities, so the sandbox is fine).
  */
-import { DeleteCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { audit } from '../shared/audit';
 import { ddb, env, table } from '../shared/aws';
+import { count } from '../shared/emf';
 import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
 import { memberByGuid } from '../shared/members';
@@ -266,26 +271,12 @@ async function sealedMembers(pcr0: string): Promise<string[]> {
   return [...out];
 }
 
-/** Claim a notice; false if it was already sent (or is being sent). */
-async function claim(key: string, expiresAt: number): Promise<boolean> {
-  try {
-    await ddb.send(
-      new PutCommand({
-        TableName: table.ratelimits(),
-        Item: { key, expires_at: expiresAt, at: new Date().toISOString() },
-        ConditionExpression: 'attribute_not_exists(#k)',
-        ExpressionAttributeNames: { '#k': 'key' },
-      }),
-    );
-    return true;
-  } catch (e) {
-    if ((e as Error).name === 'ConditionalCheckFailedException') return false;
-    throw e;
-  }
+async function sentAlready(key: string): Promise<boolean> {
+  return !!(await ddb.send(new GetCommand({ TableName: table.ratelimits(), Key: { key }, ConsistentRead: true }))).Item;
 }
 
-async function release(key: string): Promise<void> {
-  await ddb.send(new DeleteCommand({ TableName: table.ratelimits(), Key: { key } }));
+async function recordSent(key: string, expiresAt: number): Promise<void> {
+  await ddb.send(new PutCommand({ TableName: table.ratelimits(), Item: { key, expires_at: expiresAt, at: new Date().toISOString() } }));
 }
 
 const mailable = (m: MemberItem | null): m is MemberItem => !!m && typeof m.email === 'string' && !!m.email && m.state !== 'rejected';
@@ -293,7 +284,7 @@ const mailable = (m: MemberItem | null): m is MemberItem => !!m && typeof m.emai
 interface Counts {
   sent: number;
   skipped: number;
-  /** Not sent; the next run tries again. */
+  /** Not sent, or not recorded as sent: the next run tries again. Also: sent, but its audit entry failed. */
   failed: number;
   /** Of those, the address itself was refused (SES MessageRejected): it fails the same way every day. */
   rejected: number;
@@ -309,26 +300,26 @@ async function notify(
 ): Promise<void> {
   for (const guid of guids) {
     const key = noticeKey(guid);
-    if (!(await claim(key, expiresAt))) {
-      counts.skipped++;
-      continue;
-    }
-    const m = await memberByGuid(guid);
-    if (!mailable(m)) {
-      counts.skipped++; // the claim stays: nobody to tell
-      continue;
-    }
     try {
+      if (await sentAlready(key)) {
+        counts.skipped++;
+        continue;
+      }
+      const m = await memberByGuid(guid);
+      if (!mailable(m)) {
+        counts.skipped++; // nobody to tell
+        continue;
+      }
       await sendMail(m.email, mail.subject, mail.text);
+      await recordSent(key, expiresAt);
+      counts.sent++;
+      await audit('system', 'vault.release_notice', guid, detail);
     } catch (e) {
+      const error = (e as Error).name;
       counts.failed++;
-      if ((e as Error).name === 'MessageRejected') counts.rejected++;
-      console.error('vault notice mail failed', JSON.stringify({ ...detail, error: (e as Error).name }));
-      await release(key);
-      continue;
+      if (error === 'MessageRejected') counts.rejected++;
+      console.error('vault notice failed', JSON.stringify({ ...detail, user_guid: guid, error })); // never the address
     }
-    counts.sent++;
-    await audit('system', 'vault.release_notice', guid, detail);
   }
 }
 
@@ -381,8 +372,10 @@ export async function handler(): Promise<Counts> {
     }
   }
   console.log(JSON.stringify({ msg: 'vault notices', ...counts }));
+  count('VaultNoticesRefused', counts.rejected);
   // Not a finished run: an email not sent, or urgent releases not looked for. The next run tries again.
-  // A refused address does not count: it would hold the alarm on for as long as the notice is due, and hide a job that stopped.
+  // A refused address does not count (it would hold the alarm on for as long as the notice is due, and hide a job
+  // that stopped): VaultNoticesRefused has its own alarm.
   if (counts.failed === counts.rejected && !logFailed) jobDone(JOBS.vaultNotices);
   return counts;
 }
