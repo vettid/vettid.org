@@ -80,9 +80,11 @@ the old names are gone: the worker then sends the email without the names
 ("the name on your VettID account was changed on <date>"), which still
 tells the member.
 
-SSE-SQS on both queues. The queue policy admits the two hand-off roles to
-send and the worker's role to receive, denies non-TLS, and still allows the
-operator's redrive (`StartMessageMoveTask`) from the DLQ. Retention: 4 days
+SSE-SQS on both queues. The rights are the roles' own (identity policies,
+one account): the two hand-off roles may only send (`sqs:SendMessage`), and
+the worker's event source receives. The queue policy only denies non-TLS
+requests, so it does not stand in the way of the operator's redrive
+(`StartMessageMoveTask`) from the DLQ. Retention: 4 days
 on the queue, 14 days on the DLQ (a standard queue keeps a message's
 original enqueue time in its DLQ, so 14 days is enough).
 
@@ -161,9 +163,9 @@ The owed item covered this case; it is dropped.
   message is in the DLQ. A malformed body fails the same way; nothing is
   sent to the DLQ directly.
 
-## 5. SES refusals and throttles (pending the owner's decision)
+## 5. SES refusals and throttles
 
-Proposed policy:
+The owner's decision (late warnings are sent):
 - Late warnings are sent. The body names the event's time (`at`, or the
   change's time), which is used only for that text.
 - Throttles, other transient errors, and refusals (`MessageRejected`: the

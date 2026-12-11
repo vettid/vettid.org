@@ -502,7 +502,7 @@ describe('VettidOrgMemberApiStack', () => {
   const t = Template.fromStack(new VettidOrgMemberApiStack(apiApp, 'MemberApi', { config: loadConfig(apiApp.node), env }));
 
   test('four route groups + link mailer + eight jobs (incl. the vault notice job, W8, the vault service watch, the account push, 2.0.0, and the vault-names job, 2.2.0)', () => {
-    t.resourceCountIs('AWS::Lambda::Function', 16); // and the start-over cancel and the member-vaults check, two more entry points of the cleanup module; 2.7.0: the recovery attempts sweep
+    t.resourceCountIs('AWS::Lambda::Function', 17); // and the start-over cancel and the member-vaults check, two more entry points of the cleanup module; 2.7.0: the recovery attempts sweep; the mail-jobs worker
     for (const p of ['/api/public', '/api/auth', '/api/account', '/api/vault']) {
       t.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: `ANY ${p}/{proxy+}` });
     }
@@ -767,7 +767,7 @@ describe('VettidOrgMemberApiStack', () => {
 
     test('function logs keep the retention they had (one month): not changed by 2.6.0', () => {
       const groups = Object.values<any>(t.findResources('AWS::Logs::LogGroup')).filter((g) => !g.Properties.LogGroupName);
-      expect(groups.length).toBe(16); // the start-over cancel function's own, and the member-vaults check's; 2.7.0: the attempts sweep's
+      expect(groups.length).toBe(17); // the start-over cancel function's own, and the member-vaults check's; 2.7.0: the attempts sweep's; the mail-jobs worker's
       for (const g of groups) expect(g.Properties.RetentionInDays).toBe(30);
     });
   });
@@ -869,13 +869,21 @@ describe('VettidOrgMemberApiStack', () => {
       for (const w of pol.filter((x: any) => /PutItem|UpdateItem/.test(str(x.Action)))) expect(str(w.Condition ?? {})).not.toContain('recovery_cancelled');
     });
 
-    test('sqs:SendMessage only to vettid-org-vault-control-* queues and the stream jobs\' failure queue, and nothing else on SQS', () => {
-      const [failures] = Object.keys(t.findResources('AWS::SQS::Queue'));
-      const toFailures = (s: any) => str(s.Resource) === str({ 'Fn::GetAtt': [failures, 'Arn'] });
+    test('sqs:SendMessage only to vettid-org-vault-control-* queues, the stream jobs\' failure queue and the mail-jobs queue; the worker alone receives', () => {
+      const queue = (name: string) => Object.keys(t.findResources('AWS::SQS::Queue')).find((k) => new RegExp(`^${name}[0-9A-F]{8}$`).test(k))!;
+      const to = (prefix: string) => (s: any) => str(s.Resource) === str({ 'Fn::GetAtt': [queue(prefix), 'Arn'] });
+      const toFailures = to('StreamFailures');
+      const toMail = to('MailJobs');
       const all = stmts().filter((s: any) => str(s.Action).includes('sqs:'));
       expect(all.filter(toFailures)).toHaveLength(3); // the three stream jobs
       for (const q of all.filter(toFailures)) expect(q.Action).toEqual(['sqs:SendMessage', 'sqs:GetQueueAttributes', 'sqs:GetQueueUrl']);
-      const sqsStmts = all.filter((s: any) => !toFailures(s));
+      // The two hand-offs send; the worker's event source receives. Nothing touches the DLQ but an operator.
+      expect(all.filter(toMail).map((q: any) => q.Action)).toEqual([
+        'sqs:SendMessage', 'sqs:SendMessage',
+        ['sqs:ReceiveMessage', 'sqs:ChangeMessageVisibility', 'sqs:GetQueueUrl', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes'],
+      ]);
+      expect(all.filter(to('MailJobsDlq'))).toEqual([]);
+      const sqsStmts = all.filter((s: any) => !toFailures(s) && !toMail(s));
       expect(sqsStmts).toHaveLength(3); // the vault routes, the cleanup job's vault deletions (§12.5), the account push (2.0.0)
       for (const q of sqsStmts) {
         expect(q.Action).toBe('sqs:SendMessage');
@@ -948,7 +956,10 @@ describe('VettidOrgMemberApiStack', () => {
       expect(memberWrites[0].Condition['ForAllValues:StringEquals']['dynamodb:Attributes']).toEqual(['user_guid', 'first_name', 'last_name', 'name_changed_at', 'name_change_applied', 'updated_at']);
       // Nothing else: no vault queue sends (account-push sends; its event source only reports to the failure queue), no deletes, no other table writes.
       const queues = own.filter((s: any) => str(s.Action).includes('sqs:'));
-      expect(queues.map((s: any) => s.Resource)).toEqual([{ 'Fn::GetAtt': [expect.stringMatching(/^StreamFailures/), 'Arn'] }]);
+      expect(queues.map((s: any) => s.Resource)).toEqual([
+        { 'Fn::GetAtt': [expect.stringMatching(/^MailJobs/), 'Arn'] }, // the change's email, queued
+        { 'Fn::GetAtt': [expect.stringMatching(/^StreamFailures/), 'Arn'] },
+      ]);
       expect(own.filter((s: any) => /PutItem|DeleteItem/.test(str(s.Action)) && /vettid-org-(members|vaults)/.test(str(s.Resource)))).toEqual([]);
       expect(own.some((s: any) => str(s.Action).includes('lambda:InvokeFunction'))).toBe(true);
       expect(own.some((s: any) => str(s.Action).includes('ses:SendEmail'))).toBe(true);

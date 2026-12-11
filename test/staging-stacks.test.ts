@@ -173,6 +173,11 @@ describe('staging (-c stage=staging)', () => {
     }
   });
 
+  test('the mail-jobs worker gives a refusal up at once in staging only (the SES sandbox)', () => {
+    const worker = (json: any) => Object.entries<any>(json.Resources).find(([id, r]) => r.Type === 'AWS::Lambda::Function' && id.startsWith('MailJobsWorker'))![1];
+    expect(worker(t('VettidOrgMemberApiStack')).Properties.Environment.Variables.MAIL_REFUSED_GIVE_UP).toBe('1');
+  });
+
   test('left out of staging: public site, signup, admin, relay, audit, delegation', () => {
     const names = [...staging.keys()];
     for (const n of ['VettidOrgStack', 'VettidOrgDnsStack', 'VettidOrgSignupStack', 'VettidOrgPlaybooksStack', 'VettidDevRedirectStack',

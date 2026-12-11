@@ -9,9 +9,11 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
 import { JOBS, JobName } from '../../lambda/shared/job-done';
 import { NOTICES_TIMEOUT_S, PENDING_JOB_TIMEOUT_S, REQUEST_TIMEOUT_MS } from '../../lambda/shared/pending-jobs';
+import { MAIL_JOBS_BATCH, MAIL_JOBS_CONCURRENCY, MAIL_JOBS_MAX_RECEIVES, MAIL_JOBS_TIMEOUT_S, MAIL_JOBS_VISIBILITY_S } from '../../lambda/shared/mail-queue';
 import { AppConfig, ORG, accountPushFunctionName, enrollCodeKeyParamName, hostName, releaseLogBaseUrl, resourceName, timeScaleEnv, vaultServiceParamName } from '../config';
 import { ApiFunction } from '../constructs/api-function';
 import { coversSchedule, silentJobAlarm, streamFailures, streamJobAlarm } from '../constructs/job-alarms';
@@ -587,6 +589,73 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     names.addEnvironment('ACCOUNT_PUSH_FN', accountPush.functionName);
     names.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
     streamJob('VaultNamesErrors', names, 'vault-names', 'a name change sent by a vault may not be applied');
+    // The vault warning emails (docs/MAIL-JOBS-QUEUE.md): the two stream
+    // jobs above hand each email to this queue as its own message, and the
+    // worker sends it, once (its record in the ratelimits table), retrying
+    // with a backoff for about 3 days; then the message waits in the DLQ for
+    // an operator's redrive. Messages carry ids and times, no address and no
+    // names. SSE-SQS; TLS only. The rights are the roles' own (identity
+    // policies): the hand-offs may send, the worker's event source receives.
+    const mailDlq = new sqs.Queue(this, 'MailJobsDlq', {
+      queueName: resourceName(config, 'mail-jobs-dlq'),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+      retentionPeriod: cdk.Duration.days(14),
+    });
+    const mailQueue = new sqs.Queue(this, 'MailJobs', {
+      queueName: resourceName(config, 'mail-jobs'),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+      retentionPeriod: cdk.Duration.days(4),
+      visibilityTimeout: cdk.Duration.seconds(MAIL_JOBS_VISIBILITY_S),
+      deadLetterQueue: { queue: mailDlq, maxReceiveCount: MAIL_JOBS_MAX_RECEIVES },
+    });
+    const worker = job('MailJobsWorker', 'lambda/jobs/mail-jobs.ts', cdk.Duration.seconds(MAIL_JOBS_TIMEOUT_S));
+    worker.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
+    worker.addEnvironment('MAIL_QUEUE_URL', mailQueue.queueUrl);
+    // Staging's SES sandbox refuses every address it has not verified: there a refusal is given up at once.
+    if (config.stage !== 'prod') worker.addEnvironment('MAIL_REFUSED_GIVE_UP', '1');
+    g(worker, 'members', ['GetItem']);
+    g(worker, 'audit', ['PutItem']);
+    // The claim and record of each email, and the vaults' daily alarm count.
+    tableGrant(this, config, worker, 'ratelimits', ['GetItem', 'PutItem', 'UpdateItem', 'DeleteItem'], { leadingKeys: ['mail-sent#*'] });
+    tableGrant(this, config, worker, 'ratelimits', ['UpdateItem'], { leadingKeys: ['vault-alarm-mail#*'] });
+    worker.addToRolePolicy(sesSend);
+    worker.addEventSource(new sources.SqsEventSource(mailQueue, { batchSize: MAIL_JOBS_BATCH, reportBatchItemFailures: true, maxConcurrency: MAIL_JOBS_CONCURRENCY }));
+    for (const fn of [alarms, names]) {
+      fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [mailQueue.queueArn] }));
+      fn.addEnvironment('MAIL_QUEUE_URL', mailQueue.queueUrl);
+    }
+    const mailAlarm = (id: string, name: string, metric: cloudwatch.IMetric, threshold: number, alarmDescription: string) =>
+      jobAlarms.push(new cloudwatch.Alarm(this, id, {
+        alarmName: resourceName(config, name),
+        alarmDescription,
+        metric,
+        threshold,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      }));
+    const fiveMinutes = cdk.Duration.minutes(5);
+    mailAlarm('MailJobsDlqAlarm', 'mail-jobs-dlq', mailDlq.metricApproximateNumberOfMessagesVisible({ statistic: 'Maximum', period: fiveMinutes }), 1,
+      'A vault warning email (a copied credential, a deleted vault, a changed name) was tried for about 3 days and is in the DLQ: not sent. Fix the cause, then redrive the DLQ (RUNBOOK "Background jobs"). OK when the DLQ is empty.');
+    mailAlarm('MailJobsRetrying', 'mail-jobs-retrying', new cloudwatch.Metric({ namespace: 'VettID/MemberApi', metricName: 'MailJobsRetrying', statistic: 'Maximum', period: fiveMinutes }), 1800,
+      'MailJobsRetrying: a vault warning email has failed attempts for 30 minutes or more since it was queued (SES refusing or throttling, a table write failing, an email sent whose record could not be written). It is retried for about 3 days, then goes to the DLQ (RUNBOOK "Background jobs"). An OK means no failed attempt of such an age in the last 5 minutes.');
+    mailAlarm('MailJobsBacklog', 'mail-jobs-backlog', mailQueue.metricApproximateAgeOfOldestMessage({ statistic: 'Maximum', period: fiveMinutes }), 1800,
+      'The oldest vault warning email in the queue has waited 30 minutes: the worker is not running or not keeping up (this metric leaves out messages received 3 times or more: those are in mail-jobs-retrying) (RUNBOOK "Background jobs").');
+    mailAlarm('MailEnqueueFailures', 'mail-enqueue-failures', new cloudwatch.Metric({ namespace: 'VettID/MemberApi', metricName: 'MailEnqueueFailures', statistic: 'Sum', period: cdk.Duration.minutes(15) }), 1,
+      'MailEnqueueFailures: a stream job could not queue a vault warning email. The mark stays on the vault row; the stream retries, then the 15-minute sweep (RUNBOOK "Background jobs").');
+    mailAlarm('MailJobsWorkerErrors', 'job-errors-mail-jobs', new cloudwatch.MathExpression({
+      expression: 'e + t',
+      usingMetrics: { e: worker.metricErrors({ statistic: 'Sum', period: fiveMinutes }), t: worker.metricThrottles({ statistic: 'Sum', period: fiveMinutes }) },
+      period: fiveMinutes,
+      label: 'MailJobsWorkerErrorsAndThrottles',
+    }), 1, 'The mail-jobs worker failed or was throttled. A run that fails as a whole writes no retry metric; its messages come back after the visibility timeout (RUNBOOK "Background jobs"). An OK means no new failure, not that the emails went out.');
+    // A stream event source that falls behind (or stopped reading) shows in its iterator age.
+    for (const [id, fn, name] of [['VaultAlarmMailerIteratorAge', alarms, 'vault-alarms'], ['VaultNamesIteratorAge', names, 'vault-names']] as const) {
+      mailAlarm(id, `job-iterator-age-${name}`, fn.metric('IteratorAge', { statistic: 'Maximum', period: fiveMinutes }), 3_600_000,
+        `The stream job "${name}" is more than an hour behind the vaults stream, which keeps a record for 24 hours. Look at its errors and the event source (RUNBOOK "Background jobs").`);
+    }
     // The check behind both streams: a stream that is not read runs nothing
     // and fails nothing, and one that gave up on a record does not come
     // back to it. Every 15 minutes each job looks for rows whose mark is
