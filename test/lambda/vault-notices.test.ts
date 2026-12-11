@@ -119,15 +119,11 @@ describe('the notice job', () => {
     });
     ddb.on(PutCommand).callsFake((i) => {
       if (i.TableName === 'audit') return {};
-      if (rl.has(i.Item.key)) throw Object.assign(new Error('ccf'), { name: 'ConditionalCheckFailedException' });
       rl.set(i.Item.key, i.Item);
       return {};
     });
-    ddb.on(DeleteCommand).callsFake((i) => {
-      rl.delete(i.Key.key);
-      return {};
-    });
-    ddb.on(GetCommand).callsFake((i) => ({ Item: members[i.Key.user_guid] }));
+    ddb.on(DeleteCommand).callsFake((i) => { rl.delete(i.Key.key); return {}; }); // the lock's release
+    ddb.on(GetCommand).callsFake((i) => ({ Item: i.Key.key ? rl.get(i.Key.key) : members[i.Key.user_guid] }));
     ses.on(SendEmailCommand).resolves({});
     fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ serial: 9, releases: [] }), { status: 200 })); // a body is read once
   });
@@ -153,7 +149,7 @@ describe('the notice job', () => {
     ses.resetHistory();
     expect(await job.handler()).toEqual({ sent: 0, skipped: 3, failed: 0, rejected: 0 });
     expect(mails()).toEqual([]);
-    // The claim expires 60 days after the end date (ratelimits TTL).
+    // The record expires 60 days after the end date (ratelimits TTL).
     const k = [...rl.keys()].find((x) => x.endsWith('#ends_30#g1'))!;
     expect((rl.get(k) as any).expires_at).toBe(Math.floor((NOW + 30 * DAY) / 1000) + 60 * 86_400);
   });
@@ -192,7 +188,121 @@ describe('the notice job', () => {
     // (No resetHistory: it would re-arm the mock's "once".)
     const again = await job.handler();
     expect(finished()).toBe(1);
-    expect({ again, keys: [...rl.keys()].length }).toEqual({ again: { sent: 1, skipped: 2, failed: 0, rejected: 0 }, keys: 3 });
+    expect({ again, keys: [...rl.keys()].length }).toEqual({ again: { sent: 1, skipped: 2, failed: 0, rejected: 0 }, keys: 2 });
+  });
+
+  describe('a step that fails, then works again', () => {
+    const down = () => Object.assign(new Error('x'), { name: 'ProvisionedThroughputExceededException' });
+    let log: jest.SpyInstance;
+    let err: jest.SpyInstance;
+    const metric = (name: string) => log.mock.calls.map(([l]) => JSON.parse(String(l))).filter((l) => name in l).map((l) => l[name]);
+    beforeEach(() => {
+      log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    test('a run that stops between the email and its record loses nothing: the next run sends', async () => {
+      // As a stopped run: the send never answers for g1.
+      ses.on(SendEmailCommand).callsFake((i) => {
+        if (i.Destination.ToAddresses[0] === 'g1@x.org') { expect([...rl.keys()]).toEqual(['vault-notices-lock']); throw down(); }
+        return {};
+      });
+      expect(await job.handler()).toMatchObject({ sent: 2, failed: 1 });
+      expect([...rl.keys()].some((k) => k.endsWith('#g1'))).toBe(false);
+      ses.on(SendEmailCommand).resolves({});
+      expect(await job.handler()).toMatchObject({ sent: 1, skipped: 2, failed: 0 });
+      expect(JSON.stringify(err.mock.calls)).toContain('\\"user_guid\\":\\"g1\\"');
+      expect(JSON.stringify(err.mock.calls)).not.toContain('@x.org');
+    });
+
+    test('the record: counted as failed, the run goes on, and the next run sends that one again', async () => {
+      let broken = true;
+      ddb.on(PutCommand).callsFake((i) => {
+        if (i.TableName === 'audit') return {};
+        if (broken && i.Item.key.endsWith('#g1')) throw down();
+        rl.set(i.Item.key, i.Item);
+        return {};
+      });
+      expect(await job.handler()).toEqual({ sent: 2, skipped: 0, failed: 1, rejected: 0 });
+      expect(metric('JobDone')).toEqual([]);
+      broken = false;
+      expect(await job.handler()).toEqual({ sent: 1, skipped: 2, failed: 0, rejected: 0 });
+      expect(metric('JobDone')).toEqual([1]);
+      expect(mails().filter((m) => m.to === 'g1@x.org')).toHaveLength(2);
+    });
+
+    test('the record read or the member read: nothing is sent to that member, the others are', async () => {
+      const get = (i: any) => ({ Item: i.Key.key ? rl.get(i.Key.key) : members[i.Key.user_guid] });
+      for (const bad of [(i: any) => i.Key.key?.endsWith('#g1'), (i: any) => i.Key.user_guid === 'g1']) {
+        rl.clear();
+        ses.resetHistory();
+        ddb.on(GetCommand).callsFake((i) => { if (bad(i)) throw down(); return get(i); });
+        expect(await job.handler()).toMatchObject({ sent: 2, failed: 1 });
+        expect(mails().map((m) => m.to).sort()).toEqual(['g2@x.org', 'g4@x.org']);
+      }
+    });
+
+    test('the audit entry: failed, but the email is not sent twice', async () => {
+      ddb.on(PutCommand, { TableName: 'audit' }).rejects(down());
+      expect(await job.handler()).toMatchObject({ sent: 3, failed: 3 });
+      expect(await job.handler()).toMatchObject({ sent: 0, skipped: 3, failed: 0 });
+    });
+
+    test('refused addresses are counted at every run, 0 included, for their own alarm', async () => {
+      ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'MessageRejected' }));
+      await job.handler();
+      expect(rl.size).toBe(0);
+      ses.on(SendEmailCommand).resolves({});
+      await job.handler();
+      expect(metric('VaultNoticesRefused')).toEqual([3, 0]);
+    });
+  });
+
+  test.each([
+    ['by hand: told busy', {}, 'busy'],
+    ['scheduled: fails, so that Lambda tries it again', { source: 'aws.events', 'detail-type': 'Scheduled Event' }, 'thrown'],
+  ])('a second run %s', async (_n, event, out) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    rl.set('vault-notices-lock', { key: 'vault-notices-lock', owner: 'other', expires_at: Math.floor(NOW / 1000) + 100 });
+    ddb.on(PutCommand).callsFake((i) => {
+      if (i.ConditionExpression && (rl.get(i.Item.key) as any)?.expires_at > i.ExpressionAttributeValues[':now']) throw Object.assign(new Error('ccf'), { name: 'ConditionalCheckFailedException' });
+      return {};
+    });
+    expect(await job.handler(event).catch(() => 'thrown')).toBe(out);
+    expect(mails()).toHaveLength(0);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  test('one run at a time: a second one sends nothing and writes neither a count nor the finished line', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const put = ddb.on(PutCommand);
+    put.callsFake((i) => {
+      if (i.TableName === 'audit') return {};
+      if (i.ConditionExpression) {
+        const held = rl.get(i.Item.key) as any;
+        if (held && held.expires_at > i.ExpressionAttributeValues[':now']) throw Object.assign(new Error('ccf'), { name: 'ConditionalCheckFailedException' });
+      }
+      rl.set(i.Item.key, i.Item);
+      return {};
+    });
+    let second: unknown;
+    ses.on(SendEmailCommand).callsFake(async () => {
+      if (second === undefined) {
+        second = null;
+        // Longer than the function's 5 minutes.
+        expect((rl.get('vault-notices-lock') as any).expires_at).toBe(Math.floor(NOW / 1000) + 360);
+        second = await job.handler();
+        expect(log).not.toHaveBeenCalled();
+      }
+      return {};
+    });
+    expect(await job.handler()).toMatchObject({ sent: 3 });
+    expect(second).toBe('busy');
+    expect(mails()).toHaveLength(3);
+    expect(log.mock.calls.filter(([l]) => String(l).includes('"JobDone":1'))).toHaveLength(1);
+    expect(rl.has('vault-notices-lock')).toBe(false);
   });
 
   test('an urgent security release emails members on the affected releases that still run, once', async () => {

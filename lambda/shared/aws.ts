@@ -4,12 +4,26 @@ import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-
 import { SESv2Client } from '@aws-sdk/client-sesv2';
 import { S3Client } from '@aws-sdk/client-s3';
 
+/**
+ * A function that must end on its own before its timeout (the mail jobs:
+ * lib/stacks/member-api-stack.ts) sets AWS_REQUEST_TIMEOUT_MS: it bounds how
+ * long each try of a DynamoDB or SES call waits for an answer (the SDK tries
+ * a call up to 3 times), not the whole run. A run that overruns anyway is
+ * ended by the function's timeout; its lock expires, and the silent-job
+ * alarm sees the missing finished run.
+ */
+export function requestTimeout(): { requestHandler?: { requestTimeout: number; connectionTimeout: number; throwOnRequestTimeout: true } } {
+  const ms = Number(process.env.AWS_REQUEST_TIMEOUT_MS);
+  // Without throwOnRequestTimeout the SDK only logs a warning.
+  return Number.isFinite(ms) && ms > 0 ? { requestHandler: { requestTimeout: ms, connectionTimeout: Math.min(3000, ms), throwOnRequestTimeout: true } } : {};
+}
+
 // One client of each per container, created at cold start.
-export const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
+export const ddb = DynamoDBDocumentClient.from(new DynamoDBClient(requestTimeout()), {
   marshallOptions: { removeUndefinedValues: true },
 });
 export const cognito = new CognitoIdentityProviderClient({});
-export const ses = new SESv2Client({});
+export const ses = new SESv2Client(requestTimeout());
 export const s3 = new S3Client({});
 
 export function env(name: string): string {

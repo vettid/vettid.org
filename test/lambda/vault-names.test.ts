@@ -1,11 +1,12 @@
 import { mockClient } from 'aws-sdk-client-mock';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import { marshall } from '@aws-sdk/util-dynamodb';
+import { FakeDdb } from './ddb-fake';
 
 Object.assign(process.env, {
-  TABLE_MEMBERS: 'members', TABLE_AUDIT: 'audit', TABLE_VAULTS: 'vaults', TABLE_SUBSCRIPTIONS: 'subs', TABLE_TERMS: 'terms',
+  TABLE_MEMBERS: 'members', TABLE_AUDIT: 'audit', TABLE_VAULTS: 'vaults', TABLE_SUBSCRIPTIONS: 'subs', TABLE_TERMS: 'terms', TABLE_RATELIMITS: 'rl',
   SENDER_EMAIL: 'no-reply@vettid.org', ACCOUNT_HOST: 'account.vettid.org', ACCOUNT_PUSH_FN: 'vettid-org-member-account-push',
 });
 /* eslint-disable @typescript-eslint/no-require-imports */
@@ -20,10 +21,8 @@ const VID = 'a'.repeat(32);
 const VID2 = 'b'.repeat(32);
 const NOW_MS = Date.parse('2026-10-07T12:00:00.000Z');
 const DAY = 86_400_000;
-const ccf = () => Object.assign(new Error('ccf'), { name: 'ConditionalCheckFailedException' });
 
-// ---- a tiny in-memory DynamoDB with the job's conditions --------------------------------
-
+let db: FakeDdb;
 let vaults: Map<string, any>;
 let members: Map<string, any>;
 let audits: any[];
@@ -31,43 +30,17 @@ let audits: any[];
 let beforeMemberUpdate: (() => void) | null;
 
 function install() {
-  ddb.on(GetCommand).callsFake((i) => {
-    const t = i.TableName === 'vaults' ? vaults : i.TableName === 'members' ? members : new Map();
-    const k = i.TableName === 'vaults' ? i.Key.vault_id : i.Key.user_guid;
-    return { Item: structuredClone(t.get(k)) };
-  });
-  ddb.on(PutCommand).callsFake((i) => {
-    if (i.TableName === 'audit') audits.push(i.Item);
-    return {};
-  });
-  ddb.on(UpdateCommand).callsFake((i) => {
-    const v = i.ExpressionAttributeValues ?? {};
-    if (i.TableName === 'members') {
+  db = new FakeDdb({ vaults: 'vault_id', members: 'user_guid', audit: 'ts_id', rl: 'key' }, 'vaults');
+  vaults = db.tables.get('vaults')!;
+  members = db.tables.get('members')!;
+  db.before = (c) => {
+    if (c.op === 'put' && c.table === 'audit') audits.push(c.input.Item);
+    if (c.op === 'update' && c.table === 'members') {
       beforeMemberUpdate?.();
       beforeMemberUpdate = null;
-      const m = members.get(i.Key.user_guid);
-      if (!m) throw ccf();
-      if (i.ConditionExpression.includes('attribute_not_exists(name_changed_at)') ? m.name_changed_at !== undefined : m.name_changed_at !== v[':prev']) throw ccf();
-      Object.assign(m, { first_name: v[':f'], last_name: v[':l'], name_changed_at: v[':now'], name_change_applied: v[':a'], updated_at: v[':now'] });
-      return {};
     }
-    const row = vaults.get(i.Key.vault_id);
-    switch (i.UpdateExpression) {
-      case 'REMOVE name_change_pending':
-        if (row?.name_change_pending !== true || row.name_change?.seq !== v[':seq']) throw ccf();
-        delete row.name_change_pending;
-        return {};
-      case 'SET name_change_pending = :t':
-        if (!row || row.name_change?.seq !== v[':seq'] || (row.name_change_result && !(row.name_change_result.seq < v[':seq']))) throw ccf();
-        row.name_change_pending = true;
-        return {};
-      case 'SET name_change_result = :r':
-        if (!row || (row.name_change_result && !(row.name_change_result.seq <= v[':seq']))) throw ccf();
-        row.name_change_result = structuredClone(v[':r']);
-        return {};
-    }
-    throw new Error(`unexpected update ${i.UpdateExpression}`);
-  });
+  };
+  db.install(ddb);
 }
 
 const vaultRow = (extra: Record<string, unknown> = {}, nc: Record<string, unknown> = {}) => ({
@@ -83,8 +56,6 @@ const pushes = () => lambda.commandCalls(InvokeCommand).map((c) => JSON.parse(Bu
 
 beforeEach(() => {
   ddb.reset(); ses.reset(); lambda.reset();
-  vaults = new Map();
-  members = new Map();
   audits = [];
   beforeMemberUpdate = null;
   install();
@@ -124,14 +95,17 @@ describe('normalizeName (the registration rule, U+0020 trim only)', () => {
 });
 
 describe('vault-names job (MEMBER-API 2.2.0)', () => {
-  test('applies: claim, member row, audit, email, result, push', async () => {
+  test('applies: member row, audit, email, then the result and the mark in one write, push', async () => {
     expect(await names.processRecord(rec())).toBe('applied');
     const calls = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
-    expect(calls[0]).toMatchObject({ TableName: 'vaults', Key: { vault_id: VID }, UpdateExpression: 'REMOVE name_change_pending', ConditionExpression: 'name_change_pending = :t AND name_change.seq = :seq', ExpressionAttributeValues: { ':t': true, ':seq': 1 } });
+    // The one write to the vault row, and the last of all.
+    expect(calls.filter((c) => c.TableName === 'vaults')).toEqual([calls.at(-1)]);
+    expect(calls.at(-1)).toMatchObject({ Key: { vault_id: VID }, UpdateExpression: 'SET name_change_result = :r REMOVE name_change_pending', ConditionExpression: 'attribute_exists(vault_id) AND name_change.seq = :seq' });
     expect(members.get('g1')).toMatchObject({
       first_name: 'Grace', last_name: 'Hopper', name_changed_at: new Date(NOW_MS).toISOString(),
-      name_change_applied: { vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace' },
+      name_change_applied: { vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace', audited_at: new Date(NOW_MS).toISOString(), mailed_at: new Date(NOW_MS).toISOString() },
     });
+    expect(members.get('g1').name_change_applied).not.toHaveProperty('notice_pending');
     const memberUpdate = calls.find((c) => c.TableName === 'members')!;
     expect(memberUpdate.ConditionExpression).toBe('attribute_exists(user_guid) AND attribute_not_exists(name_changed_at)');
     expect(vaults.get(VID).name_change_result).toEqual({ seq: 1, status: 'applied' });
@@ -240,7 +214,7 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
     expect(ddb.commandCalls(UpdateCommand)).toHaveLength(0);
   });
 
-  test('a lost claim (already claimed, or a newer request replaced it) does nothing', async () => {
+  test('a record whose request is settled, or replaced by a newer one, does nothing', async () => {
     const old = rec();
     store(vaultRow({}, { seq: 2 })); // the host wrote a newer request
     expect(await names.processRecord(old)).toBe('claimed_elsewhere');
@@ -258,40 +232,42 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
     expect(pushes()).toHaveLength(0);
   });
 
-  test('a failure before the result puts name_change_pending back and rethrows; the retry keeps the applied change', async () => {
-    let failResult = true;
-    ddb.on(UpdateCommand, { UpdateExpression: 'SET name_change_result = :r' } as any).callsFake((i) => {
-      if (failResult) {
-        failResult = false;
-        throw Object.assign(new Error('boom'), { name: 'ProvisionedThroughputExceededException' });
-      }
-      vaults.get(i.Key.vault_id).name_change_result = structuredClone(i.ExpressionAttributeValues[':r']);
-      return {};
-    });
-    const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(names.handler({ Records: [rec()] } as any, {} as any, () => undefined)).rejects.toThrow('boom');
-    expect(vaults.get(VID).name_change_pending).toBe(true);
+  // Before: the job put name_change_pending back after a failure. It stays
+  // set now, and the row is not written (test/lambda/pending-jobs.test.ts).
+  test('a failure of the last write rethrows; the retry keeps the applied change and does not email again', async () => {
+    db.fail = (c) => c.op === 'update' && c.table === 'vaults';
+    await expect(names.handler({ Records: [rec()] } as any)).rejects.toThrow('boom');
+    expect(vaults.get(VID)).toEqual(vaultRow());
     expect(members.get('g1').first_name).toBe('Grace');
     expect(pushes()).toHaveLength(0);
+    db.fail = () => false;
     // The stream retries: the job recognizes its own change instead of calling it "invalid".
     expect(await names.processRecord(rec())).toBe('applied');
     expect(vaults.get(VID).name_change_result).toEqual({ seq: 1, status: 'applied' });
     expect(audits.at(-1)).toMatchObject({ action: 'member.name_change', detail: { from: { first_name: 'Ada', last_name: 'Lovelace' }, to: { first_name: 'Grace', last_name: 'Hopper' } } });
-    expect(mails().at(-1)!.Content!.Simple!.Body!.Text!.Data).toContain('from Ada Lovelace to Grace Hopper');
+    expect(mails()).toHaveLength(1);
+    expect(mails()[0].Content!.Simple!.Body!.Text!.Data).toContain('from Ada Lovelace to Grace Hopper');
     expect(pushes()).toEqual([{ user_guid: 'g1' }]);
-    err.mockRestore();
   });
 
-  test('a transient email failure is retried with the claim; a permanent rejection (SES sandbox) is not', async () => {
+  // Before: a refusal was given up at once. SES says the same when our own sender identity is broken.
+  test('a transient email failure is retried; a refusal leaves the request pending until the change is a day old', async () => {
     ses.on(SendEmailCommand).rejectsOnce(Object.assign(new Error('x'), { name: 'Throttling' }));
     const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(names.processRecord(rec())).rejects.toThrow('x');
-    expect(vaults.get(VID).name_change_pending).toBe(true);
-    expect(vaults.get(VID).name_change_result).toBeUndefined();
+    await expect(names.processRecord(rec())).rejects.toThrow('email not sent');
+    expect(vaults.get(VID)).toEqual(vaultRow());
     expect(JSON.stringify(err.mock.calls)).not.toContain('m@x.org');
     ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'MessageRejected' }));
-    expect(await names.processRecord(rec())).toBe('applied');
+    expect(await names.processRecord(rec())).toBe('held');
+    expect(vaults.get(VID)).toEqual(vaultRow());
+    (Date.now as jest.Mock).mockReturnValue(NOW_MS + DAY - 1000);
+    expect(await names.handler({ task: 'waiting' })).toEqual({ found: 1, settled: 0, waiting: 1 });
+    (Date.now as jest.Mock).mockReturnValue(NOW_MS + DAY);
+    expect(await names.handler({ task: 'waiting' })).toEqual({ found: 1, settled: 1, waiting: 0 });
     expect(vaults.get(VID).name_change_result).toEqual({ seq: 1, status: 'applied' });
+    expect(members.get('g1').name_change_applied).toEqual({ vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace', audited_at: expect.any(String) });
+    expect(audits.map((a) => a.action)).toEqual(['member.name_change', 'member.name_change_not_mailed']); // each once
+    expect(audits[1]).toMatchObject({ subject: 'g1', detail: { vault_id: VID, seq: 1, reason: 'rejected' } });
     err.mockRestore();
   });
 

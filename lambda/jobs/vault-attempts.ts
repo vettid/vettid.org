@@ -18,7 +18,9 @@
  * RecoveryAttemptNoticeFailures: those whose notice failed this run
  * (retried at the next), RecoveryCancelsUnnoticed: the cancels from the
  * phone it found unnoticed, and RecoveryCancelNoticeFailures: those whose
- * notice failed this run. Two alarms watch the failures. Runs under its own fixed-name role
+ * notice failed this run. Two alarms watch the failures; the vault routes
+ * count in the same two metrics a notice that failed while the app or the
+ * site was asking (lambda/member/vault.ts noticeFailed). Runs under its own fixed-name role
  * (lib/vault/access.ts, consumer `vault-attempts`).
  */
 import { sweepAppCancels, sweepAttempts } from '../member/vault';

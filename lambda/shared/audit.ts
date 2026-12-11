@@ -35,19 +35,32 @@ export const memberActor = (userGuid: string): string => `member:${userGuid}`;
  * `ts_id`, which carries `expires_at` and is deleted by the table's TTL
  * AUDIT_ADDRESS_DAYS after the event. The event stays, naming the person by
  * `subject` (their account id) only.
+ *
+ * An event about nobody known (`subject` empty: a vault row without its
+ * member) is stored without the attribute: DynamoDB refuses an empty string
+ * as the key of `subject-index`, and an item without it is just not in the
+ * index.
+ *
+ * `once`: an event that a retry may write again is written once: its time
+ * and key are the caller's, fixed when the event was decided, and a second
+ * write of it is a no-op.
  */
-export async function audit(actor: string, action: string, subject: string, detail: Record<string, unknown> = {}): Promise<void> {
-  const ts = nowIso();
-  const ts_id = tsId(ts);
+export async function audit(actor: string, action: string, subject: string, detail: Record<string, unknown> = {}, once?: { at: string; key: string }): Promise<void> {
+  const ts = once?.at ?? nowIso();
+  const ts_id = once ? `${once.at}#${once.key}` : tsId(ts);
   const month = ts.slice(0, 7);
   const { email, ...rest } = detail;
-  await ddb.send(
-    new PutCommand({
-      TableName: table.audit(),
-      Item: { month, ts_id, ts, actor, action, subject, detail: rest },
-      ConditionExpression: 'attribute_not_exists(ts_id)',
-    }),
-  );
+  try {
+    await ddb.send(
+      new PutCommand({
+        TableName: table.audit(),
+        Item: { month, ts_id, ts, actor, action, ...(subject ? { subject } : {}), detail: rest },
+        ConditionExpression: 'attribute_not_exists(ts_id)',
+      }),
+    );
+  } catch (e) {
+    if (!(once && (e as Error).name === 'ConditionalCheckFailedException')) throw e; // with `once`: written before
+  }
   if (typeof email === 'string' && email) {
     await ddb.send(
       new PutCommand({

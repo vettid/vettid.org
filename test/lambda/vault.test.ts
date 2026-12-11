@@ -442,6 +442,8 @@ const call = async (...a: Parameters<typeof ev>) => {
 const sent = () => sqs.commandCalls(SendMessageCommand).map((c) => ({ url: c.args[0].input.QueueUrl, msg: JSON.parse(c.args[0].input.MessageBody!) }));
 
 let logs: string[];
+/** The 1-counts of a metric the alarms watch (EMF lines of the API, lambda/shared/emf.ts). */
+const counts = (metric: string) => logs.filter((l) => l.includes(`"VettID/MemberApi"`) && l.endsWith(`"${metric}":1}`)).length;
 beforeEach(() => {
   db = {};
   failPut = undefined;
@@ -4814,6 +4816,8 @@ describe('2.7.0: recovery from release R', () => {
       const p = await call('GET', `/api/vault/requests/${RID2}`, undefined, signed);
       expect(p.body).toEqual({ status: 'done', envelope: result, code: 'recovery_attempt' });
       expect(logs.join('\n')).toContain('recovery attempt not noticed');
+      expect(counts('RecoveryAttemptNoticeFailures')).toBe(1);
+      expect(counts('RecoveryCancelNoticeFailures')).toBe(0);
       // Claimed but not recorded: it is taken up again, not lost.
       expect(getItem('requests', RID2).attempt_noticed_at).toBeUndefined();
       expect(getItem('requests', RID2).attempt_noticing).toBe(NOW);
@@ -4922,6 +4926,8 @@ describe('2.7.0: recovery from release R', () => {
       sesMock.on(SendEmailCommand).rejects(new Error('ses down'));
       expect((await call('GET', '/api/vault/recovery')).status).toBe(200);
       expect(logs.join('\n')).toContain('recovery attempt not noticed');
+      expect(counts('RecoveryAttemptNoticeFailures')).toBe(1);
+      expect(counts('RecoveryCancelNoticeFailures')).toBe(0);
     });
 
     test('the sweep skips slots whose vault or member is gone, and counts a failed notice for the next run', async () => {
@@ -5262,6 +5268,8 @@ If you did not do this, someone else may have your phone and know your PIN. Sign
     // The failure never hides the result.
     expect(p.body).toEqual({ status: 'done', envelope: result, code: 'recovery_cancelled' });
     expect(logs.join('\n')).toContain('recovery cancel not noticed');
+    expect(counts('RecoveryCancelNoticeFailures')).toBe(1);
+    expect(counts('RecoveryAttemptNoticeFailures')).toBe(0);
     expect(rec()).toMatchObject({ state: 'cancelled', cancelled_via: 'app' });
     const claimedAt = clock;
     expect(getItem('requests', `rcnotice#${rid}`)).toMatchObject({ noticing: claimedAt, notice_tries: 1 });
@@ -5284,6 +5292,25 @@ If you did not do this, someone else may have your phone and know your PIN. Sign
     at(clock + 3 * vault.ATTEMPT_RETRY_S);
     expect(await sweep()).toEqual({ found: 0, noticed: 0, failed: 0 });
     expect(sesMock.commandCalls(SendEmailCommand)).toHaveLength(3);
+  });
+
+  test.each(['row', 'slot'])('a status read whose cancel email fails counts it for the alarm, as a poll does (%s)', async (source) => {
+    const rid = await request();
+    await unlock(U1);
+    if (source === 'row') getItem('vaults', VID).recovery_cancelled = { recovery_id: rid, at: clock };
+    else answer(U1, rid);
+    sesMock.on(SendEmailCommand).rejects(Object.assign(new Error('throttled'), { name: 'TooManyRequestsException' }));
+    expect((await status()).status).toBe(200);
+    expect(counts('RecoveryCancelNoticeFailures')).toBe(1);
+    at(clock + vault.ATTEMPT_RETRY_S + 1);
+    if (source === 'slot') {
+      // An app that keeps polling takes every try: the sweep finds nothing that failed, the count goes on.
+      await poll(U1);
+      expect(await sweep()).toMatchObject({ failed: 0 });
+      expect(counts('RecoveryCancelNoticeFailures')).toBe(2);
+    } else {
+      expect(await sweep()).toMatchObject({ failed: 1 }); // the job's own count
+    }
   });
 
   test('after ATTEMPT_MAX_TRIES the notice is given up, recorded as failed and logged; nothing is mailed', async () => {

@@ -11,6 +11,7 @@ import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
 import { JOBS, JobName } from '../../lambda/shared/job-done';
+import { NOTICES_TIMEOUT_S, PENDING_JOB_TIMEOUT_S, REQUEST_TIMEOUT_MS } from '../../lambda/shared/pending-jobs';
 import { AppConfig, ORG, accountPushFunctionName, enrollCodeKeyParamName, hostName, releaseLogBaseUrl, resourceName, timeScaleEnv, vaultServiceParamName } from '../config';
 import { ApiFunction } from '../constructs/api-function';
 import { coversSchedule, silentJobAlarm, streamFailures, streamJobAlarm } from '../constructs/job-alarms';
@@ -524,7 +525,8 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     const mailer = job('MembersStreamMailer', 'lambda/jobs/members-stream.ts', cdk.Duration.seconds(30));
     // 2.14.0: the account deletion's confirmation (the cancel link's hash and
     // the claim on the row), worded by whether the address is on the list.
-    g(mailer, 'members', ['UpdateItem']);
+    // GetItem: the row as it is now, before "account ready" is sent.
+    g(mailer, 'members', ['GetItem', 'UpdateItem']);
     mailer.addToRolePolicy(sesSend);
     tableGrant(this, config, mailer, 'mailing-list', ['GetItem']);
     mailer.addEnvironment('TABLE_MAILING_LIST', resourceName(config, 'mailing-list'));
@@ -542,14 +544,23 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       }),
     );
     streamJob('MembersStreamMailerErrors', mailer, 'members-stream', 'a member may not get the email that their account is ready or that their account will be deleted');
+    // "We have your request" is sent once and not tried again: each failure counts.
+    jobAlarms.push(orphanAlarm('RequestMailFailing', 'request-mail-failing', 'RequestMailFailures',
+      'RequestMailFailures: someone asked for membership and did not get the email that we have their request, with the link that withdraws it. It is not tried again by itself: scripts/ops/request-mail-backfill.ts finds and sends them, except one whose run was killed before it could send: that is neither counted here nor listed there. An OK means no new failure (RUNBOOK "Background jobs").'));
 
     // Credential-clone alarms and deletion notices (VAULT-MESSAGING 0.9.0 §3.5.9, §11.5, §12.5): the
     // enclave host records a content-free alarm on the vault row; this
     // mailer, fed only the stream records that carry `alarm_pending`, emails
     // the member. It may only clear `alarm_pending` and stamp the alarm.
-    const alarms = job('VaultAlarmMailer', 'lambda/jobs/vault-alarms.ts', cdk.Duration.seconds(30), vaultApiRoleName(config, 'vault-alarms'));
+    const pendingTimeout = cdk.Duration.seconds(PENDING_JOB_TIMEOUT_S); // the job's lock outlasts it
+    const alarms = job('VaultAlarmMailer', 'lambda/jobs/vault-alarms.ts', pendingTimeout, vaultApiRoleName(config, 'vault-alarms'));
     g(alarms, 'members', ['GetItem']);
-    g(alarms, 'ratelimits', ['UpdateItem']);
+    // Its lock, the record of what became of an alarm, the daily count and the alarms owed, by key.
+    tableGrant(this, config, alarms, 'ratelimits', ['PutItem', 'DeleteItem'], { leadingKeys: ['vault-alarm-lock#*'] });
+    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'PutItem'], { leadingKeys: ['vault-alarm-sent#*'] });
+    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'UpdateItem'], { leadingKeys: ['vault-alarm-mail#*'] });
+    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'UpdateItem'], { leadingKeys: ['vault-alarm-owed'] });
+    alarms.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
     g(alarms, 'audit', ['PutItem']);
     // May only clear the alarm flag and delete a deleted vault's rows (§12.5),
     // after putting the record kept for 90 days (MEMBER-API 2.11.0).
@@ -563,17 +574,51 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // days), audits, emails the member and has account-push send the
     // snapshot. On the vault row it may only clear the flag and write the
     // result; on the member row only the names and their change record.
-    const names = job('VaultNamesJob', 'lambda/jobs/vault-names.ts', cdk.Duration.seconds(30), vaultApiRoleName(config, 'vault-names'));
+    const names = job('VaultNamesJob', 'lambda/jobs/vault-names.ts', pendingTimeout, vaultApiRoleName(config, 'vault-names'));
     g(names, 'members', ['GetItem']);
     tableGrant(this, config, names, 'members', ['UpdateItem'], {
       attributes: ['user_guid', 'first_name', 'last_name', 'name_changed_at', 'name_change_applied', 'updated_at'],
     });
+    tableGrant(this, config, names, 'ratelimits', ['PutItem', 'DeleteItem'], { leadingKeys: ['vault-name-lock#*'] }); // its lock
     g(names, 'audit', ['PutItem']);
     vaultGrants(names, 'vault-names');
     names.addToRolePolicy(sesSend);
     accountPush.grantInvoke(names);
     names.addEnvironment('ACCOUNT_PUSH_FN', accountPush.functionName);
+    names.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
     streamJob('VaultNamesErrors', names, 'vault-names', 'a name change sent by a vault may not be applied');
+    // The check behind both streams: a stream that is not read runs nothing
+    // and fails nothing, and one that gave up on a record does not come
+    // back to it. Every 15 minutes each job looks for rows whose mark is
+    // more than 10 minutes old and handles them as it handles a record. A
+    // schedule on each function, not a third job: a job of its own would
+    // need every right the two have, in one role; this way each gains a
+    // Scan of a few attributes.
+    const waitingCheck = (id: string, fn: lambda.Function, jobName: JobName, alarmName: string, metricName: string, what: string) => {
+      const rule = new events.Rule(this, `${id}Schedule`, {
+        schedule: events.Schedule.rate(cdk.Duration.minutes(15)),
+        targets: [new targets.LambdaFunction(fn, { event: events.RuleTargetInput.fromObject({ task: 'waiting' }) })],
+      });
+      silent(`${id}Silent`, rule, jobName, cdk.Duration.minutes(15), 4, `${what} that the stream did not handle stays unhandled, unnoticed`);
+      jobAlarms.push(new cloudwatch.Alarm(this, id, {
+        alarmName: resourceName(config, alarmName),
+        alarmDescription: `${metricName}: ${what} has been waiting for more than half an hour on a vault's row, and the 15-minute check could not handle it either (RUNBOOK "Background jobs"). OK when none is waiting.`,
+        metric: new cloudwatch.Metric({ namespace: 'VettID/MemberApi', metricName, statistic: 'Maximum', period: cdk.Duration.minutes(15) }),
+        threshold: 1,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.IGNORE, // written at every run; no run is the alarm above
+      }));
+    };
+    // SES refuses an address, or us: the request stays pending and every
+    // check tries again for a day, so this stays on until that ends.
+    const mailsRefused = (id: string, name: string, metricName: string, what: string) =>
+      jobAlarms.push(orphanAlarm(id, name, metricName,
+        `${metricName}: SES refused (MessageRejected) ${what}. Either the member's address or our own sender identity is the reason: look at SES first. Tried again every 15 minutes until it is a day old, then given up and audited (RUNBOOK "Background jobs"). An OK means no refusal in the last hour.`));
+    mailsRefused('VaultAlarmMailsRefused', 'vault-alarm-mail-refused', 'VaultAlarmMailsRefused', 'an email about a copied credential or a deleted vault');
+    mailsRefused('NameChangeMailsRefused', 'name-change-mail-refused', 'NameChangeMailsRefused', 'an email about a changed name');
+    waitingCheck('VaultAlarmsWaiting', alarms, JOBS.vaultAlarmsWaiting, 'vault-alarms-waiting', 'VaultAlarmsWaiting', "an email about a copied credential or a deleted vault");
+    waitingCheck('VaultNamesWaiting', names, JOBS.vaultNamesWaiting, 'vault-names-waiting', 'VaultNameChangesWaiting', 'a name change sent by a vault');
     // Counted recovery attempts (MEMBER-API 2.7.0, release R): the backstop
     // that mails the member for every attempt whatever the phone does
     // (lambda/jobs/vault-attempts.ts). A schedule, not a stream of the
@@ -596,7 +641,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     const noticeFailing = (id: string, name: string, metricName: string, what: string) =>
       jobAlarms.push(new cloudwatch.Alarm(this, id, {
         alarmName: resourceName(config, name),
-        alarmDescription: `${metricName}: for half an hour the job vault-attempts has not been able to tell a member about ${what} (email, audit or a table write). It is tried again for 2 to 4 hours, then given up, and the OK then does not mean the member was told (RUNBOOK "Background jobs").`,
+        alarmDescription: `${metricName}: for half an hour VettID has not been able to tell a member about ${what} (email, audit or a table write), in the job vault-attempts or while the member's app asked. It is tried again for 2 to 4 hours, then given up, and the OK then does not mean the member was told (RUNBOOK "Background jobs").`,
         metric: heldMetric(metricName),
         threshold: 1,
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
@@ -610,13 +655,15 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // members whose vault is sealed to an ending release (90/30/7/1 days
     // before ends_at, then "ended") or to one an urgent security release
     // fixes. Reads the release rows and the sealed-release index only; each
-    // notice is claimed once in the ratelimits table.
-    const notices = job('VaultNoticeJob', 'lambda/jobs/vault-notices.ts', cdk.Duration.minutes(5), vaultApiRoleName(config, 'vault-notices'));
+    // notice sent is recorded in the ratelimits table.
+    const notices = job('VaultNoticeJob', 'lambda/jobs/vault-notices.ts', cdk.Duration.seconds(NOTICES_TIMEOUT_S), vaultApiRoleName(config, 'vault-notices'));
     g(notices, 'members', ['GetItem']);
-    g(notices, 'ratelimits', ['PutItem', 'DeleteItem']);
+    tableGrant(this, config, notices, 'ratelimits', ['GetItem', 'PutItem'], { leadingKeys: ['vault-notice#*'] });
+    tableGrant(this, config, notices, 'ratelimits', ['PutItem', 'DeleteItem'], { leadingKeys: ['vault-notices-lock'] });
     g(notices, 'audit', ['PutItem']);
     vaultGrants(notices, 'vault-notices');
     notices.addToRolePolicy(sesSend);
+    notices.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
     // The stage's own public release log (generated from its signed manifest):
     // the notes links and summaries in every email, and urgent security releases.
     notices.addEnvironment('RELEASE_LOG_URL', releaseLogBaseUrl(config));
@@ -624,6 +671,17 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       schedule: events.Schedule.cron({ minute: '0', hour: '15' }), // 15:00 UTC daily: daytime in the Americas and Europe
       targets: [new targets.LambdaFunction(notices)],
     });
+    // Written by every daily run, 0 included: missing data keeps the state,
+    // so the alarm lasts until a run has no refused address.
+    jobAlarms.push(new cloudwatch.Alarm(this, 'VaultNoticesRefused', {
+      alarmName: resourceName(config, 'vault-notices-refused'),
+      alarmDescription: 'VaultNoticesRefused: SES refused the address of a member (or of every member: then look at SES) whose vault release is ending or has an urgent fix, so they were not emailed. Tried again every day while the notice is due (RUNBOOK "Background jobs"). OK when a daily run has no refused address.',
+      metric: new cloudwatch.Metric({ namespace: 'VettID/MemberApi', metricName: 'VaultNoticesRefused', statistic: 'Maximum', period: cdk.Duration.hours(1) }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.IGNORE,
+    }));
     silent('VaultNoticesSilent', noticesRule, JOBS.vaultNotices, cdk.Duration.hours(1), 26, 'members may not be emailed that their vault release is ending or has an urgent fix');
 
     // A pause must not be forgotten (RUNBOOK "Pausing the vault service"):

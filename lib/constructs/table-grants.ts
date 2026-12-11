@@ -14,7 +14,7 @@ export function tableGrant(
   fn: lambda.IFunction,
   table: string,
   actions: string[],
-  opts: { indexes?: boolean; attributes?: string[] } = {},
+  opts: { indexes?: boolean; attributes?: string[]; leadingKeys?: string[] } = {},
 ): void {
   const arn = `arn:${scope.partition}:dynamodb:${scope.region}:${scope.account}:table/${resourceName(config, table)}`;
   fn.addToRolePolicy(
@@ -23,7 +23,14 @@ export function tableGrant(
       resources: opts.indexes ? [arn, `${arn}/index/*`] : [arn],
       // Fine-grained access control: the request may only name these
       // attributes (vacuously true without an attribute list, so it narrows).
-      conditions: opts.attributes ? { 'ForAllValues:StringEquals': { 'dynamodb:Attributes': opts.attributes } } : undefined,
+      // By key: only items whose partition key matches one of the patterns.
+      conditions:
+        opts.attributes || opts.leadingKeys
+          ? {
+              ...(opts.attributes ? { 'ForAllValues:StringEquals': { 'dynamodb:Attributes': opts.attributes } } : {}),
+              ...(opts.leadingKeys ? { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': opts.leadingKeys } } : {}),
+            }
+          : undefined,
     }),
   );
 }

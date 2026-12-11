@@ -4,7 +4,7 @@
  * a missing line (lib/constructs/job-alarms.ts) see nothing else.
  */
 import { mockClient } from 'aws-sdk-client-mock';
-import { DynamoDBDocumentClient, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 
 Object.assign(process.env, {
@@ -19,6 +19,8 @@ const cleanup = require('../../lambda/jobs/cleanup').handler;
 const verifications = require('../../lambda/jobs/verifications').handler;
 const attempts = require('../../lambda/jobs/vault-attempts').handler;
 const notices = require('../../lambda/jobs/vault-notices').handler;
+const vaultAlarms = require('../../lambda/jobs/vault-alarms').handler;
+const vaultNames = require('../../lambda/jobs/vault-names').handler;
 /* eslint-enable */
 
 const ddb = mockClient(DynamoDBDocumentClient);
@@ -31,6 +33,7 @@ beforeEach(() => {
   ddb.reset(); ssm.reset();
   ddb.on(QueryCommand).resolves({ Items: [] });
   ddb.on(ScanCommand).resolves({ Items: [] });
+  ddb.on(GetCommand).resolves({});
   ssm.on(GetParameterCommand).rejects(Object.assign(new Error('nf'), { name: 'ParameterNotFound' }));
   logged = [];
   jest.spyOn(console, 'log').mockImplementation((l) => { logged.push(String(l)); });
@@ -46,6 +49,8 @@ const tasks: [string, () => Promise<unknown>][] = [
   ['cleanup-start-over', () => cleanup({ task: 'start_over' })],
   ['vault-attempts', () => attempts()],
   ['vault-notices', () => notices()],
+  ['vault-alarms-waiting', () => vaultAlarms({ task: 'waiting' })],
+  ['vault-names-waiting', () => vaultNames({ task: 'waiting' })],
 ];
 
 test.each(tasks)('%s: one line, last, and only its own name', async (job, run) => {
@@ -57,6 +62,7 @@ test.each(tasks)('%s: one line, last, and only its own name', async (job, run) =
 test.each(tasks)('%s: a run refused by DynamoDB writes no line', async (_job, run) => {
   ddb.on(QueryCommand).rejects(denied());
   ddb.on(ScanCommand).rejects(denied());
+  ddb.on(GetCommand).rejects(denied());
   await run().catch(() => undefined);
   expect(done()).toEqual([]);
 });
