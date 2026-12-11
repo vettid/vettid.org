@@ -83,7 +83,7 @@ they start and when they end; staging has the alarms without a recipient.
 | `job-silent-<job>` | No finished run of a scheduled task: an error, a timeout, throttling, a disabled schedule, or a run that could not do part of its work (a vault's queue refused a message, a release notice could not be emailed, the release log could not be read). The five-minute tasks (`vault-attempts`, `cleanup-start-over`) after 20 to 30 minutes (29 when one was stopped on staging to try it), the fifteen-minute ones (`verifications`, `cleanup-requests`, `vault-alarms-waiting`, `vault-names-waiting`) after an hour or a little more, the daily ones (`cleanup-daily`, `vault-notices`) after 26 hours. |
 | `job-errors-<job>` | A stream job (`members-stream`, `vault-alarms`, `vault-names`) failed. The stream tries a record up to 4 times; for the two vault jobs the host's writes to a waiting row bring further records for the first 10 minutes. |
 | `stream-failures` | A stream job gave up on a record: the queue `vettid-org-stream-failures` holds a message. It emails once, however many follow. |
-| `vault-alarms-waiting`, `vault-names-waiting` | An email about a copied credential or a deleted vault, or a name change, has been waiting on a vault's row for more than half an hour: the stream did not handle it and neither could the 15-minute check; or a deleted vault's row should have been removed that long ago. OK when none is waiting. |
+| `vault-alarms-waiting`, `vault-names-waiting` | An email about a copied credential or a deleted vault, or a name change, has been waiting on a vault's row for more than half an hour: the stream did not handle it and neither could the 15-minute check; or a deleted vault's row should have been removed that long ago; or the check ran out of time before it had read the whole table (log `check: out of time`). OK when none is waiting. |
 | `vault-alarm-mail-refused`, `name-change-mail-refused` | SES refused (`MessageRejected`) one of those emails. The member's address, or our own sender identity: check that first (`aws sesv2 get-account`, `aws sesv2 get-email-identity --email-identity vettid.org`), as then no email goes out at all. Tried again every 15 minutes until the alarm or the change is 24 hours old, then given up (audit: `vault.alarm_email` with reason `rejected`, `member.name_change_not_mailed`): write to the member another way. |
 | `recovery-attempt-notice-failing`, `recovery-cancel-notice-failing` | Emails to members about their recovery fail, in `vault-attempts` or while the member's app asks (in 3 of the last 6 five-minute periods). |
 | `request-mail-failing` | A "we have your request" email failed. It is not sent again by itself: "Membership requests", `request-mail-backfill.ts`. A run killed between its claim and the send (timeout, memory) is not counted here and not listed by that script, because the claim's `withdraw_token_hash` stays on the row: look for `members-stream` runs that ended with `Task timed out`. |
@@ -114,13 +114,35 @@ aws dynamodb scan $P --table-name $T --filter-expression 'alarm_pending = :t OR 
   --expression-attribute-names '{"#s":"state","#at":"at"}' --output json
 ```
 
-An email that is still right goes out by itself: leave the row. For one that
-must not go out (long out of date, or the member was told another way), remove the
-mark before the deploy: `update-expression 'SET alarm.handled_at = :now
-REMOVE alarm_pending'` with condition `alarm.alarm_id = :id`. Leave the mark
-of a name change: without a result the vault would wait for its answer for
-good, and the job refuses or applies the change by today's rules. Removing
-marks by hand is for this step only.
+An email that is still right goes out by itself: leave the row. For an alarm
+that must not go out (long out of date, or the member was told another way),
+before the deploy write its done record first, so that no old stream image of
+it sends anything, then remove the mark (`V` and `A` from the row: its
+`vault_id` and `alarm.alarm_id`; `RL` the stage's ratelimits table in the
+member API account, `vettid-org-ratelimits` or `vettid-org-staging-ratelimits`):
+
+```bash
+V=<vault_id>; A=<alarm_id>; RL=vettid-org-ratelimits; NOW=$(date +%s)
+aws dynamodb put-item --table-name $RL --item "{\"key\":{\"S\":\"vault-alarm-sent#$V#$A\"},\"mailed\":{\"BOOL\":false},\"reason\":{\"S\":\"suppressed\"},\"audited\":{\"BOOL\":true},\"expires_at\":{\"N\":\"$((NOW + 30*86400))\"}}"
+aws dynamodb update-item $P --table-name $T --key "{\"vault_id\":{\"S\":\"$V\"}}" \
+  --update-expression 'SET alarm.handled_at = :now REMOVE alarm_pending' --condition-expression 'alarm.alarm_id = :id AND alarm_pending = :t' \
+  --expression-attribute-values "{\":now\":{\"N\":\"$NOW\"},\":id\":{\"S\":\"$A\"},\":t\":{\"BOOL\":true}}"
+```
+
+Note each in the owner's log: such an alarm has no audit entry. For a
+`vault_deleted` alarm the second write starts the follow-up, which removes the
+row and writes its record: that is what should happen.
+
+Leave the mark of a name change: without a result the vault would wait for its
+answer for good, and the job refuses or applies the change by today's rules.
+But look at the member row of each (`aws dynamodb get-item --table-name
+vettid-org-members --key '{"user_guid":{"S":"<user_guid>"}}' --projection-expression
+'name_change_applied, name_changed_at'`; the row's `user_guid` is in the full
+item, `get-item` on the vault row). If its `name_change_applied` names the same
+`vault_id` and `seq`, the old code applied the change already: the new code
+answers it `applied` and sends **no** email and no audit entry (that change has
+no `notice_pending`). Decide for each: nothing, or write to the member by hand
+that their name was changed. Removing marks by hand is for this step only.
 
 **After a deploy:** set `SINCE` to when the deploy finished, wait 20
 minutes, and look for a run since then of the first six (the daily two: the
@@ -149,15 +171,20 @@ fails, a member can get an email twice. What can still be lost is said per
 job below.
 
 - `vault-alarms`, `vault-names`: the row keeps its mark (`alarm_pending`,
-  `name_change_pending`) until the work is done. After `job-errors-…` or
-  `stream-failures`, fix the cause; the 15-minute check does the rest.
-  Nothing has to be replayed. While one waits, look at its vault row and the
-  function's log (`vault_id` and the error name). Do not set or remove a mark
-  by hand: every write to a row that has one starts the job.
-  *Lost:* a copied-credential alarm that the stream was done with and that a
-  newer alarm replaced before the check came round; the email about a name
-  change whose vault row was deleted before it went out, if the member never
-  changes the name again (its `name_change_applied.notice_pending` stays).
+  `name_change_pending`) until the work is done, and a pending alarm is also
+  owed (`vault-alarm-owed` in the ratelimits table) until it is settled.
+  After `job-errors-…` or `stream-failures`, fix the cause; the 15-minute
+  check does the rest. Nothing has to be replayed, except the one case below
+  ("A record the stream gave up on"). While one waits, look at its vault row
+  and the function's log (`vault_id` and the error name). Do not set or
+  remove a mark by hand: every write to a row that has one starts the job.
+  *Lost:* a copied-credential alarm whose stream records all failed before it
+  could be owed (the ratelimits table refusing writes) and that a newer alarm
+  replaced before the check came round: only a replay finds it. The email
+  about a name change whose vault row was deleted before it went out, if the
+  member never changes the name again (its `name_change_applied.notice_pending`
+  stays). A name change's email whose record failed twice is sent again only
+  at the member's next name change.
 - A malformed marked row (an `alarm_id` that is not a ULID, a `seq` that is
   not a positive integer, a `vault_id` of another form) is never worked on,
   and keeps the waiting alarm on. Only a fault of the host writes one. Find
@@ -208,8 +235,10 @@ IT=$(aws dynamodbstreams get-shard-iterator --stream-arn $STREAM --shard-id $SHA
 Once the cause is fixed, run the job on it again (for the two vault jobs the
 check has usually done it by then, and the run finds nothing to do; a name
 change or an alarm still on its row and older than 10 minutes is left to the
-check in a replay too). What a replay is for there is a copied-credential
-alarm that a newer alarm replaced: it is on no row, only in the record. An
+check in a replay too). The one case a replay is needed there is the one
+above: a copied-credential alarm that is on no row, not owed and not audited,
+because the stream gave up before it could be owed. A replay owes it, and
+the check mails it. An
 answer with `FunctionError` means that it failed again: keep the message. The
 output goes to a file: `lambda invoke` prints that answer itself, and
 `/dev/stdout` would mix the two.
@@ -238,10 +267,12 @@ be for another job, or for an alarm that is on no row.
    they were about is done, or on the member row (`notice_pending`).
 4. `vault-alarms`: read each record within its 24 hours and filter it. Note
    its `vault_id` and `alarm_id`. If the audit log has a `vault.alarm_email`
-   with that `alarm_id`, delete the message. If not, replay it. Records older
-   than 24 hours are gone from the stream: look for audit events of the
-   alarm's time for the vaults that have a newer alarm, and tell the member
-   by hand when in doubt.
+   with that `alarm_id`, or the item `vault-alarm-owed` in the ratelimits
+   table has the attribute `<vault_id>#<alarm_id>`, delete the message: it is
+   done, or the check does it. If neither, replay it. Records older than 24
+   hours are gone from the stream: look for audit events of the alarm's time
+   for the vaults that have a newer alarm, and tell the member by hand when
+   in doubt.
 
 ## Production drift
 
