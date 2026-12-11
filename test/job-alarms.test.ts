@@ -13,7 +13,7 @@ import { VettidOrgMemberApiStack } from '../lib/stacks/member-api-stack';
 import { VettidOrgSignupStack } from '../lib/stacks/signup-stack';
 import { JOBS, JOBS_NAMESPACE, JOB_DONE, jobDone } from '../lambda/shared/job-done';
 import { CHECK_BUDGET_MS, LOCK_SECONDS, NOTICES_LOCK_S, PENDING_JOB_TIMEOUT_S, REQUEST_TIMEOUT_MS } from '../lambda/shared/pending-jobs';
-import { MAIL_JOBS_BACKOFF_S, MAIL_JOBS_BATCH, MAIL_JOBS_BUDGET_MS, MAIL_JOBS_MAX_RECEIVES, MAIL_JOBS_TIMEOUT_S, MAIL_JOBS_VISIBILITY_S } from '../lambda/shared/mail-queue';
+import { MAIL_JOBS_BACKOFF_S, MAIL_JOBS_BATCH, MAIL_JOBS_BUDGET_MS, MAIL_JOBS_CALLS_PER_MESSAGE, MAIL_JOBS_CALL_DEADLINE_MS, MAIL_JOBS_MAX_RECEIVES, MAIL_JOBS_TIMEOUT_S, MAIL_JOBS_VISIBILITY_S } from '../lambda/shared/mail-queue';
 
 type Res = { Type: string; Properties: any; Metadata?: Record<string, unknown> };
 const TOPIC = `:sns:us-east-1:${ORG.management}:vettid-org-security-alerts`;
@@ -173,8 +173,8 @@ describe('the mail-jobs queue (docs/MAIL-JOBS-QUEUE.md)', () => {
     expect(worker[1].Properties.Timeout).toBe(MAIL_JOBS_TIMEOUT_S);
     expect(main.Properties.VisibilityTimeout).toBe(MAIL_JOBS_VISIBILITY_S);
     expect(MAIL_JOBS_VISIBILITY_S).toBeGreaterThanOrEqual(6 * MAIL_JOBS_TIMEOUT_S);
-    // The budget, then the last message's calls (each with its deadline), end before the timeout.
-    expect(MAIL_JOBS_BUDGET_MS / 1000 + 6 * REQUEST_TIMEOUT_MS / 1000).toBeLessThan(MAIL_JOBS_TIMEOUT_S + 30);
+    // The budget, then the last message's calls (each ended by its deadline), end before the timeout.
+    expect(MAIL_JOBS_BUDGET_MS + MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBeLessThan(MAIL_JOBS_TIMEOUT_S * 1000);
     expect(worker[1].Properties.Environment.Variables.AWS_REQUEST_TIMEOUT_MS).toBe('10000');
     expect(worker[1].Properties.Environment.Variables.MAIL_REFUSED_GIVE_UP).toBeUndefined(); // production
     const source = Object.values(of(member, 'AWS::Lambda::EventSourceMapping')).find((s) => JSON.stringify(s.Properties.EventSourceArn).includes(mainId))!;

@@ -103,7 +103,7 @@ function split(expr: string, sep: string): string[] {
   return out;
 }
 
-/** `OR` of `AND`s, parentheses, comparisons and attribute_(not_)exists. */
+/** `OR` of `AND`s, parentheses, comparisons, attribute_(not_)exists, size() and contains(). */
 function evaluate(expr: string, row: Item, i: any): boolean {
   const any = split(expr, ' OR ');
   if (any.length > 1) return any.some((e) => evaluate(e, row, i));
@@ -113,6 +113,20 @@ function evaluate(expr: string, row: Item, i: any): boolean {
   return [expr].every((e) => {
     const f = /^(attribute_exists|attribute_not_exists)\(([\w#.]+)\)$/.exec(e.trim());
     if (f) return (get(row, path(f[2], i)) !== undefined) === (f[1] === 'attribute_exists');
+    const has = /^contains\(([\w#.]+), (:\w+)\)$/.exec(e.trim());
+    if (has) {
+      const a = get(row, path(has[1], i));
+      const v = i.ExpressionAttributeValues[has[2]];
+      return a instanceof Set || (typeof a === 'object' && typeof a?.has === 'function') ? a.has(v) : typeof a === 'string' ? a.includes(v) : false;
+    }
+    const sz = /^size\(([\w#.]+)\) (=|<=|<) (:\w+)$/.exec(e.trim());
+    if (sz) {
+      const a = get(row, path(sz[1], i));
+      if (a === undefined) return false;
+      const n = typeof a.size === 'number' ? a.size : a.length;
+      const b = i.ExpressionAttributeValues[sz[3]];
+      return sz[2] === '=' ? n === b : sz[2] === '<=' ? n <= b : n < b;
+    }
     const c = /^([\w#.]+) (=|<=|<) (:\w+)$/.exec(e.trim());
     if (!c) throw new Error(`fake: condition ${e}`);
     const a = get(row, path(c[1], i));
@@ -129,12 +143,22 @@ function update(expr: string, row: Item, i: any): Item {
     if (parent === undefined || parent === null) throw err('ValidationException', 'document path');
     parent[p[p.length - 1]] = structuredClone(v);
   };
-  for (const [, verb, body] of expr.matchAll(/(SET|REMOVE|ADD) (.*?)(?= (?:SET|REMOVE|ADD) |$)/g)) {
+  for (const [, verb, body] of expr.matchAll(/(SET|REMOVE|ADD|DELETE) (.*?)(?= (?:SET|REMOVE|ADD|DELETE) |$)/g)) {
     for (const part of body.split(/, (?![^(]*\))/)) {
       if (verb === 'REMOVE') {
         const p = path(part.trim(), i);
         const parent = get(row, p.slice(0, -1));
         if (parent) delete parent[p[p.length - 1]];
+      } else if (verb === 'DELETE') {
+        // Elements out of a set; an empty set is no attribute.
+        const [p, v] = part.trim().split(' ');
+        const was = get(row, path(p, i));
+        if (was) {
+          const left = new Set([...was].filter((x) => !i.ExpressionAttributeValues[v].has(x)));
+          const q = path(p, i);
+          const parent = get(row, q.slice(0, -1));
+          if (left.size) parent[q[q.length - 1]] = left; else delete parent[q[q.length - 1]];
+        }
       } else if (verb === 'ADD') {
         const [p, v] = part.trim().split(' ');
         const was = get(row, path(p, i));

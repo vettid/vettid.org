@@ -70,14 +70,16 @@ it is deleted.
 - alarm: `{type: "vault_alarm", vault_id, user_guid, kind, alarm_id, at,
   enqueued_at}`;
 - name change: `{type: "name_change", user_guid, vault_id, seq,
-  enqueued_at}`.
+  changed_at, enqueued_at}` (`changed_at`: the member row's
+  `name_changed_at` when the email was queued, the date of the change).
 
 No address and no names are in a message. The worker reads the address from
 the member row at send time, `from` from `name_change_applied` when its
 `vault_id` and `seq` match, and `to` from the member row's names. If a newer
 change has been applied since (30 days at least, `NAME_CHANGE_INTERVAL_MS`),
 the old names are gone: the worker then sends the email without the names
-("the name on your VettID account was changed on <date>"), which still
+("the name on your VettID account was changed on <date>", the date from
+`changed_at`), which still
 tells the member.
 
 SSE-SQS on both queues. The rights are the roles' own (identity policies,
@@ -104,14 +106,21 @@ The worker, per message:
    under the claim: `ADD ids :id` on `vault-alarm-mail#<vault>#<day>`,
    condition `attribute_not_exists(ids) OR size(ids) < :max OR contains(ids,
    :id)`. Refused: audited as not mailed, recorded `done` with reason
-   `rate_limited` (conditional on `by = :me`), message deleted. A failed
-   send releases the slot (`DELETE ids :id`). Claiming first matters: a
+   `rate_limited` (conditional on `by = :me`), message deleted. A send that
+   SES answered with an error (the error carries an HTTP status: nothing
+   was accepted) releases the slot (`DELETE ids :id`) and the claim (lease
+   ended); a send whose outcome is unknown (a timeout or a network error,
+   no status) keeps both, so its retry waits for the lease and finds its
+   own slot. Claiming first matters: a
    duplicate that arrives on a later day finds `done` and never reaches the
    count, so it cannot write over a record of a sent email.
 3. **Send** through SES, with the worker's own SES client: `maxAttempts`
    1, so no send is repeated inside the SDK.
 4. **Audit**, with a stable `ts_id` (`<enqueued_at>#mail#<kind>#<id>`,
-   conditional; a repeat is a no-op).
+   conditional; a repeat is a no-op). Every alarm email is audited; a
+   name-change email only when it is not mailed
+   (`member.name_change_not_mailed`), since the change itself was audited
+   by the hand-off (as before).
 5. **Record** `state: "done", mailed: true`, conditional on `by = :me`,
    `expires_at` 30 days; tried up to 3 times.
 
@@ -119,7 +128,8 @@ The window: SES has no idempotency key, and a send and a DynamoDB write
 cannot be one transaction. The main trigger is a **SES call that times out
 after SES may already have accepted the email**: the worker cannot tell, so
 the message fails and is sent again after the lease. A crash between steps 3
-and 5, or step 5 failing three times, has the same effect. That is the only
+and 5, a failed audit (step 4), or step 5 failing three times, has the same
+effect. That is the only
 window, and the minimum for a design that must not lose an email: not
 sending again after an unknown outcome loses the email whenever the send in
 fact failed. The claim closes the window a standard queue would add: two
@@ -154,7 +164,11 @@ The owed item covered this case; it is dropped.
   size 3), with a short visibility (30 seconds), not a backoff step: they
   did not fail.
 - Every AWS call has a deadline that covers the whole call, response body
-  included (an `AbortSignal` per call, beside `AWS_REQUEST_TIMEOUT_MS`).
+  included (an `AbortSignal` per call, beside `AWS_REQUEST_TIMEOUT_MS`): 4
+  seconds in the worker (`MAIL_CALL_DEADLINE_MS`), at most 9 calls per
+  message, so 20 + 9 × 4 = 56 seconds stays inside the timeout; in the
+  hand-offs, `AWS_CALL_DEADLINE_MS` on their clients
+  (lambda/shared/deadline.ts).
 - Visibility timeout 6 minutes (six times the function timeout); the claim's
   lease is the same.
 - Partial batch responses: one failing message does not return the batch.
