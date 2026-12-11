@@ -10,244 +10,262 @@ Today each job sends from the vaults table's stream and keeps everything it
 needs to finish on the vault row. A newer alarm or name change overwrites the
 row, so the jobs grew an owed item, a per-vault lock around every step, a
 15-minute check that re-reads rows and the owed item, a 7-day rule, and logic
-that takes a settled row as evidence of an email. Each repair opened another
-corner. With a queue, each email is its own durable message from the moment
-it is known, and the row no longer has to remember it.
+that takes a settled row as evidence of an email. With a queue, each email is
+its own durable message from the moment it is known, and the row no longer
+has to remember it.
 
 ## 2. The flow
 
-Today: vaults stream (vault account) → filtered event sources → the
-`vault-alarms` and `vault-names` functions, which send, audit, and clear the
-row's mark.
-
-Proposed:
-
 ```
-vaults stream ──filter──▶ vault-alarms / vault-names (hand-off, unchanged filters)
-                              │ 1. SQS SendMessage (the email, self-contained)
-                              │ 2. the row's own work (below), then clear the mark
+vaults stream ──filter──▶ vault-alarms / vault-names  (the hand-off; filters unchanged)
+                              │ 1. the row's own work, as far as it must precede the message
+                              │ 2. SQS SendMessage
+                              │ 3. clear the mark, conditional on alarm_id or seq
                               ▼
-                     SQS standard queue  vettid-org-mail-jobs
-                              │ event source, batch 10, partial batch responses
+                     SQS standard queue  vettid-org-mail-jobs  (SSE-SQS)
+                              │ event source, batch 3, partial batch responses
                               ▼
-                     mail-jobs worker: claim, send, audit, record
-                              │ after maxReceiveCount
+                     mail-jobs worker: reserve, claim, send, audit, record
+                              │ after maxReceiveCount (about 3 days)
                               ▼
-                     vettid-org-mail-jobs-dlq (alarm at depth ≥ 1)
+                     vettid-org-mail-jobs-dlq  (alarm at depth ≥ 1; operator redrive)
 ```
 
-**A function, not EventBridge Pipes.** The stream is in the vault account and
-is read today by a cross-account Lambda event source mapping. A pipe reads a
-source in its own account (to confirm before the code), so it would have to
-live in the vault account and send across accounts, with a second set of
-policies and a second deploy. The
-existing hand-off functions keep their filters, their `stream-failures`
-destination and their alarms; they only stop sending.
+**A function, not EventBridge Pipes.** The hand-off is more than a hop: for a
+deleted vault it writes the tombstone and removes the pointer and the vault
+row, and for a name it applies the change under the per-member lock. A pipe
+cannot do that work, so a function stays whatever Pipes allows. (Whether a
+pipe could read the cross-account stream at all is not verified, and does
+not matter for this choice.) The existing functions keep their filters,
+retries, `stream-failures` destination and alarms; they stop sending.
 
-**The row's own work stays in the hand-off.** It is not email:
-- `vault-alarms`, for `vault_deleted`: after the message is queued, the
-  tombstone, the pointer row and the vault row as today (or `handled_at`
-  while the attachment sweep is pending; the follow-up filter is unchanged).
-- `vault-names`: the name change is applied (member row, its own audit,
-  `name_change_result` on the vault row, the account snapshot) as today,
-  under the per-member lock. The email message is queued after the member
-  row is written and before the vault row's mark goes.
+**Alarms.** The hand-off always queues from the stream record's own image:
+the alarm it names, with no check against the live row. Only the clearing of
+the mark is conditional on `alarm_id`, so a newer alarm on the row keeps its
+own mark. For `vault_deleted`, after the message is queued: the tombstone,
+the pointer row and the vault row as today (or `alarm.handled_at` while the
+attachment sweep is pending; the follow-up filter is unchanged).
 
-**Message body** (JSON, version field `v: 1`):
-- alarm: `{type: "vault_alarm", vault_id, user_guid, kind, alarm_id, at}`;
-- name change: `{type: "name_change", user_guid, vault_id, seq, from:
-  {first_name, last_name}, to: {first_name, last_name}, changed_at}`.
+**Names.** `name_change_applied.notice_pending` stays, with one meaning:
+"applied, message not yet queued". apply() sets it in the same write that
+applies the change. After SendMessage succeeds, it is cleared, conditional
+on `vault_id` and `seq`. Every names hand-off run for a member first queues
+any notice still pending on that member's row, before it applies anything
+newer. A crash between apply and SendMessage, followed by a newer change or
+a deleted row, then cannot lose the email; the `member.name_change` audit
+stays where it is today, in apply.
 
-The address is never in the message: the worker reads it from the member row
-at send time, which is also the address the member has now. The names are
-personal data. The queue and the DLQ use SSE-SQS (no key policy to get
-wrong; access is by the queue policy, which admits only the two hand-off
-roles to send and the worker's role to receive, and denies non-TLS).
-Retention: 4 days on the queue (the give-up is at 24 hours, section 5), 14
-days on the DLQ. Recommendation: SSE-SQS; a customer-managed KMS key only if
-we want CloudTrail per decrypt, which nothing asks for today.
+**Message body** (JSON, `v: 1`), never logged by any function:
+- alarm: `{type: "vault_alarm", vault_id, user_guid, kind, alarm_id, at,
+  enqueued_at}`;
+- name change: `{type: "name_change", user_guid, vault_id, seq,
+  enqueued_at}`.
+
+No address and no names are in a message. The worker reads the address from
+the member row at send time, `from` from `name_change_applied` when its
+`vault_id` and `seq` match, and `to` from the member row's names. If a newer
+change has been applied since (30 days at least, `NAME_CHANGE_INTERVAL_MS`),
+the old names are gone: the worker then sends the email without the names
+("the name on your VettID account was changed on <date>"), which still
+tells the member.
+
+SSE-SQS on both queues. The queue policy admits the two hand-off roles to
+send and the worker's role to receive, denies non-TLS, and still allows the
+operator's redrive (`StartMessageMoveTask`) from the DLQ. Retention: 4 days
+on the queue, 14 days on the DLQ (a standard queue keeps a message's
+original enqueue time in its DLQ, so 14 days is enough).
 
 ## 3. At most one duplicate window
 
 The worker, per message:
-1. **Claim.** Conditional put of `mail-sent#<kind>#<id>` in the ratelimits
-   table (`<id>`: `vault_id#alarm_id`, or `user_guid#seq`): create it as
-   `{state: "sending", lease_until, by: messageId}` if it does not exist or
-   is `sending` with an expired lease. If it says `sent` or `given_up`:
-   delete the message, nothing else. If another delivery holds a live
-   lease: report the item failed (it comes back after the lease).
-2. **Send** through SES.
-3. **Audit** with a stable `ts_id` (`<at>#mail#<kind>#<id>`, conditional,
-   a repeat is a no-op), as `audit(..., once)` does since #747.
-4. **Record:** `state: "sent"` (or `given_up`), conditional on our claim,
-   `expires_at` 30 days. Retried in the call up to 3 times.
+1. **Reserve the daily slot** (alarm emails, 4 per vault per UTC day): `ADD
+   ids :id` on `vault-alarm-mail#<vault>#<day>`, condition `attribute_not_exists(ids)
+   OR size(ids) < :max OR contains(ids, :id)`. A refused condition: not
+   mailed, reason `rate_limited` (audited, recorded, message deleted). A
+   failed send releases the slot (`DELETE ids :id`).
+2. **Claim:** conditional put of `mail-sent#<kind>#<id>` in the ratelimits
+   table (`<id>`: `vault_id#alarm_id`, or `user_guid#seq`) as `{state:
+   "sending", lease_until, by: <a UUID for this attempt>}`, allowed when the
+   item is absent, or `sending` with an expired lease, or `by = :me`. If it
+   is `sent`: delete the message, nothing else. If another attempt holds a
+   live lease: set this message's visibility to the lease's remaining time,
+   and report it failed.
+3. **Send** through SES, with the worker's own SES client: `maxAttempts`
+   1, so no send is repeated inside the SDK.
+4. **Audit**, with a stable `ts_id` (`<enqueued_at>#mail#<kind>#<id>`,
+   conditional; a repeat is a no-op).
+5. **Record** `state: "sent"`, conditional on `by = :me`, `expires_at` 30
+   days; tried up to 3 times.
 
 The window: SES has no idempotency key, and a send and a DynamoDB write
-cannot be one transaction. If the worker dies, or step 4 fails three times,
-after SES accepted the email, the claim's lease expires and a redelivery
-sends again. That is the only window, and it is the minimum for any design
-that must not lose an email: closing it would mean not sending again after a
-crash, which loses the email when the crash came before the send. The claim
-removes the other window that a standard queue opens: two deliveries of one
-message, or two messages for one event (the stream's retries, the sweep),
-running at once.
-
-A step 4 that keeps failing leaves the message in the queue, so the email
-counts as still waiting (the age alarm, section 7) until it is recorded.
+cannot be one transaction. The main trigger is a **SES call that times out
+after SES may already have accepted the email**: the worker cannot tell, so
+the message fails and is sent again after the lease. A crash between steps 3
+and 5, or step 5 failing three times, has the same effect. That is the only
+window, and the minimum for a design that must not lose an email: not
+sending again after an unknown outcome loses the email whenever the send in
+fact failed. The claim closes the window a standard queue would add: two
+deliveries of one message, or two messages for one event (stream retries,
+the sweep), running at once.
 
 ## 4. No loss
 
-**Stream → queue.** The hand-off sends the message before it clears the
-mark; a failed send fails the record. The event source retries (3 times,
-bisecting), then writes the record's position to `stream-failures`, which
-alarms. Two more nets, both cheap:
-- the mark stays on the row until the message is queued, and a slim
-  15-minute **sweep** (the hand-off functions' existing schedule) hands off
-  again every row whose mark is more than 10 minutes old. It sends nothing
-  itself and takes no lock; the claim makes a second message harmless;
-- the sweep's run line and silent alarm (#745) stay.
+**Stream → queue.** The mark stays on the row until the message is queued.
+A failed SendMessage fails the record: the event source retries it (3 times,
+bisecting), then sends its position to `stream-failures` (alarm). Behind
+that:
+- the **sweep**: the hand-off functions' 15-minute schedule hands off again
+  every row whose mark is more than 10 minutes old. It sends no email. For
+  names it runs apply under the per-member lock, as the stream does. The
+  alarm sweep also keeps the deleted-vault follow-up scan (rows `deleted`,
+  handled, no sweep pending). Per-row errors are logged and counted; the
+  sweep emits `VaultAlarmsWaiting` and `VaultNameChangesWaiting` as today,
+  with their alarms, because a row the hand-off cannot queue shows nowhere
+  else;
+- an **IteratorAge** alarm (over 1 hour) on both stream event sources.
 
-So a stream record dropped after its retries, or expired unread after 24
-hours, is still found while its mark is on the row. What is still lost: an
-alarm whose row a newer alarm overwrote before any hand-off ran for it (the
-stream record failed for good, or expired, within that time). That is the
-one case the owed item covered; it needs both the stream down past its
-retries and a second alarm on the same vault in that time, and it alarms
-(`stream-failures`). Recommendation: accept it and drop the owed item.
+What can still be lost: a copied-credential alarm whose SQS sends kept
+failing, on every stream retry and every sweep, until a newer alarm
+overwrote its row. That takes SQS unavailable for the whole time, and it
+alarms (the hand-off's errors, `MailEnqueueFailures`, the waiting alarm).
+The owed item covered this case; it is dropped.
 
 **Queue → send.**
-- The worker's timeout is 30 seconds. Every AWS call has a deadline that
-  covers the whole call, response body included (an `AbortSignal` with a
-  deadline per call, beside today's `AWS_REQUEST_TIMEOUT_MS`), so a hung read
-  cannot outlast the function.
-- Visibility timeout 3 minutes (six times the function timeout), and the claim's
-  lease is the same 3 minutes.
-- Partial batch responses (`ReportBatchItemFailures`): one bad message does
-  not return the batch.
-- On a failure the worker sets the message's visibility to back off: 1, 2,
-  4, 8, then 15 minutes. `maxReceiveCount` 120 covers the 24 hours of
-  section 5 with room, so the DLQ only gets what the code cannot handle
-  (a malformed body is sent to the DLQ at once).
-- The worker event source's maximum concurrency is 5, which keeps us under
-  the SES send rate.
+- The worker's timeout is 60 seconds; it starts no new message after 20
+  seconds of its run, and reports the rest of the batch as failed (batch
+  size 3).
+- Every AWS call has a deadline that covers the whole call, response body
+  included (an `AbortSignal` per call, beside `AWS_REQUEST_TIMEOUT_MS`).
+- Visibility timeout 6 minutes (six times the function timeout); the claim's
+  lease is the same.
+- Partial batch responses: one failing message does not return the batch.
+- A failed attempt backs the message off: visibility 1, 2, 4, 8, then 15
+  minutes. `maxReceiveCount` 300 is about 3 days of attempts; then the
+  message is in the DLQ. A malformed body fails the same way; nothing is
+  sent to the DLQ directly.
 
-## 5. SES refusals and throttles
+## 5. SES refusals and throttles (pending the owner's decision)
 
-- Throttling and other transient errors: the message fails and backs off
-  (section 4).
-- `MessageRejected` (the address, or our own sender identity): counted
-  (`VaultAlarmMailsRefused`, `NameChangeMailsRefused`, alarms unchanged) and
-  retried the same way.
-- Once the event is 24 hours old (`at`, `changed_at`), any failed send gives
-  up: an audit `vault.alarm_email` with `mailed: false` (or
-  `member.name_change_not_mailed`), `reason` `rejected` or `send_failed`, the
-  error's name, then the record `given_up`, then the message is deleted.
-- No member row, no address, an unknown kind, or the daily limit of 4
-  alarm emails per vault: audited as not mailed at once, recorded
-  `given_up`.
+Proposed policy:
+- Late warnings are sent. The body names the event's time (`at`, or the
+  change's time), which is used only for that text.
+- Throttles, other transient errors, and refusals (`MessageRejected`: the
+  address, or our own sender identity) are retried as in section 4 for
+  about 3 days. Refusals are still counted (`VaultAlarmMailsRefused`,
+  `NameChangeMailsRefused`, alarms unchanged).
+- Then the message is in the DLQ (alarm), and an operator redrives it once
+  the cause is fixed. There is no give-up that audits and deletes.
+- `REFUSED_FOR_S` and its 24-hour give-up are removed.
+
+Not mailed at once, audited and recorded: no member row or no address (an
+account deleted since), an unknown kind, or the daily limit. Age is measured
+from queue time (`enqueued_at`, or SQS's `SentTimestamp`), never from the
+host's `at`.
 
 ## 6. Ordering and replacement
 
-Each alarm and each name change is its own message, so a newer one replacing
-the row no longer matters, and messages need no order.
-- **A copied-credential alarm** is sent however late, within the 24 hours:
-  it was a real event.
-- **A deleted vault:** sent. The notice is about the deletion itself; the
-  row being gone is expected.
-- **A name change superseded by a newer one:** both are sent, each with its
-  own from and to. Each is a change to the member's account that they
-  should know of, and changes are at least 30 days apart
-  (`NAME_CHANGE_INTERVAL_MS`), so a burst cannot happen.
-- **A message older than the 24 hours on arrival** (a stuck queue): given up
-  and audited, not sent. A warning a day late is more confusing than useful,
-  and the audit shows what happened.
+Each alarm and name change is its own message; messages need no order.
+- A copied-credential alarm is sent however late (section 5).
+- A deleted vault: sent. The notice is about the deletion itself.
+- A name change superseded by a newer one: both are sent, the older without
+  names if its names are gone (section 2).
 
 ## 7. Alarms
 
 - `mail-jobs-dlq`: DLQ depth ≥ 1.
-- `mail-jobs-backlog`: `ApproximateAgeOfOldestMessage` over 30 minutes. It
-  replaces `vault-alarms-waiting` and `vault-names-waiting`.
-- Enqueue failures: the hand-off functions' error alarms and
-  `stream-failures`, as today; plus a `MailEnqueueFailures` metric from the
-  hand-off when SendMessage fails, with an alarm at ≥ 1 in 15 minutes.
-- The refusal alarms stay. The sweep keeps its #745 run line and silent
-  alarm; the worker, which runs on events, has none: the backlog alarm is
-  its "not running" signal.
+- `mail-jobs-retrying`: the worker writes `MailJobsRetrying` (EMF) on every
+  failed attempt, with the message's age since queue time; the alarm fires
+  when the maximum reaches 30 minutes. This is needed because
+  `ApproximateAgeOfOldestMessage` leaves out messages received 3 or more
+  times. That queue metric gets an alarm too (over 30 minutes), for a worker
+  that does not run at all.
+- `MailEnqueueFailures` from the hand-off when SendMessage fails, alarm at ≥
+  1 in 15 minutes; the hand-off error alarms, `stream-failures` and the
+  IteratorAge alarms (section 4).
+- `vault-alarms-waiting`, `vault-names-waiting` from the sweep, and the
+  sweep's #745 run line and silent alarm, stay.
+- The refusal alarms stay.
+
+A sent email whose record could not be written stays in the queue and is
+retried: it shows in `MailJobsRetrying`, not in the queue's age metric.
 
 ## 8. What goes from #747's code
 
-- The owed item (`vault-alarm-owed`), `owe`, `unowe`, `release`, and the
-  `done` fallback.
-- The per-vault alarm lock, and `notice()`'s claimed-elsewhere and
-  late-image branches.
-- From the 15-minute check: the scan's mail logic, the owed source, the
-  7-day rule, and the row-as-evidence logic. What stays is the sweep of
-  section 4.
-- `vault-alarm-sent#` and `vault-alarm-mail#` (the daily count) move to
-  the worker; the sent record becomes `mail-sent#…` with a claim.
-- In `vault-names`: `notice_pending`, `given_up` and the give-up audit's
-  retry logic (the worker's give-up replaces them); the apply path stays.
-- RUNBOOK: the owed-alarm sections, the suppression snippet's owed-item
-  notes, and "what can still be lost" are rewritten for the queue. A
-  suppression becomes "write the record `given_up` by hand", which the
-  worker respects.
+- The owed item (`vault-alarm-owed`), `owe`, `unowe`, `release`, the `done`
+  fallback, and the per-vault alarm lock.
+- `notice()`'s claimed-elsewhere and late-image branches, and the
+  row-as-evidence logic.
+- From the 15-minute check: the mail logic, the owed source and the 7-day
+  rule. The sweep of section 4 stays.
+- `vault-alarm-sent#` becomes the worker's `mail-sent#…` with a claim; the
+  daily count `vault-alarm-mail#` moves to the worker.
+- In `vault-names`: `given_up`, the give-up audit and its retry logic;
+  `notice_pending` keeps the reduced meaning of section 2.
+- RUNBOOK: the owed-alarm sections, the 7-day step, and "what can still be
+  lost" are rewritten. A suppression becomes "write the record `sent` with
+  reason `suppressed` by hand", which the worker respects, plus the DLQ
+  redrive.
 
 **The row marks stay.** `alarm_pending` and `name_change_pending` are the
-host's signal that something needs doing, and the sweep's source. The
-hand-off clears them, conditional on the same `alarm_id` or `seq`, once the
-message is queued: `alarm_pending` goes with `alarm.handled_at` (the
-deletion follow-up reads it). `alarm.emailed_at` is no longer written,
-because the hand-off does not know when the email went; nothing reads it
-(MEMBER-API is updated).
+host's signal and the sweep's source. The hand-off clears them once the
+message is queued, conditional on the same `alarm_id` or `seq`;
+`alarm_pending` goes with `alarm.handled_at` (the deletion follow-up reads
+it). `alarm.emailed_at` is no longer written; nothing reads it.
 
 ## 9. Card items 3 and 5
 
-- **Per-call deadlines, response body included:** they apply, to the worker
-  and the hand-off (section 4).
-- **"A sent email whose cleanup failed counts as still waiting":** it
-  applies in a new form. The message stays in the queue until the record
-  is written, so the backlog alarm counts it (section 3).
+- Per-call deadlines including the response body: apply, to the worker and
+  the hand-off (section 4).
+- "A sent email whose cleanup failed counts as still waiting": applies, as
+  `MailJobsRetrying` (section 7).
 
 ## 10. Not in scope
 
-- `members-stream` (the welcome and account-deletion emails) would fit the
-  same queue, but its one row never gets overwritten by a newer event, so it
-  does not have the problem. Leave it; it could move later as a small change.
-- `vault-notices` is a daily schedule over release rows with one record per
-  notice: no stream, no overwritten row. The queue does not fit; leave it.
+- `members-stream` (welcome and account-deletion emails) would fit the
+  queue, but no newer event overwrites its row, so it does not have the
+  problem. It could move later as a small change.
+- `vault-notices` is a daily schedule with one record per notice: no stream
+  and no overwritten row. The queue does not fit.
 
 ## 11. Migration (staging only)
 
 Production has no vaults yet. On staging, at deploy:
 - rows with a mark set are handed off by the first sweep;
-- the owed item's entries: a one-off script queues one message per entry,
-  then removes the item. A message whose old `vault-alarm-sent#` record says
-  it was audited is dropped by the script, not queued;
-- members with `name_change_applied.notice_pending`: the same script queues
-  their message and removes the marker.
-The old sent records then expire on their own.
+- a one-off script queues one message per entry of the owed item (skipping
+  those whose `vault-alarm-sent#` record says audited), then removes the
+  item;
+- members with `name_change_applied.notice_pending` (or `given_up`) are
+  queued by their next names hand-off run; the script queues the rest.
 
-## 12. Size, risk and tests
+## 12. Size, risk, grants and tests
 
-**Size:** about a week of work. A new worker (~250 lines), the hand-offs
-shrink by about half, the stack (the two queues, policies, the event source,
-4 alarms), the RUNBOOK and MEMBER-API rewritten, the migration script.
+**Size:** 1 to 1.5 weeks including reviews.
 
-**Risk:** medium. The hand-off order (queue first, then clear) and the claim
-are what everything rests on; both are small and tested. The cross-account
-stream source does not change.
+**Risk:** medium. The hand-off order (work, queue, then clear) and the claim
+carry everything. The hand-off touches vault deletion, so the code gets the
+blind review pair.
+
+**Grants:** the hand-off roles lose SES, `vault-alarm-sent#*` and
+`vault-alarm-owed`, and gain `sqs:SendMessage` on the queue. The worker gets
+SES, `GetItem` on members, `PutItem` on audit, and the ratelimits
+leading keys `mail-sent#*` and `vault-alarm-mail#*`.
 
 **Tests:**
-- no loss: SendMessage fails, so the record fails and the mark stays; the
-  sweep hands it off once the failure clears;
+- no loss: SendMessage fails, so the mark stays; the sweep queues it once
+  the failure clears;
+- no loss: names, a crash between apply and SendMessage, then a newer
+  change: the next hand-off queues the older notice first; both emails go;
 - no loss: the row is replaced right after the hand-off: the first alarm's
   email still goes;
-- one window: the worker dies after SES accepted (the record write throws):
-  the redelivery sends once more and no more; two deliveries at once: one
-  email;
-- refusals: `MessageRejected` backs off, then gives up at 24 hours with one
-  audit; a malformed body goes straight to the DLQ;
-- name changes: two changes, two emails; a repeat stream record, one;
-- the stack: queue encryption, visibility timeout at least six times the
-  function timeout, partial batch responses, `maxReceiveCount`, the DLQ and
-  the alarms.
+- one window: SES times out after accepting: one more send and no more;
+  two deliveries at once: one email; a lease held elsewhere: the visibility
+  is set to its remainder;
+- the daily slot: reserved before the send, released when it fails, and a
+  fifth alarm that day is not mailed;
+- retries: a refusal backs off and reaches the DLQ after maxReceiveCount;
+  `MailJobsRetrying` carries the age; a malformed body fails until the DLQ;
+- the batch budget: messages after 20 seconds are reported failed, not
+  started;
+- the stack: SSE-SQS, the queue policy (including the redrive), visibility
+  six times the function timeout, partial batch responses,
+  `maxReceiveCount`, the grants, and every alarm above.
