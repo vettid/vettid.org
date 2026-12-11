@@ -2511,10 +2511,12 @@ unchanged.
 
 The account site's Vault tab links to the Android app from
 `/config.json`, which the account site stack writes at deploy from CDK
-context: `androidAppUrl` (production, the Google Play listing) and
-`stagingAndroidAppUrl` (staging, the test build's page). Both are unset
-until the link exists, and the page then says the app is not available
-yet. To set one, add it to cdk.json `"context"` (https only; the synth
+context: `androidAppUrl` (production: `https://vettid.org/download/`)
+and `stagingAndroidAppUrl` (staging: `https://vettid.org/download/staging/`).
+There is no Google Play listing (ANDROID-PLAN §7). Both stay unset until
+that page serves an installable build, and the account page then says
+the app is not available yet; set each only once its page offers a
+build. To set one, add it to cdk.json `"context"` (https only; the synth
 fails otherwise), commit it (PR) and deploy `VettidOrgAccountSiteStack`
 for that stage.
 
