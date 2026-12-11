@@ -62,6 +62,31 @@ for (const file of htmlFiles) {
   }
 }
 
+// 5b. Every page is reachable: following links from the home page leads to
+// it, also on a phone, where the header's own menu is not shown, and the sitemap lists it. A page meant to be reached only by its
+// address (the 404 page, the unsubscribe pages an email links, the staging
+// build's page) says so with a robots `noindex`, and is in no sitemap.
+{
+  const pathOf = (file) => '/' + file.slice(ROOT.length + 1).replace(/(^|\/)index\.html$/, '');
+  const norm = (p) => (p === '/' ? p : p.replace(/\/$/, ''));
+  const onPhone = (src) => src.replace(/<nav class="desktop-nav">[\s\S]*?<\/nav>/, '');
+  const pages = new Map(htmlFiles.map((f) => [norm(pathOf(f)), onPhone(readFileSync(f, 'utf8'))]));
+  const seen = new Set(['/']);
+  for (const path of seen) {
+    for (const m of pages.get(path).matchAll(/<a\b[^>]*\shref="(\/[^"#?]*)/g)) {
+      if (pages.has(norm(m[1]))) seen.add(norm(m[1]));
+    }
+  }
+  const sitemap = new Set([...readFileSync(join(ROOT, 'sitemap.xml'), 'utf8').matchAll(/<loc>https:\/\/vettid\.org(\/[^<]*)<\/loc>/g)].map((m) => norm(m[1])));
+  for (const [path, src] of pages) {
+    const hidden = /<meta name="robots" content="[^"]*noindex/.test(src);
+    if (hidden && sitemap.has(path)) errors.push(`sitemap.xml: lists ${path}, which is noindex`);
+    if (hidden) continue;
+    if (!seen.has(path)) errors.push(`${path}: no link leads here from the home page (add it to scripts/nav-data.mjs, or mark it noindex)`);
+    if (!sitemap.has(path)) errors.push(`sitemap.xml: ${path} is missing`);
+  }
+}
+
 // 6. Header/nav chrome is styled ONLY in shared/nav.css — the one copy the
 // playbooks origin also loads. A redefinition anywhere else (site.css, a
 // page <style> block) is exactly how the two sections drift apart.
