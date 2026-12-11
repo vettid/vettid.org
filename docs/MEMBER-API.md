@@ -1799,9 +1799,11 @@ parent treats as done, and is not processed twice.
   "given_up"` with `given_up: {reason, error?, at}`), so that no later
   run mails the change even when only the marker's removal fails; a
   later run then writes the audit entry and removes the marker. The
-  entry's time is the decision's and its key is derived from the change
-  (`ts_id` = `<at>#<hash of the member, vault and seq>`, a conditional
-  put), so it is written once however often that is retried.
+  entry's time is the decision's and its key is the event's and the
+  change's (`ts_id` = `<at>#name_change_not_mailed#<user_guid>#<seq>`,
+  a conditional put), so it is written once however often that is
+  retried. A decision kept without its time gets one first, written
+  only where none is yet, which every later run reads back.
 - **Email.** After an applied change the member is emailed with the
   system mailer: "The name on your VettID account was changed from …
   to … in your VettID app; your connections now see it. If this
@@ -3118,9 +3120,19 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   written, the owed entry keeps it (`done`), no run mails the alarm
   again, and it stays owed until the check has written the record. Of
   a partial record (mailed, not yet audited) and what the entry keeps,
-  the further outcome counts. The check removes an owed entry only
+  the further outcome counts. Where neither keeps an audited outcome, a
+  row that still names the alarm and is settled (`emailed_at`: mailed;
+  `handled_at`: not mailed) is the outcome, audited: a run settles the
+  row only after the audit. The check removes an owed entry only
   under the vault's lock, after a fresh read shows a record that covers
-  the outcome; with none, the entry stays and counts as waiting. Lost
+  the outcome (writing it from the entry or the row first); with none,
+  or when the removal fails, the entry stays and counts as waiting. An
+  owed entry whose alarm is 7 days old (`alarm.at`; a missing or odd
+  time counts as old) is never mailed from again: the record that says
+  it was settled lives 30 days, so an entry whose removal kept failing
+  cannot outlive it and send the email twice. Such an entry is released
+  once a record or its row shows the outcome; else it stays, is logged
+  (`vault alarm owed too long`) and keeps the waiting alarm on. Lost
   is only an alarm that a newer one replaced before any run owed it:
   every stream record of it failed first (the ratelimits table refusing
   that write for the stream's tries: alarm `stream-failures`) or expired

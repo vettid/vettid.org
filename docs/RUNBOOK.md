@@ -190,6 +190,12 @@ job below.
   stays), and a name change whose records expired unread and whose row went
   before the check came round. A name change's email whose record failed
   twice is sent again only at the member's next name change.
+- An owed alarm 7 days old is no longer mailed from (log line `vault alarm
+  owed too long`, with `vault_id` and `alarm_id`); it keeps the waiting alarm
+  on. If the audit log has a `vault.alarm_email` with that `alarm_id`, it was
+  settled: remove the attribute `<vault_id>#<alarm_id>` from the item
+  `vault-alarm-owed` (`REMOVE #e`, condition `attribute_exists(#e)`). If not,
+  tell the member by hand, then remove it.
 - A malformed marked row (an `alarm_id` that is not a ULID, a `seq` that is
   not a positive integer, a `vault_id` of another form) is never worked on,
   and keeps the waiting alarm on. Only a fault of the host writes one. Find
