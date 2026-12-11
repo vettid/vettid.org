@@ -1908,7 +1908,7 @@ describe('vault alarm mailer (VAULT-MESSAGING 0.9.0 §11.5)', () => {
       expect(text).not.toContain(VID);
       const [ptrDel, rowDel] = deletes();
       expect(rowDel).toMatchObject({ Key: { vault_id: VID }, ConditionExpression: '#s = :deleted AND attribute_not_exists(att_sweep_pending)', ExpressionAttributeValues: { ':deleted': 'deleted' } });
-      expect(ptrDel).toMatchObject({ Key: { vault_id: 'user#g1' }, ConditionExpression: 'current_vault_id = :id AND attribute_not_exists(enroll_live)', ExpressionAttributeValues: { ':id': VID } });
+      expect(ptrDel).toMatchObject({ Key: { vault_id: 'user#g1' }, ConditionExpression: 'current_vault_id = :id AND (attribute_not_exists(enroll_live) OR updated_at < :before)', ExpressionAttributeValues: { ':id': VID } });
       expect(audits()[0].detail).toMatchObject({ kind: 'vault_deleted', mailed: true });
     });
 

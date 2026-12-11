@@ -588,12 +588,16 @@ describe('the deletion notice', () => {
     expect(db.item('requests', `vdeleted#${VID}`)).toBeDefined();
   });
 
-  test('a pointer that also names a setup code stays: without it a live code would be void', async () => {
-    db.seed('vaults', { vault_id: 'user#g1', current_vault_id: VID, enroll_live: 'enroll#x' });
+  test.each([
+    ['a setup code issued 5 minutes ago may be live: the pointer stays', 5 * 60, true],
+    ['a setup code issued 11 minutes ago is over: the pointer goes', 11 * 60, false],
+  ])('%s', async (_n, age, stays) => {
+    const ptr = { vault_id: 'user#g1', current_vault_id: VID, enroll_live: 'enroll#x', updated_at: new Date((NOW - age) * 1000).toISOString() };
+    db.seed('vaults', ptr);
     db.write('vaults', deletion());
     expect(await ok('deletion')).toEqual({ runs: 1, gaveUp: 0 });
     expect(vault()).toBeUndefined();
-    expect(db.item('vaults', 'user#g1')).toEqual({ vault_id: 'user#g1', current_vault_id: VID, enroll_live: 'enroll#x' });
+    expect(db.item('vaults', 'user#g1')).toEqual(stays ? ptr : undefined);
   });
 
   test('a follow-up that fails past the stream\'s retries: the check removes the row, and counts it while it cannot', async () => {

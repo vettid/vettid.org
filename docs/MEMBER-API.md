@@ -3129,11 +3129,10 @@ Its own audit log goes with it, so the member is told by email.
   `vault.alarm_email` with `kind: vault_deleted`.
 - **Rows.** After the email (or when no member is found) the Lambda
   deletes the pointer row `user#<guid>` if it still names this vault and
-  (2.14.2) no setup code (`enroll_live`: without the row a live code is
-  void; the attribute is there from the member's first code on, also
-  after the code was used, so most pointer rows stay and name a vault
-  that is gone, which every reader takes as "no vault" and the next
-  enrollment replaces),
+  (2.14.2) no setup code that may be live (`enroll_live`, with the row
+  written in the last 10 minutes: without the row a live code is void; a
+  pointer kept for this names a vault that is gone, which every reader
+  takes as "no vault" and the next enrollment replaces),
   then the vault row (condition: `state = deleted` and, 2.7.1, no
   `att_sweep_pending`), so the member's next enrollment is a fresh one
   with a new `vault_id`. In this order (2.14.2) because a retry starts

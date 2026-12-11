@@ -53,13 +53,14 @@
  * on the lifecycle event `deleted` the parent records
  * `alarm = {kind: 'vault_deleted', ...}`. The vault's own audit log is gone,
  * so the member is emailed (no rate limit: one notice per deletion), then
- * the member's pointer row (if it still names this vault, and the member
- * never had a setup code) and the vault row (still `deleted`) are removed,
- * in this order: the vault row is what a retry starts from. The pointer row
- * also names the member's latest setup code (`enroll_live`), and without it
- * a live code is void; so a pointer with one stays, naming a vault that is
- * gone. Its readers take that as "no vault", and the next enrollment
- * replaces the name (lambda/member/vault.ts vaultForEnrollment).
+ * the member's pointer row (if it still names this vault) and the vault
+ * row (still `deleted`) are removed, in this order: the vault row is what a
+ * retry starts from. The pointer row also names the member's latest setup
+ * code (`enroll_live`), and without it a live code is void; so a pointer
+ * with a code stays if it was written while that code could still be live
+ * (POINTER_KEEP_S). It then names a vault that is gone: its readers take
+ * that as "no vault", and the next enrollment replaces the name
+ * (lambda/member/vault.ts vaultForEnrollment).
  *
  * Release A (VAULT-HOST-PROTOCOL 0.1.11, P15; MEMBER-API 2.7.1): the
  * parent's update that marks the row `deleted` also sets
@@ -91,6 +92,7 @@ import { ddb, env, table } from '../shared/aws';
 import { count } from '../shared/emf';
 import { JOBS, jobDone } from '../shared/job-done';
 import { sendMail } from '../shared/mail';
+import { ENROLL_CODE_TTL_S } from '../shared/enroll-code';
 import { vaultPointerKey } from '../shared/members';
 import { CHECK_AFTER_S, REFUSED_FOR_S, checkWaiting, waitedSeconds, withLock } from '../shared/pending-jobs';
 import { hit, peek } from '../shared/ratelimit';
@@ -106,6 +108,9 @@ const SENT_TTL_S = 30 * DAY_S;
 const countKey = (vaultId: string) => `vault-alarm-mail#${vaultId}`;
 const sentKey = (vaultId: string, alarmId: string) => `vault-alarm-sent#${vaultId}#${alarmId}`;
 const lockKey = (vaultId: string) => `vault-alarm-lock#${vaultId}`;
+
+/** A pointer naming a setup code is kept this long after it was last written: twice a code's life. */
+export const POINTER_KEEP_S = 2 * ENROLL_CODE_TTL_S;
 
 const VAULT_ID_RE = /^[0-9a-f]{32}$/;
 const ALARM_ID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -269,10 +274,10 @@ async function removeVaultRow(row: AlarmRow): Promise<boolean> {
 
 /**
  * After the deletion notice (§12.5): the member's pointer row goes if it
- * still names the vault and no setup code, then the vault row, or, while the attachment sweep
- * is pending, it is stamped handled and kept for the follow-up. The vault
- * row is last: until it goes or is stamped it is pending, and a failure
- * before that is retried.
+ * still names the vault and no setup code that could be live, then the
+ * vault row, or, while the attachment sweep is pending, it is stamped
+ * handled and kept for the follow-up. The vault row is last: until it goes
+ * or is stamped it is pending, and a failure before that is retried.
  */
 async function removeRows(row: AlarmRow, alarmId: string): Promise<void> {
   const vaultId = row.vault_id;
@@ -283,12 +288,13 @@ async function removeRows(row: AlarmRow, alarmId: string): Promise<void> {
         new DeleteCommand({
           TableName: table.vaults(),
           Key: { vault_id: vaultPointerKey(guid) },
-          ConditionExpression: 'current_vault_id = :id AND attribute_not_exists(enroll_live)',
-          ExpressionAttributeValues: { ':id': vaultId },
+          // Issuing a code writes updated_at too.
+          ConditionExpression: 'current_vault_id = :id AND (attribute_not_exists(enroll_live) OR updated_at < :before)',
+          ExpressionAttributeValues: { ':id': vaultId, ':before': new Date(Date.now() - POINTER_KEEP_S * 1000).toISOString() },
         }),
       );
     } catch (e) {
-      if (!isCcf(e)) throw e; // the pointer names another vault or a setup code, or is gone
+      if (!isCcf(e)) throw e; // the pointer names another vault or a setup code that may be live, or is gone
     }
   }
   if (!(await removeVaultRow(row))) await finish(vaultId, alarmId, 'handled_at');
