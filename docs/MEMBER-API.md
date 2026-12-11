@@ -1796,9 +1796,12 @@ parent treats as done, and is not processed twice.
   `reason`: `rejected` or `send_failed`, `error`: the error's name; at
   once, `no_address`, for a member row without one), and only then does
   the marker go. The decision is written first (`notice_pending:
-  "given_up"` with `given_up: {reason, error?}`), so that no later run
-  mails the change even when only the marker's removal fails; a later
-  run then writes the audit entry (at worst twice) and removes it.
+  "given_up"` with `given_up: {reason, error?, at}`), so that no later
+  run mails the change even when only the marker's removal fails; a
+  later run then writes the audit entry and removes the marker. The
+  entry's time is the decision's and its key is derived from the change
+  (`ts_id` = `<at>#<hash of the member, vault and seq>`, a conditional
+  put), so it is written once however often that is retried.
 - **Email.** After an applied change the member is emailed with the
   system mailer: "The name on your VettID account was changed from …
   to … in your VettID app; your connections now see it. If this
@@ -3113,7 +3116,11 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   under the lock, before it tries it or leaves it pending. When the
   record of what became of an alarm (`vault-alarm-sent#…`) cannot be
   written, the owed entry keeps it (`done`), no run mails the alarm
-  again, and it stays owed until the check has written the record. Lost
+  again, and it stays owed until the check has written the record. Of
+  a partial record (mailed, not yet audited) and what the entry keeps,
+  the further outcome counts. The check removes an owed entry only
+  under the vault's lock, after a fresh read shows a record that covers
+  the outcome; with none, the entry stays and counts as waiting. Lost
   is only an alarm that a newer one replaced before any run owed it:
   every stream record of it failed first (the ratelimits table refusing
   that write for the stream's tries: alarm `stream-failures`) or expired

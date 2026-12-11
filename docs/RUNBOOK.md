@@ -129,7 +129,7 @@ aws dynamodb put-item --table-name $RL --item "{\"key\":{\"S\":\"vault-alarm-sen
 aws dynamodb update-item $P --table-name $T --key "{\"vault_id\":{\"S\":\"$V\"}}" \
   --update-expression 'SET alarm.handled_at = :now REMOVE alarm_pending' --condition-expression 'alarm.alarm_id = :id AND alarm_pending = :t' \
   --expression-attribute-values "{\":now\":{\"N\":\"$NOW\"},\":id\":{\"S\":\"$A\"},\":t\":{\"BOOL\":true}}" &&
-echo suppressed || echo "NOT suppressed: look before trying again"
+echo suppressed || { echo "NOT suppressed: look before trying again" >&2; false; }
 ```
 
 Note each in the owner's log: such an alarm has no audit entry. For a
