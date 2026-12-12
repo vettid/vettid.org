@@ -30,17 +30,24 @@ changelog:
     change of a member in a vault (`mail-sent#name_change#<user_guid>#
     <vault_id>#<seq>`: `seq` counts per vault); a record past its
     `expires_at` is no record. A send is released only on a clear refusal
-    (SES answered 400 to 499); any other outcome is unknown, counted on
-    the record, and after 2 the email is finished unsent (`unknown_outcome`,
-    audited, alarm `mail-jobs-unknown-outcome`). The worker takes one
+    (SES answered 400 to 499) or when no connection was made; any other
+    outcome is unknown, counted on the record once per attempt, and after 2
+    the worker stops sending the email: it is not finished, audited or
+    deleted, and the message fails on to the DLQ (alarm
+    `mail-jobs-unknown-outcome`, RUNBOOK). An email SES accepted is recorded
+    as such before its audit, so an audit outage never sends it again. The
+    daily limit's slots are provisional until the send's outcome is known,
+    so concurrent warnings cannot be made `rate_limited` by reservations
+    that are given back. The worker takes one
     message per run (no time budget). The queue keeps a message 14 days;
     `mail-jobs-stuck` fires when messages have been queued for 6 hours
-    running, and `mail-jobs-retrying` looks at 20 minutes. The daily slot
+    with none deleted, and `mail-jobs-retrying` looks at 20 minutes. The daily slot
     is reserved last, after the member is read and the email built; a
-    slot that cannot be given back fails the message. Each email has one
-    audit entry, keyed by its identity (an entry written as not mailed is
-    replaced when the email is sent later; `member.name_change_mailed`
-    corrects a name email's); the age metric is from the message's own
+    slot that cannot be given back fails the message. Each email has at
+    most two audit entries, never rewritten: one not mailed, keyed by its
+    identity, and, if it is sent later, one that says mailed under its own
+    key at the send time (`member.name_change_mailed` for a name email);
+    the age metric is from the message's own
     `enqueued_at`. Names: a failed removal of the marker fails the run;
     a pending notice is queued from every path (the stream image before
     its age and live-row exits, the check's own source of members with a
@@ -1859,15 +1866,16 @@ parent treats as done, and is not processed twice.
   now see it. If this wasn't you, contact support." If a newer change
   has been applied by then, the old names are gone and the email says
   when the name was changed instead (the message's `changed_at`).
-  Refusals are not emailed (the app shows them). An email that is not
-  sent is audited as `member.name_change_not_mailed` (`vault_id`,
+  Refusals are not emailed (the app shows them). An email is audited as
+  `member.name_change_mailed`, or when not sent as `member.name_change_not_mailed` (`vault_id`,
   `seq`, `mailed: false`, `reason`: `no_member`, `no_address`,
-  `unknown_outcome` or `suppressed`, or in staging `rejected`), one entry
-  per email: keyed by the email's identity (`user_guid`, `vault_id`,
-  `seq`), whatever the number of messages or tries. If such an entry was
-  written and the email is sent by a later try, it is replaced by
-  `member.name_change_mailed` (`mailed: true`); a name email sent at the
-  first try writes none.
+  `suppressed`, or in staging `rejected`), one entry per email: keyed by
+  the email's identity (`user_guid`, `vault_id`, `seq`), whatever the
+  number of messages or tries. If such an entry was written and the email
+  is sent by a later try, a second entry `member.name_change_mailed`
+  (`mailed: true`, at the send time, under its own key) follows it; the
+  first stays. A name email sent at the first try writes the mailed entry
+  only.
 - **Audit:** `member.name_change` (`vault_id`, `seq`, the previous and
   the new names) or `member.name_change_refused` (`vault_id`, `seq`,
   `reason`), and (2.14.2) `member.name_change_not_mailed`, above (2.15.0:
@@ -3182,11 +3190,13 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   tried again. A deletion notice takes no slot.
 - **Audit:** `vault.alarm_email` (`vault_id`, `kind`, `alarm_id`,
   `mailed`; when not mailed, `reason`: `rate_limited`, `no_member`,
-  `unknown_outcome`, `suppressed` (RUNBOOK), or in staging `rejected`),
-  written by the worker, one per email: its key is the alarm's identity
-  (`vault_id`, `alarm_id`) and its time the alarm's own (the ULID's), not
-  the time of the queue, so duplicates and tries write one entry; an
-  entry written as not mailed is replaced when the email is sent later. Without a `user_guid` the event has no
+  `suppressed` (RUNBOOK), or in staging `rejected`),
+  written by the worker, at most two per email, never rewritten: a not
+  mailed entry is keyed by the alarm's identity (`vault_id`, `alarm_id`)
+  and its time is the alarm's own (the ULID's), not the time of the queue,
+  so duplicates and tries write one entry; an email sent later adds a
+  second entry (`mailed: true`) under its own key at the send time, which
+  corrects the first. Without a `user_guid` the event has no
   `subject` (2.14.2). An unknown kind is not audited: it fails into the
   DLQ, to be redriven after the deploy that knows it.
 - **Status.** `GET /api/vault/status` returns `alarm: {kind, at}` (the
@@ -3219,12 +3229,13 @@ duplicate, or a suppression written by hand, RUNBOOK); one claimed by a
 live attempt waits for its lease. The one duplicate: SES may have
 accepted an email whose send timed out, or whose record could not be
 written; then it is sent again after the lease. Only a clear refusal
-(SES answered with a status 400 to 499) releases the slot and the claim;
-any other failure, also an error with status 200 or 5xx, is an unknown
-outcome: both stay until the lease ends and the record counts it
-(`unknown_count`). After 2 unknown outcomes the email is not sent
-again: it is finished `done`, `mailed: false`, reason `unknown_outcome`,
-audited, with the metric `MailJobsUnknownOutcome` and its alarm. A
+(SES answered with a status 400 to 499) or a connection never made
+releases the slot and the claim; any other failure, also an error with
+status 200 or 5xx, is an unknown outcome: both stay until the lease ends
+and the next claim counts it once (`unknown_count`). After 2 unknown
+outcomes the worker stops sending the email and does not finish, audit or
+delete it: the message fails on to the DLQ, with the metric
+`MailJobsUnknownOutcome` and its alarm (RUNBOOK). A
 failed attempt backs the message off (1, 2, 4, 8, then 15 minutes);
 after 300 receives (about 3 days) it moves to `vettid-org-mail-jobs-dlq`
 (14 days from the message's first queue time) for an operator's

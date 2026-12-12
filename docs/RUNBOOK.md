@@ -86,8 +86,8 @@ they start and when they end; staging has the alarms without a recipient.
 | `mail-enqueue-failures` | A vault job could not queue a vault warning email (`mail not queued` in its log, with `type` and `vault_id`). The mark stays on the vault row (for a name change, on the member row): the stream tries again, then the 15-minute check. Look at the queue (`vettid-org-mail-jobs`) and the job's role. |
 | `mail-jobs-retrying` | A vault warning email has failed attempts for 30 minutes or more since it was queued (by the message's own `enqueued_at`): SES refusing or throttling, a table failing, or an email sent whose record could not be written (log `mail job failed`, with `type`, the ids and the error name). It is retried with a backoff for about 3 days, then moved to the DLQ. A failed attempt comes at most every 15 minutes, so the alarm looks at 20 minutes: it stays on while the email fails and is OK 20 minutes after the last such attempt. |
 | `mail-jobs-backlog` | The oldest message in `vettid-org-mail-jobs` has waited 30 minutes: the worker does not run or cannot keep up (its event source disabled, its concurrency at 0). Messages received 3 times or more are left out of this metric: those show in `mail-jobs-retrying`. |
-| `mail-jobs-stuck` | Messages (waiting, or being tried) have been in `vettid-org-mail-jobs` for 6 hours without the queue ever being empty: the worker is stopped (look at the event source, `list-event-source-mappings`, below) or every attempt fails (`mail-jobs-retrying`). **The deadline: a message expires from the queue 14 days after it was queued, unsent and with no trace in the DLQ.** Recover before then. |
-| `mail-jobs-unknown-outcome` | An email was finished unsent because SES gave no answer to two sends of it (log `mail job outcome unknown, not sent again`, with `type` and the ids; audit reason `unknown_outcome`). The member may have it twice, once or not at all: look at SES (`aws sesv2` send events, or the account's sending statistics around the times), and write to the member if in doubt. |
+| `mail-jobs-stuck` | Messages (waiting, or being tried) have been in `vettid-org-mail-jobs` for 6 hours with none deleted (a message deleted, or an empty queue, within the 6 hours keeps it quiet): the worker is stopped (look at the event source, `list-event-source-mappings`, below) or every attempt fails (`mail-jobs-retrying`). Messages are being queued and none deleted. Expected during the cutover while the worker is disabled on purpose (with `mail-jobs-backlog`). **The deadline: a message expires from the queue 14 days after it was queued, unsent and with no trace in the DLQ.** Recover before then. |
+| `mail-jobs-unknown-outcome` | An email has had SES give no answer to two sends of it, so the worker sends it no more (log `mail job outcome unknown, not sent again`, with `type` and the ids). It is not finished, audited or deleted: the message keeps failing until it is in the DLQ (`mail-jobs-dlq`). The member may have it twice, once or not at all: look at SES (`aws sesv2` send events, or the account's sending statistics around the times), then decide in the DLQ section below. |
 | `mail-jobs-dlq` | A vault warning email was tried for about 3 days and is in `vettid-org-mail-jobs-dlq`: not sent. Fix the cause, then redrive ("The mail-jobs DLQ", below). OK when the DLQ is empty. |
 | `stream-failures` | A stream job gave up on a record: the queue `vettid-org-stream-failures` holds a message. It emails once, however many follow. |
 | `vault-alarms-waiting`, `vault-names-waiting` | An email about a copied credential or a deleted vault, or a name change, has been waiting on a vault's row for more than half an hour: the stream did not handle it and neither could the 15-minute check; or a deleted vault's row should have been removed that long ago; or the check ran out of time before it had read the whole table (log `check: out of time`). OK when none is waiting. |
@@ -158,8 +158,15 @@ record (`mail-sent#...` in the ratelimits table: `state`, `unknown_count`,
 `member.name_change_not_mailed`/`member.name_change_mailed` for the ids)
 and at the SES evidence (the sending statistics around the times of the
 attempts, the account's event destination if one is set). Decide per
-message: redrive it (the worker sends it once, and not again after 2
-unknown outcomes), or suppress it first (above) when the member has had it.
+message: redrive it, or suppress it first (above) when the member has had
+it. A message whose record has `unknown_count` 2 is there because the
+worker stopped sending it (two unknown outcomes): a redrive alone only
+fails it again, with no email. If SES shows it was not delivered, clear the
+count (`REMOVE unknown_count` on its record; the worker then sends once
+more) and redrive; if the member has it, suppress it and redrive. The
+same check (record, audit entry, SES evidence) comes before any other
+contact with the member, for a message that expired at the source below as
+well as one in the DLQ.
 
 *The deadline.* A message moved to the DLQ keeps its first queue time:
 the DLQ keeps it 14 days from then, so about 11 days after it arrives.
@@ -199,17 +206,27 @@ waits for the deploy that knows it, then is redriven.
 
 **The first deploy of the mail-jobs queue** (staging only; production has
 no vaults). The order is: deploy with the worker's event source off,
-migrate, then enable the worker. 1. `cdk deploy VettidOrgDataStack` (the
-members table's `notice-index`), then `VettidOrgMemberApiStack
--c mailWorkerDisabled=true`: the queue and the worker exist, nothing is
-read from the queue. 2. Run `scripts/ops/mail-jobs-migrate.ts` (its header
+migrate, then enable the worker. Every `cdk` command here takes the
+staging context and profile: `-c stage=staging --profile vault-staging`
+(the stage defaults to production, which has no such stacks). 1. `cdk
+deploy VettidOrgDataStack -c stage=staging --profile vault-staging` (the
+members table's `notice-index`; it deploys before the member API, which
+depends on it), then `VettidOrgMemberApiStack -c stage=staging --profile
+vault-staging -c mailWorkerDisabled=true`: the queue and the worker exist,
+nothing is read from the queue, and `mail-jobs-backlog` and
+`mail-jobs-stuck` may fire while it stays so: expected. 2. Run
+`scripts/ops/mail-jobs-migrate.ts` (its header
 says how; first without `--apply`): it turns every old outcome (the
 `vault-alarm-sent#` records and an owed entry's own outcome) into the
 worker's `done` record, queues every alarm no outcome covers, removes only
 the entries it carried over, and queues the email of every member whose
 `name_change_applied.notice_pending` is still set. An alarm mailed or
-suppressed before is not mailed again. 3. Deploy `VettidOrgMemberApiStack`
-again without the flag: the worker's event source is on. Rows with a mark
+suppressed before is not mailed again. Each carried record gets the full 30
+days from the migration, and an outcome with no audit entry gets one (no
+email). The result must be clean (nothing failed, nothing busy; run it again
+until it is) before the worker is enabled. 3. Deploy `VettidOrgMemberApiStack`
+again without the flag (same context and profile): the worker's event
+source is on. Rows with a mark
 are handed off by the first 15-minute check by themselves; run the script
 again if its output says anything failed or busy.
 
@@ -258,8 +275,12 @@ job below.
 - The mail-jobs worker: an email whose attempts fail is retried for about 3
   days (`mail-jobs-retrying`), then waits in the DLQ (`mail-jobs-dlq`) until
   it is redriven. Sent twice only when SES accepted an email whose send
-  timed out, or whose record could not be written: it is sent again after
-  the 6-minute lease.
+  timed out: it is sent again after the 6-minute lease, at most twice in
+  all; after that the worker stops sending it and it waits in the DLQ for
+  a decision. An accepted email whose audit or record could not be written
+  is never sent again: a later delivery finishes the audit and record. An
+  audit has at most two entries per email, the later one correcting the
+  first (`#mailed` in its `ts_id`).
 - A malformed marked row (an `alarm_id` that is not a ULID, a `seq` that is
   not a positive integer, a `vault_id` of another form) is never worked on,
   and keeps the waiting alarm on. Only a fault of the host writes one. Find
