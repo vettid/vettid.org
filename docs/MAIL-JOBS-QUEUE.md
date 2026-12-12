@@ -25,7 +25,7 @@ vaults stream ──filter──▶ vault-alarms / vault-names  (the hand-off; f
                      SQS standard queue  vettid-org-mail-jobs  (SSE-SQS)
                               │ event source, batch size 1, partial batch responses
                               ▼
-                     mail-jobs worker: claim, read member, reserve, send, audit, record
+                     mail-jobs worker: claim, read member, read count, send, count, audit, record
                               │ after maxReceiveCount (about 3 days)
                               ▼
                      vettid-org-mail-jobs-dlq  (alarm at depth ≥ 1; operator redrive)
@@ -143,48 +143,53 @@ The worker, per message:
 2. **Read the member and build the email** (no member, or no address:
    audited as not mailed, `done`; a failed read is retried). Before it: a
    record that says SES accepted the email (`accepted_at`) is only finished
-   (slot consumed, audit, `done`), never sent again; and an email that has
-   had 2 unknown outcomes already is not sent: no `done`, no audit, nothing
-   deleted; the claim is released and the message fails, on every delivery,
-   until it reaches the DLQ (below). No slot has been taken yet.
-3. **Reserve the daily slot** (alarm emails, 4 per vault per UTC day),
-   last, only under the claim, by the UTC day of this attempt (a retry on
-   the next day reserves that day's slot, and the earlier day's, if kept,
-   expires with its item): `ADD ids :id` on `vault-alarm-mail#<vault>#<day>`,
-   condition `attribute_not_exists(ids) OR size(ids) < :max OR contains(ids,
-   :id)`. A reservation is provisional until the send's outcome is known;
-   only a slot consumed (`ADD consumed :id`: SES accepted the email, or the
-   outcome is unknown) counts toward the day being final. Refused with 4
-   consumed: audited as not mailed, recorded `done` with reason
-   `rate_limited` (conditional on `by = :me`), message deleted. Refused with
-   fewer than 4 consumed (the day is full of reservations whose sends are
-   not settled, which may give theirs back): not final; the claim is
-   released and the message retried, so five concurrent warnings cannot
-   finalize one as `rate_limited` while four are refused by SES. A send that
-   SES answered with a client error (HTTP status 400 to 499), or that never
-   made a connection (name resolution, a refused connection, a TLS
-   handshake failure, a reset while connecting) cannot have reached SES: it
-   releases the slot (`DELETE ids :id`) and the claim (lease ended), and
-   the attempt's marker; a slot that cannot be released fails the message
-   (retried) and the claim is released all the same. Any other result (a
-   timeout or reset after the request was written, no status; also an SDK
-   error that carries a 2xx status, as a response that could not be read
-   does, or a 5xx) is an unknown outcome: the marker, the slot (consumed)
-   and the claim stay, so the retry waits for the lease and finds its own
-   slot (`contains(ids, :one)` lets it in on the same day though the day is
-   full). Claiming first matters: a
-   duplicate that arrives on a later day finds `done` and never reaches the
-   count, so it cannot write over a record of a sent email.
+   (audit, `done`), never sent again; a record that says SES refused it for
+   good (`refused`, staging only, section 5) is only finished too; an email
+   that has had 2 unknown outcomes already is not sent: no `done`, no
+   audit, nothing deleted; the claim is released and the message fails, on
+   every delivery, until it reaches the DLQ (below). After one unknown
+   outcome the email waits for its late try (below).
+3. **Check the vault's daily count** (alarm emails, 4 per vault per UTC
+   day), last before the send, only under the claim, for the UTC day of
+   this attempt: a consistent `GetItem` of `vault-alarm-mail#<vault>#<day>`
+   (`sent_count`). At 4 or more: audited as not mailed, recorded `done`
+   with reason `rate_limited` (conditional on `by = :me`), message deleted.
+   Nothing is reserved: the count is only read here. A failed read fails
+   the message (retried). Claiming first matters: a duplicate that arrives
+   on a later day finds `done` and never reaches the count.
 4. **Send** through SES, with the worker's own SES client: `maxAttempts`
    1, so no send is repeated inside the SDK. Just before it the attempt's id
-   is written to the record as its marker (`attempt_by`, with `slot_day`),
-   so that an attempt that dies, times out or loses its answer is known.
+   is written to the record as its marker (`attempt_by`), so that an
+   attempt that dies, times out or loses its answer is known. A send that
+   SES answered with a client error (HTTP status 400 to 499), or whose
+   request was never written, cannot have reached SES: the claim (lease
+   ended) and the marker go, and the message is retried with the backoff.
+   "Never written" is: no connection was made (name resolution, a refused
+   or unreachable host, the SDK's connection timeout), or the failure came
+   before the TLS handshake ended (a TLS or protocol error, a reset, a
+   timeout while connecting). The worker's SES client has an https agent
+   (`SentPhaseAgent`, lambda/shared/mail.ts) that marks each request's
+   error with whether the TLS connection was established when it was
+   raised; no byte of the request leaves before that. The same kinds of
+   error raised after the handshake (while the request is written or the
+   answer read), an error with no mark, an SDK error that carries a 2xx
+   status (an answer that could not be read) and a 5xx are an unknown
+   outcome: the marker and the claim stay, so the retry waits for the
+   lease and the next claim counts it.
 5. **Record the accept** when SES says it took the email: `mailed: true`,
    `accepted_at` (the send time), the marker removed, conditional on `by =
-   :me` (3 tries). The slot is consumed. Only then the audit: an audit
+   :me` (3 tries). Then, for an alarm email that counts, the vault's daily
+   count goes up by one: `ADD #n :one` (`#n` = `sent_count`, with
+   `expires_at` set if absent), also when the accept could not be recorded
+   (SES has the email). Tried once: a failure is logged (`mail job daily
+   count not raised`) and the count stays one short; the email is not held
+   back for it, and no retry counts it again. Only then the audit: an audit
    outage after an accept leaves a record that says accepted, so every
    later delivery only finishes the audit and the record, and SES is
    called once.
+   A staging refusal (section 5) is recorded the same way first (`refused`,
+   the marker removed), then audited: a retry after an audit outage only
+   finishes the audit, and no unknown outcome is counted.
 6. **Audit**, at most two entries per email, never rewritten (the table is
    append-only). A not-mailed entry has `ts_id` `<time>#mail#<kind>#<id>`,
    the time being the email's own (the alarm's ULID time; the change's
@@ -204,25 +209,46 @@ The worker, per message:
 
 The window: SES has no idempotency key, and a send and a DynamoDB write
 cannot be one transaction. The main trigger is a **SES call that times out
-after SES may already have accepted the email**: the worker cannot tell, so
-the message fails and is sent again after the lease. A crash between steps 3
-and 5, a failed audit (step 4), or step 5 failing three times, has the same
-effect. That is the only
-window, and the minimum for a design that must not lose an email: not
-sending again after an unknown outcome loses the email whenever the send in
-fact failed. It is bounded: the next claim over an unresolved marker counts
-one unknown outcome (`unknown_count`), once per attempt id (the count and
-the marker's removal are one conditional write, so a repeated write cannot
-count it twice, and an attempt that died before writing anything after its
-send is still counted). At 2 the worker stops sending: it does not give
-up, finish, audit or delete. The message keeps failing (the claim
-released, the metric `MailJobsUnknownOutcome` and its alarm) until it
-reaches the DLQ, where the operator checks the record, the audit and SES
-(RUNBOOK) and decides: a redrive after clearing `unknown_count` sends once
-more, or the email is suppressed. A third try on its own would only add
-duplicates. The claim closes the window a standard queue would add: two
-deliveries of one message, or two messages for one event (stream retries,
-the sweep), running at once.
+after its request was written**, when SES may already have accepted the
+email: the worker cannot tell, so the message fails. A crash between the
+marker and the record of the accept, or step 5 failing three times, has
+the same effect. That is the only window, and the minimum for a design that
+must not lose an email: not sending again after an unknown outcome loses
+the email whenever the send in fact failed. It is bounded: the next claim
+over an unresolved marker counts one unknown outcome (`unknown_count`, and
+its time `unknown_at`), once per attempt id (the count and the marker's
+removal are one conditional write, so a repeated write cannot count it
+twice, and an attempt that died before writing anything after its send is
+still counted).
+
+**The late try.** After one unknown outcome the email is sent once more,
+no sooner than 3 hours (`MAIL_JOBS_LATE_TRY_S`) after the outcome was
+counted: until then each delivery releases its claim and sets the
+message's visibility to the time left. A short SES outage is over by then,
+so it does not need the operator. At 2 unknown outcomes the worker stops
+sending: it does not give up, finish, audit or delete. The message keeps
+failing (the claim released, the metric `MailJobsUnknownOutcome` and its
+alarm) until it reaches the DLQ, where the operator checks the record, the
+audit and SES (RUNBOOK) and decides: a redrive after setting
+`unknown_count` to 1 sends once more, or the email is suppressed. So an
+email is sent at most twice on its own (one duplicate at most, the bound
+this window has always had): the late try is the second send, not a third.
+One late send per event, however many messages and deliveries it has: the
+count is on the email's record, every send needs the claim and writes its
+marker first, and the claim after the late send counts that send's marker
+(2) before anything else, so no other send can follow. A third try on its
+own would only add duplicates. The claim closes the window a standard
+queue would add: two deliveries of one message, or two messages for one
+event (stream retries, the sweep), running at once.
+
+**The daily limit's residual.** The count holds the sends SES accepted and
+nothing else: no reservation, no provisional state, nothing to give back.
+A send that failed, or whose outcome is unknown, does not touch it.
+Warnings sent at the same time for one vault all read the count before
+any of them raises it, so they can let a fifth email (or more, one per
+warning in flight) go out that day; the owner accepted this for the
+simpler rule. In exchange a warning is never lost, nor held back, because
+of the limit's bookkeeping.
 
 ## 4. No loss
 
@@ -247,22 +273,26 @@ alarms (the hand-off's errors, `MailEnqueueFailures`, the waiting alarm).
 The owed item covered this case; it is dropped.
 
 **Queue → send.**
-- The worker's timeout is 60 seconds and its event source's batch size is
+- The worker's timeout is 90 seconds and its event source's batch size is
   1: no message is "not started", no receive is spent while another
   message is worked, and one run is one message's calls.
 - Every AWS call has a deadline that covers the whole call, response body
   included (an `AbortSignal` per call, beside `AWS_REQUEST_TIMEOUT_MS`): 4
-  seconds in the worker (`MAIL_CALL_DEADLINE_MS`), at most 12 calls per
-  message (the longest path: the claim, the count of an earlier attempt,
-  the member, the slot, the attempt's marker, the send, the record of the
-  accept, the slot's consumption, the audit, the record's 3 tries), so 12 ×
-  4 = 48 seconds stays inside the 60-second timeout; in the
+  seconds in the worker (`MAIL_CALL_DEADLINE_MS`), at most 16 calls per
+  message (`MAIL_JOBS_CALLS_PER_MESSAGE`; the longest path, every write
+  retry and the visibility call counted: the claim, the read after a
+  refused claim, the claim of an expired record, the member, the daily
+  count, the attempt's marker, the send, the record of the accept's 3
+  tries, the count's raise, the audit, the record's 3 tries, and the
+  visibility after they all failed), so 16 × 4 = 64 seconds stays 26
+  seconds inside the 90-second timeout (a test drives that path and counts
+  its calls); in the
   hand-offs, `AWS_CALL_DEADLINE_MS` on their clients
   (lambda/shared/deadline.ts), 10 seconds: it ends a call that hangs, its
   body included; it does not bound the run, whose calls are more than the
   timeout allows at that length. A run that Lambda ends leaves its mark
   (and, for names, its lock expires), so it is tried again.
-- Visibility timeout 6 minutes (six times the function timeout); the claim's
+- Visibility timeout 9 minutes (six times the function timeout); the claim's
   lease is the same.
 - Partial batch responses: one failing message does not return the batch.
 - A failed attempt backs the message off: visibility 1, 2, 4, 8, then 15
@@ -316,7 +346,8 @@ Each alarm and name change is its own message; messages need no order.
   when the maximum reaches 30 minutes. This is needed because
   `ApproximateAgeOfOldestMessage` leaves out messages received 3 or more
   times. The metric has a datapoint only when an attempt fails, and the
-  longest backoff is 15 minutes, so the alarm looks at 4 five-minute
+  longest backoff is 15 minutes (3 hours while an email waits for its late
+  try, section 3), so the alarm looks at 4 five-minute
   periods (20 minutes) and fires on 1 of them, so that it does not flap
   between attempts. That queue metric gets an alarm too (over 30 minutes),
   for a worker that does not run at all.
@@ -330,7 +361,10 @@ Each alarm and name change is its own message; messages need no order.
   idle queue is fine. It is expected while the worker is disabled on
   purpose (the cutover).
 - `mail-jobs-unknown-outcome`: `MailJobsUnknownOutcome`, at 1 in an hour
-  (section 3).
+  (section 3): an email had two unknown outcomes and is sent no more. Its
+  delivery is uncertain, never called unsent: the alarm, like
+  `mail-jobs-dlq`, points to the DLQ and the evidence check (record, audit
+  log, SES) in the RUNBOOK.
 - `MailEnqueueFailures` from the hand-off when SendMessage fails, alarm at ≥
   1 in 15 minutes; the hand-off error alarms, `stream-failures` and the
   IteratorAge alarms (section 4).
@@ -359,7 +393,9 @@ retried: it shows in `MailJobsRetrying`, not in the queue's age metric.
 - RUNBOOK: the owed-alarm sections, the 7-day step, and "what can still be
   lost" are rewritten. A suppression becomes a conditional write by hand
   of the record `done` with `mailed: false`, reason `suppressed` (allowed
-  when the record is absent, or `sending` with an expired lease), then
+  when the record is absent, or `sending` with an expired lease and no
+  `accepted_at`: an email SES accepted went out, and its audit is finished
+  by a redrive instead), then
   letting the message arrive (or redriving it from the DLQ): the worker
   deletes it and writes the one audit entry (step 1 of section 3). The
   snippet writes no audit itself.
@@ -391,7 +427,8 @@ Production has no vaults yet. On staging, at deploy:
 - rows with a mark set are handed off by the first sweep;
 - the first deploy has the worker's event source **disabled**
   (`-c mailWorkerDisabled=true`); the migration runs; a plain deploy then
-  enables it. The order is migrate, then enable the worker: nothing is read
+  enables it. The order is migrate, check the worker's role with the IAM
+  policy simulator (section 12), then enable the worker: nothing is read
   from the queue before the old outcomes are the worker's records. (The
   hand-off does not check the old records: it has no right to read them and
   would carry that code for a one-time cut-over.)
@@ -399,7 +436,8 @@ Production has no vaults yet. On staging, at deploy:
   `done` records: every old `vault-alarm-sent#` record (mailed, not mailed,
   suppressed) and an owed entry's own `done` outcome, written only where
   the worker has no record. An alarm that was mailed or suppressed before
-  is therefore not queued, nor mailed, again;
+  is therefore not queued, nor mailed, again. Its dry run (the default)
+  writes nothing at all, however often it runs;
 - then it queues one message per owed alarm no outcome covers, and removes
   only the entries it migrated (carried over or queued), each conditional
   on still being the same alarm; an entry that failed stays. `user_guid`
@@ -410,8 +448,11 @@ Production has no vaults yet. On staging, at deploy:
   queues the rest, with the job's own code (audit if not audited, queue,
   remove the marker, under the member's lock). Notices set before the index
   existed carry no index attributes: the script finds them by a scan, once.
-  An old outcome that was not audited is carried over without an audit
-  entry (the old writer retried its audit until it was written).
+  An old outcome that was not audited gets its audit entry (the worker's
+  own keys and times, so a second run writes none; no email). The owed
+  item is read first, so that entry carries the member and the alarm's
+  kind when an owed entry names the alarm (`unknown` and no member
+  otherwise).
 
 ## 12. Size, risk, grants and tests
 
@@ -431,7 +472,12 @@ resource on every stage, since a sandbox names the recipients' too, and the
 `name_change_applied`, and only a request that names attributes (`Null`
 condition false; its reads project them), `PutItem` on audit, and on the ratelimits table `GetItem` and
 `UpdateItem` on the leading keys `mail-sent#*` (every write of a record is
-an update) and `UpdateItem` on `vault-alarm-mail#*`.
+an update), and `GetItem` and `UpdateItem` on `vault-alarm-mail#*` (the
+daily count: read before a send, one `ADD` after an accept).
+`scripts/ops/mail-jobs-iam-check.ts` runs the IAM policy simulator
+(`iam:SimulatePrincipalPolicy`) on the deployed role for every call the
+worker makes, with its resource and condition keys, and for a few it must
+never make; the RUNBOOK's cutover runs it before the worker is enabled.
 
 **Tests:**
 - no loss: SendMessage fails, so the mark stays; the sweep queues it once
@@ -440,36 +486,60 @@ an update) and `UpdateItem` on `vault-alarm-mail#*`.
   change: the next hand-off queues the older notice first; both emails go;
 - no loss: the row is replaced right after the hand-off: the first alarm's
   email still goes;
-- one window: SES times out after accepting: one more send and no more;
-  two deliveries at once: one email; a lease held elsewhere: the visibility
-  is set to its remainder;
+- one window: SES times out after accepting: one more send, 3 hours later,
+  and no more; at most one late send per event, also with two messages of
+  it at once; a short outage needs no operator; two deliveries at once:
+  one email; a lease held elsewhere: the visibility is set to its
+  remainder;
 - the order: a duplicate on a later day finds `done` and touches no count;
-  a refused slot is recorded `rate_limited` under the claim;
-- the daily slot: reserved before the send, released when it fails, and a
-  fifth alarm that day is not mailed;
+- the daily count: only accepted sends count (a refusal and an unknown
+  outcome do not); a fifth alarm that day is `rate_limited`; deletion
+  notices and name emails are not counted; a count that cannot be raised
+  holds nothing back; concurrent warnings can pass the limit (the
+  residual, tested as such);
 - suppression: a hand-written `done` is respected and audited once; it is
-  refused while a live lease is held;
+  refused while a live lease is held, and over a record with
+  `accepted_at`;
 - staging: a sandbox refusal is given up at once with the setting on, and
-  retried with it off; an unknown kind reaches the DLQ unaudited; a failed
-  member read is retried, not recorded as no member;
+  retried with it off; it is on the record before its audit, so two audit
+  failures leave no unknown count and the audit is written once it
+  recovers; an unknown kind reaches the DLQ unaudited; a failed member
+  read is retried, not recorded as no member;
 - the names hand-off queues a pending notice even when the live row is
   replaced or gone;
 - retries: a refusal backs off and reaches the DLQ after maxReceiveCount;
   `MailJobsRetrying` carries the age; a malformed body fails until the DLQ;
-- batch size 1 and the call deadlines' sum inside the timeout (the
-  stack test);
+- batch size 1 and the call deadlines' sum inside the timeout with a
+  margin (the stack test); the longest path makes exactly that many calls
+  (the worker test);
 - the email is one alarm of a vault or one change in a vault: a done
   record of an old vault's change 1 does not swallow the new vault's;
   an expired record is claimed afresh;
-- only a clear refusal or a connection that was never made releases: 200,
-  500, no status, a timeout and a reset after the write keep the marker, the
-  claim and the slot; 400 and ENOTFOUND release; two unknown outcomes stop
+- only a clear refusal or a request never written releases: 200, 500, no
+  status, a timeout, a reset after the write, and a TLS or protocol error
+  after the handshake (or with no mark) keep the marker and the claim; 400,
+  ENOTFOUND, a refused connection, the connection timeout and a TLS error
+  before the handshake ended release; real local servers through the real
+  SES client and agent show EPROTO before the handshake as not sent and a
+  TLS error while the answer is read as unknown; two unknown outcomes stop
   the sending, write no `done` and no audit, and fail every delivery; an
-  attempt is counted once, also when its count's response is lost;
-- an audit outage after the accept: exactly one SES call;
+  attempt is counted once, also when its count's response is lost or the
+  SDK retries it;
+- an audit outage after the accept: exactly one SES call, counted once;
 - five concurrent warnings, four refused by SES: none is `rate_limited`;
-- the slot is last: failed member reads take none, a missing member
-  releases none;
+- the count is read last: failed member reads read none, a missing member
+  none;
+- the worker's DynamoDB calls (claim, record, attempt marker, accept,
+  done, daily count, audit append, member read) run against DynamoDB Local
+  (a service container in CI; test/lambda/ddb-local.ts), and every
+  UpdateExpression the worker sends runs there at least once, so a
+  reserved word left unaliased, an unused value or a malformed expression
+  fails a test; failures are injected only where DynamoDB Local cannot
+  make them;
+- the migration's dry run writes nothing, however often it runs; an old
+  outcome is audited with the owed entry's member and kind;
+- the IAM check covers every action the worker is granted, with the
+  stage's names, and fails on a deny;
 - at most two audit entries per email, the first never rewritten, the
   second under `#mailed`; the abort signal goes to the audit's write;
 - the names sweep: a pending notice with no vault row is found by the

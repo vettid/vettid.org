@@ -77,6 +77,7 @@ describe('its write, as DynamoDB evaluates it', () => {
   test.each([
     ['an attempt holds a live lease', { state: 'sending', lease_until: NOW + 300, by: 'x' }],
     ['the email was sent', { state: 'done', mailed: true }],
+    ['SES accepted the email and only its audit is left (a lease that is over)', { state: 'sending', lease_until: NOW - 1, by: 'x', mailed: true, accepted_at: '2026-12-10T12:00:00.000Z' }],
   ])('refused while %s', async (_n, rec) => {
     db.seed('rl', { key: KEY, ...rec });
     await expect(write()).rejects.toMatchObject({ name: 'ConditionalCheckFailedException' });

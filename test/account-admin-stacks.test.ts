@@ -531,7 +531,7 @@ describe('VettidOrgMemberApiStack', () => {
     expect(on('VaultAlarmMailer')).toEqual([]);
     expect(on('MailJobsWorker')).toEqual([
       [['dynamodb:GetItem', 'dynamodb:UpdateItem'], ['mail-sent#*']],
-      [['dynamodb:UpdateItem'], ['vault-alarm-mail#*']],
+      [['dynamodb:GetItem', 'dynamodb:UpdateItem'], ['vault-alarm-mail#*']], // the daily count: read before a send, one ADD after an accept
     ]);
     expect(on('VaultNamesJob')).toEqual([[['dynamodb:PutItem', 'dynamodb:DeleteItem'], ['vault-name-lock#*']]]);
     expect(on('VaultNoticeJob')).toEqual([

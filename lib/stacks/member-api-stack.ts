@@ -613,9 +613,9 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     // The key is named too (a read of an item by key names it); the request must name attributes at all (`Null` false).
     tableGrant(this, config, worker, 'members', ['GetItem'], { attributes: ['user_guid', ...MEMBER_FIELDS.split(', ')], requireAttributes: true });
     g(worker, 'audit', ['PutItem']);
-    // The claim and record of each email (every write of them is an update), and the vaults' daily alarm count.
+    // The claim and record of each email (every write of them is an update), and the vaults' daily alarm count (read before a send, one ADD after SES accepted).
     tableGrant(this, config, worker, 'ratelimits', ['GetItem', 'UpdateItem'], { leadingKeys: ['mail-sent#*'] });
-    tableGrant(this, config, worker, 'ratelimits', ['UpdateItem'], { leadingKeys: ['vault-alarm-mail#*'] });
+    tableGrant(this, config, worker, 'ratelimits', ['GetItem', 'UpdateItem'], { leadingKeys: ['vault-alarm-mail#*'] });
     // Mail from the configured sender only: any identity (a stage in the SES sandbox names the recipients' too), and that From address, on every stage.
     worker.addToRolePolicy(new iam.PolicyStatement({
       actions: ['ses:SendEmail'],
@@ -648,11 +648,11 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       }));
     const fiveMinutes = cdk.Duration.minutes(5);
     mailAlarm('MailJobsDlqAlarm', 'mail-jobs-dlq', mailDlq.metricApproximateNumberOfMessagesVisible({ statistic: 'Maximum', period: fiveMinutes }), 1,
-      'A vault warning email (a copied credential, a deleted vault, a changed name) was tried for about 3 days and is in the DLQ: not sent. Fix the cause, then redrive the DLQ (RUNBOOK "Background jobs"). OK when the DLQ is empty.');
+      'A vault warning email (a copied credential, a deleted vault, a changed name) was tried for about 3 days and is in the DLQ, not finished. It may not have gone out, or, when an attempt had an unknown outcome, it may have: check its record, the audit log and the SES evidence before a redrive (RUNBOOK "The mail-jobs DLQ"). OK when the DLQ is empty.');
     mailAlarm('MailJobsRetrying', 'mail-jobs-retrying', new cloudwatch.Metric({ namespace: 'VettID/MemberApi', metricName: 'MailJobsRetrying', statistic: 'Maximum', period: fiveMinutes }), 1800,
-      'MailJobsRetrying: a vault warning email has failed attempts for 30 minutes or more since it was queued (SES refusing or throttling, a table write failing, an email sent whose record could not be written). It is retried for about 3 days, then goes to the DLQ (RUNBOOK "Background jobs"). A failed attempt comes at most every 15 minutes (the longest backoff step), so the alarm looks at 4 five-minute periods and fires on 1 of them: it stays on while the email is retried and is OK 20 minutes after the last failed attempt of such an age.', { periods: 4, datapoints: 1 });
+      'MailJobsRetrying: a vault warning email has failed attempts for 30 minutes or more since it was queued (SES refusing or throttling, a table write failing, an email sent whose record could not be written, a send whose outcome is unknown waiting for its one late try). It is retried for about 3 days, then goes to the DLQ, where its record and the SES evidence are checked (RUNBOOK "The mail-jobs DLQ"). A failed attempt comes at most every 15 minutes (the longest backoff step), so the alarm looks at 4 five-minute periods and fires on 1 of them: it stays on while the email is retried and is OK 20 minutes after the last failed attempt of such an age.', { periods: 4, datapoints: 1 });
     mailAlarm('MailJobsBacklog', 'mail-jobs-backlog', mailQueue.metricApproximateAgeOfOldestMessage({ statistic: 'Maximum', period: fiveMinutes }), 1800,
-      'The oldest vault warning email in the queue has waited 30 minutes: the worker is not running or not keeping up (this metric leaves out messages received 3 times or more: those are in mail-jobs-retrying) (RUNBOOK "Background jobs").');
+      'The oldest vault warning email in the queue has waited 30 minutes: the worker is not running or not keeping up, or an email whose send had an unknown outcome waits 3 hours for its one late try (log "mail job outcome unknown, sent once more later"). This metric leaves out messages received 3 times or more: those are in mail-jobs-retrying (RUNBOOK "Background jobs").');
     // No progress: messages in the queue (waiting or in flight) and not one deleted, for 6 hours running. A stopped worker leaves messages visible and deletes none; a worker that runs and fails every attempt leaves them in flight and deletes none; steady traffic deletes some in every period, so this stays quiet. Long before the queue's 14-day retention could drop a message. A queue with no data in a period reads as 0 (FILL).
     mailAlarm('MailJobsStuck', 'mail-jobs-stuck', new cloudwatch.MathExpression({
       expression: 'IF(FILL(v, 0) + FILL(n, 0) > 0 AND FILL(d, 0) == 0, 1, 0)',
@@ -665,7 +665,7 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
       label: 'MailJobsNoProgress',
     }), 1, 'MailJobs: vault warning emails have been in the queue (waiting or being retried) for 6 hours with none deleted: the worker is stopped or every attempt fails. A message expires from the queue 14 days after it was queued: recover before then (RUNBOOK "Background jobs"). Expected while the worker is disabled on purpose. OK when a message was deleted, or the queue was empty, within the last 6 hours.', { periods: 72, datapoints: 72 });
     mailAlarm('MailJobsUnknownOutcome', 'mail-jobs-unknown-outcome', new cloudwatch.Metric({ namespace: 'VettID/MemberApi', metricName: 'MailJobsUnknownOutcome', statistic: 'Sum', period: cdk.Duration.hours(1) }), 1,
-      'MailJobsUnknownOutcome: SES gave no answer to two sends of one vault warning email, so it was finished unsent (audited with reason unknown_outcome): the member may have it twice, once or not at all. Look at the SES evidence and write to the member if needed (RUNBOOK "Background jobs").');
+      'MailJobsUnknownOutcome: SES gave no answer to two sends of one vault warning email (the second 3 hours after the first), so the worker sends it no more. Its delivery is uncertain: the member may have it twice, once or not at all. It is not finished, audited or deleted; the message keeps failing until it is in the DLQ (mail-jobs-dlq). Check its record, the audit log and the SES evidence, then decide there (RUNBOOK "The mail-jobs DLQ").');
     mailAlarm('MailEnqueueFailures', 'mail-enqueue-failures', new cloudwatch.Metric({ namespace: 'VettID/MemberApi', metricName: 'MailEnqueueFailures', statistic: 'Sum', period: cdk.Duration.minutes(15) }), 1,
       'MailEnqueueFailures: a stream job could not queue a vault warning email. The mark stays on the vault row; the stream retries, then the 15-minute sweep (RUNBOOK "Background jobs").');
     mailAlarm('MailJobsWorkerErrors', 'job-errors-mail-jobs', new cloudwatch.MathExpression({

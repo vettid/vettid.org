@@ -3,21 +3,22 @@
  * emails that the stream jobs queue, one message per email.
  *
  * Per message: claim its record in the ratelimits table (a lease, by a
- * token of this attempt), read the member and build the email, reserve the
- * vault's daily slot (alarm emails), send, audit, and mark the record done. A record found done ends the
- * message (a suppression by hand is audited here, once). A message that
- * fails is retried with a backoff from its receive count, for about 3
+ * token of this attempt), read the member and build the email, check the
+ * vault's daily count (alarm emails), send, count the send once SES has
+ * accepted it, audit, and mark the record done. A record found done ends
+ * the message (a suppression by hand is audited here, once). A message
+ * that fails is retried with a backoff from its receive count, for about 3
  * days; then it is in the DLQ, for an operator's redrive.
  *
  * Once only, but for one window: an SES call that times out after SES may
  * already have accepted the email (or a run that ends between the send and
- * the record) is sent again after the claim's lease, at most
- * MAIL_JOBS_UNKNOWN_MAX times; then the worker stops sending it and the
- * message fails on to the DLQ (not finished, not audited, not deleted;
- * counted, with an alarm). Nothing else sends
- * twice: two deliveries of one message, or two messages of one event, meet
- * at the claim. An email is one alarm of a vault, or one change of a member
- * in a vault (`seq` counts per vault).
+ * the record) is an unknown outcome. The email is sent once more, no
+ * sooner than MAIL_JOBS_LATE_TRY_S after it, and never after a second one
+ * (MAIL_JOBS_UNKNOWN_MAX): then the message fails on to the DLQ (not
+ * finished, not audited, not deleted; counted, with an alarm). Nothing
+ * else sends twice: two deliveries of one message, or two messages of one
+ * event, meet at the claim. An email is one alarm of a vault, or one change
+ * of a member in a vault (`seq` counts per vault).
  *
  * Never logged: a message's body, an address, a name. Logs carry the
  * message's type and ids and an error's name.
@@ -31,9 +32,10 @@ import { audit } from '../shared/audit';
 import { ddb, env, requestTimeout, table } from '../shared/aws';
 import { within as withinMs } from '../shared/deadline';
 import { count } from '../shared/emf';
-import { sendMail } from '../shared/mail';
+import { SentPhaseAgent, sendMail } from '../shared/mail';
 import {
   MAIL_JOBS_BACKOFF_S,
+  MAIL_JOBS_LATE_TRY_S,
   MAIL_JOBS_UNKNOWN_MAX,
   MAIL_JOBS_VISIBILITY_S,
   MAX_MAILS_PER_DAY,
@@ -49,13 +51,16 @@ import {
 import type { MemberItem } from '../shared/model';
 
 /** One try per send: the SDK must not send an email again by itself. */
-const sesOnce = new SESv2Client({ ...requestTimeout(), maxAttempts: 1 });
+/** Its agent marks an error raised before the request was written (lambda/shared/mail.ts). */
+const sesOnce = new SESv2Client({ requestHandler: { ...requestTimeout().requestHandler, httpsAgent: new SentPhaseAgent({ keepAlive: true, maxSockets: 50 }) }, maxAttempts: 1 });
 const sqs = new SQSClient(requestTimeout());
 
 const DAY_S = 86_400;
 /** How long a record of a done email is kept: far past any retry. */
 const DONE_TTL_S = 30 * DAY_S;
 const RECORD_TRIES = 3;
+/** SQS's longest visibility timeout. */
+const MAX_VISIBILITY_S = 43_200;
 
 const countKey = (vaultId: string, day: number) => `vault-alarm-mail#${vaultId}#${day}`;
 const dayOf = (s: number) => s - (s % DAY_S);
@@ -152,11 +157,11 @@ async function auditDone(m: MailMessage, d: Done, acceptedAt?: string): Promise<
 
 type Step = { done: true } | { retry: number | 'backoff' };
 
-/** What the attempt's claim found: the unknown outcomes of earlier attempts, and what an earlier attempt already got from SES. */
-interface Claimed { unknown: number; acceptedAt?: string; slotDay?: number }
+/** What the attempt's claim found: earlier attempts' unknown outcomes (and when the last was counted), and an outcome an earlier attempt already got from SES. */
+interface Claimed { unknown: number; unknownAt?: number; acceptedAt?: string; refused?: string }
 
 /** The fields of a finished email's record, which a new claim over an expired record clears. */
-const RECORD_FIELDS = 'mailed, done_at, reason, #err, audited, unknown_count, attempt_by, accepted_at, slot_day';
+const RECORD_FIELDS = 'mailed, done_at, #reason, #err, audited, unknown_count, unknown_at, attempt_by, accepted_at, refused';
 
 /** Claim the email's record; or the step that ends this attempt. */
 async function claim(m: MailMessage, key: string, me: string, now: number): Promise<Claimed | Step> {
@@ -173,13 +178,15 @@ async function claim(m: MailMessage, key: string, me: string, now: number): Prom
     }));
     const old = r.Attributes ?? {};
     let unknown = typeof old.unknown_count === 'number' ? old.unknown_count : 0;
+    let unknownAt = typeof old.unknown_at === 'number' ? old.unknown_at : undefined;
     const marker = old.attempt_by;
     // An earlier attempt wrote its marker before calling SES and never resolved it: it may have reached SES. Counted once per attempt id.
-    if (typeof marker === 'string' && marker !== me) unknown = await countUnknown(m, key, me, marker, old.slot_day);
+    if (typeof marker === 'string' && marker !== me) ({ unknown, unknownAt } = await countUnknown(key, me, marker, now));
     return {
       unknown,
+      ...(unknownAt !== undefined ? { unknownAt } : {}),
       ...(typeof old.accepted_at === 'string' ? { acceptedAt: old.accepted_at } : {}),
-      ...(typeof old.slot_day === 'number' ? { slotDay: old.slot_day } : {}),
+      ...(typeof old.refused === 'string' ? { refused: old.refused } : {}),
     };
   } catch (e) {
     if (!isCcf(e)) throw e;
@@ -194,7 +201,7 @@ async function claim(m: MailMessage, key: string, me: string, now: number): Prom
           Key: { key },
           UpdateExpression: `SET #s = :sending, lease_until = :lease, #by = :me, expires_at = :exp REMOVE ${RECORD_FIELDS}`,
           ConditionExpression: '#s = :done AND expires_at <= :now',
-          ExpressionAttributeNames: { '#s': 'state', '#by': 'by', '#err': 'error' },
+          ExpressionAttributeNames: { '#s': 'state', '#by': 'by', '#reason': 'reason', '#err': 'error' },
           ExpressionAttributeValues: { ...lease, ':done': 'done' },
         }));
         return { unknown: 0 };
@@ -216,31 +223,28 @@ async function claim(m: MailMessage, key: string, me: string, now: number): Prom
 
 /**
  * One more unknown outcome, for the earlier attempt `marker`: the count goes
- * up and the marker goes in one write that holds only while that marker is
- * there, so a repeated write (a lost response) cannot count it twice. The
- * attempt's slot, kept since its send, is consumed. Returns the count.
+ * up, its time is set and the marker goes, in one write that holds only
+ * while that marker is there, so a repeated write (a lost response) cannot
+ * count it twice. Returns the count and its time.
  */
-async function countUnknown(m: MailMessage, key: string, me: string, marker: string, slotDay: unknown): Promise<number> {
-  let count: number;
+async function countUnknown(key: string, me: string, marker: string, now: number): Promise<{ unknown: number; unknownAt?: number }> {
   try {
     const r = await db<{ Attributes?: Record<string, unknown> }>(new UpdateCommand({
       TableName: table.ratelimits(),
       Key: { key },
-      UpdateExpression: 'ADD unknown_count :one REMOVE attempt_by',
+      UpdateExpression: 'ADD unknown_count :one SET unknown_at = :now REMOVE attempt_by',
       ConditionExpression: '#by = :me AND attempt_by = :marker',
       ExpressionAttributeNames: { '#by': 'by' },
-      ExpressionAttributeValues: { ':one': 1, ':me': me, ':marker': marker },
+      ExpressionAttributeValues: { ':one': 1, ':me': me, ':marker': marker, ':now': now },
       ReturnValues: 'ALL_NEW',
     }));
-    count = Number(r.Attributes?.unknown_count ?? 1);
+    return { unknown: Number(r.Attributes?.unknown_count ?? 1), unknownAt: now };
   } catch (e) {
     if (!isCcf(e)) throw e;
-    // Counted already (a repeated write): read what the record says.
-    const rec = (await db<{ Item?: Record<string, unknown> }>(new GetCommand({ TableName: table.ratelimits(), Key: { key }, ConsistentRead: true }))).Item;
-    count = Number(rec?.unknown_count ?? 0);
   }
-  if (m.type === 'vault_alarm' && typeof slotDay === 'number') await consumeSlot(m.vault_id, m.alarm_id, slotDay);
-  return count;
+  // Counted already (a repeated write): what the record says.
+  const rec = (await db<{ Item?: Record<string, unknown> }>(new GetCommand({ TableName: table.ratelimits(), Key: { key }, ConsistentRead: true }))).Item;
+  return { unknown: Number(rec?.unknown_count ?? 0), ...(typeof rec?.unknown_at === 'number' ? { unknownAt: rec.unknown_at } : {}) };
 }
 
 /** One attempt at one message. */
@@ -259,19 +263,26 @@ async function work(m: MailMessage): Promise<Step> {
   };
   const mail = m.type === 'vault_alarm' ? MAILS[m.kind] : undefined;
   if (m.type === 'vault_alarm' && !mail) throw Object.assign(new Error('unknown kind'), { name: 'UnknownKind' }); // a version gap: to the DLQ, then redriven
-  const slot = m.type === 'vault_alarm' && mail!.limited;
+  const limited = m.type === 'vault_alarm' && mail!.limited;
 
-  // SES accepted this email in an earlier attempt: only its slot, its audit and its record are left. Never sent again.
-  if (claimed.acceptedAt) {
-    if (slot && claimed.slotDay !== undefined) await consumeSlot(m.vault_id, m.alarm_id, claimed.slotDay);
-    return finish({ mailed: true }, claimed.acceptedAt);
-  }
+  // An earlier attempt already has the outcome: SES accepted the email (never sent again), or refused it for good (staging). Only the audit and the record are left.
+  if (claimed.acceptedAt) return finish({ mailed: true }, claimed.acceptedAt);
+  if (claimed.refused) return finish({ mailed: false, reason: 'rejected', error: claimed.refused });
   if (claimed.unknown >= MAIL_JOBS_UNKNOWN_MAX) {
     // SES may have the email already, twice over: no third send, no give-up, nothing deleted. The message keeps failing until it is in the DLQ, for the operator (RUNBOOK).
     count('MailJobsUnknownOutcome', 1);
     console.error('mail job outcome unknown, not sent again', JSON.stringify({ type: m.type, ...ids(m) }));
     await releaseClaim(key, me);
     return { retry: 'backoff' };
+  }
+  if (claimed.unknown > 0) {
+    // One unknown outcome: one more send, once a short SES outage is likely over.
+    const wait = claimed.unknownAt === undefined ? 0 : claimed.unknownAt + MAIL_JOBS_LATE_TRY_S - now; // no time (set by hand): at once
+    if (wait > 0) {
+      console.error('mail job outcome unknown, sent once more later', JSON.stringify({ type: m.type, ...ids(m), wait_s: wait }));
+      await releaseClaim(key, me);
+      return { retry: Math.min(wait, MAX_VISIBILITY_S) };
+    }
   }
 
   // 2. The address, and for a name change the names, as they are now; the email.
@@ -294,38 +305,21 @@ async function work(m: MailMessage): Promise<Step> {
       : changedOnMail(isoOf(m.changed_at ?? m.enqueued_at));
   }
 
-  // 3. The daily slot (alarm emails of a vault), of the UTC day of this attempt: last, so that nothing before it can spend one. Provisional until the send's outcome is known.
+  // 3. The vault's daily count (alarm emails), of the UTC day of this attempt: the sends SES accepted that day. Read only; nothing is reserved.
   const day = dayOf(now);
-  if (slot) {
-    const got = await reserve(m.vault_id, m.alarm_id, day);
-    if (got === 'full') return finish({ mailed: false, reason: 'rate_limited' });
-    if (got === 'provisional') {
-      // The day looks full only because of reservations whose sends are not settled: they may give theirs back. Not final.
-      await releaseClaim(key, me);
-      return { retry: 'backoff' };
-    }
-  }
-  // Nothing was sent: the slot goes back and the claim is ended, so that a retry need not wait for the lease. A slot that cannot go back fails the message.
-  const release = async () => {
-    try {
-      if (slot) await releaseSlot(m.vault_id, m.alarm_id, day);
-    } finally {
-      await releaseClaim(key, me);
-    }
-  };
+  if (limited && (await sentToday(m.vault_id, day)) >= MAX_MAILS_PER_DAY) return finish({ mailed: false, reason: 'rate_limited' });
 
   // 4. The attempt's marker, before SES is called: an attempt that dies, times out or loses its answer is counted by the next claim, once.
   try {
     await db(new UpdateCommand({
       TableName: table.ratelimits(),
       Key: { key },
-      UpdateExpression: `SET attempt_by = :me${slot ? ', slot_day = :day' : ''}`,
+      UpdateExpression: 'SET attempt_by = :me',
       ConditionExpression: '#by = :me AND #s = :sending',
       ExpressionAttributeNames: { '#by': 'by', '#s': 'state' },
-      ExpressionAttributeValues: { ':me': me, ':sending': 'sending', ...(slot ? { ':day': day } : {}) },
+      ExpressionAttributeValues: { ':me': me, ':sending': 'sending' },
     }));
   } catch (e) {
-    if (slot) await releaseSlot(m.vault_id, m.alarm_id, day);
     if (isCcf(e)) return { retry: 'backoff' }; // the claim is another attempt's
     throw e;
   }
@@ -337,37 +331,57 @@ async function work(m: MailMessage): Promise<Step> {
     const name = (e as Error).name;
     const status = (e as { status?: number }).status;
     console.error('mail job send failed', JSON.stringify({ type: m.type, ...ids(m), error: name }));
-    // Nothing can have reached SES (a client error answer, or no connection): the slot and the claim go back. Any other failure is an unknown outcome: the marker, the claim and the slot stay.
-    const refused = (e as { notSent?: boolean }).notSent === true;
+    // Nothing can have reached SES (a client error answer, or nothing written): the claim and the marker go. Any other failure is an unknown outcome: the marker and the claim stay.
     const clientError = typeof status === 'number' && status >= 400 && status < 500;
     if (name === 'MessageRejected') count(m.type === 'vault_alarm' ? 'VaultAlarmMailsRefused' : 'NameChangeMailsRefused', 1);
     if (name === 'MessageRejected' && clientError && process.env.MAIL_REFUSED_GIVE_UP === '1') {
-      // Staging: the sandbox refuses every address it has not verified (an answer: 4xx only).
-      if (slot) await releaseSlot(m.vault_id, m.alarm_id, day);
+      // Staging: the sandbox refuses every address it has not verified (an answer: 4xx only). The refusal is on the record before its audit, so a retry only finishes the audit.
+      let recorded: boolean;
+      try {
+        recorded = await recordRefused(key, me, name);
+      } catch (w) {
+        await releaseClaim(key, me); // nothing was sent: the marker goes, so the retry is not an unknown outcome
+        throw w;
+      }
+      if (!recorded) return { retry: 'backoff' };
       return finish({ mailed: false, reason: 'rejected', error: name });
     }
-    if (refused) await release();
-    else if (slot) await consumeSlotQuietly(m.vault_id, m.alarm_id, day);
+    if ((e as { notSent?: boolean }).notSent === true) await releaseClaim(key, me);
     return { retry: 'backoff' };
   }
-  // 6. SES accepted it: the record says so before anything else (a retry never sends again), then the slot is consumed, the audit and the record.
+  // 6. SES accepted it: the record says so before anything else (a retry never sends again); the vault's daily count goes up by one, also when the record could not be written; then the audit and the record.
   const acceptedAt = new Date(Date.now()).toISOString();
-  if (!(await recordAccepted(key, me, acceptedAt))) return { retry: 'backoff' };
-  if (slot) await consumeSlot(m.vault_id, m.alarm_id, day);
+  let recorded = false;
+  try {
+    recorded = await recordAccepted(key, me, acceptedAt);
+  } finally {
+    if (limited) await countSent(m.vault_id, day);
+  }
+  if (!recorded) return { retry: 'backoff' };
   return finish({ mailed: true }, acceptedAt);
 }
 
 /** SES has it: `mailed` and the send time on the record, the attempt's marker resolved. Tried RECORD_TRIES times. False: the claim was lost. */
 async function recordAccepted(key: string, me: string, at: string): Promise<boolean> {
+  return settle(key, me, 'SET mailed = :t, accepted_at = :at REMOVE attempt_by', { ':t': true, ':at': at });
+}
+
+/** SES refused it for good (staging): the refusal on the record, the attempt's marker resolved. False: the claim was lost. */
+async function recordRefused(key: string, me: string, error: string): Promise<boolean> {
+  return settle(key, me, 'SET refused = :err REMOVE attempt_by', { ':err': error });
+}
+
+/** An outcome SES gave, written by this attempt's live claim; tried RECORD_TRIES times. False: the claim was lost. */
+async function settle(key: string, me: string, update: string, values: Record<string, unknown>): Promise<boolean> {
   for (let i = 1; ; i++) {
     try {
       await db(new UpdateCommand({
         TableName: table.ratelimits(),
         Key: { key },
-        UpdateExpression: 'SET mailed = :t, accepted_at = :at REMOVE attempt_by',
+        UpdateExpression: update,
         ConditionExpression: '#by = :me AND #s = :sending',
         ExpressionAttributeNames: { '#by': 'by', '#s': 'state' },
-        ExpressionAttributeValues: { ':t': true, ':at': at, ':me': me, ':sending': 'sending' },
+        ExpressionAttributeValues: { ...values, ':me': me, ':sending': 'sending' },
       }));
       return true;
     } catch (e) {
@@ -391,9 +405,9 @@ async function recordDone(key: string, me: string, d: Done): Promise<boolean> {
       await db(new UpdateCommand({
         TableName: table.ratelimits(),
         Key: { key },
-        UpdateExpression: `SET #s = :done, mailed = :mailed, done_at = :at${d.reason ? ', reason = :reason' : ''}${d.error ? ', #err = :error' : ''}, expires_at = :exp REMOVE lease_until, attempt_by`,
+        UpdateExpression: `SET #s = :done, mailed = :mailed, done_at = :at${d.reason ? ', #reason = :reason' : ''}${d.error ? ', #err = :error' : ''}, expires_at = :exp REMOVE lease_until, attempt_by`,
         ConditionExpression: '#by = :me AND #s = :sending',
-        ExpressionAttributeNames: { '#s': 'state', '#by': 'by', ...(d.error ? { '#err': 'error' } : {}) },
+        ExpressionAttributeNames: { '#s': 'state', '#by': 'by', ...(d.reason ? { '#reason': 'reason' } : {}), ...(d.error ? { '#err': 'error' } : {}) },
         ExpressionAttributeValues: {
           ':done': 'done', ':sending': 'sending', ':mailed': d.mailed, ':at': new Date(Date.now()).toISOString(), ':me': me, ':exp': nowS() + DONE_TTL_S,
           ...(d.reason ? { ':reason': d.reason } : {}), ...(d.error ? { ':error': d.error } : {}),
@@ -442,57 +456,35 @@ async function releaseClaim(key: string, me: string): Promise<void> {
   }
 }
 
+/** The alarm emails SES accepted for the vault on `day`. A failed read fails the message (retried). */
+async function sentToday(vaultId: string, day: number): Promise<number> {
+  const item = (await db<{ Item?: Record<string, unknown> }>(new GetCommand({
+    TableName: table.ratelimits(),
+    Key: { key: countKey(vaultId, day) },
+    ProjectionExpression: '#n',
+    ExpressionAttributeNames: { '#n': 'sent_count' },
+    ConsistentRead: true,
+  }))).Item;
+  return typeof item?.sent_count === 'number' ? item.sent_count : 0;
+}
+
 /**
- * A slot of the vault's daily alarm emails, for this alarm. Reservations
- * (`ids`) count to the day's 4, but only slots consumed by an accepted or
- * unknown send (`consumed`) make the day full for good. 'full': 4 consumed.
- * 'provisional': the day is full of reservations whose outcome is not known
- * yet; try again.
+ * One more accepted alarm email for the vault on `day`: one ADD, never
+ * undone. Tried once: a failure is logged and the count stays one short
+ * (the email is not held back for it; a retry never counts it again).
  */
-async function reserve(vaultId: string, alarmId: string, day: number): Promise<'ok' | 'full' | 'provisional'> {
+async function countSent(vaultId: string, day: number): Promise<void> {
   try {
     await db(new UpdateCommand({
       TableName: table.ratelimits(),
       Key: { key: countKey(vaultId, day) },
-      UpdateExpression: 'ADD ids :id SET expires_at = if_not_exists(expires_at, :exp)',
-      ConditionExpression: 'attribute_not_exists(ids) OR size(ids) < :max OR contains(ids, :one)',
-      ExpressionAttributeValues: { ':id': new Set([alarmId]), ':one': alarmId, ':max': MAX_MAILS_PER_DAY, ':exp': day + DAY_S + 60 },
+      UpdateExpression: 'ADD #n :one SET #exp = if_not_exists(#exp, :exp)',
+      ExpressionAttributeNames: { '#n': 'sent_count', '#exp': 'expires_at' },
+      ExpressionAttributeValues: { ':one': 1, ':exp': day + DAY_S + 60 },
     }));
-    return 'ok';
   } catch (e) {
-    if (!isCcf(e)) throw e;
+    console.error('mail job daily count not raised', JSON.stringify({ vault_id: vaultId, error: (e as Error).name }));
   }
-  const item = (await db<{ Item?: { consumed?: Set<string> } }>(new GetCommand({ TableName: table.ratelimits(), Key: { key: countKey(vaultId, day) }, ConsistentRead: true }))).Item;
-  return (item?.consumed?.size ?? 0) >= MAX_MAILS_PER_DAY ? 'full' : 'provisional';
-}
-
-/** The slot's send has an outcome that used it: accepted, or unknown. Idempotent. */
-async function consumeSlot(vaultId: string, alarmId: string, day: number): Promise<void> {
-  await db(new UpdateCommand({
-    TableName: table.ratelimits(),
-    Key: { key: countKey(vaultId, day) },
-    UpdateExpression: 'ADD consumed :id',
-    ExpressionAttributeValues: { ':id': new Set([alarmId]) },
-  }));
-}
-
-/** For an unknown outcome, where a failure changes nothing that matters: the next claim consumes it too. */
-async function consumeSlotQuietly(vaultId: string, alarmId: string, day: number): Promise<void> {
-  try {
-    await consumeSlot(vaultId, alarmId, day);
-  } catch (e) {
-    console.error('mail job slot not marked', JSON.stringify({ vault_id: vaultId, alarm_id: alarmId, error: (e as Error).name }));
-  }
-}
-
-/** The slot goes back. A failure throws: the message is retried, not left with a slot nobody uses. */
-async function releaseSlot(vaultId: string, alarmId: string, day: number): Promise<void> {
-  await db(new UpdateCommand({
-    TableName: table.ratelimits(),
-    Key: { key: countKey(vaultId, day) },
-    UpdateExpression: 'DELETE ids :id',
-    ExpressionAttributeValues: { ':id': new Set([alarmId]) },
-  }));
 }
 
 async function setVisibility(r: SQSRecord, seconds: number): Promise<void> {

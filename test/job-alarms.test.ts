@@ -174,10 +174,11 @@ describe('the mail-jobs queue (docs/MAIL-JOBS-QUEUE.md)', () => {
     expect(worker[1].Properties.Timeout).toBe(MAIL_JOBS_TIMEOUT_S);
     expect(main.Properties.VisibilityTimeout).toBe(MAIL_JOBS_VISIBILITY_S);
     expect(MAIL_JOBS_VISIBILITY_S).toBeGreaterThanOrEqual(6 * MAIL_JOBS_TIMEOUT_S);
-    // One message per run: its calls, each ended by its deadline (12 x 4 s = 48 s), end before the timeout.
+    // One message per run: the longest path's calls, write retries and the visibility call included, each ended by its
+    // deadline (16 x 4 s = 64 s; test/lambda/mail-jobs.test.ts counts that path), end before the timeout with a margin of 20 s or more.
     expect(MAIL_JOBS_BATCH).toBe(1);
-    expect(MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBe(48_000);
-    expect(MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBeLessThan(MAIL_JOBS_TIMEOUT_S * 1000);
+    expect(MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBe(64_000);
+    expect(MAIL_JOBS_TIMEOUT_S * 1000 - MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBeGreaterThanOrEqual(20_000);
     expect(worker[1].Properties.Environment.Variables.AWS_REQUEST_TIMEOUT_MS).toBe('10000');
     expect(worker[1].Properties.Environment.Variables.MAIL_REFUSED_GIVE_UP).toBeUndefined(); // production
     const source = Object.values(of(member, 'AWS::Lambda::EventSourceMapping')).find((s) => JSON.stringify(s.Properties.EventSourceArn).includes(mainId))!;

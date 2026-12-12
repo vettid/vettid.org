@@ -1,3 +1,6 @@
+import { Agent as HttpsAgent } from 'node:https';
+import type { ClientRequest } from 'node:http';
+import type { Socket } from 'node:net';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { env, ses } from './aws';
 
@@ -32,20 +35,59 @@ export async function sendMail(to: string, subject: string, text: string, opts: 
   }
 }
 
-/** Failures of the connection itself: nothing was written to SES. */
-const NOT_REACHED = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EPROTO', 'ERR_SSL_WRONG_VERSION_NUMBER', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN']);
+/** Failures that can only happen before a connection exists: nothing was written to SES, whenever they are seen. */
+const NEVER_CONNECTED = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH']);
+
+/**
+ * The SDK's connection timeout (`connectionTimeout`): the TCP connection was
+ * not made in time, so no byte of the request was written.
+ */
+const connectTimedOut = (e: { name?: unknown; message?: unknown }) =>
+  e.name === 'TimeoutError' && /did not establish a connection/.test(String(e.message ?? ''));
 
 /**
  * True only when nothing can have reached SES: a client error answer (HTTP
- * 400 to 499), or a failure to establish the connection (name resolution, a
- * refused connection, a failed TLS handshake; a reset is one only while
- * connecting). A timeout after the request was written, an unreadable 2xx
- * and a 5xx are unknown: SES may have accepted the email.
+ * 400 to 499), or a failure before the request was written. A request is
+ * written only over an established TLS connection, so a failure is "before"
+ * when the connection never existed (name resolution, a refused or
+ * unreachable host, the SDK's connection timeout) or when the client's
+ * agent (`SentPhaseAgent`) marked it as raised before the TLS handshake
+ * finished (`requestWritten: false`: a TLS or protocol error, a reset, a
+ * timeout while connecting). The same errors raised after the handshake
+ * (`requestWritten: true`), or with no mark, are unknown, as are an
+ * unreadable 2xx and a 5xx: SES may have accepted the email.
  */
 export function notSent(e: unknown, status: unknown): boolean {
   if (typeof status === 'number' && status >= 400 && status < 500) return true;
-  const err = e as { code?: unknown; cause?: { code?: unknown; syscall?: unknown }; syscall?: unknown; name?: unknown };
+  const err = (e ?? {}) as { code?: unknown; cause?: { code?: unknown; syscall?: unknown; requestWritten?: unknown }; syscall?: unknown; name?: unknown; message?: unknown; requestWritten?: unknown };
+  const written = err.requestWritten ?? err.cause?.requestWritten;
+  if (written === true) return false;
   const code = String(err.code ?? err.cause?.code ?? '');
-  if (NOT_REACHED.has(code) || /^ERR_TLS_|^ERR_SSL_/.test(code)) return true;
+  if (NEVER_CONNECTED.has(code) || connectTimedOut(err)) return true;
+  if (written === false) return true;
+  // No mark: only a reset while connecting is known to be before the request.
   return code === 'ECONNRESET' && (err.syscall ?? err.cause?.syscall) === 'connect';
+}
+
+/**
+ * An https agent that marks each request's error with whether the request
+ * may have been written (`requestWritten`): false while the TLS connection
+ * is not yet established (no request byte can leave before the handshake
+ * ends), true from then on, and for a reused (kept-alive) connection. Its
+ * listener is the request's first, so the mark is on the error before the
+ * SDK sees it.
+ */
+export class SentPhaseAgent extends HttpsAgent {
+  addRequest(req: ClientRequest, options: unknown): void {
+    let established = false;
+    req.on('socket', (s: Socket) => {
+      if (req.reusedSocket) established = true;
+      else s.once('secureConnect', () => { established = true; });
+    });
+    req.on('error', (err: unknown) => {
+      if (err && typeof err === 'object') (err as { requestWritten?: boolean }).requestWritten = established;
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (HttpsAgent.prototype as any).addRequest.call(this, req, options);
+  }
 }

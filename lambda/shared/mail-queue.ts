@@ -3,8 +3,8 @@
  * stack sets and what the worker and the hand-offs share.
  */
 
-/** The worker's timeout. */
-export const MAIL_JOBS_TIMEOUT_S = 60;
+/** The worker's timeout: the longest path's calls at their deadline, with a margin (MAIL_JOBS_CALLS_PER_MESSAGE). */
+export const MAIL_JOBS_TIMEOUT_S = 90;
 /** The queue's visibility timeout: six times the worker's timeout. The claim's lease is as long. */
 export const MAIL_JOBS_VISIBILITY_S = 6 * MAIL_JOBS_TIMEOUT_S;
 /** Messages per worker run: one, so that no message waits behind another and a run fits its timeout. */
@@ -18,14 +18,24 @@ export const MAIL_JOBS_CONCURRENCY = 5;
 /** Each AWS call of the worker ends by this, the response body included (MAIL_CALL_DEADLINE_MS overrides it in tests). */
 export const MAIL_JOBS_CALL_DEADLINE_MS = 4_000;
 /**
- * The calls of one message at most: the claim, the count of an unresolved
- * earlier attempt, the member, the slot, the attempt marker, the record of
- * the accept, the slot's consumption, the audit, the record's 3 tries, and
- * the visibility after a failure: 12. The failure paths are shorter.
+ * The calls of one message at most, each by its deadline (the longest
+ * path): the claim, the read after a refused claim or a repeated count, the
+ * count of an earlier attempt (or the claim of an expired record), the
+ * member, the vault's daily count, the attempt marker, the send, the record
+ * of the accept (3 tries), the daily count's increment, the audit, the
+ * record's 3 tries, and the visibility after the last of them fails: 16.
+ * 16 × 4 s = 64 s, 26 s inside the timeout.
  */
-export const MAIL_JOBS_CALLS_PER_MESSAGE = 12;
-/** Unknown outcomes of one email (an attempt that may have reached SES) after which no further send is made: the message goes on failing, to the DLQ. */
+export const MAIL_JOBS_CALLS_PER_MESSAGE = 16;
+/**
+ * Sends of one email whose outcome is unknown (an attempt that may have
+ * reached SES) after which no further send is made: the message goes on
+ * failing, to the DLQ. The second waits MAIL_JOBS_LATE_TRY_S after the
+ * first was counted.
+ */
 export const MAIL_JOBS_UNKNOWN_MAX = 2;
+/** The wait before the one send after an unknown outcome: long enough for a short SES outage to end. */
+export const MAIL_JOBS_LATE_TRY_S = 3 * 3600;
 export const callDeadlineMs = (): number => {
   const ms = Number(process.env.MAIL_CALL_DEADLINE_MS);
   return Number.isFinite(ms) && ms > 0 ? ms : MAIL_JOBS_CALL_DEADLINE_MS;
@@ -34,7 +44,11 @@ export const callDeadlineMs = (): number => {
 /** What the worker reads of the member row (its role may read no more). */
 export const MEMBER_FIELDS = 'email, first_name, last_name, name_change_applied';
 
-/** Alarm emails a vault gets per UTC day (vault_deleted notices are not counted). */
+/**
+ * Alarm emails a vault gets per UTC day (vault_deleted notices are not
+ * counted): the sends SES accepted. Warnings sent at once for one vault may
+ * pass it by the ones in flight (a fifth can go out).
+ */
 export const MAX_MAILS_PER_DAY = 4;
 
 /**

@@ -67,6 +67,27 @@ test('a dry run counts and writes nothing', async () => {
   expect(db.calls.filter((c) => c.op !== 'get' && c.op !== 'scan')).toEqual([]);
 });
 
+test('a dry run writes nothing, however often it runs: not even the audit entry an old outcome lacks', async () => {
+  // The worker's record of an outcome, done and not audited: an applied run would audit it.
+  db.seed('rl', { key: `mail-sent#vault_alarm#${V2}#${A1}`, state: 'done', mailed: true });
+  for (let k = 0; k < 2; k++) await migrate(false);
+  expect(queued).toEqual([]);
+  expect(db.calls.filter((c) => c.op !== 'get' && c.op !== 'scan')).toEqual([]);
+  expect(db.tables.get('audit')!.size).toBe(0);
+});
+
+test('an old outcome is audited with what the owed entry knows of its alarm: the member and the kind', async () => {
+  await migrate(true);
+  const entry = [...db.tables.get('audit')!.values()].find((a) => a.action === 'vault.alarm_email' && a.detail.alarm_id === A1 && a.detail.vault_id === V1)!;
+  expect(entry).toMatchObject({ subject: 'g1', detail: { kind: 'credential_clone', mailed: true } });
+  // With no owed entry for it, the kind is unknown and there is no member.
+  db.seed('rl', { key: `vault-alarm-sent#${V2}#${A3}`, mailed: false, reason: 'rate_limited' });
+  await migrate(true);
+  const lone = [...db.tables.get('audit')!.values()].find((a) => a.detail.alarm_id === A3 && a.detail.vault_id === V2)!;
+  expect(lone.subject).toBeUndefined();
+  expect(lone.detail.kind).toBe('unknown');
+});
+
 test('--apply: every old outcome becomes the worker\'s record first; only an alarm with none is queued; the carried entries are removed one by one', async () => {
   const r = await migrate(true);
   expect(r).toEqual({
