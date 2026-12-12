@@ -65,9 +65,11 @@ beforeEach(() => {
   ddb.reset(); ses.reset(); lambda.reset(); sqs.reset();
   now = NOW;
   jest.spyOn(Date, 'now').mockImplementation(() => now * 1000);
+  jest.spyOn(Math, 'random').mockReturnValue(0); // the sweep reads its sources in order: the members' notices first
   log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
   error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
   db = new FakeDdb({ vaults: 'vault_id', members: 'user_guid', audit: 'ts_id', rl: 'key', requests: 'request_id' }, 'vaults');
+  db.indexSort['members/notice-index'] = 'name_notice_at';
   db.install(ddb);
   queue = [];
   sqsError = () => null;
@@ -132,17 +134,19 @@ describe('a failure that lasts, then clears', () => {
     else db.fail = fails;
     expect(await ok(k)).toEqual({ runs: 4, gaveUp: 1 });
     expect(vault()).toEqual(ROW[k]()); // not one write to it: each would be another run
-    // The sweep while it lasts: the row waits, counted once it is old.
+    // The sweep while it lasts: the row waits, counted once it is old; so does the member's notice, if the change was applied and its email is not queued.
+    const rows = db.item('members', 'g1')?.name_change_applied?.notice_pending === true ? 2 : 1;
     now = NOW + 31 * 60;
-    expect(await check(k)).toEqual({ found: 1, settled: 0, waiting: 1 });
+    expect(await check(k)).toEqual({ found: rows, settled: 0, waiting: rows });
     expect(db.stream).toHaveLength(0);
     db.fail = () => false;
     sqsError = () => null;
     now += 15 * 60;
-    expect(await check(k)).toEqual({ found: 1, settled: 1, waiting: 0 });
+    expect(await check(k)).toEqual({ found: rows, settled: rows, waiting: 0 });
     expect(JOB[k].ended()).toBe(true);
     expect(vault()?.[JOB[k].mark]).toBeUndefined();
-    expect(logged(JOB[k].metric)).toEqual([1, 0]);
+    expect(db.item('members', 'g1')).not.toHaveProperty('name_notice_pending');
+    expect(logged(JOB[k].metric)).toEqual([rows, 0]);
     // Every message queued (one per try that got that far) is one email.
     await deliver();
     expect(queue).toEqual([]);
@@ -251,10 +255,57 @@ describe('no loss when a row is replaced', () => {
     happens();
     sqsError = () => null;
     now = NOW + 11 * 60;
-    expect(await check('name')).toEqual({ found: 1, settled: 1, waiting: 0 });
+    expect(await check('name')).toEqual({ found: 2, settled: 2, waiting: 0 }); // the row, and the member's notice
     expect(vault()!.name_change_result).toEqual({ seq: 1, status: 'applied' });
     expect(audits().map((a) => a.action)).toEqual(['member.name_change']);
     expect(queue).toHaveLength(1);
+  });
+
+  test('a stream record old enough to be left to the check still queues the member\'s pending notice, before it is left', async () => {
+    db.write('vaults', change());
+    sqsError = () => named('ServiceUnavailable');
+    await ok('name');
+    sqsError = () => null;
+    now = NOW + 11 * 60;
+    expect(await names.processRecord(record(change({ lease: now })))).toBe('left_to_check');
+    expect(queue.map((b) => JSON.parse(b).seq).slice(-1)).toEqual([1]);
+    expect(db.item('members', 'g1')!.name_change_applied).not.toHaveProperty('notice_pending');
+    expect(db.item('members', 'g1')).not.toHaveProperty('name_notice_pending');
+    expect(vault()!.name_change_pending).toBe(true); // the request itself is the check's
+  });
+
+  test('the sweep finds a pending notice by the member, with no vault row left at all; the waiting metric and the oldest age carry it', async () => {
+    db.write('vaults', change());
+    sqsError = () => named('ServiceUnavailable');
+    await ok('name');
+    db.tables.get('vaults')!.delete(VID); // the row is gone: nothing else leads to the member
+    db.tables.get('vaults')!.delete('user#g1');
+    // A member held by another run: not settled, counted once it has waited half an hour, its age reported.
+    now = NOW + 40 * 60;
+    db.seed('rl', { key: 'vault-name-lock#g1', owner: 'other', expires_at: now + 100 });
+    expect(await check('name')).toEqual({ found: 1, settled: 0, waiting: 1 });
+    expect(logged('VaultNameChangesWaiting')).toEqual([1]);
+    expect(logged('VaultNameNoticeOldestAge')).toEqual([40 * 60]);
+    // Free: queued, and the member leaves the index.
+    sqsError = () => null;
+    db.tables.get('rl')!.delete('vault-name-lock#g1');
+    expect(await check('name')).toEqual({ found: 1, settled: 1, waiting: 0 });
+    expect(logged('VaultNameNoticeOldestAge')).toEqual([40 * 60, 0]);
+    expect(db.item('members', 'g1')).not.toHaveProperty('name_notice_at');
+    await deliver();
+    expect(accepted).toBe(1);
+    expect(await check('name')).toEqual({ found: 0, settled: 0, waiting: 0 });
+  });
+
+  test('a notice younger than 10 minutes is left to the stream; the audit entry is one per change however often a run repeats it', async () => {
+    db.write('vaults', change());
+    sqsError = () => named('ServiceUnavailable');
+    await ok('name');
+    sqsError = () => null;
+    now = NOW + 5 * 60;
+    expect(await check('name')).toEqual({ found: 0, settled: 0, waiting: 0 });
+    const entry = audits('member.name_change');
+    expect(entry.map((a) => a.ts_id)).toEqual([`${new Date(NOW * 1000).toISOString()}#name_change#g1#${VID}#1`]);
   });
 
   test('a later request from another vault of the member queues it too', async () => {
@@ -303,17 +354,20 @@ describe('duplicates: many messages, one email', () => {
     expect(accepted).toBe(1);
   });
 
-  test('a name marker whose removal fails: queued again by the member\'s next run; one email', async () => {
+  test('a name marker whose removal fails fails the run: every try queues again, the sweep finishes it; one email, one audit entry', async () => {
     db.write('vaults', change());
     db.fail = at('update', 'members', 'REMOVE name_change_applied.notice_pending');
-    expect(await ok('name')).toEqual({ runs: 1, gaveUp: 0 });
-    expect(error).toHaveBeenCalledWith('name change queueing not recorded', JSON.stringify({ vault_id: VID, seq: 1, error: 'ProvisionedThroughputExceededException' }));
+    expect(await ok('name')).toEqual({ runs: 4, gaveUp: 1 });
+    expect(db.item('members', 'g1')!.name_change_applied.notice_pending).toBe(true);
+    expect(db.item('members', 'g1')).toMatchObject({ name_notice_pending: 'y', name_notice_at: NOW });
+    expect(queue.map((b) => JSON.parse(b).seq)).toEqual([1, 1, 1, 1]);
     db.fail = () => false;
-    now = NOW + 86_400;
-    db.write('vaults', second());
-    await ok('name');
-    expect(queue.map((b) => JSON.parse(b).seq)).toEqual([1, 1]);
+    now = NOW + 11 * 60;
+    expect(await check('name')).toMatchObject({ settled: 2 });
+    expect(db.item('members', 'g1')!.name_change_applied).not.toHaveProperty('notice_pending');
+    expect(vault()!.name_change_result).toEqual({ seq: 1, status: 'applied' });
     await deliver();
+    expect(queue).toEqual([]);
     expect(accepted).toBe(1);
     expect(audits('member.name_change')).toHaveLength(1);
   });
@@ -329,8 +383,9 @@ describe('the lock of a member\'s name changes', () => {
     sqs.on(SendMessageCommand).callsFake(async (i) => { await new Promise<void>((r) => { go = r; }); queue.push(i.MessageBody); return {}; });
     const first = names.processRecord(record(change()));
     for (let k = 0; !go && k < 1000; k++) await new Promise((r) => setImmediate(r));
-    inner = await names.processRecord(record(change()));
-    expect(inner).toBe('busy');
+    // The member has a notice to queue and is busy: a retry, not a success.
+    inner = await names.processRecord(record(change())).catch((e: Error) => e.name);
+    expect(inner).toBe('MemberBusy');
     expect(vault()).toEqual(change());
     go();
     await first;
@@ -381,9 +436,9 @@ describe('the lock of a member\'s name changes', () => {
     db.seed('vaults', other);
     let second: unknown;
     let sent = 0;
-    sqs.on(SendMessageCommand).callsFake(async (i) => { queue.push(i.MessageBody); if (++sent === 1) second = await names.processRecord(record(other)); return {}; });
+    sqs.on(SendMessageCommand).callsFake(async (i) => { queue.push(i.MessageBody); if (++sent === 1) second = await names.processRecord(record(other)).catch((e: Error) => e.name); return {}; });
     expect(await names.processRecord(record(change()))).toBe('applied');
-    expect(second).toBe('busy');
+    expect(second).toBe('MemberBusy');
     expect(queue).toHaveLength(1);
   });
 
@@ -424,14 +479,15 @@ describe('a newer request', () => {
 describe('the host\'s lease renewals of a pending row', () => {
   test('name: from 10 minutes on they start no work; the sweep does it', async () => {
     db.write('vaults', change());
-    db.fail = at('get', 'members');
+    db.fail = at('get', 'vaults', VID);
     await ok('name');
     const tried = db.calls.length;
     for (now = NOW + 600; now < NOW + 1500; now += 60) {
       db.write('vaults', change({ lease: now }));
       expect(await ok('name')).toEqual({ runs: 1, gaveUp: 0 });
     }
-    expect(db.calls.length).toBe(tried);
+    // Nothing but one read of the member row each (a notice it may owe), and no write.
+    expect(db.calls.slice(tried).every((c) => c.op === 'get' && c.table === 'members')).toBe(true);
     expect(await names.processRecord(record(change()))).toBe('left_to_check');
     db.fail = () => false;
     expect(await check('name')).toMatchObject({ settled: 1 });

@@ -125,7 +125,7 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
     // Ids and times only: no address and no names.
     expect(mails()).toEqual([{ v: 1, type: 'name_change', vault_id: VID, user_guid: 'g1', seq: 1, changed_at: new Date(NOW_MS).toISOString(), enqueued_at: new Date(NOW_MS).toISOString() }]);
     // The marker goes after the queueing, and only for this change.
-    expect(calls.filter((c) => c.TableName === 'members').map((c) => c.UpdateExpression).at(-1)).toBe('REMOVE name_change_applied.notice_pending, name_change_applied.given_up');
+    expect(calls.filter((c) => c.TableName === 'members').map((c) => c.UpdateExpression).at(-1)).toBe('REMOVE name_change_applied.notice_pending, name_change_applied.given_up, name_notice_pending, name_notice_at');
     expect(pushes()).toEqual([{ user_guid: 'g1' }]);
     expect(lambda.commandCalls(InvokeCommand)[0].args[0].input).toMatchObject({ FunctionName: 'vettid-org-member-account-push', InvocationType: 'Event' });
   });
@@ -267,6 +267,35 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
     expect(mails()).toHaveLength(2); // the failed try, then the retry's
     expect(members.get('g1').name_change_applied).not.toHaveProperty('notice_pending');
     expect(audits.map((a) => a.action)).toEqual(['member.name_change']); // once
+  });
+
+  test('the marker, and the index entry that follows it, go only for the change that was queued', async () => {
+    sqs.on(SendMessageCommand).callsFake(() => {
+      // A newer change's notice replaces the record while this one is queued.
+      members.set('g1', { ...members.get('g1'), name_change_applied: { vault_id: VID, seq: 2, first_name: 'Grace', last_name: 'Hopper', notice_pending: true }, name_notice_pending: 'y', name_notice_at: 5 });
+      return {};
+    });
+    expect(await names.processRecord(rec())).toBe('applied');
+    expect(members.get('g1')).toMatchObject({ name_change_applied: { seq: 2, notice_pending: true }, name_notice_pending: 'y', name_notice_at: 5 });
+  });
+
+  test('the marker is for the change of this vault: the same seq in another vault is not it', async () => {
+    sqs.on(SendMessageCommand).callsFake(() => {
+      members.set('g1', { ...members.get('g1'), name_change_applied: { vault_id: VID2, seq: 1, first_name: 'Grace', last_name: 'Hopper', notice_pending: true }, name_notice_pending: 'y', name_notice_at: 5 });
+      return {};
+    });
+    expect(await names.processRecord(rec())).toBe('applied');
+    expect(members.get('g1').name_change_applied).toMatchObject({ vault_id: VID2, seq: 1, notice_pending: true });
+  });
+
+  test('the apply write sets the marker and its index attributes together', async () => {
+    sqs.on(SendMessageCommand).callsFake(() => {
+      expect(members.get('g1')).toMatchObject({ name_change_applied: { notice_pending: true }, name_notice_pending: 'y', name_notice_at: NOW_MS / 1000 });
+      return {};
+    });
+    expect(await names.processRecord(rec())).toBe('applied');
+    expect(members.get('g1')).not.toHaveProperty('name_notice_pending');
+    expect(members.get('g1')).not.toHaveProperty('name_notice_at');
   });
 
   test('a failed push never fails the job (the next unlock carries the snapshot)', async () => {

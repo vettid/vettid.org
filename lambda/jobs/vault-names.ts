@@ -33,14 +33,21 @@
  * change's audit entry (once: `audited_at`) and queues its email
  * (lambda/shared/mail-enqueue.ts; the mail-jobs worker sends it, once), and
  * only then removes the marker, conditional on the change's `vault_id` and
- * `seq` (`queueNotice`). A failed queueing throws and leaves the marker.
- * Accepted gap: a sweep run that ends between applying a change and
- * queueing its email, after which the vault row is deleted before any later
- * run for the member: the marker waits for the member's next run.
+ * `seq` (`queueNotice`). A failed queueing, or a failed removal of the
+ * marker after it, throws and leaves the marker: the run is tried again,
+ * and queueing again is harmless (the worker sends each email once).
+ *
+ * A pending notice is found by every path, not only through the vault row:
+ * the stream record's image (before its age and live-row exits), the
+ * 15-minute sweep's own source (members whose top-level `name_notice_pending`
+ * is set, the sparse index `notice-index` of the members table, which the
+ * apply write sets and the marker's removal clears with the marker), and
+ * the member's next run. A notice whose member is busy is a retry, not
+ * success.
  */
 import type { DynamoDBRecord, DynamoDBStreamEvent } from 'aws-lambda';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
-import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { NAME_CHANGE_INTERVAL_MS, NameChangeReason, pushAccountSnapshot } from '../shared/account-snapshot';
 import { audit } from '../shared/audit';
 import { ddb, table } from '../shared/aws';
@@ -49,13 +56,23 @@ import { JOBS, jobDone } from '../shared/job-done';
 import { enqueueMail } from '../shared/mail-enqueue';
 import { vaultPointerKey } from '../shared/members';
 import { normalizeName } from '../shared/names';
-import { CHECK_AFTER_S, checkWaiting, scanParts, waitedSeconds, withLock } from '../shared/pending-jobs';
+import { CHECK_AFTER_S, type CheckSource, checkWaiting, scanParts, waitedSeconds, withLock } from '../shared/pending-jobs';
 import type { MemberItem } from '../shared/model';
 
 const VAULT_ID_RE = /^[0-9a-f]{32}$/;
 const GUID_RE = /^[A-Za-z0-9-]{1,64}$/;
 /** Member-row update attempts when a concurrent change moves name_changed_at. */
 const APPLY_ATTEMPTS = 3;
+
+/**
+ * The sparse index of the members table (`notice-index`: partition key
+ * `name_notice_pending`, sort key `name_notice_at` in epoch seconds): a
+ * member row is in it exactly while its change's notice is pending. Set by
+ * the write that applies the change, cleared with the marker.
+ */
+export const NOTICE_INDEX = 'notice-index';
+const NOTICE_INDEX_SET = 'name_notice_pending = :y, name_notice_at = :at';
+const NOTICE_INDEX_REMOVE = 'name_notice_pending, name_notice_at';
 
 /** Key in the ratelimits table (the role may name no other, member-api-stack). */
 const lockKey = (of: string) => `vault-name-lock#${of}`;
@@ -135,13 +152,15 @@ async function apply(m: MemberItem, vaultId: string, seq: number, first: string,
       new UpdateCommand({
         TableName: table.members(),
         Key: { user_guid: m.user_guid },
-        UpdateExpression: 'SET first_name = :f, last_name = :l, name_changed_at = :now, name_change_applied = :a, updated_at = :now',
+        UpdateExpression: `SET first_name = :f, last_name = :l, name_changed_at = :now, name_change_applied = :a, updated_at = :now, ${NOTICE_INDEX_SET}`,
         ConditionExpression: m.name_changed_at ? 'attribute_exists(user_guid) AND name_changed_at = :prev' : 'attribute_exists(user_guid) AND attribute_not_exists(name_changed_at)',
         ExpressionAttributeValues: {
           ':f': first,
           ':l': last,
           ':now': nowIso,
           ':a': { vault_id: vaultId, seq, first_name: m.first_name, last_name: m.last_name, notice_pending: true },
+          ':y': 'y',
+          ':at': Math.floor(Date.parse(nowIso) / 1000),
           ...(m.name_changed_at ? { ':prev': m.name_changed_at } : {}),
         },
       }),
@@ -181,27 +200,21 @@ async function queueNotice(m: MemberItem): Promise<void> {
   if (!of?.notice_pending) return;
   const ids = { vault_id: of.vault_id, seq: of.seq };
   const now = () => new Date(Date.now()).toISOString();
-  /**
-   * Done already, so a failed record may not fail the run. Tried twice: if
-   * it is not recorded, the step is done again by the member's next run (a
-   * second message is harmless: the worker sends each change's email once).
-   */
-  const note = async (what: string, expression: string) => {
-    for (let i = 0; i < 2; i++) {
-      try {
-        return await noteApplied(guid, of, expression, { ':now': now() });
-      } catch (e) {
-        console.error(`name change ${what} not recorded`, JSON.stringify({ ...ids, error: (e as Error).name }));
-      }
-    }
-  };
   if (!of.audited_at) {
-    await audit('system', 'member.name_change', guid, {
-      ...ids,
-      from: { first_name: of.first_name, last_name: of.last_name },
-      to: { first_name: m.first_name, last_name: m.last_name },
-    });
-    await note('audit', 'SET name_change_applied.audited_at = :now');
+    // Once, by the change's identity and time: the entry is not written again when a run repeats this step.
+    await audit(
+      'system',
+      'member.name_change',
+      guid,
+      { ...ids, from: { first_name: of.first_name, last_name: of.last_name }, to: { first_name: m.first_name, last_name: m.last_name } },
+      { at: m.name_changed_at ?? now(), key: `name_change#${guid}#${of.vault_id}#${of.seq}` },
+    );
+    // Done already, so a failed stamp may not fail the run: the audit is written once, whoever repeats it.
+    try {
+      await noteApplied(guid, of, 'SET name_change_applied.audited_at = :now', { ':now': now() });
+    } catch (e) {
+      console.error('name change audit not recorded', JSON.stringify({ ...ids, error: (e as Error).name }));
+    }
   }
   await enqueueMail({
     v: 1,
@@ -213,7 +226,8 @@ async function queueNotice(m: MemberItem): Promise<void> {
     ...(m.name_changed_at ? { changed_at: m.name_changed_at } : {}),
     enqueued_at: now(),
   });
-  await note('queueing', 'REMOVE name_change_applied.notice_pending, name_change_applied.given_up');
+  // Queued: the marker goes. A failure here fails the run, which queues again (the worker sends each email once).
+  await noteApplied(guid, of, `REMOVE name_change_applied.notice_pending, name_change_applied.given_up, ${NOTICE_INDEX_REMOVE}`);
 }
 
 /**
@@ -235,6 +249,9 @@ export async function queuePending(guid: string): Promise<'busy' | void> {
 export async function processRecord(rec: DynamoDBRecord): Promise<Outcome> {
   if (rec.eventName === 'REMOVE' || !rec.dynamodb?.NewImage) return 'ignored';
   const row = unmarshall(rec.dynamodb.NewImage as Parameters<typeof unmarshall>[0]) as NameRow;
+  // First what the member's last change still owes, found from the image (the live row may be gone or replaced, and the request old enough to be left to the check).
+  const seenGuid = guidOf(row);
+  if (seenGuid && (await queuePending(seenGuid)) === 'busy') throw Object.assign(new Error('name change: the member has a notice to queue and is busy'), { name: 'MemberBusy' });
   if (pendingIds(row) && waitedSeconds(row.name_change?.at, Math.floor(Date.now() / 1000)) >= CHECK_AFTER_S) return 'left_to_check';
   return processPending(row);
 }
@@ -257,9 +274,6 @@ async function processPending(seen: NameRow): Promise<Outcome> {
   const ids = pendingIds(seen);
   if (!ids) return 'ignored';
   const { vaultId, seq } = ids;
-  // First what the member's last change still owes, found from the image (the live row may be gone or replaced).
-  const seenGuid = guidOf(seen);
-  if (seenGuid && (await queuePending(seenGuid)) === 'busy') return 'busy';
   // The lock is per member (what an applied change owes is on the member row); the scan does not show whose the row is.
   const found = await pendingRow(vaultId, seq);
   if (!found) return 'claimed_elsewhere';
@@ -312,21 +326,72 @@ async function settle(row: NameRow, vaultId: string, seq: number): Promise<'supe
   return (await finish(vaultId, seq, result)) ? { status: result.status, guid } : 'superseded';
 }
 
-/** Every 15 minutes: the requests the stream did not bring, or gave up on. Writes VaultNameChangesWaiting (EMF) at every run. */
+/** What the sweep reads: a vault row with its pending request, or a member with a notice pending (`name_notice_at`). */
+type Swept = Partial<NameRow> & { vault_id?: string; user_guid?: string; name_notice_at?: number };
+const isNotice = (row: Swept) => row.name_notice_at !== undefined;
+
+/**
+ * The members whose change's notice is pending, from the sparse index (a
+ * Query of what is pending, oldest first; not a scan of the table, whose
+ * cost would grow with the members). It does not depend on the vault row.
+ */
+const noticeSource: CheckSource<Swept> = async function* () {
+  let start: Record<string, unknown> | undefined;
+  do {
+    const page = await ddb.send(new QueryCommand({
+      TableName: table.members(),
+      IndexName: NOTICE_INDEX,
+      KeyConditionExpression: '#p = :y',
+      ExpressionAttributeNames: { '#p': 'name_notice_pending' },
+      ExpressionAttributeValues: { ':y': 'y' },
+      ProjectionExpression: 'user_guid, name_notice_at',
+      ExclusiveStartKey: start,
+    }));
+    start = page.LastEvaluatedKey;
+    yield { rows: (page.Items ?? []) as Swept[], more: start !== undefined };
+  } while (start);
+};
+
+/**
+ * Every 15 minutes: the requests the stream did not bring, or gave up on,
+ * and the notices of applied changes whose email was not queued (found by
+ * the member, whatever has become of the vault row). Writes
+ * VaultNameChangesWaiting (EMF) at every run, the notices that are still
+ * waiting after half an hour included, and VaultNameNoticeOldestAge (the
+ * seconds the oldest notice that is still waiting has waited).
+ */
 export async function checkNames(): Promise<{ found: number; settled: number; waiting: number }> {
   // Only the attributes this job's Scan may name (lib/vault/access.ts).
-  const parts = scanParts<NameRow & { vault_id: string }>({
+  const parts = scanParts<Swept>({
     TableName: table.vaults(),
     ProjectionExpression: 'vault_id, name_change, name_change_pending',
     FilterExpression: 'name_change_pending = :t',
     ExpressionAttributeValues: { ':t': true },
     Select: 'SPECIFIC_ATTRIBUTES',
   });
-  const r = await checkWaiting('name change', parts, (row) => row.name_change?.at, (row) => `${row.vault_id}#${row.name_change?.seq}`, async (row) => {
-    const out = await processPending(row);
-    return out !== 'busy' && out !== 'ignored';
-  });
+  let oldest = 0;
+  const r = await checkWaiting<Swept>(
+    'name change',
+    [noticeSource, ...parts],
+    (row) => (isNotice(row) ? row.name_notice_at : row.name_change?.at),
+    (row) => (isNotice(row) ? `notice#${row.user_guid}` : `${row.vault_id}#${row.name_change?.seq}`),
+    async (row) => {
+      if (isNotice(row)) {
+        // 'busy': another run is at work for the member; the next check tries again.
+        let settled = false;
+        try {
+          settled = (await queuePending(String(row.user_guid))) !== 'busy';
+        } finally {
+          if (!settled) oldest = Math.max(oldest, waitedSeconds(row.name_notice_at, Math.floor(Date.now() / 1000)));
+        }
+        return settled;
+      }
+      const out = await processPending(row as NameRow);
+      return out !== 'busy' && out !== 'ignored';
+    },
+  );
   count('VaultNameChangesWaiting', r.waiting);
+  count('VaultNameNoticeOldestAge', oldest === Infinity ? 0 : oldest);
   jobDone(JOBS.vaultNamesWaiting);
   return r;
 }

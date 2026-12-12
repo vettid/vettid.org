@@ -116,7 +116,7 @@ export type CheckSource<R> = () => AsyncIterable<{ rows: R[]; more: boolean }>;
  * after their request, and one for each source it did not read to the end.
  * A failed read throws.
  */
-export async function checkWaiting<R extends { vault_id: string }>(
+export async function checkWaiting<R extends { vault_id?: string }>(
   name: string,
   sources: CheckSource<R>[],
   at: (row: R) => unknown,
@@ -150,7 +150,7 @@ export async function checkWaiting<R extends { vault_id: string }>(
               continue;
             }
           } catch (e) {
-            console.error(`${name} check: row failed`, JSON.stringify({ vault_id: row.vault_id, error: (e as Error).name }));
+            console.error(`${name} check: row failed`, JSON.stringify({ ...(row.vault_id ? { vault_id: row.vault_id } : { id: id(row) }), error: (e as Error).name }));
           }
         }
         if (waited(row) >= WAITING_TOO_LONG_S) c.waiting++;
