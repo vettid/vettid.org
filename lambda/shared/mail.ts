@@ -22,8 +22,30 @@ export async function sendMail(to: string, subject: string, text: string, opts: 
       opts.abortSignal ? { abortSignal: opts.abortSignal } : {},
     );
   } catch (e) {
-    // `status`: the HTTP status the SDK saw, also on an answer it could not read (a 2xx), so it says nothing about whether the email was accepted by itself: the caller treats only a client error (400 to 499) as "not sent".
+    // `status`: the HTTP status the SDK saw, also on an answer it could not read (a 2xx).
     const status = (e as { $metadata?: { httpStatusCode?: unknown } }).$metadata?.httpStatusCode;
-    throw Object.assign(new Error('email not sent'), { name: (e as Error).name, ...(typeof status === 'number' ? { status } : {}) });
+    throw Object.assign(new Error('email not sent'), {
+      name: (e as Error).name,
+      ...(typeof status === 'number' ? { status } : {}),
+      notSent: notSent(e, status),
+    });
   }
+}
+
+/** Failures of the connection itself: nothing was written to SES. */
+const NOT_REACHED = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EPROTO', 'ERR_SSL_WRONG_VERSION_NUMBER', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN']);
+
+/**
+ * True only when nothing can have reached SES: a client error answer (HTTP
+ * 400 to 499), or a failure to establish the connection (name resolution, a
+ * refused connection, a failed TLS handshake; a reset is one only while
+ * connecting). A timeout after the request was written, an unreadable 2xx
+ * and a 5xx are unknown: SES may have accepted the email.
+ */
+export function notSent(e: unknown, status: unknown): boolean {
+  if (typeof status === 'number' && status >= 400 && status < 500) return true;
+  const err = e as { code?: unknown; cause?: { code?: unknown; syscall?: unknown }; syscall?: unknown; name?: unknown };
+  const code = String(err.code ?? err.cause?.code ?? '');
+  if (NOT_REACHED.has(code) || /^ERR_TLS_|^ERR_SSL_/.test(code)) return true;
+  return code === 'ECONNRESET' && (err.syscall ?? err.cause?.syscall) === 'connect';
 }

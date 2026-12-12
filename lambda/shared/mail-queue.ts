@@ -18,13 +18,13 @@ export const MAIL_JOBS_CONCURRENCY = 5;
 /** Each AWS call of the worker ends by this, the response body included (MAIL_CALL_DEADLINE_MS overrides it in tests). */
 export const MAIL_JOBS_CALL_DEADLINE_MS = 4_000;
 /**
- * The calls of one message at most (the longest path: a claim, the read of
- * the record, the claim again over an expired record, the member, the slot,
- * the send, the audit, the record's 3 tries): 10. The failure paths are
- * shorter.
+ * The calls of one message at most: the claim, the count of an unresolved
+ * earlier attempt, the member, the slot, the attempt marker, the record of
+ * the accept, the slot's consumption, the audit, the record's 3 tries, and
+ * the visibility after a failure: 12. The failure paths are shorter.
  */
-export const MAIL_JOBS_CALLS_PER_MESSAGE = 10;
-/** Sends of one email whose outcome was unknown (no answer from SES) before it is finished unsent. */
+export const MAIL_JOBS_CALLS_PER_MESSAGE = 12;
+/** Unknown outcomes of one email (an attempt that may have reached SES) after which no further send is made: the message goes on failing, to the DLQ. */
 export const MAIL_JOBS_UNKNOWN_MAX = 2;
 export const callDeadlineMs = (): number => {
   const ms = Number(process.env.MAIL_CALL_DEADLINE_MS);
@@ -85,8 +85,10 @@ export const mailIdentity = (m: MailMessage): string =>
 /** The key of a message's record in the ratelimits table: one per email. */
 export const sentKey = (m: MailMessage): string => `mail-sent#${mailIdentity(m)}`;
 
-/** The key of the email's one audit entry: its identity, never a time of the queue. */
+/** The key of the email's audit entry when it was not mailed: its identity, never a time of the queue. */
 export const auditKey = (m: MailMessage): string => `mail#${mailIdentity(m)}`;
+/** The key of the entry that says it was mailed, written once, with the send time as its time: a correction of a not-mailed entry, which stays. */
+export const mailedAuditKey = (m: MailMessage): string => `${auditKey(m)}#mailed`;
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 /** The time a ULID carries (its first 10 characters, milliseconds), as an ISO string. */

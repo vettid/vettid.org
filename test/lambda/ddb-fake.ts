@@ -23,6 +23,8 @@ export class FakeDdb {
   readonly stream: Item[] = [];
   /** Return true for a call to fail it. */
   fail: (c: Call) => boolean = () => false;
+  /** Return true for a call whose write happens and whose answer is lost (it throws after). */
+  lostResponse: (c: Call) => boolean = () => false;
   /** Runs before a call is evaluated (a concurrent writer); a promise it returns is awaited first. */
   before: (c: Call) => void | Promise<unknown> = () => undefined;
   pageSize = 100;
@@ -50,7 +52,9 @@ export class FakeDdb {
           const t = this.tables.get(i.TableName);
           if (!t) throw err('ResourceNotFoundException', i.TableName);
           const key = (i.Key ?? i.Item)?.[this.keys[i.TableName]];
-          return f(i, t, key);
+          const out = f(i, t, key);
+          if (this.lostResponse(c)) throw boom();
+          return out;
         };
         const waits = this.before(c);
         return waits instanceof Promise ? waits.then(go) : go();
@@ -70,10 +74,12 @@ export class FakeDdb {
     on(DeleteCommand, 'delete', (i, t, k) => { check(i, t.get(k)); t.delete(k); return {}; });
     on(UpdateCommand, 'update', (i, t, k) => {
       check(i, t.get(k));
-      const row = update(i.UpdateExpression, structuredClone(t.get(k) ?? i.Key), i);
+      const before = t.get(k);
+      const row = update(i.UpdateExpression, structuredClone(before ?? i.Key), i);
       t.set(k, row);
       this.record(i.TableName, row);
-      return { Attributes: structuredClone(row) };
+      // ReturnValues: the item as it was (none when there was none), or as it is.
+      return { Attributes: i.ReturnValues === 'ALL_OLD' ? (before ? structuredClone(before) : undefined) : structuredClone(row) };
     });
     // A query on an index whose partition key is `index.key` (equality only), by its sort key ascending.
     on(QueryCommand, 'query', (i, t) => {

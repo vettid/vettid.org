@@ -24,7 +24,7 @@ export const addressMonth = (month: string): string => `addr#${month}`;
 export const memberActor = (userGuid: string): string => `member:${userGuid}`;
 
 /** See `audit`'s `once`. */
-export interface Once { at: string; key: string; mailed?: boolean; onlyIfNotMailed?: boolean }
+export interface Once { at: string; key: string }
 
 /**
  * Append an audit event. Writers hold PutItem only (append-only by IAM).
@@ -46,26 +46,21 @@ export interface Once { at: string; key: string; mailed?: boolean; onlyIfNotMail
  *
  * `once`: an event that a retry may write again is written once: its time
  * and key are the caller's, fixed when the event was decided, and a second
- * write of it is a no-op. `mailed` (an email's entry): an entry written as
- * not mailed (`detail.mailed` false) is replaced by one that says mailed
- * when the email is sent later; `onlyIfNotMailed`: nothing is written unless
- * such an entry is there (no entry is wanted for a mailed email, only the
- * correction of a wrong one). `abortSignal` ends the writes with the
- * caller's deadline.
+ * write of it is a no-op. An entry is never rewritten: a later correction
+ * is an entry of its own, under its own key. `abortSignal` ends the writes
+ * with the caller's deadline.
  */
 export async function audit(actor: string, action: string, subject: string, detail: Record<string, unknown> = {}, once?: Once, abortSignal?: AbortSignal): Promise<void> {
   const ts = once?.at ?? nowIso();
   const ts_id = once ? `${once.at}#${once.key}` : tsId(ts);
   const month = ts.slice(0, 7);
   const { email, ...rest } = detail;
-  const notMailed = once?.mailed === true || once?.onlyIfNotMailed === true;
   try {
     await ddb.send(
       new PutCommand({
         TableName: table.audit(),
         Item: { month, ts_id, ts, actor, action, ...(subject ? { subject } : {}), detail: rest },
-        ConditionExpression: once?.onlyIfNotMailed ? '#d.mailed = :no' : notMailed ? 'attribute_not_exists(ts_id) OR #d.mailed = :no' : 'attribute_not_exists(ts_id)',
-        ...(notMailed ? { ExpressionAttributeNames: { '#d': 'detail' }, ExpressionAttributeValues: { ':no': false } } : {}),
+        ConditionExpression: 'attribute_not_exists(ts_id)',
       }),
       abortSignal ? { abortSignal } : undefined,
     );

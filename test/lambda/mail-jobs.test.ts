@@ -83,7 +83,7 @@ describe('once', () => {
     expect(failed(await run(m))).toEqual([]);
     expect(accepted).toBe(1);
     expect(record()).toMatchObject({ state: 'done', mailed: true });
-    expect(audits('vault.alarm_email').map((a) => [a.ts_id, a.subject, a.detail])).toEqual([[`${AUDIT_AT}#mail#vault_alarm#${VID}#${AID}`, 'g1', { vault_id: VID, kind: 'credential_clone', alarm_id: AID, mailed: true }]]);
+    expect(audits('vault.alarm_email').map((a) => [a.ts_id, a.subject, a.detail])).toEqual([[`${new Date(NOW * 1000).toISOString()}#mail#vault_alarm#${VID}#${AID}#mailed`, 'g1', { vault_id: VID, kind: 'credential_clone', alarm_id: AID, mailed: true }]]);
     expect(texts()[0]).toContain(new Date((NOW - 120) * 1000).toISOString());
     expect(failed(await run(msg(alarm())))).toEqual([]);
     expect(accepted).toBe(1);
@@ -254,7 +254,7 @@ describe('name changes', () => {
     expect(failed(await run(msg(change())))).toEqual([]);
     expect(texts()[0]).toContain('from Ada Lovelace to Grace Hopper');
     expect(record(`mail-sent#name_change#g1#${VID}#1`)).toMatchObject({ state: 'done', mailed: true });
-    expect(audits()).toEqual([]); // the change's own audit entry is the hand-off's
+    expect(audits().map((a) => a.action)).toEqual(['member.name_change_mailed']); // the change's own audit entry is the hand-off's
   });
 
   test('a newer change applied since: the email goes without the names', async () => {
@@ -282,17 +282,51 @@ const slotKey = `vault-alarm-mail#${VID}#${NOW - (NOW % 86_400)}`;
 const ULIDS = ['01JABCDEFGHJKMNPQRSTVWXYZ1', '01JABCDEFGHJKMNPQRSTVWXYZ2', '01JABCDEFGHJKMNPQRSTVWXYZ3', '01JABCDEFGHJKMNPQRSTVWXYZ4', '01JABCDEFGHJKMNPQRSTVWXYZ5'];
 
 describe('only a clear refusal releases (SES answered with a 4xx)', () => {
-  test.each([[200], [500], [503], [undefined]])('an error with status %s is an unknown outcome: the claim and the slot stay, the count goes up', async (status) => {
+  test.each([[200], [500], [503], [undefined]])('an error with status %s is an unknown outcome: the marker, the claim and the slot stay; the next claim counts it once', async (status) => {
     sesError = () => named('SerializationException', status);
     expect(failed(await run(msg(alarm())))).toHaveLength(1);
     const r = record()!;
     expect(r.lease_until).toBeGreaterThan(NOW + 100); // not released
-    expect(r.unknown_count).toBe(1);
+    expect(typeof r.attempt_by).toBe('string'); // written before SES was called
+    expect(r.unknown_count).toBeUndefined();
     expect(db.item('rl', slotKey)?.ids.has(AID)).toBe(true);
+    expect(db.item('rl', slotKey)?.consumed.has(AID)).toBe(true); // an unknown outcome uses the slot
     // A second delivery waits out the lease.
     expect(failed(await run(msg(alarm(), 2)))).toHaveLength(1);
     expect(accepted).toBe(0);
     expect(visibility()[1]).toBeGreaterThan(300);
+    // After it, the earlier attempt is one unknown outcome, once.
+    now += MAIL_JOBS_VISIBILITY_S + 1;
+    sesError = () => named('SerializationException', status);
+    await run(msg(alarm(), 3));
+    expect(record()!.unknown_count).toBe(1);
+  });
+
+  test('the marker is on the record before SES is called, and an accepted send resolves it', async () => {
+    let seen: unknown;
+    ses.on(SendEmailCommand).callsFake(() => { seen = record()!.attempt_by; accepted++; return {}; });
+    await run(msg(alarm()));
+    expect(typeof seen).toBe('string');
+    expect(record()).not.toHaveProperty('attempt_by');
+    expect(record()).not.toHaveProperty('unknown_count');
+  });
+
+  test.each([['ENOTFOUND'], ['EAI_AGAIN'], ['ECONNREFUSED'], ['ERR_TLS_CERT_ALTNAME_INVALID']])('a connection that was never made (%s) is not sent: released, no marker, nothing counted', async (code) => {
+    sesError = () => Object.assign(named('TimeoutError'), { code });
+    expect(failed(await run(msg(alarm())))).toHaveLength(1);
+    expect(record()).toMatchObject({ state: 'sending', lease_until: 0 });
+    expect(record()).not.toHaveProperty('attempt_by');
+    expect(db.item('rl', slotKey)?.ids).toBeUndefined();
+    sesError = () => null;
+    expect(failed(await run(msg(alarm(), 2)))).toEqual([]);
+    expect(record()!.unknown_count).toBeUndefined();
+  });
+
+  test('a reset after the request was written, a timeout, are unknown', async () => {
+    sesError = () => Object.assign(named('TimeoutError'), { code: 'ECONNRESET', syscall: 'read' });
+    await run(msg(alarm()));
+    expect(record()!.lease_until).toBeGreaterThan(NOW + 100);
+    expect(typeof record()!.attempt_by).toBe('string');
   });
 
   test.each([[400], [429], [499]])('status %s: nothing was sent; the claim and the slot go back', async (status) => {
@@ -327,34 +361,67 @@ describe('only a clear refusal releases (SES answered with a 4xx)', () => {
   });
 });
 
-describe('unknown outcomes are capped', () => {
-  test('after 2 sends without an answer the email is finished unsent: done, audited, counted, never a third send', async () => {
+describe('unknown outcomes are capped: no more sends, no give-up, no delete', () => {
+  const lapse = () => { now += MAIL_JOBS_VISIBILITY_S + 1; };
+
+  test('after 2 unknown outcomes nothing is sent, written as done or audited, and the message keeps failing (to the DLQ); a redrive after the operator clears the count sends', async () => {
     sesError = () => { accepted++; return named('TimeoutError'); };
     expect(failed(await run(msg(alarm())))).toHaveLength(1);
-    now += MAIL_JOBS_VISIBILITY_S + 1;
+    lapse();
     expect(failed(await run(msg(alarm(), 2)))).toHaveLength(1);
+    lapse();
     expect(accepted).toBe(2);
-    expect(record()!.unknown_count).toBe(2);
-    now += MAIL_JOBS_VISIBILITY_S + 1;
     sesError = () => null;
-    expect(failed(await run(msg(alarm(), 3)))).toEqual([]);
-    expect(accepted).toBe(2); // not sent again
-    expect(record()).toMatchObject({ state: 'done', mailed: false, reason: 'unknown_outcome' });
-    expect(audits('vault.alarm_email').map((a) => a.detail)).toEqual([{ vault_id: VID, kind: 'credential_clone', alarm_id: AID, mailed: false, reason: 'unknown_outcome' }]);
-    expect(metric('MailJobsUnknownOutcome')).toEqual([1]);
-    expect(failed(await run(msg(alarm(), 4)))).toEqual([]);
-    expect(accepted).toBe(2);
+    for (let k = 3; k <= 6; k++) {
+      expect(failed(await run(msg(alarm(), k)))).toHaveLength(1); // fails again and again: it reaches the DLQ
+      expect(accepted).toBe(2);
+    }
+    expect(record()).toMatchObject({ state: 'sending', unknown_count: 2, lease_until: 0 });
+    expect(record()).not.toHaveProperty('attempt_by');
+    expect(audits()).toEqual([]);
+    expect(metric('MailJobsUnknownOutcome')).toEqual([1, 1, 1, 1]);
+    // The operator clears the count (RUNBOOK) and redrives: one more send.
+    db.seed('rl', { ...(() => { const { unknown_count: _u, ...rest } = record()!; return rest; })() });
+    expect(failed(await run(msg(alarm(), 7)))).toEqual([]);
+    expect(accepted).toBe(3);
+    expect(record()).toMatchObject({ state: 'done', mailed: true });
   });
 
   test('a name email too', async () => {
     sesError = () => named('TimeoutError');
     for (let k = 1; k <= 2; k++) {
       await run(msg(change(), k));
-      now += MAIL_JOBS_VISIBILITY_S + 1;
+      lapse();
     }
-    expect(failed(await run(msg(change(), 3)))).toEqual([]);
-    expect(record(`mail-sent#name_change#g1#${VID}#1`)).toMatchObject({ state: 'done', reason: 'unknown_outcome' });
-    expect(audits('member.name_change_not_mailed').map((a) => a.detail.reason)).toEqual(['unknown_outcome']);
+    sesError = () => null;
+    expect(failed(await run(msg(change(), 3)))).toHaveLength(1);
+    expect(record(`mail-sent#name_change#g1#${VID}#1`)).toMatchObject({ state: 'sending', unknown_count: 2 });
+    expect(audits()).toEqual([]);
+    expect(accepted).toBe(0);
+  });
+
+  test('an attempt is counted once, however often its count is written: a lost write response does not count it twice', async () => {
+    sesError = () => named('TimeoutError');
+    await run(msg(alarm()));
+    lapse();
+    sesError = () => null;
+    db.lostResponse = (c) => c.op === 'update' && c.table === 'rl' && JSON.stringify(c.input).includes('ADD unknown_count');
+    expect(failed(await run(msg(alarm(), 2)))).toHaveLength(1); // the write happened, its answer was lost
+    db.lostResponse = () => false;
+    lapse();
+    expect(failed(await run(msg(alarm(), 3)))).toEqual([]);
+    expect(record()!.unknown_count).toBe(1); // sent once more, counted once
+    expect(accepted).toBe(1);
+  });
+
+  test('an attempt that died before it could write anything after its send is still counted (its marker was written first)', async () => {
+    sesError = () => named('TimeoutError');
+    db.fail = (c) => c.op === 'update' && c.table === 'rl' && JSON.stringify(c.input).includes('consumed'); // nothing after the send can be written
+    await run(msg(alarm()));
+    db.fail = () => false;
+    lapse();
+    await run(msg(alarm(), 2));
+    expect(record()!.unknown_count).toBe(1);
   });
 
   test('a same-day retry of an email that holds a slot is let in, though the day is full (contains)', async () => {
@@ -450,37 +517,43 @@ describe('one audit entry per email', () => {
     expect(audits('vault.alarm_email')).toHaveLength(1);
   });
 
-  test('an entry written as not mailed is replaced when the email is sent later', async () => {
+  test('a not-mailed entry is never rewritten: a send after it adds the entry under its own key, at the send time', async () => {
     for (const id of ULIDS.slice(0, 4)) await run(msg(alarm({ alarm_id: id })));
-    // The fifth: rate limited, audited as not mailed; its record cannot be written, so the message is retried.
+    // The fifth: the day has 4 consumed slots, so it is audited as not mailed; its record cannot be written, so the message is retried.
     db.fail = at('update', 'rl', ':done');
     expect(failed(await run(msg(alarm({ alarm_id: ULIDS[4] }))))).toHaveLength(1);
     db.fail = () => false;
-    const entry = () => audits('vault.alarm_email').filter((a) => a.detail.alarm_id === ULIDS[4]);
-    expect(entry().map((a) => a.detail.mailed)).toEqual([false]);
-    // The next UTC day: its slot is free; the retry sends it.
+    const entries = () => audits('vault.alarm_email').filter((a) => a.detail.alarm_id === ULIDS[4]);
+    const first = structuredClone(entries()[0]);
+    expect(first.detail).toMatchObject({ mailed: false, reason: 'rate_limited' });
+    // The next UTC day its slot is free; the retry sends it.
     now += 86_400;
     expect(failed(await run(msg(alarm({ alarm_id: ULIDS[4] }), 2)))).toEqual([]);
     expect(accepted).toBe(5);
-    expect(entry().map((a) => [a.detail.mailed, a.detail.reason])).toEqual([[true, undefined]]);
-    expect(audits('vault.alarm_email')).toHaveLength(5);
+    const all = entries();
+    expect(all).toHaveLength(2); // at most two per email; the later corrects
+    expect(all.find((a) => a.ts_id === first.ts_id)).toEqual(first); // the first stays as it was
+    const second = all.find((a) => a.ts_id !== first.ts_id)!;
+    expect(second.detail).toMatchObject({ mailed: true });
+    expect(second.ts_id).toBe(`${new Date(now * 1000).toISOString()}#mail#vault_alarm#${VID}#${ULIDS[4]}#mailed`);
+    expect(second.ts).toBe(new Date(now * 1000).toISOString());
   });
 
-  test('a name email first audited as not mailed is corrected when it is sent', async () => {
+  test('a name email first audited as not mailed is followed by its own mailed entry', async () => {
     db.seed('members', { ...db.item('members', 'g1'), email: undefined });
     db.fail = at('update', 'rl', ':done');
     expect(failed(await run(msg(change())))).toHaveLength(1);
-    expect(audits().map((a) => a.action)).toEqual(['member.name_change_not_mailed']);
     db.fail = () => false;
     db.seed('members', { ...db.item('members', 'g1'), email: 'm@x.org' });
     now += MAIL_JOBS_VISIBILITY_S;
     expect(failed(await run(msg(change(), 2)))).toEqual([]);
-    expect(audits().map((a) => [a.action, a.detail.mailed])).toEqual([['member.name_change_mailed', true]]);
+    expect(audits().map((a) => [a.action, a.detail.mailed]).sort()).toEqual([['member.name_change_mailed', true], ['member.name_change_not_mailed', false]]);
   });
 
-  test('a sent name email writes no entry of its own', async () => {
+  test('a sent name email is audited once, as mailed', async () => {
     await run(msg(change()));
-    expect(audits()).toEqual([]);
+    await run(msg(change()));
+    expect(audits().map((a) => a.action)).toEqual(['member.name_change_mailed']);
   });
 
   test('the audit write ends with the call\'s deadline (the abort signal goes to DynamoDB)', async () => {
@@ -519,5 +592,82 @@ describe('the record and the claim are this attempt\'s', () => {
     });
     await run(msg(alarm()));
     expect(record()).toMatchObject({ by: 'other', lease_until: NOW + 999 });
+  });
+});
+
+describe('SES accepted: the record says so before the audit', () => {
+  test('an audit outage after the accept: exactly one SES call across many deliveries; the later one finishes the audit and the record', async () => {
+    db.fail = at('put', 'audit');
+    for (let k = 1; k <= 6; k++) {
+      expect(failed(await run(msg(alarm(), k)))).toHaveLength(1);
+      now += MAIL_JOBS_VISIBILITY_S + 1;
+    }
+    expect(accepted).toBe(1);
+    expect(record()).toMatchObject({ state: 'sending', mailed: true, accepted_at: expect.any(String) });
+    expect(record()).not.toHaveProperty('attempt_by'); // resolved by the accept
+    db.fail = () => false;
+    expect(failed(await run(msg(alarm(), 7)))).toEqual([]);
+    expect(accepted).toBe(1);
+    expect(record()).toMatchObject({ state: 'done', mailed: true });
+    expect(audits('vault.alarm_email')).toHaveLength(1);
+    expect(audits('vault.alarm_email')[0].ts).toBe(record()!.accepted_at); // the send time
+  });
+
+  test('a record that cannot say accepted is an unknown outcome at the next claim, not lost', async () => {
+    db.fail = at('update', 'rl', 'accepted_at');
+    expect(failed(await run(msg(alarm())))).toHaveLength(1);
+    expect(accepted).toBe(1);
+    db.fail = () => false;
+    now += MAIL_JOBS_VISIBILITY_S + 1;
+    await run(msg(alarm(), 2));
+    expect(record()!.unknown_count).toBe(1);
+  });
+});
+
+describe('daily slots: provisional until the send is known', () => {
+  test('five concurrent warnings: four reserve and are refused by SES, the fifth is not made rate limited and is sent', async () => {
+    let calls = 0;
+    ses.on(SendEmailCommand).callsFake(async () => {
+      await new Promise((r) => setImmediate(r)); // let every warning reserve first
+      if (++calls <= 4) throw named('ThrottlingException', 400);
+      accepted++;
+      return {};
+    });
+    const out = await Promise.all(ULIDS.map((id) => run(msg(alarm({ alarm_id: id })))));
+    expect(out.map((o) => failed(o).length)).toEqual([1, 1, 1, 1, 1]);
+    for (const id of ULIDS) expect(record(`mail-sent#vault_alarm#${VID}#${id}`)).not.toMatchObject({ reason: 'rate_limited' });
+    expect(audits()).toEqual([]);
+    expect(db.item('rl', slotKey)?.ids).toBeUndefined(); // every refused send gave its slot back
+    // The fifth, tried again, is sent.
+    expect(failed(await run(msg(alarm({ alarm_id: ULIDS[4] }), 2)))).toEqual([]);
+    expect(accepted).toBe(1);
+    expect(record(`mail-sent#vault_alarm#${VID}#${ULIDS[4]}`)).toMatchObject({ state: 'done', mailed: true });
+  });
+
+  test('a day with 4 consumed slots is final: the fifth is rate limited', async () => {
+    for (const id of ULIDS.slice(0, 4)) await run(msg(alarm({ alarm_id: id })));
+    expect(db.item('rl', slotKey)!.consumed.size).toBe(4);
+    await run(msg(alarm({ alarm_id: ULIDS[4] })));
+    expect(record(`mail-sent#vault_alarm#${VID}#${ULIDS[4]}`)).toMatchObject({ state: 'done', reason: 'rate_limited' });
+  });
+
+  test('a day full of provisional reservations only makes the fifth retry', async () => {
+    db.seed('rl', { key: slotKey, ids: new Set(ULIDS.slice(0, 4)), expires_at: NOW + 99_999 });
+    expect(failed(await run(msg(alarm({ alarm_id: ULIDS[4] }))))).toHaveLength(1);
+    expect(record(`mail-sent#vault_alarm#${VID}#${ULIDS[4]}`)).toMatchObject({ state: 'sending', lease_until: 0 });
+    expect(accepted).toBe(0);
+  });
+});
+
+describe('the staging give-up is for an answer', () => {
+  test('MessageRejected without a 4xx status (an unreadable answer, a 5xx) is not given up', async () => {
+    process.env.MAIL_REFUSED_GIVE_UP = '1';
+    for (const status of [undefined, 500, 200]) {
+      sesError = () => named('MessageRejected', status);
+      expect(failed(await run(msg(change())))).toHaveLength(1);
+      expect(record(`mail-sent#name_change#g1#${VID}#1`)).toMatchObject({ state: 'sending' });
+      now += MAIL_JOBS_VISIBILITY_S + 1;
+    }
+    expect(audits()).toEqual([]);
   });
 });
