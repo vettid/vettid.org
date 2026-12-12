@@ -3,6 +3,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { SESv2Client } from '@aws-sdk/client-sesv2';
 import { S3Client } from '@aws-sdk/client-s3';
+import { withDeadline } from './deadline';
 
 /**
  * A function that must end on its own before its timeout (the mail jobs:
@@ -19,11 +20,12 @@ export function requestTimeout(): { requestHandler?: { requestTimeout: number; c
 }
 
 // One client of each per container, created at cold start.
-export const ddb = DynamoDBDocumentClient.from(new DynamoDBClient(requestTimeout()), {
+// AWS_CALL_DEADLINE_MS, where set, ends each whole call (lambda/shared/deadline.ts).
+export const ddb = withDeadline(DynamoDBDocumentClient.from(new DynamoDBClient(requestTimeout()), {
   marshallOptions: { removeUndefinedValues: true },
-});
+}));
 export const cognito = new CognitoIdentityProviderClient({});
-export const ses = new SESv2Client(requestTimeout());
+export const ses = withDeadline(new SESv2Client(requestTimeout()));
 export const s3 = new S3Client({});
 
 export function env(name: string): string {

@@ -2,12 +2,14 @@ import { mockClient } from 'aws-sdk-client-mock';
 import { DynamoDBDocumentClient, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
+import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { marshall } from '@aws-sdk/util-dynamodb';
 import { FakeDdb } from './ddb-fake';
 
 Object.assign(process.env, {
   TABLE_MEMBERS: 'members', TABLE_AUDIT: 'audit', TABLE_VAULTS: 'vaults', TABLE_SUBSCRIPTIONS: 'subs', TABLE_TERMS: 'terms', TABLE_RATELIMITS: 'rl',
   SENDER_EMAIL: 'no-reply@vettid.org', ACCOUNT_HOST: 'account.vettid.org', ACCOUNT_PUSH_FN: 'vettid-org-member-account-push',
+  MAIL_QUEUE_URL: 'https://sqs.us-east-1.amazonaws.com/1/vettid-org-mail-jobs',
 });
 /* eslint-disable @typescript-eslint/no-require-imports */
 const names = require('../../lambda/jobs/vault-names');
@@ -16,6 +18,7 @@ const names = require('../../lambda/jobs/vault-names');
 const ddb = mockClient(DynamoDBDocumentClient);
 const ses = mockClient(SESv2Client);
 const lambda = mockClient(LambdaClient);
+const sqs = mockClient(SQSClient);
 
 const VID = 'a'.repeat(32);
 const VID2 = 'b'.repeat(32);
@@ -51,11 +54,13 @@ const vaultRow = (extra: Record<string, unknown> = {}, nc: Record<string, unknow
 const store = (row: any) => vaults.set(row.vault_id, structuredClone(row));
 /** The stream record for the stored row (its new image). */
 const rec = (vaultId = VID, eventName = 'MODIFY') => ({ eventName, dynamodb: { NewImage: marshall(vaults.get(vaultId), { removeUndefinedValues: true }) } });
-const mails = () => ses.commandCalls(SendEmailCommand).map((c) => c.args[0].input);
+/** The emails queued for the mail-jobs worker (this job sends none itself). */
+const mails = () => sqs.commandCalls(SendMessageCommand).map((c) => JSON.parse(c.args[0].input.MessageBody!));
 const pushes = () => lambda.commandCalls(InvokeCommand).map((c) => JSON.parse(Buffer.from(c.args[0].input.Payload as Uint8Array).toString()));
 
 beforeEach(() => {
-  ddb.reset(); ses.reset(); lambda.reset();
+  ddb.reset(); ses.reset(); lambda.reset(); sqs.reset();
+  sqs.on(SendMessageCommand).resolves({});
   audits = [];
   beforeMemberUpdate = null;
   install();
@@ -66,7 +71,10 @@ beforeEach(() => {
   vaults.set('user#g1', { vault_id: 'user#g1', current_vault_id: VID });
   store(vaultRow());
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  expect(ses.commandCalls(SendEmailCommand)).toHaveLength(0);
+  jest.restoreAllMocks();
+});
 
 describe('normalizeName (the registration rule, U+0020 trim only)', () => {
   test.each([
@@ -95,7 +103,7 @@ describe('normalizeName (the registration rule, U+0020 trim only)', () => {
 });
 
 describe('vault-names job (MEMBER-API 2.2.0)', () => {
-  test('applies: member row, audit, email, then the result and the mark in one write, push', async () => {
+  test('applies: member row, audit, the email queued, then the result and the mark in one write, push', async () => {
     expect(await names.processRecord(rec())).toBe('applied');
     const calls = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
     // The one write to the vault row, and the last of all.
@@ -103,7 +111,7 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
     expect(calls.at(-1)).toMatchObject({ Key: { vault_id: VID }, UpdateExpression: 'SET name_change_result = :r REMOVE name_change_pending', ConditionExpression: 'attribute_exists(vault_id) AND name_change.seq = :seq' });
     expect(members.get('g1')).toMatchObject({
       first_name: 'Grace', last_name: 'Hopper', name_changed_at: new Date(NOW_MS).toISOString(),
-      name_change_applied: { vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace', audited_at: new Date(NOW_MS).toISOString(), mailed_at: new Date(NOW_MS).toISOString() },
+      name_change_applied: { vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace', audited_at: new Date(NOW_MS).toISOString() },
     });
     expect(members.get('g1').name_change_applied).not.toHaveProperty('notice_pending');
     const memberUpdate = calls.find((c) => c.TableName === 'members')!;
@@ -114,12 +122,10 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
       actor: 'system', action: 'member.name_change', subject: 'g1',
       detail: { vault_id: VID, seq: 1, from: { first_name: 'Ada', last_name: 'Lovelace' }, to: { first_name: 'Grace', last_name: 'Hopper' } },
     })]);
-    const [mail] = mails();
-    expect(mail.Destination!.ToAddresses).toEqual(['m@x.org']);
-    const text = mail.Content!.Simple!.Body!.Text!.Data!;
-    expect(text).toContain('changed from Ada Lovelace to Grace Hopper in your VettID app');
-    expect(text).toContain('contact support@vettid.org');
-    expect(text).not.toContain(VID);
+    // Ids and times only: no address and no names.
+    expect(mails()).toEqual([{ v: 1, type: 'name_change', vault_id: VID, user_guid: 'g1', seq: 1, changed_at: new Date(NOW_MS).toISOString(), enqueued_at: new Date(NOW_MS).toISOString() }]);
+    // The marker goes after the queueing, and only for this change.
+    expect(calls.filter((c) => c.TableName === 'members').map((c) => c.UpdateExpression).at(-1)).toBe('REMOVE name_change_applied.notice_pending, name_change_applied.given_up, name_notice_pending, name_notice_at');
     expect(pushes()).toEqual([{ user_guid: 'g1' }]);
     expect(lambda.commandCalls(InvokeCommand)[0].args[0].input).toMatchObject({ FunctionName: 'vettid-org-member-account-push', InvocationType: 'Event' });
   });
@@ -234,7 +240,7 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
 
   // Before: the job put name_change_pending back after a failure. It stays
   // set now, and the row is not written (test/lambda/pending-jobs.test.ts).
-  test('a failure of the last write rethrows; the retry keeps the applied change and does not email again', async () => {
+  test('a failure of the last write rethrows; the retry keeps the applied change and does not queue again', async () => {
     db.fail = (c) => c.op === 'update' && c.table === 'vaults';
     await expect(names.handler({ Records: [rec()] } as any)).rejects.toThrow('boom');
     expect(vaults.get(VID)).toEqual(vaultRow());
@@ -246,29 +252,50 @@ describe('vault-names job (MEMBER-API 2.2.0)', () => {
     expect(vaults.get(VID).name_change_result).toEqual({ seq: 1, status: 'applied' });
     expect(audits.at(-1)).toMatchObject({ action: 'member.name_change', detail: { from: { first_name: 'Ada', last_name: 'Lovelace' }, to: { first_name: 'Grace', last_name: 'Hopper' } } });
     expect(mails()).toHaveLength(1);
-    expect(mails()[0].Content!.Simple!.Body!.Text!.Data).toContain('from Ada Lovelace to Grace Hopper');
+    expect(mails()[0]).toMatchObject({ type: 'name_change', seq: 1 });
     expect(pushes()).toEqual([{ user_guid: 'g1' }]);
   });
 
-  // Before: a refusal was given up at once. SES says the same when our own sender identity is broken.
-  test('a transient email failure is retried; a refusal leaves the request pending until the change is a day old', async () => {
-    ses.on(SendEmailCommand).rejectsOnce(Object.assign(new Error('x'), { name: 'Throttling' }));
-    const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(names.processRecord(rec())).rejects.toThrow('email not sent');
+  test('a failed queueing throws and leaves the request pending, the change applied and its marker set; the retry queues it', async () => {
+    sqs.on(SendMessageCommand).rejectsOnce(Object.assign(new Error('x'), { name: 'ServiceUnavailable' }));
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    await expect(names.processRecord(rec())).rejects.toThrow('x');
     expect(vaults.get(VID)).toEqual(vaultRow());
-    expect(JSON.stringify(err.mock.calls)).not.toContain('m@x.org');
-    ses.on(SendEmailCommand).rejects(Object.assign(new Error('x'), { name: 'MessageRejected' }));
-    expect(await names.processRecord(rec())).toBe('held');
-    expect(vaults.get(VID)).toEqual(vaultRow());
-    (Date.now as jest.Mock).mockReturnValue(NOW_MS + DAY - 1000);
-    expect(await names.handler({ task: 'waiting' })).toEqual({ found: 1, settled: 0, waiting: 1 });
-    (Date.now as jest.Mock).mockReturnValue(NOW_MS + DAY);
-    expect(await names.handler({ task: 'waiting' })).toEqual({ found: 1, settled: 1, waiting: 0 });
-    expect(vaults.get(VID).name_change_result).toEqual({ seq: 1, status: 'applied' });
-    expect(members.get('g1').name_change_applied).toEqual({ vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace', audited_at: expect.any(String) });
-    expect(audits.map((a) => a.action)).toEqual(['member.name_change', 'member.name_change_not_mailed']); // each once
-    expect(audits[1]).toMatchObject({ subject: 'g1', detail: { vault_id: VID, seq: 1, reason: 'rejected' } });
-    err.mockRestore();
+    expect(members.get('g1')).toMatchObject({ first_name: 'Grace', name_change_applied: { seq: 1, notice_pending: true } });
+    expect(await names.processRecord(rec())).toBe('applied');
+    expect(mails()).toHaveLength(2); // the failed try, then the retry's
+    expect(members.get('g1').name_change_applied).not.toHaveProperty('notice_pending');
+    expect(audits.map((a) => a.action)).toEqual(['member.name_change']); // once
+  });
+
+  test('the marker, and the index entry that follows it, go only for the change that was queued', async () => {
+    sqs.on(SendMessageCommand).callsFake(() => {
+      // A newer change's notice replaces the record while this one is queued.
+      members.set('g1', { ...members.get('g1'), name_change_applied: { vault_id: VID, seq: 2, first_name: 'Grace', last_name: 'Hopper', notice_pending: true }, name_notice_pending: 'y', name_notice_at: 5 });
+      return {};
+    });
+    expect(await names.processRecord(rec())).toBe('applied');
+    expect(members.get('g1')).toMatchObject({ name_change_applied: { seq: 2, notice_pending: true }, name_notice_pending: 'y', name_notice_at: 5 });
+  });
+
+  test('the marker is for the change of this vault: the same seq in another vault is not it', async () => {
+    sqs.on(SendMessageCommand).callsFake(() => {
+      members.set('g1', { ...members.get('g1'), name_change_applied: { vault_id: VID2, seq: 1, first_name: 'Grace', last_name: 'Hopper', notice_pending: true }, name_notice_pending: 'y', name_notice_at: 5 });
+      return {};
+    });
+    expect(await names.processRecord(rec())).toBe('applied');
+    expect(members.get('g1').name_change_applied).toMatchObject({ vault_id: VID2, seq: 1, notice_pending: true });
+  });
+
+  test('the apply write sets the marker and its index attributes together', async () => {
+    sqs.on(SendMessageCommand).callsFake(() => {
+      expect(members.get('g1')).toMatchObject({ name_change_applied: { notice_pending: true }, name_notice_pending: 'y', name_notice_at: NOW_MS / 1000 });
+      return {};
+    });
+    expect(await names.processRecord(rec())).toBe('applied');
+    expect(members.get('g1')).not.toHaveProperty('name_notice_pending');
+    expect(members.get('g1')).not.toHaveProperty('name_notice_at');
   });
 
   test('a failed push never fails the job (the next unlock carries the snapshot)', async () => {

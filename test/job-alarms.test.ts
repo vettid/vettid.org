@@ -13,6 +13,7 @@ import { VettidOrgMemberApiStack } from '../lib/stacks/member-api-stack';
 import { VettidOrgSignupStack } from '../lib/stacks/signup-stack';
 import { JOBS, JOBS_NAMESPACE, JOB_DONE, jobDone } from '../lambda/shared/job-done';
 import { CHECK_BUDGET_MS, LOCK_SECONDS, NOTICES_LOCK_S, PENDING_JOB_TIMEOUT_S, REQUEST_TIMEOUT_MS } from '../lambda/shared/pending-jobs';
+import { MAIL_JOBS_BACKOFF_S, MAIL_JOBS_BATCH, MAIL_JOBS_CALLS_PER_MESSAGE, MAIL_JOBS_CALL_DEADLINE_MS, MAIL_JOBS_MAX_RECEIVES, MAIL_JOBS_TIMEOUT_S, MAIL_JOBS_VISIBILITY_S } from '../lambda/shared/mail-queue';
 
 type Res = { Type: string; Properties: any; Metadata?: Record<string, unknown> };
 const TOPIC = `:sns:us-east-1:${ORG.management}:vettid-org-security-alerts`;
@@ -75,9 +76,9 @@ describe('member API jobs', () => {
   });
 
   test('every stream source reports the records it gives up on, and its function alarms on errors', () => {
-    const sources = Object.values(of(member, 'AWS::Lambda::EventSourceMapping'));
+    const sources = Object.values(of(member, 'AWS::Lambda::EventSourceMapping')).filter((s) => !JSON.stringify(s.Properties.EventSourceArn).includes('MailJobs'));
     expect(sources).toHaveLength(3);
-    const [queue] = Object.keys(of(member, 'AWS::SQS::Queue'));
+    const queue = Object.keys(of(member, 'AWS::SQS::Queue')).find((k) => k.startsWith('StreamFailures'))!;
     for (const s of sources) {
       expect(s.Properties.DestinationConfig).toEqual({ OnFailure: { Destination: { 'Fn::GetAtt': [queue, 'Arn'] } } });
       expect(errorsAlarm(member, s.Properties.FunctionName.Ref)?.Properties).toMatchObject({ Threshold: 1, EvaluationPeriods: 1, Statistic: 'Sum' });
@@ -134,11 +135,102 @@ describe('member API jobs', () => {
   });
 
   test('in production each of them emails the owner, when it starts and when it ends', () => {
-    const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-|vault-(alarms|names)-waiting|vault-notices-refused|request-mail-failing|vault-alarm-mail-refused|name-change-mail-refused)/.test(a.Properties.AlarmName));
-    expect(mine).toHaveLength(8 + 3 + 1 + 2 + 6);
+    const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-|vault-(alarms|names)-waiting|vault-notices-refused|request-mail-failing|vault-alarm-mail-refused|name-change-mail-refused|mail-)/.test(a.Properties.AlarmName));
+    expect(mine).toHaveLength(8 + 3 + 1 + 2 + 6 + 3 + 4 + 4); // the mail jobs: the worker's errors, two iterator ages; the DLQ, retrying, backlog, enqueue failures; stuck, unknown outcome, late try pending, daily count missed
     for (const a of mine) {
       expect(JSON.stringify(a.Properties.AlarmActions)).toContain(TOPIC);
       expect(JSON.stringify(a.Properties.OKActions)).toContain(TOPIC);
+    }
+  });
+});
+
+describe('the mail-jobs queue (docs/MAIL-JOBS-QUEUE.md)', () => {
+  const queues = of(member, 'AWS::SQS::Queue');
+  const named = (n: string) => Object.entries(queues).find(([, q]) => q.Properties.QueueName === n)!;
+  const [mainId, main] = named('vettid-org-mail-jobs');
+  const [dlqId, dlq] = named('vettid-org-mail-jobs-dlq');
+  const worker = Object.entries(of(member, 'AWS::Lambda::Function')).find(([x]) => x.startsWith('MailJobsWorker'))!;
+  const alarm = (n: string) => alarms(member).find((a) => a.Properties.AlarmName === `vettid-org-${n}`)!.Properties;
+
+  test('SSE-SQS, TLS only, 14 days on both queues; the DLQ after about 3 days of attempts', () => {
+    for (const q of [main, dlq]) expect(q.Properties.SqsManagedSseEnabled).toBe(true);
+    expect(main.Properties.MessageRetentionPeriod).toBe(14 * 86_400); // a message outlives the backlog alarm (6 hours) by days
+    expect(dlq.Properties.MessageRetentionPeriod).toBe(14 * 86_400);
+    expect(main.Properties.RedrivePolicy).toEqual({ deadLetterTargetArn: { 'Fn::GetAtt': [dlqId, 'Arn'] }, maxReceiveCount: MAIL_JOBS_MAX_RECEIVES });
+    const backoffS = [...Array(MAIL_JOBS_MAX_RECEIVES).keys()].reduce((sum, k) => sum + MAIL_JOBS_BACKOFF_S[Math.min(k, MAIL_JOBS_BACKOFF_S.length - 1)], 0);
+    expect(backoffS / 86_400).toBeGreaterThan(3);
+    expect(backoffS / 86_400).toBeLessThan(3.5);
+    // A message moved to the DLQ keeps its first queue time: it has what is left of 14 days after its attempts.
+    expect(dlq.Properties.MessageRetentionPeriod - backoffS).toBeGreaterThan(10 * 86_400);
+    const policies = Object.values(of(member, 'AWS::SQS::QueuePolicy'));
+    for (const id of [mainId, dlqId]) {
+      const p = policies.find((x) => JSON.stringify(x.Properties.Queues) === JSON.stringify([{ Ref: id }]))!;
+      // Only the TLS deny: the rights are the roles' own, and the operator's redrive is not refused.
+      expect(p.Properties.PolicyDocument.Statement).toEqual([expect.objectContaining({ Effect: 'Deny', Action: 'sqs:*', Condition: { Bool: { 'aws:SecureTransport': 'false' } } })]);
+    }
+  });
+
+  test('the worker: visibility six times its timeout, partial batch responses, a bounded batch and concurrency', () => {
+    expect(worker[1].Properties.Timeout).toBe(MAIL_JOBS_TIMEOUT_S);
+    expect(main.Properties.VisibilityTimeout).toBe(MAIL_JOBS_VISIBILITY_S);
+    expect(MAIL_JOBS_VISIBILITY_S).toBeGreaterThanOrEqual(6 * MAIL_JOBS_TIMEOUT_S);
+    // One message per run: the longest path's calls, write retries and the visibility call included, each ended by its
+    // deadline (16 x 4 s = 64 s; test/lambda/mail-jobs.test.ts counts that path), end before the timeout with a margin of 20 s or more.
+    expect(MAIL_JOBS_BATCH).toBe(1);
+    expect(MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBe(64_000);
+    expect(MAIL_JOBS_TIMEOUT_S * 1000 - MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBeGreaterThanOrEqual(20_000);
+    expect(worker[1].Properties.Environment.Variables.AWS_REQUEST_TIMEOUT_MS).toBe('10000');
+    expect(worker[1].Properties.Environment.Variables.MAIL_REFUSED_GIVE_UP).toBeUndefined(); // production
+    const source = Object.values(of(member, 'AWS::Lambda::EventSourceMapping')).find((s) => JSON.stringify(s.Properties.EventSourceArn).includes(mainId))!;
+    expect(source.Properties).toMatchObject({
+      FunctionName: { Ref: worker[0] }, BatchSize: MAIL_JOBS_BATCH, FunctionResponseTypes: ['ReportBatchItemFailures'], ScalingConfig: { MaximumConcurrency: 5 },
+    });
+    expect(source.Properties.Enabled).not.toBe(false);
+  });
+
+  test('`-c mailWorkerDisabled=true`: the worker\'s event source is created disabled (the first deploy of a stage with old outcomes to migrate)', () => {
+    const off = new cdk.App({ context: { vaultsStreamArn: 'arn:aws:dynamodb:us-east-1:369484479783:table/vettid-org-vaults/stream/2026-10-05T00:00:00.000', mailWorkerDisabled: 'true' } });
+    const t = Template.fromStack(new VettidOrgMemberApiStack(off, 'MemberApi', { config: loadConfig(off.node), env }));
+    const source = Object.values(of(t, 'AWS::Lambda::EventSourceMapping')).find((s) => JSON.stringify(s.Properties.EventSourceArn).includes('MailJobs'))!;
+    expect(source.Properties.Enabled).toBe(false);
+  });
+
+  test('alarms: the DLQ, a retried email 30 minutes old, the backlog, failed enqueues, the worker\'s errors and throttles, and both streams\' iterator age', () => {
+    expect(alarm('mail-jobs-dlq')).toMatchObject({ Namespace: 'AWS/SQS', MetricName: 'ApproximateNumberOfMessagesVisible', Dimensions: [{ Name: 'QueueName', Value: { 'Fn::GetAtt': [dlqId, 'QueueName'] } }], Threshold: 1 });
+    // A failed attempt comes every 15 minutes at most: 1 of 4 five-minute periods (20 minutes), so the alarm does not flap between attempts.
+    expect(alarm('mail-jobs-retrying')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsRetrying', Statistic: 'Maximum', Period: 300, Threshold: 1800, EvaluationPeriods: 4, DatapointsToAlarm: 1 });
+    expect(4 * 300).toBeGreaterThan(MAIL_JOBS_BACKOFF_S[MAIL_JOBS_BACKOFF_S.length - 1]);
+    expect(alarm('mail-jobs-backlog')).toMatchObject({ Namespace: 'AWS/SQS', MetricName: 'ApproximateAgeOfOldestMessage', Dimensions: [{ Name: 'QueueName', Value: { 'Fn::GetAtt': [mainId, 'QueueName'] } }], Threshold: 1800 });
+    // No progress: messages queued (visible plus in flight) and none deleted, in 72 of 72 five-minute periods (6 hours). Quiet under steady traffic, on with the worker disabled.
+    const stuck = alarm('mail-jobs-stuck');
+    expect(stuck).toMatchObject({ Threshold: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', EvaluationPeriods: 72, DatapointsToAlarm: 72, TreatMissingData: 'notBreaching' });
+    expect(72 * 300).toBe(6 * 3600);
+    const stuckStats = stuck.Metrics.filter((m: any) => m.MetricStat).map((m: any) => [m.Id, m.MetricStat.Metric.MetricName, m.MetricStat.Metric.Dimensions[0].Value, m.MetricStat.Period, m.MetricStat.Stat]);
+    expect(stuckStats).toEqual([
+      ['v', 'ApproximateNumberOfMessagesVisible', { 'Fn::GetAtt': [mainId, 'QueueName'] }, 300, 'Maximum'],
+      ['n', 'ApproximateNumberOfMessagesNotVisible', { 'Fn::GetAtt': [mainId, 'QueueName'] }, 300, 'Maximum'],
+      ['d', 'NumberOfMessagesDeleted', { 'Fn::GetAtt': [mainId, 'QueueName'] }, 300, 'Sum'],
+    ]);
+    const expr = stuck.Metrics.filter((m: any) => m.ReturnData !== false).map((m: any) => m.Expression);
+    expect(expr).toEqual(['IF(FILL(v, 0) + FILL(n, 0) > 0 AND FILL(d, 0) == 0, 1, 0)']);
+    expect(alarm('mail-jobs-unknown-outcome')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsUnknownOutcome', Statistic: 'Sum', Threshold: 1 });
+    // The first unknown outcome (the late try waits 3 hours) and a missed daily count: each alarms, on the same topic as the rest.
+    const unknownOutcome = alarm('mail-jobs-unknown-outcome');
+    expect(alarm('mail-jobs-late-try-pending')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsLateTryPending', Statistic: 'Sum', Period: 3600, Threshold: 1, EvaluationPeriods: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: 'notBreaching' });
+    expect(alarm('mail-jobs-daily-count-missed')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsDailyCountMissed', Statistic: 'Sum', Period: 86_400, Threshold: 1, EvaluationPeriods: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: 'notBreaching' });
+    expect(unknownOutcome.AlarmActions).toBeDefined();
+    expect(unknownOutcome.AlarmActions.length).toBeGreaterThan(0);
+    for (const name of ['mail-jobs-late-try-pending', 'mail-jobs-daily-count-missed']) expect(alarm(name).AlarmActions).toEqual(unknownOutcome.AlarmActions);
+    expect(alarm('mail-enqueue-failures')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailEnqueueFailures', Statistic: 'Sum', Period: 900, Threshold: 1 });
+    const errs = alarm('job-errors-mail-jobs');
+    expect(errs).toMatchObject({ Threshold: 1, EvaluationPeriods: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: 'notBreaching' });
+    const stats = errs.Metrics.filter((m: any) => m.MetricStat).map((m: any) => [m.MetricStat.Metric.MetricName, m.MetricStat.Metric.Dimensions[0].Value, m.MetricStat.Period, m.MetricStat.Stat]);
+    expect(stats).toEqual([['Errors', { Ref: worker[0] }, 300, 'Sum'], ['Throttles', { Ref: worker[0] }, 300, 'Sum']]);
+    expect(errs.Metrics.filter((m: any) => m.ReturnData !== false).map((m: any) => m.Expression)).toEqual(['e + t']); // either counts
+    for (const [name, fn] of [['vault-alarms', 'VaultAlarmMailer'], ['vault-names', 'VaultNamesJob']]) {
+      const a = alarm(`job-iterator-age-${name}`);
+      expect(a).toMatchObject({ Namespace: 'AWS/Lambda', MetricName: 'IteratorAge', Statistic: 'Maximum', Threshold: 3_600_000 });
+      expect(a.Dimensions[0].Value.Ref).toMatch(new RegExp(`^${fn}`));
     }
   });
 });

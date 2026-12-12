@@ -220,7 +220,7 @@ export function buildApp(app: cdk.App): void {
   //   → AdminApi, AdminSite (read pool/client IDs, egress IP, web ACL via SSM)
   //   → MemberApi → AccountSite (reads the API domain + origin secret).
   new VettidOrgAuthStack(app, 'VettidOrgAuthStack', { config, ...stateful });
-  new VettidOrgDataStack(app, 'VettidOrgDataStack', { config, ...stateful });
+  const prodData = new VettidOrgDataStack(app, 'VettidOrgDataStack', { config, ...stateful });
   if (config.adminAccess.headscaleLoginServer) {
     new VettidOrgAdminAccessStack(app, 'VettidOrgAdminAccessStack', { config, ...stateful });
   } else {
@@ -231,7 +231,9 @@ export function buildApp(app: cdk.App): void {
   }
   new VettidOrgAdminApiStack(app, 'VettidOrgAdminApiStack', { config, env });
   new VettidOrgAdminSiteStack(app, 'VettidOrgAdminSiteStack', { config, env });
-  new VettidOrgMemberApiStack(app, 'VettidOrgMemberApiStack', { config, env });
+  // The member API's jobs query the members table's indexes: its tables deploy first.
+  const prodMemberApi = new VettidOrgMemberApiStack(app, 'VettidOrgMemberApiStack', { config, env });
+  prodMemberApi.addStackDependency(prodData);
   new VettidOrgAccountSiteStack(app, 'VettidOrgAccountSiteStack', { config, env });
 
   // ---- Relay (docs/RELAY-PROTOCOL.md; code: github.com/vettid/vettid-relay) ----

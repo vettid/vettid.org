@@ -89,6 +89,14 @@ export class VettidOrgDataStack extends cdk.Stack {
       globalSecondaryIndexes: [
         { indexName: 'email-index', partitionKey: { name: 'email', type: S } },
         { indexName: 'state-index', partitionKey: { name: 'state', type: S }, sortKey: { name: 'updated_at', type: S } },
+        // Members whose changed name's email is not queued yet (docs/MAIL-JOBS-QUEUE.md): sparse, only
+        // they carry `name_notice_pending` ('y'), and only while it is pending. Keys only.
+        {
+          indexName: 'notice-index',
+          partitionKey: { name: 'name_notice_pending', type: S },
+          sortKey: { name: 'name_notice_at', type: dynamodb.AttributeType.NUMBER },
+          projectionType: dynamodb.ProjectionType.KEYS_ONLY,
+        },
       ],
     });
 

@@ -14,7 +14,7 @@ export function tableGrant(
   fn: lambda.IFunction,
   table: string,
   actions: string[],
-  opts: { indexes?: boolean; attributes?: string[]; leadingKeys?: string[] } = {},
+  opts: { indexes?: boolean; attributes?: string[]; leadingKeys?: string[]; requireAttributes?: boolean } = {},
 ): void {
   const arn = `arn:${scope.partition}:dynamodb:${scope.region}:${scope.account}:table/${resourceName(config, table)}`;
   fn.addToRolePolicy(
@@ -29,6 +29,8 @@ export function tableGrant(
           ? {
               ...(opts.attributes ? { 'ForAllValues:StringEquals': { 'dynamodb:Attributes': opts.attributes } } : {}),
               ...(opts.leadingKeys ? { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': opts.leadingKeys } } : {}),
+              // ForAllValues alone is true for a request that names no attribute: the request must name some.
+              ...(opts.attributes && opts.requireAttributes ? { Null: { 'dynamodb:Attributes': 'false' } } : {}),
             }
           : undefined,
     }),

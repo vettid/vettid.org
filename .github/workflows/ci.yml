@@ -9,6 +9,14 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-26.04
+    services:
+      # DynamoDB Local for the tests whose expressions must be what DynamoDB
+      # accepts (test/lambda/ddb-local.ts; the mail-jobs worker). In memory.
+      # The same digest as vettid-relay's CI.
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.1@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
+        ports:
+          - 8000:8000
     steps:
       - uses: actions/checkout@v7
         with:
@@ -22,6 +30,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+        env:
+          DYNAMODB_LOCAL_ENDPOINT: http://127.0.0.1:8000
       - run: npm run check:site
       - run: npm run check:manifest
       # The release log check's vectors (testdata/release-log/): every file

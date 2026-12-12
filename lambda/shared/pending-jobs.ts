@@ -44,12 +44,6 @@ export const CHECK_BUDGET_MS = 75_000;
 export const REQUEST_TIMEOUT_MS = 10_000;
 /** The check reads the table in this many parts (parallel-scan segments), one after the other, from a random one on. */
 export const CHECK_SEGMENTS = 8;
-/**
- * SES `MessageRejected` can mean the member's address or our own sender
- * identity. An email refused so is tried again at every check until what it
- * is about is this old; only then is it given up.
- */
-export const REFUSED_FOR_S = 24 * 3600;
 
 const isCcf = (e: unknown) => (e as Error).name === 'ConditionalCheckFailedException';
 
@@ -122,7 +116,7 @@ export type CheckSource<R> = () => AsyncIterable<{ rows: R[]; more: boolean }>;
  * after their request, and one for each source it did not read to the end.
  * A failed read throws.
  */
-export async function checkWaiting<R extends { vault_id: string }>(
+export async function checkWaiting<R extends { vault_id?: string }>(
   name: string,
   sources: CheckSource<R>[],
   at: (row: R) => unknown,
@@ -156,7 +150,7 @@ export async function checkWaiting<R extends { vault_id: string }>(
               continue;
             }
           } catch (e) {
-            console.error(`${name} check: row failed`, JSON.stringify({ vault_id: row.vault_id, error: (e as Error).name }));
+            console.error(`${name} check: row failed`, JSON.stringify({ ...(row.vault_id ? { vault_id: row.vault_id } : { id: id(row) }), error: (e as Error).name }));
           }
         }
         if (waited(row) >= WAITING_TOO_LONG_S) c.waiting++;

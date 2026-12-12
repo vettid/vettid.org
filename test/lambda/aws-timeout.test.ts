@@ -29,3 +29,38 @@ test('without it, the clients are as before', async () => {
   expect(m.requestTimeout()).toEqual({});
   expect(await handlerConfig(m.ses)).not.toHaveProperty('throwOnRequestTimeout', true);
 });
+
+describe('AWS_CALL_DEADLINE_MS: a whole-call deadline (lambda/shared/deadline.ts)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { withDeadline } = require('../../lambda/shared/deadline');
+  class Client {
+    seen: { abortSignal?: AbortSignal }[] = [];
+    send(_cmd: unknown, opts: { abortSignal?: AbortSignal } = {}) {
+      this.seen.push(opts);
+      return new Promise(() => undefined); // a call that never answers (a body that never ends)
+    }
+  }
+  afterEach(() => { delete process.env.AWS_CALL_DEADLINE_MS; });
+
+  test('with it, a call that hangs fails by the deadline, and is aborted', async () => {
+    process.env.AWS_CALL_DEADLINE_MS = '50';
+    const c = withDeadline(new Client());
+    const t0 = Date.now();
+    await expect(c.send('x')).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(c.seen[0].abortSignal!.aborted).toBe(true);
+  });
+
+  test('a stub put on the class later still applies (tests mock the prototype)', async () => {
+    process.env.AWS_CALL_DEADLINE_MS = '1000';
+    const c = withDeadline(new Client());
+    const spy = jest.spyOn(Client.prototype, 'send').mockResolvedValue('ok' as never);
+    await expect(c.send('x')).resolves.toBe('ok');
+    spy.mockRestore();
+  });
+
+  test('without it, the client is as it was', () => {
+    const c = new Client();
+    expect(withDeadline(c).send).toBe(Client.prototype.send);
+  });
+});
