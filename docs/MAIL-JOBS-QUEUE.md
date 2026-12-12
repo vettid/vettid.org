@@ -40,7 +40,11 @@ not matter for this choice.) The existing functions keep their filters,
 retries, `stream-failures` destination and alarms; they stop sending.
 
 **Alarms.** The hand-off always queues from the stream record's own image:
-the alarm it names, with no check against the live row. Only the clearing of
+the alarm it names, with no check against the live row, and however old the
+record is (no 10-minute rule for alarms: an old record may name an alarm the
+row no longer holds). It takes no lock: every record of a pending alarm,
+the host's lease renewals included, queues it again, and the worker's claim
+makes that one email. Only the clearing of
 the mark is conditional on `alarm_id`, so a newer alarm on the row keeps its
 own mark. For `vault_deleted`, after the message is queued: the tombstone,
 the pointer row and the vault row as today (or `alarm.handled_at` while the
@@ -53,7 +57,8 @@ on `vault_id` and `seq`. Every names hand-off run for a member first queues
 any notice still pending on that member's row, before it applies anything
 newer. A crash between apply and SendMessage, followed by a newer change or
 a deleted row, then cannot lose the email; the `member.name_change` audit
-stays where it is today, in apply. The pending notice is found from the
+entry is written where it is today, by the run that settles the notice,
+once (`audited_at`), before the message is queued. The pending notice is found from the
 stream image's `user_guid` (the member row is read for it), before the
 check against the live vault row that ends a run as claimed elsewhere, so a
 deleted or replaced row does not skip it.
@@ -168,7 +173,10 @@ The owed item covered this case; it is dropped.
   seconds in the worker (`MAIL_CALL_DEADLINE_MS`), at most 9 calls per
   message, so 20 + 9 × 4 = 56 seconds stays inside the timeout; in the
   hand-offs, `AWS_CALL_DEADLINE_MS` on their clients
-  (lambda/shared/deadline.ts).
+  (lambda/shared/deadline.ts), 10 seconds: it ends a call that hangs, its
+  body included; it does not bound the run, whose calls are more than the
+  timeout allows at that length. A run that Lambda ends leaves its mark
+  (and, for names, its lock expires), so it is tried again.
 - Visibility timeout 6 minutes (six times the function timeout); the claim's
   lease is the same.
 - Partial batch responses: one failing message does not return the batch.
@@ -194,6 +202,9 @@ The owner's decision (late warnings are sent):
   every address it has not verified: audited as not mailed (reason
   `rejected`), recorded `done`, message deleted. Production follows the
   policy above as the owner decides.
+
+An alarm of a kind the hand-off cannot read is queued with kind
+`unknown`, and fails in the worker like any unknown kind.
 
 Not mailed at once, audited and recorded `done`: no member row or no
 address (a read that succeeded and found nothing: an account deleted
@@ -282,7 +293,11 @@ Production has no vaults yet. On staging, at deploy:
   those whose `vault-alarm-sent#` record says audited), then removes the
   item;
 - members with `name_change_applied.notice_pending` (or `given_up`) are
-  queued by their next names hand-off run; the script queues the rest.
+  queued by their next names hand-off run; the script queues the rest, with
+  the job's own code (audit if not audited, queue, remove the marker, under
+  the member's lock). An owed alarm whose old record says mailed but not
+  audited is queued again: one more email at most, as the old record cannot
+  be carried over.
 
 ## 12. Size, risk, grants and tests
 

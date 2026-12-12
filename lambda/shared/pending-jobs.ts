@@ -44,12 +44,6 @@ export const CHECK_BUDGET_MS = 75_000;
 export const REQUEST_TIMEOUT_MS = 10_000;
 /** The check reads the table in this many parts (parallel-scan segments), one after the other, from a random one on. */
 export const CHECK_SEGMENTS = 8;
-/**
- * SES `MessageRejected` can mean the member's address or our own sender
- * identity. An email refused so is tried again at every check until what it
- * is about is this old; only then is it given up.
- */
-export const REFUSED_FOR_S = 24 * 3600;
 
 const isCcf = (e: unknown) => (e as Error).name === 'ConditionalCheckFailedException';
 

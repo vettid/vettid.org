@@ -12,8 +12,8 @@
  * This job (behind an event-source filter on `name_change_pending = true`)
  * reads the row, refuses the request (`account`, `invalid`, `too_soon`) or
  * applies it to the member row (conditional on `name_changed_at` unchanged,
- * so two racing requests cannot both pass the 30 days), audits, emails the
- * member after an applied change, and with its last write puts
+ * so two racing requests cannot both pass the 30 days), audits, queues the
+ * member's email after an applied change, and with its last write puts
  * `name_change_result = {seq, status, reason?}` on the vault row and removes
  * `name_change_pending`. It then asks vettid-org-member-account-push to send
  * the running vault its new snapshot, whose `name_change.last` settles the
@@ -25,25 +25,18 @@
  * already applied (the member row's `name_change_applied`), whatever the
  * account's state is by then.
  *
- * The audit entry and the email of an applied change are owed until they
- * are done: the write that applies the change also sets
- * `name_change_applied.notice_pending`, and every run for the member, also
- * one for a newer request or another vault, settles that first
- * (`settleOwed`). Each step is recorded (`audited_at`, `mailed_at`; tried
- * twice), so a retry does not repeat it. Where only such a record fails,
- * the step is repeated at the member's next run, which may be a name change
- * weeks later: an audit entry or an email twice, not never. What is still lost:
- * the email (or both) of a change whose vault row went, or was replaced by
- * an unmarked one, before a run could finish, if the member never sends
- * another name change: nothing else brings a run for that member; and a
- * request whose stream records expired unread (the stream more than 24
- * hours behind) and whose row is gone before the check came round.
- *
- * An email SES refuses (`MessageRejected`) is tried again by every check,
- * any other failed send by the stream and then the check, and either holds
- * the member's next request meanwhile. Once the change is a day old any
- * failed send gives it up, with an audit entry that says so and why; only
- * then does the marker go.
+ * The audit entry and the email of an applied change: the write that
+ * applies the change also sets `name_change_applied.notice_pending`, which
+ * means "applied, its email not queued yet". Every run for the member, also
+ * one for a newer request, for another vault, or one whose row is gone or
+ * replaced (found from the stream image's `user_guid`), first writes the
+ * change's audit entry (once: `audited_at`) and queues its email
+ * (lambda/shared/mail-enqueue.ts; the mail-jobs worker sends it, once), and
+ * only then removes the marker, conditional on the change's `vault_id` and
+ * `seq` (`queueNotice`). A failed queueing throws and leaves the marker.
+ * Accepted gap: a sweep run that ends between applying a change and
+ * queueing its email, after which the vault row is deleted before any later
+ * run for the member: the marker waits for the member's next run.
  */
 import type { DynamoDBRecord, DynamoDBStreamEvent } from 'aws-lambda';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
@@ -53,10 +46,10 @@ import { audit } from '../shared/audit';
 import { ddb, table } from '../shared/aws';
 import { count } from '../shared/emf';
 import { JOBS, jobDone } from '../shared/job-done';
-import { sendMail } from '../shared/mail';
+import { enqueueMail } from '../shared/mail-enqueue';
 import { vaultPointerKey } from '../shared/members';
 import { normalizeName } from '../shared/names';
-import { CHECK_AFTER_S, REFUSED_FOR_S, checkWaiting, scanParts, waitedSeconds, withLock } from '../shared/pending-jobs';
+import { CHECK_AFTER_S, checkWaiting, scanParts, waitedSeconds, withLock } from '../shared/pending-jobs';
 import type { MemberItem } from '../shared/model';
 
 const VAULT_ID_RE = /^[0-9a-f]{32}$/;
@@ -67,8 +60,8 @@ const APPLY_ATTEMPTS = 3;
 /** Key in the ratelimits table (the role may name no other, member-api-stack). */
 const lockKey = (of: string) => `vault-name-lock#${of}`;
 
-/** `held`: SES refuses an owed email; the row stays pending. `left_to_check`: an old record, the scheduled check's. */
-export type Outcome = 'ignored' | 'left_to_check' | 'claimed_elsewhere' | 'busy' | 'held' | 'applied' | 'refused' | 'superseded';
+/** `left_to_check`: an old record, the scheduled check's. */
+export type Outcome = 'ignored' | 'left_to_check' | 'claimed_elsewhere' | 'busy' | 'applied' | 'refused' | 'superseded';
 
 interface NameRow {
   vault_id?: unknown;
@@ -160,15 +153,6 @@ async function apply(m: MemberItem, vaultId: string, seq: number, first: string,
   }
 }
 
-const changedMail = (from: string, to: string) => `The name on your VettID account was changed from ${from} to ${to} in your VettID app. Your connections now see it.
-
-You can change your name again in 30 days.
-
-If this wasn't you, contact support@vettid.org right away.
-
-— VettID
-`;
-
 /** A write to the record of one applied change; nothing when another change has replaced it, or the member is gone. */
 async function noteApplied(guid: string, of: { vault_id: string; seq: number }, expression: string, values: Record<string, unknown> = {}): Promise<void> {
   try {
@@ -187,49 +171,20 @@ async function noteApplied(guid: string, of: { vault_id: string; seq: number }, 
 }
 
 /**
- * The time of a give-up kept without one: set once, by whichever run comes
- * first (a conditional write); every later run reads it back.
- */
-async function givenUpAt(guid: string, of: { vault_id: string; seq: number; given_up?: unknown }, why: { reason: string; error?: string }): Promise<string> {
-  const at = new Date(Date.now()).toISOString();
-  const has = of.given_up !== undefined;
-  try {
-    await ddb.send(
-      new UpdateCommand({
-        TableName: table.members(),
-        Key: { user_guid: guid },
-        UpdateExpression: has ? 'SET name_change_applied.given_up.#at = :at' : 'SET name_change_applied.given_up = :why',
-        ConditionExpression: `name_change_applied.vault_id = :v AND name_change_applied.seq = :seq AND name_change_applied.notice_pending = :g AND ${has ? 'attribute_not_exists(name_change_applied.given_up.#at)' : 'attribute_not_exists(name_change_applied.given_up)'}`,
-        ...(has ? { ExpressionAttributeNames: { '#at': 'at' } } : {}),
-        ExpressionAttributeValues: { ...(has ? { ':at': at } : { ':why': { ...why, at } }), ':v': of.vault_id, ':seq': of.seq, ':g': 'given_up' },
-      }),
-    );
-    return at;
-  } catch (e) {
-    if (!isCcf(e)) throw e;
-  }
-  const now = (await ddb.send(new GetCommand({ TableName: table.members(), Key: { user_guid: guid }, ConsistentRead: true }))).Item as MemberItem | undefined;
-  const kept = now?.name_change_applied;
-  if (kept?.vault_id === of.vault_id && kept.seq === of.seq && typeof kept.given_up?.at === 'string') return kept.given_up.at;
-  throw new Error('name change give-up time not kept');
-}
-
-/**
  * What the member's last applied change still owes: its audit entry, then
- * its email. False when SES refuses the email and the change is not a day
- * old yet. Reads the names now on the row as the change's new names: only
- * this job changes them, and never while something is owed.
+ * its email queued; then the marker goes. Reads the names now on the row as
+ * the change's new names: only this job changes them.
  */
-async function settleOwed(m: MemberItem): Promise<boolean> {
+async function queueNotice(m: MemberItem): Promise<void> {
   const guid = m.user_guid;
   const of = m.name_change_applied;
-  if (!of?.notice_pending) return true;
+  if (!of?.notice_pending) return;
   const ids = { vault_id: of.vault_id, seq: of.seq };
   const now = () => new Date(Date.now()).toISOString();
   /**
    * Done already, so a failed record may not fail the run. Tried twice: if
-   * it is not recorded, the step is done again by the member's next run,
-   * which may be a request weeks later.
+   * it is not recorded, the step is done again by the member's next run (a
+   * second message is harmless: the worker sends each change's email once).
    */
   const note = async (what: string, expression: string) => {
     for (let i = 0; i < 2; i++) {
@@ -248,45 +203,32 @@ async function settleOwed(m: MemberItem): Promise<boolean> {
     });
     await note('audit', 'SET name_change_applied.audited_at = :now');
   }
-  /**
-   * Giving up is final: the decision is written first (`notice_pending:
-   * 'given_up'`, why and when), so that no later run mails the change; then
-   * the audit entry, then the marker goes. A failure after the decision is
-   * tried again from it; the audit entry has the decision's time and a key
-   * of its own (the event, the member, the change's seq), so it is written
-   * once however often that happens. A decision kept without its time (an
-   * older run's) gets one first, written only if none is there yet.
-   */
-  const gaveUp = async (why: { reason: string; error?: string; at?: string }) => {
-    const at = why.at ?? (await givenUpAt(guid, of, why));
-    const once = { at, key: `name_change_not_mailed#${guid}#${ids.seq}` };
-    await audit('system', 'member.name_change_not_mailed', guid, { ...ids, reason: why.reason, ...(why.error ? { error: why.error } : {}) }, once);
-    await noteApplied(guid, of, 'REMOVE name_change_applied.notice_pending, name_change_applied.given_up');
-    return true;
-  };
-  const giveUp = async (reason: 'rejected' | 'send_failed' | 'no_address', error?: string) => {
-    const why = { reason, ...(error ? { error } : {}), at: new Date(Date.now()).toISOString() };
-    await noteApplied(guid, of, 'SET name_change_applied.notice_pending = :g, name_change_applied.given_up = :why', { ':g': 'given_up', ':why': why });
-    return gaveUp(why);
-  };
-  if (of.notice_pending === 'given_up') return gaveUp(of.given_up ?? { reason: 'send_failed' });
-  if (!m.email) return giveUp('no_address');
-  try {
-    await sendMail(m.email, 'The name on your VettID account was changed', changedMail(`${of.first_name} ${of.last_name}`, `${m.first_name} ${m.last_name}`));
-  } catch (e) {
-    const name = (e as Error).name;
-    // Never log the address or the error object.
-    console.error('name change mail failed', JSON.stringify({ ...ids, error: name }));
-    const refused = name === 'MessageRejected';
-    if (refused) count('NameChangeMailsRefused', 1);
-    // A day after the change, whatever the failure: else it would hold the member's later requests for good.
-    const changedS = Math.floor(Date.parse(m.name_changed_at ?? '') / 1000);
-    if (waitedSeconds(changedS, Math.floor(Date.now() / 1000)) >= REFUSED_FOR_S) return giveUp(refused ? 'rejected' : 'send_failed', name);
-    if (!refused) throw e;
-    return false;
-  }
-  await note('mail', 'SET name_change_applied.mailed_at = :now REMOVE name_change_applied.notice_pending');
-  return true;
+  await enqueueMail({
+    v: 1,
+    type: 'name_change',
+    vault_id: of.vault_id,
+    user_guid: guid,
+    seq: of.seq,
+    // This change is the member row's last (only a newer one replaces `name_change_applied`).
+    ...(m.name_changed_at ? { changed_at: m.name_changed_at } : {}),
+    enqueued_at: now(),
+  });
+  await note('queueing', 'REMOVE name_change_applied.notice_pending, name_change_applied.given_up');
+}
+
+/**
+ * Before anything else for a member: the email of a change applied but not
+ * queued yet, under the member's lock. 'busy' when another run holds it.
+ * Exported for scripts/ops/mail-jobs-migrate.ts.
+ */
+export async function queuePending(guid: string): Promise<'busy' | void> {
+  const m = await getMember(guid);
+  if (!m?.name_change_applied?.notice_pending) return;
+  const out = await withLock(lockKey(guid), async () => {
+    const again = await getMember(guid);
+    if (again) await queueNotice(again);
+  });
+  if (out === 'busy') return 'busy';
 }
 
 /** Handle one stream record. Exported for tests. */
@@ -315,6 +257,9 @@ async function processPending(seen: NameRow): Promise<Outcome> {
   const ids = pendingIds(seen);
   if (!ids) return 'ignored';
   const { vaultId, seq } = ids;
+  // First what the member's last change still owes, found from the image (the live row may be gone or replaced).
+  const seenGuid = guidOf(seen);
+  if (seenGuid && (await queuePending(seenGuid)) === 'busy') return 'busy';
   // The lock is per member (what an applied change owes is on the member row); the scan does not show whose the row is.
   const found = await pendingRow(vaultId, seq);
   if (!found) return 'claimed_elsewhere';
@@ -329,10 +274,10 @@ async function processPending(seen: NameRow): Promise<Outcome> {
   return out.status;
 }
 
-async function settle(row: NameRow, vaultId: string, seq: number): Promise<'superseded' | 'held' | { status: 'applied' | 'refused'; guid: string | null }> {
+async function settle(row: NameRow, vaultId: string, seq: number): Promise<'superseded' | { status: 'applied' | 'refused'; guid: string | null }> {
   const guid = guidOf(row);
   const before = guid ? await getMember(guid) : undefined;
-  if (before && !(await settleOwed(before))) return 'held';
+  if (before) await queueNotice(before);
   const stored = row.name_change_result?.seq;
   if (typeof stored === 'number' && stored > seq) {
     await finish(vaultId, seq, null);
@@ -350,7 +295,7 @@ async function settle(row: NameRow, vaultId: string, seq: number): Promise<'supe
       if (decision.status !== 'applied' || decision.done) break;
       if (await apply(m!, vaultId, seq, decision.first, decision.last, new Date(now).toISOString())) {
         const changed = await getMember(guid);
-        if (changed && !(await settleOwed(changed))) return 'held';
+        if (changed) await queueNotice(changed);
         break;
       }
       // name_changed_at moved under us: re-read and decide again (now too_soon, or the member is gone).
@@ -379,7 +324,7 @@ export async function checkNames(): Promise<{ found: number; settled: number; wa
   });
   const r = await checkWaiting('name change', parts, (row) => row.name_change?.at, (row) => `${row.vault_id}#${row.name_change?.seq}`, async (row) => {
     const out = await processPending(row);
-    return out !== 'busy' && out !== 'held' && out !== 'ignored';
+    return out !== 'busy' && out !== 'ignored';
   });
   count('VaultNameChangesWaiting', r.waiting);
   jobDone(JOBS.vaultNamesWaiting);

@@ -552,28 +552,21 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
 
     // Credential-clone alarms and deletion notices (VAULT-MESSAGING 0.9.0 §3.5.9, §11.5, §12.5): the
     // enclave host records a content-free alarm on the vault row; this
-    // mailer, fed only the stream records that carry `alarm_pending`, emails
-    // the member. It may only clear `alarm_pending` and stamp the alarm.
-    const pendingTimeout = cdk.Duration.seconds(PENDING_JOB_TIMEOUT_S); // the job's lock outlasts it
+    // hand-off, fed only the stream records that carry `alarm_pending`,
+    // queues the member's email (the mail-jobs worker below sends it). It
+    // may only clear `alarm_pending` and stamp the alarm.
+    const pendingTimeout = cdk.Duration.seconds(PENDING_JOB_TIMEOUT_S); // the names job's lock outlasts it
     const alarms = job('VaultAlarmMailer', 'lambda/jobs/vault-alarms.ts', pendingTimeout, vaultApiRoleName(config, 'vault-alarms'));
-    g(alarms, 'members', ['GetItem']);
-    // Its lock, the record of what became of an alarm, the daily count and the alarms owed, by key.
-    tableGrant(this, config, alarms, 'ratelimits', ['PutItem', 'DeleteItem'], { leadingKeys: ['vault-alarm-lock#*'] });
-    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'PutItem'], { leadingKeys: ['vault-alarm-sent#*'] });
-    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'UpdateItem'], { leadingKeys: ['vault-alarm-mail#*'] });
-    tableGrant(this, config, alarms, 'ratelimits', ['GetItem', 'UpdateItem'], { leadingKeys: ['vault-alarm-owed'] });
     alarms.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
-    g(alarms, 'audit', ['PutItem']);
     // May only clear the alarm flag and delete a deleted vault's rows (§12.5),
     // after putting the record kept for 90 days (MEMBER-API 2.11.0).
     vaultGrants(alarms, 'vault-alarms');
-    alarms.addToRolePolicy(sesSend);
     streamJob('VaultAlarmMailerErrors', alarms, 'vault-alarms', 'a member may not be emailed that their credential was copied or that their vault was deleted');
     // Name changes from the vault (MEMBER-API 2.2.0, VAULT-MESSAGING 0.18.0
     // §10.8, §11.5): the enclave host records the vault's name request on the
     // vault row; this job, fed only the stream records that carry
     // `name_change_pending`, applies or refuses it (one applied change per 30
-    // days), audits, emails the member and has account-push send the
+    // days), audits, queues the member's email and has account-push send the
     // snapshot. On the vault row it may only clear the flag and write the
     // result; on the member row only the names and their change record.
     const names = job('VaultNamesJob', 'lambda/jobs/vault-names.ts', pendingTimeout, vaultApiRoleName(config, 'vault-names'));
@@ -584,7 +577,6 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     tableGrant(this, config, names, 'ratelimits', ['PutItem', 'DeleteItem'], { leadingKeys: ['vault-name-lock#*'] }); // its lock
     g(names, 'audit', ['PutItem']);
     vaultGrants(names, 'vault-names');
-    names.addToRolePolicy(sesSend);
     accountPush.grantInvoke(names);
     names.addEnvironment('ACCOUNT_PUSH_FN', accountPush.functionName);
     names.addEnvironment('AWS_REQUEST_TIMEOUT_MS', String(REQUEST_TIMEOUT_MS));
@@ -625,6 +617,8 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
     for (const fn of [alarms, names]) {
       fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [mailQueue.queueArn] }));
       fn.addEnvironment('MAIL_QUEUE_URL', mailQueue.queueUrl);
+      // A whole-call deadline (lambda/shared/deadline.ts): a hung call, its body included, ends; a run cut off by the timeout leaves its mark.
+      fn.addEnvironment('AWS_CALL_DEADLINE_MS', String(REQUEST_TIMEOUT_MS));
     }
     const mailAlarm = (id: string, name: string, metric: cloudwatch.IMetric, threshold: number, alarmDescription: string) =>
       jobAlarms.push(new cloudwatch.Alarm(this, id, {
@@ -679,11 +673,11 @@ export class VettidOrgMemberApiStack extends cdk.Stack {
         treatMissingData: cloudwatch.TreatMissingData.IGNORE, // written at every run; no run is the alarm above
       }));
     };
-    // SES refuses an address, or us: the request stays pending and every
-    // check tries again for a day, so this stays on until that ends.
+    // SES refuses an address, or us: the worker tries again with its backoff
+    // for about 3 days, so this stays on while that lasts.
     const mailsRefused = (id: string, name: string, metricName: string, what: string) =>
       jobAlarms.push(orphanAlarm(id, name, metricName,
-        `${metricName}: SES refused (MessageRejected) ${what}. Either the member's address or our own sender identity is the reason: look at SES first. Tried again every 15 minutes until it is a day old, then given up and audited (RUNBOOK "Background jobs"). An OK means no refusal in the last hour.`));
+        `${metricName}: SES refused (MessageRejected) ${what}. Either the member's address or our own sender identity is the reason: look at SES first. The mail-jobs worker tries again with its backoff for about 3 days, then the message goes to the DLQ (in staging, whose SES sandbox refuses unverified addresses, it is given up at once and audited) (RUNBOOK "Background jobs"). An OK means no refusal in the last hour.`));
     mailsRefused('VaultAlarmMailsRefused', 'vault-alarm-mail-refused', 'VaultAlarmMailsRefused', 'an email about a copied credential or a deleted vault');
     mailsRefused('NameChangeMailsRefused', 'name-change-mail-refused', 'NameChangeMailsRefused', 'an email about a changed name');
     waitingCheck('VaultAlarmsWaiting', alarms, JOBS.vaultAlarmsWaiting, 'vault-alarms-waiting', 'VaultAlarmsWaiting', "an email about a copied credential or a deleted vault");

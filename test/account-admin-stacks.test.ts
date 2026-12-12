@@ -508,16 +508,16 @@ describe('VettidOrgMemberApiStack', () => {
     }
   });
 
-  test('the mail jobs on the ratelimits table: their own keys only (lock, sent record, daily count)', () => {
+  test('the mail jobs on the ratelimits table: their own keys only (lock, the claim and record of each email, daily count)', () => {
     const on = (fn: string) =>
       Object.values<any>(t.findResources('AWS::IAM::Policy')).filter((p) => JSON.stringify(p.Properties.Roles).includes(fn))
         .flatMap((p) => p.Properties.PolicyDocument.Statement).filter((x: any) => JSON.stringify(x.Resource).includes('table/vettid-org-ratelimits'))
         .map((x: any) => [[].concat(x.Action), x.Condition['ForAllValues:StringLike']['dynamodb:LeadingKeys']]);
-    expect(on('VaultAlarmMailer')).toEqual([
-      [['dynamodb:PutItem', 'dynamodb:DeleteItem'], ['vault-alarm-lock#*']],
-      [['dynamodb:GetItem', 'dynamodb:PutItem'], ['vault-alarm-sent#*']],
-      [['dynamodb:GetItem', 'dynamodb:UpdateItem'], ['vault-alarm-mail#*']],
-      [['dynamodb:GetItem', 'dynamodb:UpdateItem'], ['vault-alarm-owed']],
+    // The alarms' hand-off keeps nothing there: the worker claims, counts and records (docs/MAIL-JOBS-QUEUE.md).
+    expect(on('VaultAlarmMailer')).toEqual([]);
+    expect(on('MailJobsWorker')).toEqual([
+      [['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], ['mail-sent#*']],
+      [['dynamodb:UpdateItem'], ['vault-alarm-mail#*']],
     ]);
     expect(on('VaultNamesJob')).toEqual([[['dynamodb:PutItem', 'dynamodb:DeleteItem'], ['vault-name-lock#*']]]);
     expect(on('VaultNoticeJob')).toEqual([
@@ -962,7 +962,28 @@ describe('VettidOrgMemberApiStack', () => {
       ]);
       expect(own.filter((s: any) => /PutItem|DeleteItem/.test(str(s.Action)) && /vettid-org-(members|vaults)/.test(str(s.Resource)))).toEqual([]);
       expect(own.some((s: any) => str(s.Action).includes('lambda:InvokeFunction'))).toBe(true);
-      expect(own.some((s: any) => str(s.Action).includes('ses:SendEmail'))).toBe(true);
+      // The worker sends its email.
+      expect(own.some((s: any) => str(s.Action).includes('ses:'))).toBe(false);
+    });
+
+    test('the alarms\' hand-off: no SES, no member or audit rights; it may only queue (sqs:SendMessage), with a whole-call deadline', () => {
+      const policy = Object.values<any>(t.findResources('AWS::IAM::Policy')).find((p) => str(p.Properties.Roles).includes('VaultAlarmMailer'))!;
+      const own = policy.Properties.PolicyDocument.Statement;
+      expect(own.some((s: any) => str(s.Action).includes('ses:'))).toBe(false);
+      expect(own.filter((s: any) => /table\/vettid-org-(members|audit|ratelimits)/.test(str(s.Resource)))).toEqual([]);
+      const queues = own.filter((s: any) => str(s.Action).includes('sqs:'));
+      expect(queues.map((s: any) => [s.Action, s.Resource])).toEqual([
+        ['sqs:SendMessage', { 'Fn::GetAtt': [expect.stringMatching(/^MailJobs[0-9A-F]{8}$/), 'Arn'] }],
+        [expect.anything(), { 'Fn::GetAtt': [expect.stringMatching(/^StreamFailures/), 'Arn'] }],
+      ]);
+      const fns = Object.entries<any>(t.findResources('AWS::Lambda::Function'));
+      for (const id of ['VaultAlarmMailer', 'VaultNamesJob']) {
+        const vars = fns.find(([k]) => k.startsWith(id))![1].Properties.Environment.Variables;
+        expect(vars.AWS_CALL_DEADLINE_MS).toBe('10000');
+        expect(vars.MAIL_QUEUE_URL).toEqual({ Ref: expect.stringMatching(/^MailJobs[0-9A-F]{8}$/) });
+      }
+      const worker = Object.values<any>(t.findResources('AWS::IAM::Policy')).find((p) => str(p.Properties.Roles).includes('MailJobsWorker'))!;
+      expect(worker.Properties.PolicyDocument.Statement.some((s: any) => str(s.Action).includes('ses:SendEmail'))).toBe(true);
     });
 
     test('vault rows are deleted only by the cleanup job and the deletion notice (§12.5)', () => {
