@@ -137,8 +137,8 @@ The worker, per message:
    clears the old fields. If it
    is `done` (the one terminal state, with `mailed` and `reason`): delete
    the message; when it is `suppressed` (by hand, RUNBOOK; a migrated one
-   has reason `suppressed`) and not yet marked `audited`, first write that
-   one audit entry (stable `ts_id`) and mark it. The suppression keeps the
+   has reason `suppressed`) and not yet marked `audited`, first write its
+   own audit entry (`ts_id` `…#suppressed`) and mark it. The suppression keeps the
    record's history, so that entry says the delivery as it stands:
    `mailed: false` with no unknown outcome, otherwise `delivery:
    "uncertain"` and `unknown_outcomes` (the counted ones, plus one for an
@@ -201,8 +201,10 @@ The worker, per message:
    (SES has the email). Tried once, through a DynamoDB client with
    `maxAttempts` 1 (an SDK retry of an ADD that was applied and whose
    answer was lost would count it twice): a failure is logged (`mail job
-   daily count not raised`), counted (`MailJobsDailyCountMissed`) and the
-   count stays one short; the email is not held
+   daily count unconfirmed`) and counted (`MailJobsDailyCountMissed`); the
+   increment is unconfirmed (it may have been applied, its answer lost), so
+   the count may stay one short and an extra email that day is possible,
+   not certain; the email is not held
    back for it, and no retry counts it again. Only then the audit: an audit
    outage after an accept leaves a record that says accepted, so every
    later delivery only finishes the audit and the record, and SES is
@@ -229,9 +231,11 @@ The worker, per message:
    the email: a suppression is refused once SES accepted it). For example
    `rate_limited`, then (the next day, after an unknown outcome, the
    member gone at the late try) uncertain, then (its finish failed, the
-   member back) mailed: three entries. A second not-mailed decision (say
-   `no_member` after a `rate_limited` whose finish failed) meets the
-   first's key and writes nothing; the record has the later reason.
+   member back) mailed: three entries, at most, within a record's life
+   (30 days). A second decision of a kind already audited writes nothing:
+   a second not-mailed one (say `no_member` after a `rate_limited` whose
+   finish failed) or a second uncertain one meets the first's key. The
+   audit keeps the first reason; the record (30 days) has the final one.
    Each write is conditional on the entry's absence, so duplicates and
    retries write one. Every email is audited: an alarm email as `vault.alarm_email`, a name
    email as `member.name_change_not_mailed` or, once sent,
@@ -391,14 +395,18 @@ Each alarm and name change is its own message; messages need no order.
   between), and `mail-jobs-backlog` may (whether a message in flight
   counts in `ApproximateAgeOfOldestMessage` is not verified). The wait's
   own signal is `mail-jobs-late-try-pending`.
-- `mail-jobs-late-try-pending`: `MailJobsLateTryPending`, emitted when a
-  claim counts an email's first unknown outcome, at 1 in an hour: the
+- `mail-jobs-late-try-pending`: `MailJobsLateTryPending`, emitted at each
+  delivery that finds the email waiting for its late try (also after a
+  lost answer at the count write), so repeat samples can be the same
+  email; at 1 in an hour. If the worker is stopped past the wait, the late
+  try goes at once with no sample. The
   email may have gone out and the worker sends it once more 3 hours later,
   by itself. The operator waits for the late try and does not send it by
   hand; `mail-jobs-unknown-outcome` fires if the late try is unknown too.
 - `mail-jobs-daily-count-missed`: `MailJobsDailyCountMissed`, at 1 in a
-  day: an accepted alarm email could not be added to its vault's daily
-  count, so that day lets one more through (section 3, step 5).
+  day: the daily-count increment of an accepted alarm email is
+  unconfirmed, so an extra email that day is possible, not certain
+  (section 3, step 5).
 - `mail-jobs-stuck`: messages in the queue (visible plus in flight above
   0) and none deleted, in every one of 72 five-minute periods (6 hours),
   as metric math over `NumberOfMessagesDeleted`. It fires when the worker
@@ -446,7 +454,8 @@ retried: it shows in `MailJobsRetrying`, not in the queue's age metric.
   `accepted_at`: an email SES accepted went out, and its audit is finished
   by a redrive instead), then
   letting the message arrive (or redriving it from the DLQ): the worker
-  deletes it and writes the one audit entry (step 1 of section 3). The
+  deletes it and writes its own audit entry (`ts_id` `…#suppressed`,
+  step 1 of section 3). The
   snippet writes no audit itself.
 
 **The row marks stay.** `alarm_pending` and `name_change_pending` are the

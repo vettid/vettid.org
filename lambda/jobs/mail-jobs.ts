@@ -44,9 +44,7 @@ import {
   type MailMessage,
   auditAt,
   auditKey,
-  mailedAuditKey,
-  uncertainAuditKey,
-  suppressedAuditKey,
+  outcomeAuditKey,
   callDeadlineMs,
   parseMessage,
   sentKey,
@@ -167,9 +165,7 @@ const ids = (m: MailMessage) => (m.type === 'vault_alarm' ? { vault_id: m.vault_
  */
 async function auditDone(m: MailMessage, d: Done, acceptedAt?: string): Promise<void> {
   // One key per decision, each written once: not mailed, uncertain, suppressed, mailed.
-  const once = d.mailed ? { at: acceptedAt ?? new Date(Date.now()).toISOString(), key: mailedAuditKey(m) }
-    : d.reason === 'suppressed' ? { at: auditAt(m), key: suppressedAuditKey(m) }
-    : d.uncertain ? { at: auditAt(m), key: uncertainAuditKey(m) } : { at: auditAt(m), key: auditKey(m) };
+  const once = { at: d.mailed ? acceptedAt ?? new Date(Date.now()).toISOString() : auditAt(m), key: outcomeAuditKey(m, d) };
   const outcome = d.uncertain ? { delivery: 'uncertain', unknown_outcomes: d.uncertain } : { mailed: d.mailed };
   const extra = { ...outcome, ...(d.reason ? { reason: d.reason } : {}), ...(d.error ? { error: d.error } : {}) };
   if (m.type === 'vault_alarm') {
@@ -517,9 +513,10 @@ async function sentToday(vaultId: string, day: number): Promise<number> {
  * One more accepted alarm email for the vault on `day`: one ADD, never
  * undone, through a client that tries once (an SDK retry of an ADD that
  * was applied and whose answer was lost would count it twice). A failure
- * is logged and counted (`MailJobsDailyCountMissed`); the count then stays
- * one short (the email is not held back for it; a retry never counts it
- * again).
+ * is logged and counted (`MailJobsDailyCountMissed`): the increment is
+ * unconfirmed (it may have been applied, its answer lost), so the count
+ * may stay one short and an extra email that day is possible (the email is
+ * not held back for it; a retry never counts it again).
  */
 async function countSent(vaultId: string, day: number): Promise<void> {
   try {
@@ -532,7 +529,7 @@ async function countSent(vaultId: string, day: number): Promise<void> {
     }), { abortSignal }));
   } catch (e) {
     count('MailJobsDailyCountMissed', 1);
-    console.error('mail job daily count not raised', JSON.stringify({ vault_id: vaultId, error: (e as Error).name }));
+    console.error('mail job daily count unconfirmed', JSON.stringify({ vault_id: vaultId, error: (e as Error).name }));
   }
 }
 

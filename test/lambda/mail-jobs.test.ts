@@ -259,7 +259,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       db.fail = at('update', 'rl', 'vault-alarm-mail#');
       expect(failed(await run(msg(alarm())))).toEqual([]);
       expect(await record()).toMatchObject({ state: 'done', mailed: true });
-      expect(error).toHaveBeenCalledWith('mail job daily count not raised', expect.stringContaining('ProvisionedThroughputExceededException'));
+      expect(error).toHaveBeenCalledWith('mail job daily count unconfirmed', expect.stringContaining('ProvisionedThroughputExceededException'));
       expect(metric('MailJobsDailyCountMissed')).toEqual([1]);
       db.fail = () => false;
       await run(msg(alarm()));
@@ -286,7 +286,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       expect(accepted).toBe(1);
       expect(await sentToday()).toBe(1);
       expect(await record()).toMatchObject({ state: 'done', mailed: true });
-      expect(error).toHaveBeenCalledWith('mail job daily count not raised', expect.stringContaining('TimeoutError'));
+      expect(error).toHaveBeenCalledWith('mail job daily count unconfirmed', expect.stringContaining('TimeoutError'));
       expect(metric('MailJobsDailyCountMissed')).toEqual([1]);
       expect(await worker.ddbOnce.config.maxAttempts()).toBe(1);
       // The same injection (one lost answer) through the worker's retrying client counts the one increment twice.
@@ -504,7 +504,9 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       expect(failed(await run(msg(change())))).toEqual([]);
       expect(accepted).toBe(0);
       expect(await audits('member.name_change_not_mailed')).toEqual([]);
-      expect((await audits('member.name_change_mail_uncertain')).map((a) => a.detail)).toEqual([{ vault_id: VID, seq: 1, delivery: 'uncertain', unknown_outcomes: 1, reason: 'suppressed' }]);
+      expect((await audits('member.name_change_mail_uncertain')).map((a) => [a.ts_id, a.detail])).toEqual([[
+        `${ENQ}#mail#name_change#g1#${VID}#1#suppressed`, { vault_id: VID, seq: 1, delivery: 'uncertain', unknown_outcomes: 1, reason: 'suppressed' },
+      ]]);
     });
 
     test('suppressed with no unknown outcome: audited not mailed', async () => {
@@ -907,7 +909,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
     });
   });
 
-  describe('one audit entry per email', () => {
+  describe('one audit entry per decision', () => {
     test('the same alarm queued twice, a day apart: one entry', async () => {
       await run(msg(alarm({ enqueued_at: agedMs(86_400) })));
       await db.remove('rl', `mail-sent#vault_alarm#${VID}#${AID}`); // even a lost record writes no second entry
@@ -929,7 +931,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       expect(failed(await run(msg(alarm({ alarm_id: ULIDS[4] }), 2)))).toEqual([]);
       expect(accepted).toBe(5);
       const all = await entries();
-      expect(all).toHaveLength(2); // at most two per email; the later corrects
+      expect(all).toHaveLength(2); // one per decision (not mailed, then mailed); the later corrects
       expect(all.find((a) => a.ts_id === first.ts_id)).toEqual(first); // the first stays as it was
       const second = all.find((a) => a.ts_id !== first.ts_id)!;
       expect(second.detail).toMatchObject({ mailed: true });

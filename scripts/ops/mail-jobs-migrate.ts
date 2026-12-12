@@ -37,7 +37,7 @@
 import { execFileSync } from 'node:child_process';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, ScanCommand, type ScanCommandOutput, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { GUID_RE, auditAt, auditKey, mailedAuditKey, type MailMessage } from '../../lambda/shared/mail-queue';
+import { GUID_RE, auditAt, outcomeAuditKey, type MailMessage } from '../../lambda/shared/mail-queue';
 
 const REGION = 'us-east-1';
 const STAGING = { account: '347272280361', profile: 'vault-staging', prefix: 'vettid-org-staging' } as const;
@@ -89,7 +89,7 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
       await audit('system', 'vault.alarm_email', guid ?? '', {
         vault_id: vaultId, kind: m.kind, alarm_id: alarmId, mailed,
         ...(typeof rec.reason === 'string' ? { reason: rec.reason } : {}), ...(typeof rec.error === 'string' ? { error: rec.error } : {}),
-      }, { at: auditAt(m), key: mailed ? mailedAuditKey(m) : auditKey(m) });
+      }, { at: auditAt(m), key: outcomeAuditKey(m, { mailed, ...(typeof rec.reason === 'string' ? { reason: rec.reason } : {}) }) }); // the worker's choice: a suppression under `#suppressed`
       await ddb.send(new UpdateCommand({ TableName: rl, Key: { key }, UpdateExpression: 'SET audited = :t', ConditionExpression: '#s = :done', ExpressionAttributeNames: { '#s': 'state' }, ExpressionAttributeValues: { ':t': true, ':done': 'done' } }));
       return true;
     } catch (e) {

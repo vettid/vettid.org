@@ -3223,8 +3223,9 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   by one, sent once (no retry inside the SDK, which could count an
   applied raise twice). Nothing is reserved and nothing given back: a
   refused send, or one whose outcome is unknown, does not touch the
-  count; a raise that fails is logged, counted
-  (`MailJobsDailyCountMissed`) and leaves the count one short. The late
+  count; a raise that fails or whose answer is lost is logged and
+  counted (`MailJobsDailyCountMissed`): unconfirmed, it may leave the
+  count one short, so an extra email that day is possible, not certain. The late
   try after an unknown outcome is not held by the count: it is the same
   email, not a new one. The count is read last (after the member is read and
   the email built, so a failed read counts nothing); a failed read of it
@@ -3253,8 +3254,10 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   history is, in this order and each at most once: not mailed, uncertain,
   then mailed or suppressed (either ends it). For example `rate_limited`,
   then uncertain (an unknown outcome the next day, the member gone at the
-  late try), then mailed: three entries. A second not-mailed decision
-  writes nothing (the first's key). Without a `user_guid` the event has no
+  late try), then mailed: three entries, at most, within a record's life.
+  A second decision of a kind already audited (a second not mailed, a
+  second uncertain) writes nothing (the first's key): the audit keeps the
+  first reason, the record (30 days) the final one. Without a `user_guid` the event has no
   `subject` (2.14.2). An unknown kind is not audited: it fails into the
   DLQ, to be redriven after the deploy that knows it.
 - **Status.** `GET /api/vault/status` returns `alarm: {kind, at}` (the
@@ -3283,7 +3286,7 @@ read, the address and the names only), builds the email, reads the
 vault's daily count of an alarm, sends with SES (no retry inside the
 SDK, and a new TLS connection per send: no kept-alive one), records the
 accept and raises the count, writes the audit entry
-(one per email) and records the email `done` (30 days), only under its
+(one per decision) and records the email `done` (30 days), only under its
 own claim. A record already `done` ends the message (a
 duplicate, or a suppression written by hand, RUNBOOK); one claimed by a
 live attempt waits for its lease. The one duplicate: SES may have
