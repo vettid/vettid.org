@@ -45,6 +45,7 @@ import {
   auditAt,
   auditKey,
   mailedAuditKey,
+  uncertainAuditKey,
   callDeadlineMs,
   parseMessage,
   sentKey,
@@ -156,10 +157,14 @@ const ids = (m: MailMessage) => (m.type === 'vault_alarm' ? { vault_id: m.vault_
  * mailed" (under the email's identity, at the email's own time) and one for
  * "mailed" (under its own key, at the time SES accepted it): when an email
  * was first audited as not mailed and then sent, the second corrects the
- * first, which stays. Written once however often it is retried or queued.
+ * first, which stays. An uncertain one (after an unknown outcome) has its
+ * own key, so an earlier not-mailed entry (a `rate_limited` before the send
+ * whose outcome was unknown) never stands in for it. Written once however
+ * often it is retried or queued.
  */
 async function auditDone(m: MailMessage, d: Done, acceptedAt?: string): Promise<void> {
-  const once = d.mailed ? { at: acceptedAt ?? new Date(Date.now()).toISOString(), key: mailedAuditKey(m) } : { at: auditAt(m), key: auditKey(m) };
+  const once = d.mailed ? { at: acceptedAt ?? new Date(Date.now()).toISOString(), key: mailedAuditKey(m) }
+    : d.uncertain ? { at: auditAt(m), key: uncertainAuditKey(m) } : { at: auditAt(m), key: auditKey(m) };
   const outcome = d.uncertain ? { delivery: 'uncertain', unknown_outcomes: d.uncertain } : { mailed: d.mailed };
   const extra = { ...outcome, ...(d.reason ? { reason: d.reason } : {}), ...(d.error ? { error: d.error } : {}) };
   if (m.type === 'vault_alarm') {
@@ -177,7 +182,7 @@ type Step = { done: true } | { retry: number | 'backoff' };
 interface Claimed { unknown: number; unknownAt?: number; acceptedAt?: string; refused?: string }
 
 /** The fields of a finished email's record, which a new claim over an expired record clears. */
-const RECORD_FIELDS = 'mailed, done_at, #reason, #err, audited, unknown_count, unknown_at, attempt_by, accepted_at, refused, #dl, unknown_outcomes';
+const RECORD_FIELDS = 'mailed, done_at, #reason, #err, audited, unknown_count, unknown_at, attempt_by, accepted_at, refused, #dl, unknown_outcomes, suppressed';
 
 /** Claim the email's record; or the step that ends this attempt. */
 async function claim(m: MailMessage, key: string, me: string, now: number): Promise<Claimed | Step> {
@@ -226,9 +231,11 @@ async function claim(m: MailMessage, key: string, me: string, now: number): Prom
         return { retry: 'backoff' };
       }
     }
-    if (rec.reason === 'suppressed' && rec.audited !== true) {
-      // Suppressed by hand (RUNBOOK): its one audit entry.
-      await auditDone(m, { mailed: false, reason: 'suppressed' });
+    if ((rec.suppressed === true || rec.reason === 'suppressed') && rec.audited !== true) {
+      // Suppressed by hand (RUNBOOK; `reason` from a migrated record): its one audit entry, with the delivery as it stands. The
+      // record keeps its history: counted unknown outcomes, and a marker of an attempt that never resolved it (one more).
+      const unknown = (typeof rec.unknown_count === 'number' ? rec.unknown_count : 0) + (typeof rec.attempt_by === 'string' ? 1 : 0);
+      await auditDone(m, { mailed: false, reason: 'suppressed', ...(unknown > 0 ? { uncertain: unknown } : {}) });
       await markAudited(key);
     }
     return { done: true };
@@ -254,7 +261,10 @@ async function countUnknown(key: string, me: string, marker: string, now: number
       ExpressionAttributeValues: { ':one': 1, ':me': me, ':marker': marker, ':now': now },
       ReturnValues: 'ALL_NEW',
     }));
-    return { unknown: Number(r.Attributes?.unknown_count ?? 1), unknownAt: now };
+    const unknown = Number(r.Attributes?.unknown_count ?? 1);
+    // The first unknown outcome: the email now waits 3 hours for its late try. An alarm, so the wait is never silent.
+    if (unknown === 1) count('MailJobsLateTryPending', 1);
+    return { unknown, unknownAt: now };
   } catch (e) {
     if (!isCcf(e)) throw e;
   }

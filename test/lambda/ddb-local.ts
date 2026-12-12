@@ -115,7 +115,15 @@ export class LocalDdb {
     return Object.fromEntries(this.names);
   }
 
+  /** The clients this routed, with their own `send`: `drop()` gives it back, so wrappers never stack over tests. */
+  private readonly installed: { client: { send: (...a: any[]) => Promise<any>; middlewareStack?: any }; send: (...a: any[]) => Promise<any>; own: boolean }[] = [];
+
   async drop(): Promise<void> {
+    for (const { client, send, own } of this.installed.splice(0).reverse()) {
+      if (own) client.send = send;
+      else delete (client as { send?: unknown }).send; // its class's send again
+      client.middlewareStack?.remove('localDdbLostUnderRetry');
+    }
     for (const physical of this.names.values()) await this.raw.send(new DeleteTableCommand({ TableName: physical })).catch(() => undefined);
     this.names.clear();
   }
@@ -127,7 +135,9 @@ export class LocalDdb {
 
   /** Routes `client.send` through this: logged, injected failures, then DynamoDB Local. */
   install(client: { send: (...a: any[]) => Promise<any>; middlewareStack?: any }): void {
-    const real = client.send.bind(client);
+    const own = client.send;
+    this.installed.push({ client, send: own, own: Object.prototype.hasOwnProperty.call(client, 'send') });
+    const real = own.bind(client);
     if (client.middlewareStack) {
       // Inside the SDK's retry loop (the deserialize step): the write is done, then its answer is lost.
       client.middlewareStack.remove('localDdbLostUnderRetry');

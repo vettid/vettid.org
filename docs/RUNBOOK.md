@@ -84,10 +84,12 @@ they start and when they end; staging has the alarms without a recipient.
 | `job-errors-<job>` | A stream job (`members-stream`, `vault-alarms`, `vault-names`) failed. The stream tries a record up to 4 times; for the two vault jobs the host's writes to a waiting row bring further records (for a name change, for the first 10 minutes). `job-errors-mail-jobs`: the mail-jobs worker failed or was throttled as a whole (its Errors plus Throttles); its messages come back after the visibility timeout (9 minutes). |
 | `job-iterator-age-vault-alarms`, `job-iterator-age-vault-names` | The stream job is more than an hour behind the vaults stream, which keeps a record for 24 hours. Look at the job's errors and at its event source (`list-event-source-mappings`, below). |
 | `mail-enqueue-failures` | A vault job could not queue a vault warning email (`mail not queued` in its log, with `type` and `vault_id`). The mark stays on the vault row (for a name change, on the member row): the stream tries again, then the 15-minute check. Look at the queue (`vettid-org-mail-jobs`) and the job's role. |
-| `mail-jobs-retrying` | A vault warning email has failed attempts for 30 minutes or more since it was queued (by the message's own `enqueued_at`): SES refusing or throttling, a table failing, or an email sent whose record could not be written (log `mail job failed` or `mail job send failed`, with `type`, the ids and the error name). It is retried with a backoff for about 3 days, then moved to the DLQ, where its record and the SES evidence are checked before a redrive ("The mail-jobs DLQ"). A failed attempt comes at most every 15 minutes, so the alarm looks at 20 minutes: it stays on while the email fails and is OK 20 minutes after the last such attempt. A send whose outcome is unknown, waiting 3 hours for its one late try, does not normally fire it (see `mail-jobs-backlog`). |
-| `mail-jobs-backlog` | The oldest message in `vettid-org-mail-jobs` has waited 30 minutes: the worker does not run or cannot keep up (its event source disabled, its concurrency at 0). Messages received 3 times or more are left out of this metric: those show in `mail-jobs-retrying`. An email whose send had an unknown outcome and that waits 3 hours for its one late try does not normally fire it (nor `mail-jobs-retrying`): it is in flight, not waiting in the queue. During that wait no alarm fires; the log line `mail job outcome unknown, sent once more later` (with `type`, the ids and the wait) is its trace, and `mail-jobs-unknown-outcome` fires only if the late try's outcome is unknown too. |
+| `mail-jobs-retrying` | A vault warning email has failed attempts for 30 minutes or more since it was queued (by the message's own `enqueued_at`): SES refusing or throttling, a table failing, or an email sent whose record could not be written (log `mail job failed` or `mail job send failed`, with `type`, the ids and the error name). It is retried with a backoff for about 3 days, then moved to the DLQ, where its record and the SES evidence are checked before a redrive ("The mail-jobs DLQ"). A failed attempt comes at most every 15 minutes, so the alarm looks at 20 minutes: it stays on while the email fails and is OK 20 minutes after the last such attempt. A send whose outcome is unknown, waiting 3 hours for its one late try, does not normally fire it: `mail-jobs-late-try-pending` does. |
+| `mail-jobs-backlog` | The oldest message in `vettid-org-mail-jobs` has waited 30 minutes: the worker does not run or cannot keep up (its event source disabled, its concurrency at 0). Messages received 3 times or more are left out of this metric: those show in `mail-jobs-retrying`. An email whose send had an unknown outcome and that waits 3 hours (in flight) for its one late try may fire it too; that wait is signaled by `mail-jobs-late-try-pending`. |
 | `mail-jobs-stuck` | Messages (waiting, or being tried) have been in `vettid-org-mail-jobs` for 6 hours with none deleted (a message deleted, or an empty queue, within the 6 hours keeps it quiet): the worker is stopped (look at the event source, `list-event-source-mappings`, below) or every attempt fails (`mail-jobs-retrying`). Messages are being queued and none deleted. Expected during the cutover while the worker is disabled on purpose (with `mail-jobs-backlog`). **The deadline: a message expires from the queue 14 days after it was queued, unsent and with no trace in the DLQ.** Recover before then. |
+| `mail-jobs-late-try-pending` | SES gave no answer to a send of a vault warning email (`MailJobsLateTryPending`, emitted when the first unknown outcome is counted; log `mail job outcome unknown, sent once more later`, with `type`, the ids and the wait): it may have gone out. The worker sends it once more by itself, 3 hours after that outcome was counted, so that a short SES outage needs no operator. **Do not send it by hand, and do not redrive or suppress it: wait for the late try.** If SES is down, see that it recovers within the 3 hours. If the late try's outcome is unknown too, `mail-jobs-unknown-outcome` fires and the DLQ evidence check applies; `mail-jobs-backlog` may fire during the wait. |
 | `mail-jobs-unknown-outcome` | An email has had SES give no answer to two sends of it (the second 3 hours after the first), so the worker sends it no more (log `mail job outcome unknown, not sent again`, with `type` and the ids). Its delivery is uncertain: the member may have it twice, once or not at all. It is not finished, audited or deleted: the message keeps failing until it is in the DLQ (`mail-jobs-dlq`). Check its record, the audit log and the SES evidence (the account's sending statistics around the times, an event destination if one is set), then decide in "The mail-jobs DLQ" below. |
+| `mail-jobs-daily-count-missed` | An alarm email SES accepted could not be added to its vault's daily count (`MailJobsDailyCountMissed`, in a day; log `mail job daily count not raised`, with the vault id and the error name). The email went out and is recorded; that vault's limit for the day lets one more email through (fail-open). Nothing to redo. If it repeats, look for a failing or throttled ratelimits table (the worker's other alarms) or a changed grant on `vault-alarm-mail#*` (`scripts/ops/mail-jobs-iam-check.ts`). |
 | `mail-jobs-dlq` | A vault warning email was tried for about 3 days and is in `vettid-org-mail-jobs-dlq`, not finished. It may not have gone out, or, when an attempt had an unknown outcome, it may have: check its record, the audit log and the SES evidence before a redrive ("The mail-jobs DLQ", below). OK when the DLQ is empty. |
 | `stream-failures` | A stream job gave up on a record: the queue `vettid-org-stream-failures` holds a message. It emails once, however many follow. |
 | `vault-alarms-waiting`, `vault-names-waiting` | An email about a copied credential or a deleted vault, or a name change, has been waiting on a vault's row for more than half an hour: the stream did not handle it and neither could the 15-minute check; or a deleted vault's row should have been removed that long ago; or the check ran out of time before it had read the whole table (log `check: out of time`). OK when none is waiting. |
@@ -120,14 +122,22 @@ it `done`. A message whose record is `done` is deleted unsent; a record
 past its `expires_at` counts as no record (the table's TTL deletes late).
 
 **Suppressing a vault warning email** (it must not go out: long out of date,
-or the member was told another way). Write its record `done` by hand,
-`mailed: false`, reason `suppressed`. The write is refused while an attempt
-holds the email (`sending` with a lease not yet over: wait 9 minutes and try
-again), when it is `done` already (sent, or not mailed for a reason the
-audit log has), and when the record has `accepted_at` (below). Then let the
-message arrive, or redrive it from the DLQ: the worker deletes it and
-writes the one audit entry (`vault.alarm_email` or
-`member.name_change_not_mailed`, reason `suppressed`).
+or the member was told another way). Mark its record `done` and
+`suppressed` by hand, with an update that keeps what the record already
+says of the email's delivery (`unknown_count`, `unknown_at`, an attempt's
+marker `attempt_by`, `by`): the snippet sets `state`, `suppressed`,
+`done_at` and `expires_at` and nothing else. The write is refused while an
+attempt holds the email (`sending` with a lease not yet over: wait 9
+minutes and try again), when it is `done` already (sent, or not mailed for
+a reason the audit log has), and when the record has `accepted_at`
+(below). Then let the message arrive, or redrive it from the DLQ: the
+worker deletes it and writes the one audit entry (`vault.alarm_email`, or
+for a name email `member.name_change_not_mailed`), reason `suppressed`,
+with the delivery as the record has it: `mailed: false` when no send had
+an unknown outcome; otherwise `delivery: "uncertain"` and
+`unknown_outcomes` (the counted ones, plus one for an attempt's marker
+that was never resolved), under `member.name_change_mail_uncertain` for a
+name email. It may have gone out: a suppression does not say it did not.
 
 A record with `accepted_at` cannot be suppressed: SES accepted that email,
 so it went out. Finish its audit instead: let the message arrive, or
@@ -140,13 +150,14 @@ ratelimits table in the member API account, `vettid-org-ratelimits` or
 
 ```bash
 KEY='mail-sent#vault_alarm#<vault_id>#<alarm_id>'; RL=vettid-org-ratelimits; NOW=$(date +%s); AT=$(date -u +%FT%T.000Z)
-# The read-back only if the write succeeded.
-aws dynamodb put-item --table-name $RL \
-  --item "{\"key\":{\"S\":\"$KEY\"},\"state\":{\"S\":\"done\"},\"mailed\":{\"BOOL\":false},\"reason\":{\"S\":\"suppressed\"},\"done_at\":{\"S\":\"$AT\"},\"expires_at\":{\"N\":\"$((NOW + 30*86400))\"}}" \
+# An update, not a put: the record's delivery history stays. The read-back only if the write succeeded.
+aws dynamodb update-item --table-name $RL \
+  --key "{\"key\":{\"S\":\"$KEY\"}}" \
+  --update-expression 'SET #s = :done, suppressed = :t, done_at = :at, expires_at = :exp' \
   --condition-expression 'attribute_not_exists(#k) OR (#s = :sending AND lease_until <= :now AND attribute_not_exists(accepted_at))' \
   --expression-attribute-names '{"#k":"key","#s":"state"}' \
-  --expression-attribute-values "{\":sending\":{\"S\":\"sending\"},\":now\":{\"N\":\"$NOW\"}}" &&
-[ "$(aws dynamodb get-item --consistent-read --table-name $RL --key "{\"key\":{\"S\":\"$KEY\"}}" --query 'Item.reason.S' --output text)" = suppressed ] &&
+  --expression-attribute-values "{\":done\":{\"S\":\"done\"},\":t\":{\"BOOL\":true},\":at\":{\"S\":\"$AT\"},\":exp\":{\"N\":\"$((NOW + 30*86400))\"},\":sending\":{\"S\":\"sending\"},\":now\":{\"N\":\"$NOW\"}}" &&
+[ "$(aws dynamodb get-item --consistent-read --table-name $RL --key "{\"key\":{\"S\":\"$KEY\"}}" --query 'Item.suppressed.BOOL' --output text)" = True ] &&
 echo suppressed || { echo "NOT suppressed: look before trying again" >&2; false; }
 ```
 

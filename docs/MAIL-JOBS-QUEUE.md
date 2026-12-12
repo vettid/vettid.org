@@ -136,8 +136,13 @@ The worker, per message:
    late) is treated as absent: a second conditional update claims it and
    clears the old fields. If it
    is `done` (the one terminal state, with `mailed` and `reason`): delete
-   the message; when its reason is `suppressed` and it is not yet marked
-   `audited`, first write that one audit entry (stable `ts_id`) and mark it.
+   the message; when it is `suppressed` (by hand, RUNBOOK; a migrated one
+   has reason `suppressed`) and not yet marked `audited`, first write that
+   one audit entry (stable `ts_id`) and mark it. The suppression keeps the
+   record's history, so that entry says the delivery as it stands:
+   `mailed: false` with no unknown outcome, otherwise `delivery:
+   "uncertain"` and `unknown_outcomes` (the counted ones, plus one for an
+   attempt's marker never resolved).
    If another attempt holds a live lease: set this message's visibility to
    the lease's remaining time, and report it failed.
 2. **Read the member and build the email** (no member, or no address:
@@ -211,6 +216,12 @@ The worker, per message:
    time), never the queue's. A mailed entry has `ts_id`
    `<send time>#mail#<kind>#<id>#mailed`: when an email was audited as not
    mailed and sent later, the second entry corrects the first, which stays.
+   An uncertain entry (`delivery: "uncertain"`, after an unknown outcome)
+   has its own key, `<time>#mail#<kind>#<id>#uncertain`, at the email's own
+   time: it never meets an earlier not-mailed entry of the same email (a
+   `rate_limited` one written before the send whose outcome was unknown).
+   An uncertain entry and a mailed one both end the email, so there are
+   still at most two.
    Each write is conditional on the entry's absence, so duplicates and
    retries write one. Every email is audited: an alarm email as `vault.alarm_email`, a name
    email as `member.name_change_not_mailed` or, once sent,
@@ -366,10 +377,18 @@ Each alarm and name change is its own message; messages need no order.
   between attempts. That queue metric gets an alarm too
   (`mail-jobs-backlog`, over 30 minutes), for a worker that does not run
   at all. During an email's 3-hour wait for its late try (section 3)
-  neither normally fires: the message is in flight, not waiting, and no
-  attempt fails in between. No alarm fires during that wait; the log line
-  `mail job outcome unknown, sent once more later` is its trace, and
-  `mail-jobs-unknown-outcome` fires if the late try is unknown too.
+  `mail-jobs-retrying` does not normally fire (no attempt fails in
+  between), and `mail-jobs-backlog` may (whether a message in flight
+  counts in `ApproximateAgeOfOldestMessage` is not verified). The wait's
+  own signal is `mail-jobs-late-try-pending`.
+- `mail-jobs-late-try-pending`: `MailJobsLateTryPending`, emitted when a
+  claim counts an email's first unknown outcome, at 1 in an hour: the
+  email may have gone out and the worker sends it once more 3 hours later,
+  by itself. The operator waits for the late try and does not send it by
+  hand; `mail-jobs-unknown-outcome` fires if the late try is unknown too.
+- `mail-jobs-daily-count-missed`: `MailJobsDailyCountMissed`, at 1 in a
+  day: an accepted alarm email could not be added to its vault's daily
+  count, so that day lets one more through (section 3, step 5).
 - `mail-jobs-stuck`: messages in the queue (visible plus in flight above
   0) and none deleted, in every one of 72 five-minute periods (6 hours),
   as metric math over `NumberOfMessagesDeleted`. It fires when the worker
@@ -410,8 +429,9 @@ retried: it shows in `MailJobsRetrying`, not in the queue's age metric.
 - In `vault-names`: `given_up`, the give-up audit and its retry logic;
   `notice_pending` keeps the reduced meaning of section 2.
 - RUNBOOK: the owed-alarm sections, the 7-day step, and "what can still be
-  lost" are rewritten. A suppression becomes a conditional write by hand
-  of the record `done` with `mailed: false`, reason `suppressed` (allowed
+  lost" are rewritten. A suppression becomes a conditional update by hand
+  of the record: `done` and `suppressed`, keeping its delivery history
+  (`unknown_count`, `unknown_at`, an attempt's marker) (allowed
   when the record is absent, or `sending` with an expired lease and no
   `accepted_at`: an email SES accepted went out, and its audit is finished
   by a redrive instead), then

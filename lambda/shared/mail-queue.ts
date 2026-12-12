@@ -106,6 +106,13 @@ export const sentKey = (m: MailMessage): string => `mail-sent#${mailIdentity(m)}
 export const auditKey = (m: MailMessage): string => `mail#${mailIdentity(m)}`;
 /** The key of the entry that says it was mailed, written once, with the send time as its time: a correction of a not-mailed entry, which stays. */
 export const mailedAuditKey = (m: MailMessage): string => `${auditKey(m)}#mailed`;
+/**
+ * The key of the entry that says its delivery is uncertain (finished
+ * without a send of its own after an unknown outcome), written once, at the
+ * email's own time: never the same entry as an earlier not-mailed one (a
+ * `rate_limited` written before the send whose outcome was unknown).
+ */
+export const uncertainAuditKey = (m: MailMessage): string => `${auditKey(m)}#uncertain`;
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 /** The time a ULID carries (its first 10 characters, milliseconds), as an ISO string. */

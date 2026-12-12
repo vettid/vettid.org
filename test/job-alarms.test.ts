@@ -136,7 +136,7 @@ describe('member API jobs', () => {
 
   test('in production each of them emails the owner, when it starts and when it ends', () => {
     const mine = alarms(member).filter((a) => /^vettid-org-(job-|stream-failures|recovery-|vault-(alarms|names)-waiting|vault-notices-refused|request-mail-failing|vault-alarm-mail-refused|name-change-mail-refused|mail-)/.test(a.Properties.AlarmName));
-    expect(mine).toHaveLength(8 + 3 + 1 + 2 + 6 + 3 + 4 + 2); // the mail jobs: the worker's errors, two iterator ages; the DLQ, retrying, backlog, enqueue failures; stuck, unknown outcome
+    expect(mine).toHaveLength(8 + 3 + 1 + 2 + 6 + 3 + 4 + 4); // the mail jobs: the worker's errors, two iterator ages; the DLQ, retrying, backlog, enqueue failures; stuck, unknown outcome, late try pending, daily count missed
     for (const a of mine) {
       expect(JSON.stringify(a.Properties.AlarmActions)).toContain(TOPIC);
       expect(JSON.stringify(a.Properties.OKActions)).toContain(TOPIC);
@@ -214,6 +214,13 @@ describe('the mail-jobs queue (docs/MAIL-JOBS-QUEUE.md)', () => {
     const expr = stuck.Metrics.filter((m: any) => m.ReturnData !== false).map((m: any) => m.Expression);
     expect(expr).toEqual(['IF(FILL(v, 0) + FILL(n, 0) > 0 AND FILL(d, 0) == 0, 1, 0)']);
     expect(alarm('mail-jobs-unknown-outcome')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsUnknownOutcome', Statistic: 'Sum', Threshold: 1 });
+    // The first unknown outcome (the late try waits 3 hours) and a missed daily count: each alarms, on the same topic as the rest.
+    const unknownOutcome = alarm('mail-jobs-unknown-outcome');
+    expect(alarm('mail-jobs-late-try-pending')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsLateTryPending', Statistic: 'Sum', Period: 3600, Threshold: 1, EvaluationPeriods: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: 'notBreaching' });
+    expect(alarm('mail-jobs-daily-count-missed')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsDailyCountMissed', Statistic: 'Sum', Period: 86_400, Threshold: 1, EvaluationPeriods: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: 'notBreaching' });
+    expect(unknownOutcome.AlarmActions).toBeDefined();
+    expect(unknownOutcome.AlarmActions.length).toBeGreaterThan(0);
+    for (const name of ['mail-jobs-late-try-pending', 'mail-jobs-daily-count-missed']) expect(alarm(name).AlarmActions).toEqual(unknownOutcome.AlarmActions);
     expect(alarm('mail-enqueue-failures')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailEnqueueFailures', Statistic: 'Sum', Period: 900, Threshold: 1 });
     const errs = alarm('job-errors-mail-jobs');
     expect(errs).toMatchObject({ Threshold: 1, EvaluationPeriods: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: 'notBreaching' });

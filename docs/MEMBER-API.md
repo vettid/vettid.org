@@ -53,7 +53,11 @@ changelog:
     sends use a new TLS connection each (no keep-alive). After an unknown
     outcome, an email finished without a send of its own says
     `delivery: "uncertain"` (`member.name_change_mail_uncertain` for a
-    name email), never a plain not mailed. Each email has at
+    name email), never a plain not mailed, under its own audit key
+    (`…#uncertain`). A suppression by hand updates the record (`suppressed`)
+    and keeps its delivery history; its audit says the delivery as it
+    stands. Alarms `mail-jobs-late-try-pending` (the first unknown outcome:
+    the late try is pending) and `mail-jobs-daily-count-missed`. Each email has at
     most two audit entries, never rewritten: one not mailed, keyed by its
     identity, and, if it is sent later, one that says mailed under its own
     key at the send time (`member.name_change_mailed` for a name email);
@@ -1882,7 +1886,9 @@ parent treats as done, and is not processed twice.
   an unknown outcome and the email is then finished without a send of its
   own (no member or address any more, or in staging a refusal), as
   `member.name_change_mail_uncertain` (`delivery: "uncertain"`,
-  `unknown_outcomes`, `reason`, no `mailed`): it may have gone out. One entry per email: keyed by
+  `unknown_outcomes`, `reason`, no `mailed`; also a suppression after an
+  unknown outcome, reason `suppressed`): it may have gone out. That entry
+  has its own key (`…#uncertain`), apart from a not-mailed one. One entry per email: keyed by
   the email's identity (`user_guid`, `vault_id`, `seq`), whatever the
   number of messages or tries. If such an entry was written and the email
   is sent by a later try, a second entry `member.name_change_mailed`
@@ -3216,7 +3222,10 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   `mailed`; when not mailed, `reason`: `rate_limited`, `no_member`,
   `suppressed` (RUNBOOK), or in staging `rejected`; after an unknown
   outcome, an email finished without a send of its own has no `mailed`
-  but `delivery: "uncertain"` and `unknown_outcomes`, with its `reason`),
+  but `delivery: "uncertain"` and `unknown_outcomes`, with its `reason`,
+  under its own key (`…#uncertain`, at the alarm's own time), so it never
+  meets an earlier not-mailed entry; a suppression after an unknown
+  outcome is audited so too, reason `suppressed`),
   written by the worker, at most two per email, never rewritten: a not
   mailed entry is keyed by the alarm's identity (`vault_id`, `alarm_id`)
   and its time is the alarm's own (the ULID's), not the time of the queue,
