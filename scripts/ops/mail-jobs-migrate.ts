@@ -14,7 +14,8 @@
  *          written only where none is): the old `vault-alarm-sent#` records
  *          (mailed, not mailed, suppressed) and an owed entry's own `done`.
  *          An email that went out, or was suppressed, is not sent or queued
- *          again;
+ *          again; each gets the full 30 days from now, and an outcome with
+ *          no audit entry gets one (an idempotent key, no email);
  *       2. every alarm the item `vault-alarm-owed` still holds, that no
  *          outcome covers, is queued; each entry that was carried over
  *          (recorded or queued) is removed from the item, only if it is
@@ -33,7 +34,7 @@
 import { execFileSync } from 'node:child_process';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, ScanCommand, type ScanCommandOutput, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { GUID_RE, type MailMessage } from '../../lambda/shared/mail-queue';
+import { GUID_RE, auditAt, auditKey, mailedAuditKey, type MailMessage } from '../../lambda/shared/mail-queue';
 
 const REGION = 'us-east-1';
 const STAGING = { account: '347272280361', profile: 'vault-staging', prefix: 'vettid-org-staging' } as const;
@@ -63,8 +64,29 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
   const rl = process.env.TABLE_RATELIMITS!;
   const r: Result = { alarms: { found: 0, settled: 0, queued: 0, failed: 0, removed: 0 }, records: { found: 0, written: 0, failed: 0 }, names: { found: 0, queued: 0, busy: 0, failed: 0 } };
 
+  /** The audit entry of an old outcome that has none: the worker's own keys and times, so a second write is a no-op. No email. */
+  const auditCarried = async (vaultId: string, alarmId: string, guid: string | undefined, o: Outcome): Promise<boolean> => {
+    const { audit } = require('../../lambda/shared/audit') as typeof import('../../lambda/shared/audit'); // eslint-disable-line @typescript-eslint/no-require-imports
+    const key = recordKey(vaultId, alarmId);
+    try {
+      const rec = (await ddb.send(new GetCommand({ TableName: rl, Key: { key }, ConsistentRead: true }))).Item;
+      if (!rec || rec.state !== 'done' || rec.audited === true) return true;
+      const m: MailMessage = { v: 1, type: 'vault_alarm', vault_id: vaultId, ...(guid ? { user_guid: guid } : {}), kind: 'unknown', alarm_id: alarmId, at: null, enqueued_at: new Date().toISOString() };
+      const mailed = rec.mailed === true;
+      await audit('system', 'vault.alarm_email', guid ?? '', {
+        vault_id: vaultId, kind: m.kind, alarm_id: alarmId, mailed,
+        ...(typeof rec.reason === 'string' ? { reason: rec.reason } : {}), ...(typeof rec.error === 'string' ? { error: rec.error } : {}),
+      }, { at: auditAt(m), key: mailed ? mailedAuditKey(m) : auditKey(m) });
+      await ddb.send(new UpdateCommand({ TableName: rl, Key: { key }, UpdateExpression: 'SET audited = :t', ConditionExpression: '#s = :done', ExpressionAttributeNames: { '#s': 'state' }, ExpressionAttributeValues: { ':t': true, ':done': 'done' } }));
+      return true;
+    } catch (e) {
+      console.error('outcome not audited', JSON.stringify({ vault_id: vaultId, alarm_id: alarmId, error: (e as Error).name }));
+      return false;
+    }
+  };
+
   /** The worker's `done` record from an old outcome; only where there is no record. Whether one is there after it. */
-  const carry = async (vaultId: string, alarmId: string, o: Outcome, expiresAt?: unknown): Promise<boolean> => {
+  const carry = async (vaultId: string, alarmId: string, o: Outcome, guid?: string): Promise<boolean> => {
     if (!apply) return true;
     try {
       await ddb.send(new UpdateCommand({
@@ -76,7 +98,7 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
         ExpressionAttributeNames: { '#k': 'key', '#s': 'state', ...(typeof o.error === 'string' ? { '#err': 'error' } : {}) },
         ExpressionAttributeValues: {
           ':done': 'done', ':mailed': o.mailed === true, ':at': new Date().toISOString(), ':t': true,
-          ':exp': typeof expiresAt === 'number' && expiresAt > Date.now() / 1000 ? expiresAt : Math.floor(Date.now() / 1000) + DONE_TTL_S,
+          ':exp': Math.floor(Date.now() / 1000) + DONE_TTL_S, // the full 30 days from now, whatever the old record's expiry was
           ...(typeof o.reason === 'string' ? { ':reason': o.reason } : {}), ...(typeof o.error === 'string' ? { ':error': o.error } : {}),
         },
       }));
@@ -86,7 +108,7 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
         return false;
       }
     }
-    return true;
+    return o.audited === true ? true : auditCarried(vaultId, alarmId, guid, o);
   };
 
   // 1. The old outcomes: every `vault-alarm-sent#` record, whether or not an alarm is still owed.
@@ -95,7 +117,7 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
   do {
     const page: ScanCommandOutput = await ddb.send(new ScanCommand({
       TableName: rl,
-      ProjectionExpression: '#k, mailed, reason, #err, audited, expires_at',
+      ProjectionExpression: '#k, mailed, reason, #err, audited',
       FilterExpression: 'begins_with(#k, :p)',
       ExpressionAttributeNames: { '#k': 'key', '#err': 'error' },
       ExpressionAttributeValues: { ':p': 'vault-alarm-sent#' },
@@ -105,7 +127,7 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
       const [, vaultId, alarmId] = String(old.key).split('#');
       if (!VAULT_ID_RE.test(vaultId ?? '') || !ALARM_ID_RE.test(alarmId ?? '')) continue;
       r.records.found++;
-      if (await carry(vaultId, alarmId, old, old.expires_at)) {
+      if (await carry(vaultId, alarmId, old)) {
         covered.add(`${vaultId}#${alarmId}`);
         if (apply) r.records.written++;
       } else {
@@ -131,7 +153,11 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
       continue;
     }
     // An outcome the old writer knew: the old record's (above), or the entry's own.
-    const known = covered.has(`${vaultId}#${alarmId}`) || (o.done && typeof o.done === 'object' ? await carry(vaultId, alarmId, o.done) : null);
+    const g = typeof guid === 'string' ? guid : undefined;
+    // An old record already carried: only its audit (when it has none) needs this entry's member.
+    const known = covered.has(`${vaultId}#${alarmId}`)
+      ? await auditCarried(vaultId, alarmId, g, {})
+      : (o.done && typeof o.done === 'object' ? await carry(vaultId, alarmId, o.done, g) : null);
     if (known === false) {
       r.alarms.failed++; // its outcome could not be written: not queued, not removed
       continue;
@@ -192,7 +218,7 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
       r.names.found++;
       if (!apply) { r.names.queued++; continue; }
       try {
-        if ((await queuePending(String(guid))) === 'busy') r.names.busy++;
+        if (await queuePending(String(guid))) r.names.busy++;
         else r.names.queued++;
       } catch (e) {
         console.error('name change not queued', JSON.stringify({ error: (e as Error).name }));

@@ -74,9 +74,10 @@ test('--apply: every old outcome becomes the worker\'s record first; only an ala
     alarms: { found: 4, settled: 3, queued: 1, failed: 0, removed: 4 },
     names: { found: 1, queued: 1, busy: 0, failed: 0 },
   });
-  expect(record(V2, A1)).toMatchObject({ state: 'done', mailed: true, audited: true, expires_at: 4_000_000_000 });
-  expect(record(V1, A1)).toMatchObject({ state: 'done', mailed: true });
-  expect(record(V1, A1)).not.toHaveProperty('audited');
+  const full = Math.floor(Date.now() / 1000) + 30 * 86_400;
+  for (const [v, a] of [[V2, A1], [V1, A1], [V1, A4], [V1, A3]]) expect(Math.abs(record(v, a)!.expires_at - full)).toBeLessThan(120); // the full 30 days from now, not the old expiry
+  expect(record(V2, A1)).toMatchObject({ state: 'done', mailed: true, audited: true });
+  expect(record(V1, A1)).toMatchObject({ state: 'done', mailed: true, audited: true }); // mailed with no audit: audited now
   expect(record(V1, A4)).toMatchObject({ state: 'done', mailed: false, reason: 'suppressed', audited: true });
   expect(record(V1, A3)).toMatchObject({ state: 'done', mailed: false, reason: 'rate_limited' }); // the entry's own outcome
   expect(queued.filter((m) => m.type === 'vault_alarm').map((m) => [m.vault_id, m.alarm_id, m.kind, m.at, m.user_guid])).toEqual([
@@ -86,7 +87,13 @@ test('--apply: every old outcome becomes the worker\'s record first; only an ala
   expect(Object.keys(db.item('rl', OWED_KEY)!)).toEqual(['key']); // every entry carried over is gone
   expect(db.item('members', 'g1')!.name_change_applied).not.toHaveProperty('notice_pending');
   expect(db.item('members', 'g1')).not.toHaveProperty('name_notice_pending');
-  expect([...db.tables.get('audit')!.values()].map((a) => [a.action, a.subject])).toEqual([['member.name_change', 'g1']]);
+  // The outcomes that had no audit entry get one (no email): the mailed one under its `#mailed` key, the not-mailed one under its own.
+  const entries = [...db.tables.get('audit')!.values()];
+  expect(entries.filter((a) => a.action === 'member.name_change').map((a) => a.subject)).toEqual(['g1']);
+  expect(entries.filter((a) => a.action === 'vault.alarm_email').map((a) => [a.ts_id.split('#').slice(1).join('#'), a.detail.mailed, a.detail.reason]).sort()).toEqual([
+    [`mail#vault_alarm#${V1}#${A1}#mailed`, true, undefined],
+    [`mail#vault_alarm#${V1}#${A3}`, false, 'rate_limited'],
+  ]);
   expect(db.item('rl', 'vault-name-lock#g1')).toBeUndefined(); // released
   // Messages carry no address and no name.
   expect(JSON.stringify(queued)).not.toMatch(/@|Grace|Hopper|Ada|Lovelace/);
@@ -100,6 +107,20 @@ test('a second run changes nothing: no record is overwritten, nothing is queued 
   expect(r).toMatchObject({ alarms: { found: 0, queued: 0 }, records: { found: 3, written: 3 } });
   expect(queued).toEqual([]);
   expect(JSON.stringify([...db.tables.get('rl')!.entries()])).toBe(before);
+});
+
+test('the audit entries of a second run are not written again', async () => {
+  await migrate(true);
+  const n = db.tables.get('audit')!.size;
+  await migrate(true);
+  expect(db.tables.get('audit')!.size).toBe(n);
+});
+
+test('an outcome whose audit cannot be written is not removed from the owed item', async () => {
+  db.fail = (c) => c.op === 'put' && c.table === 'audit' && JSON.stringify(c.input).includes(A3);
+  const r = await migrate(true);
+  expect(r.alarms.failed).toBe(1);
+  expect(db.item('rl', OWED_KEY)![`${V1}#${A3}`]).toBeDefined();
 });
 
 test('a record the worker has already written is not touched', async () => {
