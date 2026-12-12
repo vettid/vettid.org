@@ -1002,13 +1002,14 @@ describe('VettidOrgMemberApiStack', () => {
       }
       const worker = Object.values<any>(t.findResources('AWS::IAM::Policy')).find((p) => str(p.Properties.Roles).includes('MailJobsWorker'))!;
       const sends = worker.Properties.PolicyDocument.Statement.filter((s: any) => str(s.Action).includes('ses:SendEmail'));
-      // Mail from the configured sender only (a stage in the SES sandbox also names the recipients' identities, so only the From condition narrows there).
+      // Mail from the configured sender only: any identity (a stage in the SES sandbox names the recipients' too), on every stage, and that From address.
       expect(sends).toHaveLength(1);
       expect(sends[0].Condition).toEqual({ StringEquals: { 'ses:FromAddress': 'no-reply@vettid.org' } });
-      expect(str(sends[0].Resource)).toContain(':identity/vettid.org');
+      expect(str(sends[0].Resource)).toContain(':identity/*');
       // The member row: the address and the names, nothing else; the ratelimits rights are reads and updates of the worker's own keys.
       const members = worker.Properties.PolicyDocument.Statement.filter((s: any) => str(s.Resource).includes('table/vettid-org-members'));
-      expect(members.map((s: any) => [s.Action, s.Condition['ForAllValues:StringEquals']['dynamodb:Attributes']])).toEqual([['dynamodb:GetItem', ['email', 'first_name', 'last_name', 'name_change_applied']]]);
+      expect(members.map((s: any) => [s.Action, s.Condition['ForAllValues:StringEquals']['dynamodb:Attributes']])).toEqual([['dynamodb:GetItem', ['user_guid', 'email', 'first_name', 'last_name', 'name_change_applied']]]);
+      expect(members[0].Condition.Null).toEqual({ 'dynamodb:Attributes': 'false' }); // a request that names no attribute is refused
       const audit = worker.Properties.PolicyDocument.Statement.filter((s: any) => str(s.Resource).includes('table/vettid-org-audit'));
       expect(audit.map((s: any) => s.Action)).toEqual(['dynamodb:PutItem']);
     });

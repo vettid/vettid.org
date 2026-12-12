@@ -130,7 +130,7 @@ describe('staging (-c stage=staging)', () => {
       .flatMap((p) => p.Properties.PolicyDocument.Statement)
       .filter((s: any) => [s.Action].flat().includes('ses:SendEmail'));
     expect(send.length).toBeGreaterThan(0);
-    for (const s of send.filter((x: any) => !x.Condition)) expect(s.Resource).toBe('*'); // the mail-jobs worker's own is narrower: below
+    for (const s of send.filter((x: any) => !x.Condition)) expect(s.Resource).toBe('*'); // the mail-jobs worker's own is narrower: any identity, on the From address only
   });
 
   test('the member API uses the staging vault tables and the staging stream, never prod\'s', () => {
@@ -176,13 +176,6 @@ describe('staging (-c stage=staging)', () => {
   test('the mail-jobs worker gives a refusal up at once in staging only (the SES sandbox)', () => {
     const worker = (json: any) => Object.entries<any>(json.Resources).find(([id, r]) => r.Type === 'AWS::Lambda::Function' && id.startsWith('MailJobsWorker'))![1];
     expect(worker(t('VettidOrgMemberApiStack')).Properties.Environment.Variables.MAIL_REFUSED_GIVE_UP).toBe('1');
-  });
-
-  test('the mail-jobs worker\'s SES right: the configured From address only, for any identity (the sandbox names the recipients\')', () => {
-    const policy = resources(t('VettidOrgMemberApiStack'), 'AWS::IAM::Policy').find((p) => JSON.stringify(p.Properties.Roles).includes('MailJobsWorker'))!;
-    const send = policy.Properties.PolicyDocument.Statement.find((s: any) => JSON.stringify(s.Action).includes('ses:SendEmail'));
-    expect(send.Condition).toEqual({ StringEquals: { 'ses:FromAddress': expect.stringMatching(/^no-reply@/) } });
-    expect(JSON.stringify(send.Resource)).toContain(':identity/*');
   });
 
   test('left out of staging: public site, signup, admin, relay, audit, delegation', () => {

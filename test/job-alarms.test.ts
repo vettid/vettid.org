@@ -174,9 +174,9 @@ describe('the mail-jobs queue (docs/MAIL-JOBS-QUEUE.md)', () => {
     expect(worker[1].Properties.Timeout).toBe(MAIL_JOBS_TIMEOUT_S);
     expect(main.Properties.VisibilityTimeout).toBe(MAIL_JOBS_VISIBILITY_S);
     expect(MAIL_JOBS_VISIBILITY_S).toBeGreaterThanOrEqual(6 * MAIL_JOBS_TIMEOUT_S);
-    // One message per run: its calls, each ended by its deadline (10 x 4 s = 40 s), end before the timeout.
+    // One message per run: its calls, each ended by its deadline (12 x 4 s = 48 s), end before the timeout.
     expect(MAIL_JOBS_BATCH).toBe(1);
-    expect(MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBe(40_000);
+    expect(MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBe(48_000);
     expect(MAIL_JOBS_CALLS_PER_MESSAGE * MAIL_JOBS_CALL_DEADLINE_MS).toBeLessThan(MAIL_JOBS_TIMEOUT_S * 1000);
     expect(worker[1].Properties.Environment.Variables.AWS_REQUEST_TIMEOUT_MS).toBe('10000');
     expect(worker[1].Properties.Environment.Variables.MAIL_REFUSED_GIVE_UP).toBeUndefined(); // production
@@ -200,15 +200,18 @@ describe('the mail-jobs queue (docs/MAIL-JOBS-QUEUE.md)', () => {
     expect(alarm('mail-jobs-retrying')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsRetrying', Statistic: 'Maximum', Period: 300, Threshold: 1800, EvaluationPeriods: 4, DatapointsToAlarm: 1 });
     expect(4 * 300).toBeGreaterThan(MAIL_JOBS_BACKOFF_S[MAIL_JOBS_BACKOFF_S.length - 1]);
     expect(alarm('mail-jobs-backlog')).toMatchObject({ Namespace: 'AWS/SQS', MetricName: 'ApproximateAgeOfOldestMessage', Dimensions: [{ Name: 'QueueName', Value: { 'Fn::GetAtt': [mainId, 'QueueName'] } }], Threshold: 1800 });
-    // Visible plus in flight above 0 for 6 hours running (72 of 72 five-minute periods): a stopped worker, or one that fails every attempt, long before the 14-day retention.
+    // No progress: messages queued (visible plus in flight) and none deleted, in 72 of 72 five-minute periods (6 hours). Quiet under steady traffic, on with the worker disabled.
     const stuck = alarm('mail-jobs-stuck');
-    expect(stuck).toMatchObject({ Threshold: 0, ComparisonOperator: 'GreaterThanThreshold', EvaluationPeriods: 72, DatapointsToAlarm: 72, TreatMissingData: 'notBreaching' });
+    expect(stuck).toMatchObject({ Threshold: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', EvaluationPeriods: 72, DatapointsToAlarm: 72, TreatMissingData: 'notBreaching' });
     expect(72 * 300).toBe(6 * 3600);
-    expect(stuck.Metrics.filter((m: any) => m.MetricStat).map((m: any) => [m.MetricStat.Metric.MetricName, m.MetricStat.Metric.Dimensions[0].Value, m.MetricStat.Period, m.MetricStat.Stat])).toEqual([
-      ['ApproximateNumberOfMessagesVisible', { 'Fn::GetAtt': [mainId, 'QueueName'] }, 300, 'Maximum'],
-      ['ApproximateNumberOfMessagesNotVisible', { 'Fn::GetAtt': [mainId, 'QueueName'] }, 300, 'Maximum'],
+    const stuckStats = stuck.Metrics.filter((m: any) => m.MetricStat).map((m: any) => [m.Id, m.MetricStat.Metric.MetricName, m.MetricStat.Metric.Dimensions[0].Value, m.MetricStat.Period, m.MetricStat.Stat]);
+    expect(stuckStats).toEqual([
+      ['v', 'ApproximateNumberOfMessagesVisible', { 'Fn::GetAtt': [mainId, 'QueueName'] }, 300, 'Maximum'],
+      ['n', 'ApproximateNumberOfMessagesNotVisible', { 'Fn::GetAtt': [mainId, 'QueueName'] }, 300, 'Maximum'],
+      ['d', 'NumberOfMessagesDeleted', { 'Fn::GetAtt': [mainId, 'QueueName'] }, 300, 'Sum'],
     ]);
-    expect(stuck.Metrics.filter((m: any) => m.ReturnData !== false).map((m: any) => m.Expression)).toEqual(['v + n']);
+    const expr = stuck.Metrics.filter((m: any) => m.ReturnData !== false).map((m: any) => m.Expression);
+    expect(expr).toEqual(['IF(FILL(v, 0) + FILL(n, 0) > 0 AND FILL(d, 0) == 0, 1, 0)']);
     expect(alarm('mail-jobs-unknown-outcome')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsUnknownOutcome', Statistic: 'Sum', Threshold: 1 });
     expect(alarm('mail-enqueue-failures')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailEnqueueFailures', Statistic: 'Sum', Period: 900, Threshold: 1 });
     const errs = alarm('job-errors-mail-jobs');
