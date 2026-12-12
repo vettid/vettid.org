@@ -44,12 +44,14 @@ changelog:
     (or then, with no batch), and later ones keep their due time. A lock
     cancels the wait and the next unlock starts it again. A held answer
     whose ask's `exp` has passed when it would be sent is dropped, not
-    sent, as an open ask gets nothing after `exp` (the vault keeps the
-    ask's `exp` with it). Before, the text said "after the first mailbox
+    sent, as an open ask gets nothing after `exp` (the expiry the vault
+    would give it were it open, after the receiver's cap; the vault keeps
+    it with the answer, and one held before this version has none and is
+    sent as before). Before, the text said "after the first mailbox
     drain that follows the unlock", and vaults ended the hold 60 s after
-    the unlock at the latest, before a remaining mailbox's earliest
-    qualifying poll (u + 180 s), and sent a held answer after its ask's
-    `exp`; either let the challenger tell a suppressed challenge from an
+    the unlock at the latest, before the earliest collect that can be a
+    mailbox's drain point (one started 180 s after the unlock, §12.2),
+    and sent a held answer after its ask's `exp`; either let the challenger tell a suppressed challenge from an
     open one. A legitimate answer, already late, can wait up to about 4
     minutes more. §12.2's Residual names what stays open. §10.4 "A
     suppressed challenge": the 20 minutes bound the due time, not the
@@ -17156,10 +17158,13 @@ current unlock's: a lock before then keeps the answers held (State,
 above), and the next unlock starts the wait again. (0.100.8) **A held
 answer whose ask's `exp` has passed when it would be sent is dropped
 silently, not sent**, as an open ask gets nothing after its `exp`; it
-frees its place among the 16. So a lock or an unlock's hold across an
+frees its place among the 16, with no audit or sync of its own (the
+`drop.ask_*` entry written at the suppression stays). So a lock or an unlock's hold across an
 ask's `exp` does not tell a suppressed ask from an open one; the vault
 keeps the ask's `exp` with the held answer (an answer held before this
-version has none and is sent as before). A location
+version has none and is sent as before). Here the ask's `exp` is the
+expiry the vault would give the ask were it open: for a challenge, after
+the receiver's cap (§10.4 "Receiver"). A location
 request gets no answer, as when the member does not share. The vault
 holds at most 16 such answers per connection; asks beyond that are
 dropped without an answer, as an unanswered ask. So a connection cannot
