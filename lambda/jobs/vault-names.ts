@@ -232,17 +232,20 @@ async function queueNotice(m: MemberItem): Promise<void> {
 
 /**
  * Before anything else for a member: the email of a change applied but not
- * queued yet, under the member's lock. 'busy' when another run holds it.
+ * queued yet, under the member's lock. 'busy' when another run holds it
+ * (and the member is not in the notice index), 'sweep' when it does and the
+ * member is in it.
  * Exported for scripts/ops/mail-jobs-migrate.ts.
  */
-export async function queuePending(guid: string): Promise<'busy' | void> {
+export async function queuePending(guid: string): Promise<'busy' | 'sweep' | void> {
   const m = await getMember(guid);
   if (!m?.name_change_applied?.notice_pending) return;
   const out = await withLock(lockKey(guid), async () => {
     const again = await getMember(guid);
     if (again) await queueNotice(again);
   });
-  if (out === 'busy') return 'busy';
+  // 'sweep': busy, but the member is in the notice index, which the 15-minute check reads: it will be found.
+  if (out === 'busy') return (m as { name_notice_pending?: unknown }).name_notice_pending === 'y' ? 'sweep' : 'busy';
 }
 
 /** Handle one stream record. Exported for tests. */
@@ -251,7 +254,10 @@ export async function processRecord(rec: DynamoDBRecord): Promise<Outcome> {
   const row = unmarshall(rec.dynamodb.NewImage as Parameters<typeof unmarshall>[0]) as NameRow;
   // First what the member's last change still owes, found from the image (the live row may be gone or replaced, and the request old enough to be left to the check).
   const seenGuid = guidOf(row);
-  if (seenGuid && (await queuePending(seenGuid)) === 'busy') throw Object.assign(new Error('name change: the member has a notice to queue and is busy'), { name: 'MemberBusy' });
+  const pending = seenGuid ? await queuePending(seenGuid) : undefined;
+  // In the notice index the check will find it: nothing to retry here, and nothing else this run may do before it is queued.
+  if (pending === 'sweep') return 'busy';
+  if (pending === 'busy') throw Object.assign(new Error('name change: the member has a notice to queue and is busy'), { name: 'MemberBusy' });
   if (pendingIds(row) && waitedSeconds(row.name_change?.at, Math.floor(Date.now() / 1000)) >= CHECK_AFTER_S) return 'left_to_check';
   return processPending(row);
 }
@@ -335,7 +341,7 @@ const isNotice = (row: Swept) => row.name_notice_at !== undefined;
  * Query of what is pending, oldest first; not a scan of the table, whose
  * cost would grow with the members). It does not depend on the vault row.
  */
-const noticeSource: CheckSource<Swept> = async function* () {
+const noticeSource = (seen: { oldest: number }): CheckSource<Swept> => async function* () {
   let start: Record<string, unknown> | undefined;
   do {
     const page = await ddb.send(new QueryCommand({
@@ -348,6 +354,11 @@ const noticeSource: CheckSource<Swept> = async function* () {
       ExclusiveStartKey: start,
     }));
     start = page.LastEvaluatedKey;
+    for (const row of (page.Items ?? []) as Swept[]) {
+      // Every notice in the index counts; a malformed time is skipped, not reported as 0.
+      const w = waitedSeconds(row.name_notice_at, Math.floor(Date.now() / 1000));
+      if (Number.isFinite(w)) seen.oldest = Math.max(seen.oldest, w);
+    }
     yield { rows: (page.Items ?? []) as Swept[], more: start !== undefined };
   } while (start);
 };
@@ -358,7 +369,8 @@ const noticeSource: CheckSource<Swept> = async function* () {
  * the member, whatever has become of the vault row). Writes
  * VaultNameChangesWaiting (EMF) at every run, the notices that are still
  * waiting after half an hour included, and VaultNameNoticeOldestAge (the
- * seconds the oldest notice that is still waiting has waited).
+ * seconds the oldest notice in the index had waited when the check read it;
+ * a malformed time is skipped).
  */
 export async function checkNames(): Promise<{ found: number; settled: number; waiting: number }> {
   // Only the attributes this job's Scan may name (lib/vault/access.ts).
@@ -369,29 +381,23 @@ export async function checkNames(): Promise<{ found: number; settled: number; wa
     ExpressionAttributeValues: { ':t': true },
     Select: 'SPECIFIC_ATTRIBUTES',
   });
-  let oldest = 0;
+  const seen = { oldest: 0 };
   const r = await checkWaiting<Swept>(
     'name change',
-    [noticeSource, ...parts],
+    [noticeSource(seen), ...parts],
     (row) => (isNotice(row) ? row.name_notice_at : row.name_change?.at),
     (row) => (isNotice(row) ? `notice#${row.user_guid}` : `${row.vault_id}#${row.name_change?.seq}`),
     async (row) => {
       if (isNotice(row)) {
         // 'busy': another run is at work for the member; the next check tries again.
-        let settled = false;
-        try {
-          settled = (await queuePending(String(row.user_guid))) !== 'busy';
-        } finally {
-          if (!settled) oldest = Math.max(oldest, waitedSeconds(row.name_notice_at, Math.floor(Date.now() / 1000)));
-        }
-        return settled;
+        return (await queuePending(String(row.user_guid))) === undefined;
       }
       const out = await processPending(row as NameRow);
       return out !== 'busy' && out !== 'ignored';
     },
   );
   count('VaultNameChangesWaiting', r.waiting);
-  count('VaultNameNoticeOldestAge', oldest === Infinity ? 0 : oldest);
+  count('VaultNameNoticeOldestAge', seen.oldest);
   jobDone(JOBS.vaultNamesWaiting);
   return r;
 }

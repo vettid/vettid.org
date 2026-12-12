@@ -290,11 +290,19 @@ describe('no loss when a row is replaced', () => {
     sqsError = () => null;
     db.tables.get('rl')!.delete('vault-name-lock#g1');
     expect(await check('name')).toEqual({ found: 1, settled: 1, waiting: 0 });
-    expect(logged('VaultNameNoticeOldestAge')).toEqual([40 * 60, 0]);
+    expect(logged('VaultNameNoticeOldestAge')).toEqual([40 * 60, 40 * 60]); // as read: every notice in the index
+    expect(await check('name')).toEqual({ found: 0, settled: 0, waiting: 0 });
+    expect(logged('VaultNameNoticeOldestAge')).toEqual([40 * 60, 40 * 60, 0]);
     expect(db.item('members', 'g1')).not.toHaveProperty('name_notice_at');
     await deliver();
     expect(accepted).toBe(1);
-    expect(await check('name')).toEqual({ found: 0, settled: 0, waiting: 0 });
+  });
+
+  test('the oldest age skips a malformed time and covers a notice younger than the check\'s 10 minutes', async () => {
+    db.seed('members', { user_guid: 'g8', name_notice_pending: 'y', name_notice_at: 'oops' });
+    db.seed('members', { user_guid: 'g9', name_notice_pending: 'y', name_notice_at: NOW - 100 });
+    await check('name');
+    expect(logged('VaultNameNoticeOldestAge')).toEqual([100]);
   });
 
   test('a notice younger than 10 minutes is left to the stream; the audit entry is one per change however often a run repeats it', async () => {
@@ -383,14 +391,24 @@ describe('the lock of a member\'s name changes', () => {
     sqs.on(SendMessageCommand).callsFake(async (i) => { await new Promise<void>((r) => { go = r; }); queue.push(i.MessageBody); return {}; });
     const first = names.processRecord(record(change()));
     for (let k = 0; !go && k < 1000; k++) await new Promise((r) => setImmediate(r));
-    // The member has a notice to queue and is busy: a retry, not a success.
+    // The member has a notice to queue, is busy, and is in the notice index: the sweep will find it, so nothing to retry.
     inner = await names.processRecord(record(change())).catch((e: Error) => e.name);
-    expect(inner).toBe('MemberBusy');
+    expect(inner).toBe('busy');
     expect(vault()).toEqual(change());
     go();
     await first;
     expect(queue).toHaveLength(1);
     expect(JOB.name.ended()).toBe(true);
+  });
+
+  test('a busy member whose notice the sweep cannot find (it is not in the index) is a retry: the stream run fails', async () => {
+    db.seed('members', { ...db.item('members', 'g1'), name_change_applied: { vault_id: VID, seq: 1, first_name: 'Old', last_name: 'Name', notice_pending: true } }); // a marker from before the index
+    db.seed('vaults', change());
+    db.seed('rl', { key, owner: 'other', expires_at: NOW + 100 });
+    await expect(names.processRecord(record(change()))).rejects.toMatchObject({ name: 'MemberBusy' });
+    // In the index: quiet.
+    db.seed('members', { ...db.item('members', 'g1'), name_notice_pending: 'y', name_notice_at: NOW });
+    expect(await names.processRecord(record(change()))).toBe('busy');
   });
 
   test('a run that was killed holds the lock only until it expires (the TTL delete may be days late)', async () => {
@@ -438,7 +456,7 @@ describe('the lock of a member\'s name changes', () => {
     let sent = 0;
     sqs.on(SendMessageCommand).callsFake(async (i) => { queue.push(i.MessageBody); if (++sent === 1) second = await names.processRecord(record(other)).catch((e: Error) => e.name); return {}; });
     expect(await names.processRecord(record(change()))).toBe('applied');
-    expect(second).toBe('MemberBusy');
+    expect(second).toBe('busy');
     expect(queue).toHaveLength(1);
   });
 
