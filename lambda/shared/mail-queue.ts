@@ -7,26 +7,32 @@
 export const MAIL_JOBS_TIMEOUT_S = 60;
 /** The queue's visibility timeout: six times the worker's timeout. The claim's lease is as long. */
 export const MAIL_JOBS_VISIBILITY_S = 6 * MAIL_JOBS_TIMEOUT_S;
-/** Messages per worker run. */
-export const MAIL_JOBS_BATCH = 3;
-/** A run starts no new message this long after it started. */
-export const MAIL_JOBS_BUDGET_MS = 20_000;
+/** Messages per worker run: one, so that no message waits behind another and a run fits its timeout. */
+export const MAIL_JOBS_BATCH = 1;
 /** Receives before the DLQ: with the backoff below, about 3 days of attempts. */
 export const MAIL_JOBS_MAX_RECEIVES = 300;
 /** The visibility after a failed attempt, by the attempt's ApproximateReceiveCount (1, 2, 3, 4, 5 and more). */
 export const MAIL_JOBS_BACKOFF_S = [60, 120, 240, 480, 900] as const;
-/** The visibility of a message a run did not start (its budget was spent). */
-export const MAIL_JOBS_NOT_STARTED_S = 30;
 /** Worker runs at once (the event source's maximum concurrency): under the SES send rate. */
 export const MAIL_JOBS_CONCURRENCY = 5;
 /** Each AWS call of the worker ends by this, the response body included (MAIL_CALL_DEADLINE_MS overrides it in tests). */
 export const MAIL_JOBS_CALL_DEADLINE_MS = 4_000;
-/** The calls of one message at most: claim, slot, member, send, audit, the record's 3 tries, visibility. */
-export const MAIL_JOBS_CALLS_PER_MESSAGE = 9;
+/**
+ * The calls of one message at most (the longest path: a claim, the read of
+ * the record, the claim again over an expired record, the member, the slot,
+ * the send, the audit, the record's 3 tries): 10. The failure paths are
+ * shorter.
+ */
+export const MAIL_JOBS_CALLS_PER_MESSAGE = 10;
+/** Sends of one email whose outcome was unknown (no answer from SES) before it is finished unsent. */
+export const MAIL_JOBS_UNKNOWN_MAX = 2;
 export const callDeadlineMs = (): number => {
   const ms = Number(process.env.MAIL_CALL_DEADLINE_MS);
   return Number.isFinite(ms) && ms > 0 ? ms : MAIL_JOBS_CALL_DEADLINE_MS;
 };
+
+/** What the worker reads of the member row (its role may read no more). */
+export const MEMBER_FIELDS = 'email, first_name, last_name, name_change_applied';
 
 /** Alarm emails a vault gets per UTC day (vault_deleted notices are not counted). */
 export const MAX_MAILS_PER_DAY = 4;
@@ -42,7 +48,7 @@ export type MailMessage =
 
 const VAULT_ID_RE = /^[0-9a-f]{32}$/;
 const ALARM_ID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-const GUID_RE = /^[A-Za-z0-9-]{1,64}$/;
+export const GUID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const KIND_RE = /^[a-z_]{1,40}$/;
 const isIso = (s: unknown) => typeof s === 'string' && s.length <= 40 && Number.isFinite(Date.parse(s));
 
@@ -69,6 +75,30 @@ export function parseMessage(body: string): MailMessage | null {
   return null;
 }
 
+/**
+ * What one email is: an alarm of a vault, or a change of a member in a
+ * vault (`seq` counts per vault, so a member's new vault starts at 1 again).
+ */
+export const mailIdentity = (m: MailMessage): string =>
+  m.type === 'vault_alarm' ? `vault_alarm#${m.vault_id}#${m.alarm_id}` : `name_change#${m.user_guid}#${m.vault_id}#${m.seq}`;
+
 /** The key of a message's record in the ratelimits table: one per email. */
-export const sentKey = (m: MailMessage): string =>
-  m.type === 'vault_alarm' ? `mail-sent#vault_alarm#${m.vault_id}#${m.alarm_id}` : `mail-sent#name_change#${m.user_guid}#${m.seq}`;
+export const sentKey = (m: MailMessage): string => `mail-sent#${mailIdentity(m)}`;
+
+/** The key of the email's one audit entry: its identity, never a time of the queue. */
+export const auditKey = (m: MailMessage): string => `mail#${mailIdentity(m)}`;
+
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+/** The time a ULID carries (its first 10 characters, milliseconds), as an ISO string. */
+export function ulidTime(id: string): string {
+  let ms = 0;
+  for (const ch of id.slice(0, 10)) ms = ms * 32 + CROCKFORD.indexOf(ch);
+  return new Date(ms).toISOString();
+}
+
+/**
+ * The time of the email's audit entry: the same for every message and retry
+ * of one email (the alarm's own ULID time; the change's time).
+ */
+export const auditAt = (m: MailMessage): string =>
+  m.type === 'vault_alarm' ? ulidTime(m.alarm_id) : m.changed_at ?? m.enqueued_at;

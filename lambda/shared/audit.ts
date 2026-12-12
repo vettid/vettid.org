@@ -23,6 +23,9 @@ export const addressMonth = (month: string): string => `addr#${month}`;
  */
 export const memberActor = (userGuid: string): string => `member:${userGuid}`;
 
+/** See `audit`'s `once`. */
+export interface Once { at: string; key: string; mailed?: boolean; onlyIfNotMailed?: boolean }
+
 /**
  * Append an audit event. Writers hold PutItem only (append-only by IAM).
  * Called after the action succeeds; if the write fails the error propagates
@@ -43,20 +46,28 @@ export const memberActor = (userGuid: string): string => `member:${userGuid}`;
  *
  * `once`: an event that a retry may write again is written once: its time
  * and key are the caller's, fixed when the event was decided, and a second
- * write of it is a no-op.
+ * write of it is a no-op. `mailed` (an email's entry): an entry written as
+ * not mailed (`detail.mailed` false) is replaced by one that says mailed
+ * when the email is sent later; `onlyIfNotMailed`: nothing is written unless
+ * such an entry is there (no entry is wanted for a mailed email, only the
+ * correction of a wrong one). `abortSignal` ends the writes with the
+ * caller's deadline.
  */
-export async function audit(actor: string, action: string, subject: string, detail: Record<string, unknown> = {}, once?: { at: string; key: string }): Promise<void> {
+export async function audit(actor: string, action: string, subject: string, detail: Record<string, unknown> = {}, once?: Once, abortSignal?: AbortSignal): Promise<void> {
   const ts = once?.at ?? nowIso();
   const ts_id = once ? `${once.at}#${once.key}` : tsId(ts);
   const month = ts.slice(0, 7);
   const { email, ...rest } = detail;
+  const notMailed = once?.mailed === true || once?.onlyIfNotMailed === true;
   try {
     await ddb.send(
       new PutCommand({
         TableName: table.audit(),
         Item: { month, ts_id, ts, actor, action, ...(subject ? { subject } : {}), detail: rest },
-        ConditionExpression: 'attribute_not_exists(ts_id)',
+        ConditionExpression: once?.onlyIfNotMailed ? '#d.mailed = :no' : notMailed ? 'attribute_not_exists(ts_id) OR #d.mailed = :no' : 'attribute_not_exists(ts_id)',
+        ...(notMailed ? { ExpressionAttributeNames: { '#d': 'detail' }, ExpressionAttributeValues: { ':no': false } } : {}),
       }),
+      abortSignal ? { abortSignal } : undefined,
     );
   } catch (e) {
     if (!(once && (e as Error).name === 'ConditionalCheckFailedException')) throw e; // with `once`: written before
@@ -68,6 +79,7 @@ export async function audit(actor: string, action: string, subject: string, deta
         Item: { month: addressMonth(month), ts_id, email, expires_at: Math.floor(Date.parse(ts) / 1000) + AUDIT_ADDRESS_DAYS * 86_400 },
         ConditionExpression: 'attribute_not_exists(ts_id)',
       }),
+      abortSignal ? { abortSignal } : undefined,
     );
   }
 }

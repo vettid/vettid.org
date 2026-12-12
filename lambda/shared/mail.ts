@@ -22,7 +22,7 @@ export async function sendMail(to: string, subject: string, text: string, opts: 
       opts.abortSignal ? { abortSignal: opts.abortSignal } : {},
     );
   } catch (e) {
-    // `status`: SES answered (HTTP status), so the email was not sent. Without one (a timeout, a lost connection) it may have been.
+    // `status`: the HTTP status the SDK saw, also on an answer it could not read (a 2xx), so it says nothing about whether the email was accepted by itself: the caller treats only a client error (400 to 499) as "not sent".
     const status = (e as { $metadata?: { httpStatusCode?: unknown } }).$metadata?.httpStatusCode;
     throw Object.assign(new Error('email not sent'), { name: (e as Error).name, ...(typeof status === 'number' ? { status } : {}) });
   }

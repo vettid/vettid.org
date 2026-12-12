@@ -6,6 +6,7 @@ import { mockClient } from 'aws-sdk-client-mock';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { ChangeMessageVisibilityCommand, SQSClient } from '@aws-sdk/client-sqs';
+import { PutCommand } from '@aws-sdk/lib-dynamodb';
 import { Call, FakeDdb, boom } from './ddb-fake';
 
 Object.assign(process.env, {
@@ -15,7 +16,7 @@ Object.assign(process.env, {
 });
 /* eslint-disable @typescript-eslint/no-require-imports */
 const worker = require('../../lambda/jobs/mail-jobs');
-const { MAIL_JOBS_VISIBILITY_S, MAX_MAILS_PER_DAY } = require('../../lambda/shared/mail-queue');
+const { MAIL_JOBS_BATCH, MAIL_JOBS_VISIBILITY_S, MAX_MAILS_PER_DAY, ulidTime } = require('../../lambda/shared/mail-queue');
 /* eslint-enable */
 
 const ddb = mockClient(DynamoDBDocumentClient);
@@ -26,6 +27,9 @@ const VID = 'a'.repeat(32);
 const AID = '01JABCDEFGHJKMNPQRSTVWXYZ0';
 const NOW = Date.parse('2026-12-10T12:00:00.000Z') / 1000;
 const ENQ = new Date((NOW - 60) * 1000).toISOString();
+/** An email's audit time: its alarm's own (the ULID's). */
+const AUDIT_AT = ulidTime(AID);
+const agedMs = (s: number) => new Date((NOW - s) * 1000).toISOString();
 
 let db: FakeDdb;
 let now: number;
@@ -79,7 +83,7 @@ describe('once', () => {
     expect(failed(await run(m))).toEqual([]);
     expect(accepted).toBe(1);
     expect(record()).toMatchObject({ state: 'done', mailed: true });
-    expect(audits('vault.alarm_email').map((a) => [a.ts_id, a.subject, a.detail])).toEqual([[`${ENQ}#mail#vault_alarm#${VID}#${AID}`, 'g1', { vault_id: VID, kind: 'credential_clone', alarm_id: AID, mailed: true }]]);
+    expect(audits('vault.alarm_email').map((a) => [a.ts_id, a.subject, a.detail])).toEqual([[`${AUDIT_AT}#mail#vault_alarm#${VID}#${AID}`, 'g1', { vault_id: VID, kind: 'credential_clone', alarm_id: AID, mailed: true }]]);
     expect(texts()[0]).toContain(new Date((NOW - 120) * 1000).toISOString());
     expect(failed(await run(msg(alarm())))).toEqual([]);
     expect(accepted).toBe(1);
@@ -137,8 +141,8 @@ describe('once', () => {
 
   test('a record that cannot be written: the message stays queued, and the email waits as retrying', async () => {
     db.fail = at('update', 'rl', ':done');
-    expect(failed(await run(msg(alarm(), 1, NOW - 1900)))).toHaveLength(1);
-    expect(metric('MailJobsRetrying')).toEqual([1900]);
+    expect(failed(await run(msg(alarm({ enqueued_at: agedMs(1900) }), 1, NOW - 5)))).toHaveLength(1);
+    expect(metric('MailJobsRetrying')).toEqual([1900]); // from the envelope's own time, not the queue's
   });
 });
 
@@ -178,7 +182,7 @@ describe('the daily slot (alarm emails, 4 per vault and UTC day)', () => {
 describe('retries', () => {
   test('a refusal is counted and backs off by the receive count; the age goes to MailJobsRetrying', async () => {
     sesError = () => named('MessageRejected', 400);
-    for (const k of [1, 2, 3, 4, 5, 9]) expect(failed(await run(msg(alarm(), k, NOW - 100 * k)))).toHaveLength(1);
+    for (const k of [1, 2, 3, 4, 5, 9]) expect(failed(await run(msg(alarm({ enqueued_at: agedMs(100 * k) }), k, NOW - 7)))).toHaveLength(1);
     expect(visibility()).toEqual([60, 120, 240, 480, 900, 900]);
     expect(metric('MailJobsRetrying')).toEqual([100, 200, 300, 400, 500, 900]);
     expect(metric('VaultAlarmMailsRefused')).toEqual([1, 1, 1, 1, 1, 1]);
@@ -190,8 +194,8 @@ describe('retries', () => {
     process.env.MAIL_REFUSED_GIVE_UP = '1';
     sesError = () => named('MessageRejected', 400);
     expect(failed(await run(msg(change())))).toEqual([]);
-    expect(record(`mail-sent#name_change#g1#1`)).toMatchObject({ state: 'done', mailed: false, reason: 'rejected', error: 'MessageRejected' });
-    expect(audits('member.name_change_not_mailed').map((a) => a.detail)).toEqual([{ vault_id: VID, seq: 1, reason: 'rejected', error: 'MessageRejected' }]);
+    expect(record(`mail-sent#name_change#g1#${VID}#1`)).toMatchObject({ state: 'done', mailed: false, reason: 'rejected', error: 'MessageRejected' });
+    expect(audits('member.name_change_not_mailed').map((a) => a.detail)).toEqual([{ vault_id: VID, seq: 1, mailed: false, reason: 'rejected', error: 'MessageRejected' }]);
     expect(metric('NameChangeMailsRefused')).toEqual([1]);
   });
 
@@ -224,13 +228,12 @@ describe('retries', () => {
     expect(accepted).toBe(0);
   });
 
-  test('the budget: no message is started 20 seconds into a run; those get a short visibility, no backoff and no retry metric', async () => {
-    ses.on(SendEmailCommand).callsFake(() => { now += 21; accepted++; return {}; });
-    const out = await run(msg(alarm()), msg(alarm({ alarm_id: '01JABCDEFGHJKMNPQRSTVWXYZ1' })), msg(change()));
-    expect(failed(out)).toEqual([`m${n - 1}`, `m${n}`]);
+  test('one message per run (batch size 1): nothing is left unstarted, no idle receive, no budget', async () => {
+    expect(MAIL_JOBS_BATCH).toBe(1);
+    ses.on(SendEmailCommand).callsFake(() => { now += 40; accepted++; return {}; });
+    expect(failed(await run(msg(alarm())))).toEqual([]);
     expect(accepted).toBe(1);
-    expect(visibility()).toEqual([30, 30]);
-    expect(metric('MailJobsRetrying')).toEqual([]);
+    expect(visibility()).toEqual([]);
   });
 });
 
@@ -240,7 +243,7 @@ describe('suppressed by hand (RUNBOOK)', () => {
     expect(failed(await run(msg(alarm())))).toEqual([]);
     expect(failed(await run(msg(alarm())))).toEqual([]);
     expect(accepted).toBe(0);
-    expect(audits('vault.alarm_email').map((a) => [a.ts_id, a.detail.reason])).toEqual([[`2026-12-10T11:00:00.000Z#mail#vault_alarm#${VID}#${AID}`, 'suppressed']]);
+    expect(audits('vault.alarm_email').map((a) => [a.ts_id, a.detail.reason])).toEqual([[`${AUDIT_AT}#mail#vault_alarm#${VID}#${AID}`, 'suppressed']]);
     expect(record()).toMatchObject({ audited: true });
     expect(db.calls.filter((c) => c.op === 'put' && c.table === 'audit')).toHaveLength(1); // not even tried again
   });
@@ -250,7 +253,7 @@ describe('name changes', () => {
   test('the names from the member row: from the applied change, to the row\'s', async () => {
     expect(failed(await run(msg(change())))).toEqual([]);
     expect(texts()[0]).toContain('from Ada Lovelace to Grace Hopper');
-    expect(record('mail-sent#name_change#g1#1')).toMatchObject({ state: 'done', mailed: true });
+    expect(record(`mail-sent#name_change#g1#${VID}#1`)).toMatchObject({ state: 'done', mailed: true });
     expect(audits()).toEqual([]); // the change's own audit entry is the hand-off's
   });
 
@@ -264,7 +267,7 @@ describe('name changes', () => {
   test('no address: audited as not mailed', async () => {
     db.seed('members', { ...db.item('members', 'g1'), email: undefined });
     expect(failed(await run(msg(change())))).toEqual([]);
-    expect(audits('member.name_change_not_mailed').map((a) => a.detail)).toEqual([{ vault_id: VID, seq: 1, reason: 'no_address' }]);
+    expect(audits('member.name_change_not_mailed').map((a) => a.detail)).toEqual([{ vault_id: VID, seq: 1, mailed: false, reason: 'no_address' }]);
   });
 });
 
@@ -273,4 +276,248 @@ test('an audit that fails leaves the record unwritten, and the message is retrie
   expect(failed(await run(msg(alarm())))).toHaveLength(1);
   expect(record()).toMatchObject({ state: 'sending' });
   void boom;
+});
+
+const slotKey = `vault-alarm-mail#${VID}#${NOW - (NOW % 86_400)}`;
+const ULIDS = ['01JABCDEFGHJKMNPQRSTVWXYZ1', '01JABCDEFGHJKMNPQRSTVWXYZ2', '01JABCDEFGHJKMNPQRSTVWXYZ3', '01JABCDEFGHJKMNPQRSTVWXYZ4', '01JABCDEFGHJKMNPQRSTVWXYZ5'];
+
+describe('only a clear refusal releases (SES answered with a 4xx)', () => {
+  test.each([[200], [500], [503], [undefined]])('an error with status %s is an unknown outcome: the claim and the slot stay, the count goes up', async (status) => {
+    sesError = () => named('SerializationException', status);
+    expect(failed(await run(msg(alarm())))).toHaveLength(1);
+    const r = record()!;
+    expect(r.lease_until).toBeGreaterThan(NOW + 100); // not released
+    expect(r.unknown_count).toBe(1);
+    expect(db.item('rl', slotKey)?.ids.has(AID)).toBe(true);
+    // A second delivery waits out the lease.
+    expect(failed(await run(msg(alarm(), 2)))).toHaveLength(1);
+    expect(accepted).toBe(0);
+    expect(visibility()[1]).toBeGreaterThan(300);
+  });
+
+  test.each([[400], [429], [499]])('status %s: nothing was sent; the claim and the slot go back', async (status) => {
+    sesError = () => named('ThrottlingException', status);
+    expect(failed(await run(msg(alarm())))).toHaveLength(1);
+    expect(record()).toMatchObject({ state: 'sending', lease_until: 0 });
+    expect(record()!.unknown_count).toBeUndefined();
+    expect(db.item('rl', slotKey)?.ids).toBeUndefined();
+    // A retry at once is not made to wait.
+    sesError = () => null;
+    expect(failed(await run(msg(alarm(), 2)))).toEqual([]);
+    expect(accepted).toBe(1);
+  });
+
+  test('a slot that cannot be given back fails the message, and the claim is still released', async () => {
+    sesError = () => named('ThrottlingException', 400);
+    db.fail = at('update', 'rl', 'DELETE ids');
+    expect(failed(await run(msg(alarm())))).toHaveLength(1);
+    expect(record()).toMatchObject({ lease_until: 0 });
+    expect(error).toHaveBeenCalledWith('mail job failed', expect.stringContaining('ProvisionedThroughputExceededException'));
+    // The retry the same day finds its own slot.
+    db.fail = () => false;
+    sesError = () => null;
+    expect(failed(await run(msg(alarm(), 2)))).toEqual([]);
+    expect(accepted).toBe(1);
+  });
+
+  test('the SES client does not repeat a send by itself (maxAttempts 1)', async () => {
+    await run(msg(alarm()));
+    const client = ses.calls()[0].thisValue as SESv2Client;
+    expect(await client.config.maxAttempts()).toBe(1);
+  });
+});
+
+describe('unknown outcomes are capped', () => {
+  test('after 2 sends without an answer the email is finished unsent: done, audited, counted, never a third send', async () => {
+    sesError = () => { accepted++; return named('TimeoutError'); };
+    expect(failed(await run(msg(alarm())))).toHaveLength(1);
+    now += MAIL_JOBS_VISIBILITY_S + 1;
+    expect(failed(await run(msg(alarm(), 2)))).toHaveLength(1);
+    expect(accepted).toBe(2);
+    expect(record()!.unknown_count).toBe(2);
+    now += MAIL_JOBS_VISIBILITY_S + 1;
+    sesError = () => null;
+    expect(failed(await run(msg(alarm(), 3)))).toEqual([]);
+    expect(accepted).toBe(2); // not sent again
+    expect(record()).toMatchObject({ state: 'done', mailed: false, reason: 'unknown_outcome' });
+    expect(audits('vault.alarm_email').map((a) => a.detail)).toEqual([{ vault_id: VID, kind: 'credential_clone', alarm_id: AID, mailed: false, reason: 'unknown_outcome' }]);
+    expect(metric('MailJobsUnknownOutcome')).toEqual([1]);
+    expect(failed(await run(msg(alarm(), 4)))).toEqual([]);
+    expect(accepted).toBe(2);
+  });
+
+  test('a name email too', async () => {
+    sesError = () => named('TimeoutError');
+    for (let k = 1; k <= 2; k++) {
+      await run(msg(change(), k));
+      now += MAIL_JOBS_VISIBILITY_S + 1;
+    }
+    expect(failed(await run(msg(change(), 3)))).toEqual([]);
+    expect(record(`mail-sent#name_change#g1#${VID}#1`)).toMatchObject({ state: 'done', reason: 'unknown_outcome' });
+    expect(audits('member.name_change_not_mailed').map((a) => a.detail.reason)).toEqual(['unknown_outcome']);
+  });
+
+  test('a same-day retry of an email that holds a slot is let in, though the day is full (contains)', async () => {
+    for (const id of ULIDS.slice(0, 3)) await run(msg(alarm({ alarm_id: id })));
+    sesError = () => named('TimeoutError');
+    await run(msg(alarm({ alarm_id: ULIDS[3] })));
+    expect(db.item('rl', slotKey)!.ids.size).toBe(MAX_MAILS_PER_DAY);
+    sesError = () => null;
+    now += MAIL_JOBS_VISIBILITY_S + 1;
+    expect(failed(await run(msg(alarm({ alarm_id: ULIDS[3] }), 2)))).toEqual([]);
+    expect(record(`mail-sent#vault_alarm#${VID}#${ULIDS[3]}`)).toMatchObject({ state: 'done', mailed: true });
+    // A different email still finds the day full.
+    await run(msg(alarm({ alarm_id: ULIDS[4] })));
+    expect(record(`mail-sent#vault_alarm#${VID}#${ULIDS[4]}`)).toMatchObject({ reason: 'rate_limited' });
+  });
+});
+
+describe('the slot is reserved last', () => {
+  test('four failed member reads do not make a fifth distinct warning rate limited', async () => {
+    db.fail = at('get', 'members');
+    for (const id of ULIDS.slice(0, 4)) expect(failed(await run(msg(alarm({ alarm_id: id }))))).toHaveLength(1);
+    expect(db.item('rl', slotKey)).toBeUndefined(); // no slot was ever taken
+    db.fail = () => false;
+    expect(failed(await run(msg(alarm({ alarm_id: ULIDS[4] }))))).toEqual([]);
+    expect(record(`mail-sent#vault_alarm#${VID}#${ULIDS[4]}`)).toMatchObject({ mailed: true });
+    expect(accepted).toBe(1);
+  });
+
+  test('no member row, or none with an address: no slot is taken, so none is released', async () => {
+    db.tables.get('members')!.delete('g1');
+    await run(msg(alarm()));
+    db.seed('members', { user_guid: 'g1', first_name: 'Grace', last_name: 'Hopper' });
+    await run(msg(alarm({ alarm_id: ULIDS[0] })));
+    expect(record()).toMatchObject({ reason: 'no_member' });
+    expect(record(`mail-sent#vault_alarm#${VID}#${ULIDS[0]}`)).toMatchObject({ reason: 'no_member' });
+    expect(db.calls.filter((c) => c.table === 'rl' && JSON.stringify(c.input).includes('vault-alarm-mail#'))).toEqual([]);
+  });
+
+  test('the member is read for the fields the worker needs, no more', async () => {
+    await run(msg(alarm()));
+    const get = db.calls.find((c) => c.op === 'get' && c.table === 'members')!;
+    expect(get.input.ProjectionExpression).toBe('email, first_name, last_name, name_change_applied');
+  });
+});
+
+describe('the email is one alarm of a vault, or one change of a member in a vault', () => {
+  const VID2 = 'b'.repeat(32);
+
+  test('a done record of an old vault\'s change 1 does not swallow the new vault\'s change 1', async () => {
+    await run(msg(change()));
+    expect(accepted).toBe(1);
+    db.seed('members', { ...db.item('members', 'g1'), name_change_applied: { vault_id: VID2, seq: 1, first_name: 'Joan', last_name: 'Clarke' } });
+    expect(failed(await run(msg(change({ vault_id: VID2 }))))).toEqual([]);
+    expect(accepted).toBe(2);
+    expect(texts()[1]).toContain('from Joan Clarke to Grace Hopper');
+    expect(record(`mail-sent#name_change#g1#${VID}#1`)).toMatchObject({ state: 'done' });
+    expect(record(`mail-sent#name_change#g1#${VID2}#1`)).toMatchObject({ state: 'done', mailed: true });
+  });
+
+  test('the names are used only when the applied change matches the vault and the seq together', async () => {
+    db.seed('members', { ...db.item('members', 'g1'), name_change_applied: { vault_id: VID2, seq: 1, first_name: 'Joan', last_name: 'Clarke' } });
+    await run(msg(change())); // this vault, seq 1: the record names another vault's change 1
+    expect(texts()[0]).not.toMatch(/Joan|Clarke|Ada|Lovelace/);
+    db.seed('members', { ...db.item('members', 'g1'), name_change_applied: { vault_id: VID, seq: 2, first_name: 'Joan', last_name: 'Clarke' } });
+    await run(msg(change({ vault_id: VID, seq: 1 })));
+    expect(texts()[0]).not.toMatch(/Joan|Clarke/);
+  });
+
+  test('a record past its expiry is no record (the TTL deletes late): the email is claimed afresh and the old fields are gone', async () => {
+    db.seed('rl', { key: `mail-sent#vault_alarm#${VID}#${AID}`, state: 'done', mailed: false, reason: 'rate_limited', audited: true, unknown_count: 2, done_at: 'x', expires_at: NOW - 1 });
+    expect(failed(await run(msg(alarm())))).toEqual([]);
+    expect(accepted).toBe(1);
+    const r = record()!;
+    expect(r).toMatchObject({ state: 'done', mailed: true });
+    expect(r).not.toHaveProperty('reason');
+    expect(r).not.toHaveProperty('audited');
+    expect(r).not.toHaveProperty('unknown_count');
+    expect(r.expires_at).toBe(NOW + 30 * 86_400);
+  });
+
+  test('a record not yet expired still ends the message', async () => {
+    db.seed('rl', { key: `mail-sent#vault_alarm#${VID}#${AID}`, state: 'done', mailed: true, expires_at: NOW + 1 });
+    expect(failed(await run(msg(alarm())))).toEqual([]);
+    expect(accepted).toBe(0);
+  });
+});
+
+describe('one audit entry per email', () => {
+  test('the same alarm queued twice, a day apart: one entry', async () => {
+    await run(msg(alarm({ enqueued_at: agedMs(86_400) })));
+    db.tables.get('rl')!.delete(`mail-sent#vault_alarm#${VID}#${AID}`); // even a lost record writes no second entry
+    await run(msg(alarm({ enqueued_at: agedMs(60) })));
+    expect(audits('vault.alarm_email')).toHaveLength(1);
+  });
+
+  test('an entry written as not mailed is replaced when the email is sent later', async () => {
+    for (const id of ULIDS.slice(0, 4)) await run(msg(alarm({ alarm_id: id })));
+    // The fifth: rate limited, audited as not mailed; its record cannot be written, so the message is retried.
+    db.fail = at('update', 'rl', ':done');
+    expect(failed(await run(msg(alarm({ alarm_id: ULIDS[4] }))))).toHaveLength(1);
+    db.fail = () => false;
+    const entry = () => audits('vault.alarm_email').filter((a) => a.detail.alarm_id === ULIDS[4]);
+    expect(entry().map((a) => a.detail.mailed)).toEqual([false]);
+    // The next UTC day: its slot is free; the retry sends it.
+    now += 86_400;
+    expect(failed(await run(msg(alarm({ alarm_id: ULIDS[4] }), 2)))).toEqual([]);
+    expect(accepted).toBe(5);
+    expect(entry().map((a) => [a.detail.mailed, a.detail.reason])).toEqual([[true, undefined]]);
+    expect(audits('vault.alarm_email')).toHaveLength(5);
+  });
+
+  test('a name email first audited as not mailed is corrected when it is sent', async () => {
+    db.seed('members', { ...db.item('members', 'g1'), email: undefined });
+    db.fail = at('update', 'rl', ':done');
+    expect(failed(await run(msg(change())))).toHaveLength(1);
+    expect(audits().map((a) => a.action)).toEqual(['member.name_change_not_mailed']);
+    db.fail = () => false;
+    db.seed('members', { ...db.item('members', 'g1'), email: 'm@x.org' });
+    now += MAIL_JOBS_VISIBILITY_S;
+    expect(failed(await run(msg(change(), 2)))).toEqual([]);
+    expect(audits().map((a) => [a.action, a.detail.mailed])).toEqual([['member.name_change_mailed', true]]);
+  });
+
+  test('a sent name email writes no entry of its own', async () => {
+    await run(msg(change()));
+    expect(audits()).toEqual([]);
+  });
+
+  test('the audit write ends with the call\'s deadline (the abort signal goes to DynamoDB)', async () => {
+    await run(msg(alarm()));
+    const put = ddb.calls().find((c) => c.args[0] instanceof PutCommand && (c.args[0] as PutCommand).input.TableName === 'audit')!;
+    expect((put.args as unknown[])[1]).toEqual({ abortSignal: expect.any(AbortSignal) });
+  });
+});
+
+describe('the record and the claim are this attempt\'s', () => {
+  test('a claim lost before the record: the message is retried, not deleted; the record is not overwritten', async () => {
+    ses.on(SendEmailCommand).callsFake(() => {
+      accepted++;
+      db.seed('rl', { ...record()!, by: 'other', lease_until: NOW + 999 }); // another attempt took the email over
+      return {};
+    });
+    expect(failed(await run(msg(alarm())))).toHaveLength(1);
+    expect(record()).toMatchObject({ state: 'sending', by: 'other' });
+    expect(error).toHaveBeenCalledWith('mail job record lost its claim', expect.any(String));
+  });
+
+  test('a record that another attempt already finished is not written over', async () => {
+    ses.on(SendEmailCommand).callsFake(() => {
+      accepted++;
+      db.seed('rl', { ...record()!, state: 'done', mailed: true, reason: 'theirs' });
+      return {};
+    });
+    expect(failed(await run(msg(alarm())))).toHaveLength(1);
+    expect(record()).toMatchObject({ state: 'done', reason: 'theirs' });
+  });
+
+  test('a refusal releases only this attempt\'s claim', async () => {
+    ses.on(SendEmailCommand).callsFake(() => {
+      db.seed('rl', { ...record()!, by: 'other', lease_until: NOW + 999 });
+      throw named('ThrottlingException', 400);
+    });
+    await run(msg(alarm()));
+    expect(record()).toMatchObject({ by: 'other', lease_until: NOW + 999 });
+  });
 });
