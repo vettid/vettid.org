@@ -47,7 +47,11 @@ changelog:
     sent, as an open ask gets nothing after `exp` (the expiry the vault
     would give it were it open, after the receiver's cap; the vault keeps
     it with the answer, and one held before this version has none and is
-    sent as before). Before, the text said "after the first mailbox
+    sent as before). The due time, min(now + d, `exp` − 1 minute), uses
+    that same expiry (owner decision a, #26885, on #26883); before, the
+    text did not say which `exp`, and a challenger's longer `exp` could
+    put a suppressed sign-in's answer past the 10 minutes an open one has.
+    Before, the text said "after the first mailbox
     drain that follows the unlock", and vaults ended the hold 60 s after
     the unlock at the latest, before the earliest collect that can be a
     mailbox's drain point (one started 180 s after the unlock, §12.2),
@@ -17133,7 +17137,11 @@ minutes, so that its timing does not tell an automatic refusal from a
 person's. Exactly (0.23.1): the answer is due at min(now + d, `exp` − 1
 minute), d the random delay, and never earlier than now (an ask whose
 `exp` is less than a minute away is answered at the vault's next send).
-Held answers are kept in DEK state (State, above). (0.100.8) One that
+(0.100.8) In this paragraph, the due time above included, the ask's
+`exp` is the expiry the vault would give the ask were it open: for a challenge, after the receiver's cap
+(§10.4 "Receiver"), so a neutral answer falls due while an open ask
+could still be decided. Held answers are kept in DEK state (State,
+above). (0.100.8) One that
 falls due while the vault is locked, or after an unlock and before that
 unlock's drain has completed, is sent **once the unlock's drain has
 completed** (§12.2 "The unlock's drain"; before, "after the first
@@ -17162,9 +17170,7 @@ frees its place among the 16, with no audit or sync of its own (the
 `drop.ask_*` entry written at the suppression stays). So a lock or an unlock's hold across an
 ask's `exp` does not tell a suppressed ask from an open one; the vault
 keeps the ask's `exp` with the held answer (an answer held before this
-version has none and is sent as before). Here the ask's `exp` is the
-expiry the vault would give the ask were it open: for a challenge, after
-the receiver's cap (§10.4 "Receiver"). A location
+version has none and is sent as before). A location
 request gets no answer, as when the member does not share. The vault
 holds at most 16 such answers per connection; asks beyond that are
 dropped without an answer, as an unanswered ask. So a connection cannot
