@@ -43,9 +43,7 @@ import {
   MEMBER_FIELDS,
   type MailMessage,
   auditAt,
-  auditKey,
-  mailedAuditKey,
-  uncertainAuditKey,
+  outcomeAuditKey,
   callDeadlineMs,
   parseMessage,
   sentKey,
@@ -153,18 +151,20 @@ interface Done {
 const ids = (m: MailMessage) => (m.type === 'vault_alarm' ? { vault_id: m.vault_id, alarm_id: m.alarm_id } : { vault_id: m.vault_id, seq: m.seq });
 
 /**
- * The email's audit entries: at most two, never rewritten. One for "not
+ * The email's audit entries: one per decision, each under its own key,
+ * written once, never rewritten (at most three: not mailed, uncertain, then
+ * mailed or suppressed). One for "not
  * mailed" (under the email's identity, at the email's own time) and one for
  * "mailed" (under its own key, at the time SES accepted it): when an email
  * was first audited as not mailed and then sent, the second corrects the
  * first, which stays. An uncertain one (after an unknown outcome) has its
  * own key, so an earlier not-mailed entry (a `rate_limited` before the send
- * whose outcome was unknown) never stands in for it. Written once however
- * often it is retried or queued.
+ * whose outcome was unknown) never stands in for it; so has a suppression
+ * by hand. Written once however often it is retried or queued.
  */
 async function auditDone(m: MailMessage, d: Done, acceptedAt?: string): Promise<void> {
-  const once = d.mailed ? { at: acceptedAt ?? new Date(Date.now()).toISOString(), key: mailedAuditKey(m) }
-    : d.uncertain ? { at: auditAt(m), key: uncertainAuditKey(m) } : { at: auditAt(m), key: auditKey(m) };
+  // One key per decision, each written once: not mailed, uncertain, suppressed, mailed.
+  const once = { at: d.mailed ? acceptedAt ?? new Date(Date.now()).toISOString() : auditAt(m), key: outcomeAuditKey(m, d) };
   const outcome = d.uncertain ? { delivery: 'uncertain', unknown_outcomes: d.uncertain } : { mailed: d.mailed };
   const extra = { ...outcome, ...(d.reason ? { reason: d.reason } : {}), ...(d.error ? { error: d.error } : {}) };
   if (m.type === 'vault_alarm') {
@@ -232,7 +232,8 @@ async function claim(m: MailMessage, key: string, me: string, now: number): Prom
       }
     }
     if ((rec.suppressed === true || rec.reason === 'suppressed') && rec.audited !== true) {
-      // Suppressed by hand (RUNBOOK; `reason` from a migrated record): its one audit entry, with the delivery as it stands. The
+      // Suppressed by hand (RUNBOOK; `reason` from a migrated record): its own audit entry (`#suppressed`), with the delivery as it
+      // stands, then marked audited (only once that entry is written: a failed write throws first). The
       // record keeps its history: counted unknown outcomes, and a marker of an attempt that never resolved it (one more).
       const unknown = (typeof rec.unknown_count === 'number' ? rec.unknown_count : 0) + (typeof rec.attempt_by === 'string' ? 1 : 0);
       await auditDone(m, { mailed: false, reason: 'suppressed', ...(unknown > 0 ? { uncertain: unknown } : {}) });
@@ -261,10 +262,7 @@ async function countUnknown(key: string, me: string, marker: string, now: number
       ExpressionAttributeValues: { ':one': 1, ':me': me, ':marker': marker, ':now': now },
       ReturnValues: 'ALL_NEW',
     }));
-    const unknown = Number(r.Attributes?.unknown_count ?? 1);
-    // The first unknown outcome: the email now waits 3 hours for its late try. An alarm, so the wait is never silent.
-    if (unknown === 1) count('MailJobsLateTryPending', 1);
-    return { unknown, unknownAt: now };
+    return { unknown: Number(r.Attributes?.unknown_count ?? 1), unknownAt: now };
   } catch (e) {
     if (!isCcf(e)) throw e;
   }
@@ -307,6 +305,9 @@ async function work(m: MailMessage): Promise<Step> {
     // One unknown outcome: one more send, once a short SES outage is likely over.
     const wait = claimed.unknownAt === undefined ? 0 : claimed.unknownAt + MAIL_JOBS_LATE_TRY_S - now; // no time (set by hand): at once
     if (wait > 0) {
+      // Decided here, whatever path counted the outcome (also a lost answer or a repeated count write): an alarm, so the wait is
+      // never silent. Each delivery that meets the wait emits it again (a failed visibility change brings one back early): fine.
+      count('MailJobsLateTryPending', 1);
       console.error('mail job outcome unknown, sent once more later', JSON.stringify({ type: m.type, ...ids(m), wait_s: wait }));
       await releaseClaim(key, me);
       return { retry: Math.min(wait, MAX_VISIBILITY_S) };
@@ -511,9 +512,10 @@ async function sentToday(vaultId: string, day: number): Promise<number> {
  * One more accepted alarm email for the vault on `day`: one ADD, never
  * undone, through a client that tries once (an SDK retry of an ADD that
  * was applied and whose answer was lost would count it twice). A failure
- * is logged and counted (`MailJobsDailyCountMissed`); the count then stays
- * one short (the email is not held back for it; a retry never counts it
- * again).
+ * is logged and counted (`MailJobsDailyCountMissed`): the increment is
+ * unconfirmed (it may have been applied, its answer lost), so the count
+ * may stay one short and an extra email that day is possible (the email is
+ * not held back for it; a retry never counts it again).
  */
 async function countSent(vaultId: string, day: number): Promise<void> {
   try {
@@ -526,7 +528,7 @@ async function countSent(vaultId: string, day: number): Promise<void> {
     }), { abortSignal }));
   } catch (e) {
     count('MailJobsDailyCountMissed', 1);
-    console.error('mail job daily count not raised', JSON.stringify({ vault_id: vaultId, error: (e as Error).name }));
+    console.error('mail job daily count unconfirmed', JSON.stringify({ vault_id: vaultId, error: (e as Error).name }));
   }
 }
 

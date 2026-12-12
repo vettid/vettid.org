@@ -214,7 +214,7 @@ describe('the mail-jobs queue (docs/MAIL-JOBS-QUEUE.md)', () => {
     const expr = stuck.Metrics.filter((m: any) => m.ReturnData !== false).map((m: any) => m.Expression);
     expect(expr).toEqual(['IF(FILL(v, 0) + FILL(n, 0) > 0 AND FILL(d, 0) == 0, 1, 0)']);
     expect(alarm('mail-jobs-unknown-outcome')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsUnknownOutcome', Statistic: 'Sum', Threshold: 1 });
-    // The first unknown outcome (the late try waits 3 hours) and a missed daily count: each alarms, on the same topic as the rest.
+    // An email waiting for its late try (each delivery that meets the 3-hour wait) and an unconfirmed daily-count increment: each alarms, on the same topic as the rest.
     const unknownOutcome = alarm('mail-jobs-unknown-outcome');
     expect(alarm('mail-jobs-late-try-pending')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsLateTryPending', Statistic: 'Sum', Period: 3600, Threshold: 1, EvaluationPeriods: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: 'notBreaching' });
     expect(alarm('mail-jobs-daily-count-missed')).toMatchObject({ Namespace: 'VettID/MemberApi', MetricName: 'MailJobsDailyCountMissed', Statistic: 'Sum', Period: 86_400, Threshold: 1, EvaluationPeriods: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', TreatMissingData: 'notBreaching' });

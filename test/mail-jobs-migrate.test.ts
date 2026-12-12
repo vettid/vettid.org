@@ -10,6 +10,7 @@ Object.assign(process.env, {
 });
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { migrate, OWED_KEY } = require('../scripts/ops/mail-jobs-migrate');
+const { auditAt, auditKey } = require('../lambda/shared/mail-queue');
 /* eslint-enable */
 
 const ddb = mockClient(DynamoDBDocumentClient);
@@ -54,6 +55,11 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+/** One delivery of a message to the mail-jobs worker (its DynamoDB calls go to the same fake). */
+const deliver = async (m: Record<string, unknown>) => {
+  const { handler } = require('../lambda/jobs/mail-jobs'); // eslint-disable-line @typescript-eslint/no-require-imports
+  return handler({ Records: [{ messageId: 'm1', receiptHandle: 'r1', body: JSON.stringify(m), attributes: { ApproximateReceiveCount: '1', SentTimestamp: String(Date.now()) } }] });
+};
 const record = (v: string, a: string) => db.item('rl', `mail-sent#vault_alarm#${v}#${a}`);
 
 test('a dry run counts and writes nothing', async () => {
@@ -163,6 +169,36 @@ test('an old outcome whose audit failed is tracked as failed: its owed entry sta
   const entry = [...db.tables.get('audit')!.values()].find((a) => a.action === 'vault.alarm_email' && a.detail.alarm_id === A1 && a.detail.vault_id === V1)!;
   expect(entry).toMatchObject({ subject: 'g1', detail: { kind: 'credential_clone', mailed: true } });
   expect(record(V1, A1)).toMatchObject({ state: 'done', mailed: true, audited: true });
+});
+
+test('a carried suppression gets its own audit entry (the worker\'s key choice): an occupied not-mailed key does not swallow it, and a rerun writes nothing twice', async () => {
+  const m = { v: 1, type: 'vault_alarm', vault_id: V2, kind: 'unknown', alarm_id: A3, at: null, enqueued_at: '' } as const;
+  const plain = `${auditAt(m)}#${auditKey(m)}`;
+  db.seed('audit', { ts_id: plain, action: 'vault.alarm_email', detail: { vault_id: V2, alarm_id: A3, mailed: false, reason: 'rate_limited' } });
+  db.seed('rl', { key: `vault-alarm-sent#${V2}#${A3}`, mailed: false, reason: 'suppressed' });
+  for (let k = 0; k < 2; k++) await migrate(true);
+  const entries = [...db.tables.get('audit')!.values()].filter((a) => a.detail.vault_id === V2 && a.detail.alarm_id === A3);
+  expect(entries.map((a) => [a.ts_id, a.detail.reason]).sort()).toEqual([[plain, 'rate_limited'], [`${plain}#suppressed`, 'suppressed']].sort());
+  expect(record(V2, A3)).toMatchObject({ state: 'done', reason: 'suppressed', audited: true });
+});
+
+test('a destination already in the worker\'s format (a suppression by hand) is left to the worker: no migration audit, not marked audited; the worker writes one #suppressed entry', async () => {
+  // An old outcome not audited, and the worker's record of the same alarm: suppressed by hand (the RUNBOOK's update), no reason.
+  db.seed('rl', { key: `vault-alarm-sent#${V2}#${A3}`, mailed: false, reason: 'rate_limited' });
+  db.seed('rl', { key: `mail-sent#vault_alarm#${V2}#${A3}`, state: 'done', suppressed: true, done_at: 'x', expires_at: 4_000_000_000 });
+  for (let k = 0; k < 2; k++) {
+    const r = await migrate(true);
+    expect(r.records.failed).toBe(0);
+  }
+  const mine = () => [...db.tables.get('audit')!.values()].filter((a) => a.detail.vault_id === V2 && a.detail.alarm_id === A3);
+  expect(mine()).toEqual([]);
+  expect(record(V2, A3)).not.toHaveProperty('audited');
+  expect(record(V2, A3)).not.toHaveProperty('mailed');
+  // One worker delivery: its own audit entry.
+  await deliver({ v: 1, type: 'vault_alarm', vault_id: V2, user_guid: 'g2', kind: 'credential_clone', alarm_id: A3, at: null, enqueued_at: new Date().toISOString() });
+  const entries = mine();
+  expect(entries.map((a) => [a.ts_id.endsWith('#suppressed'), a.detail.reason, 'mailed' in a.detail])).toEqual([[true, 'suppressed', true]]);
+  expect(record(V2, A3)).toMatchObject({ audited: true });
 });
 
 test('a record the worker has already written is not touched', async () => {
