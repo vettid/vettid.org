@@ -25,7 +25,8 @@
  */
 import type { SQSBatchItemFailure, SQSBatchResponse, SQSEvent, SQSRecord } from 'aws-lambda';
 import { randomUUID } from 'node:crypto';
-import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SESv2Client } from '@aws-sdk/client-sesv2';
 import { ChangeMessageVisibilityCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { audit } from '../shared/audit';
@@ -50,9 +51,16 @@ import {
 } from '../shared/mail-queue';
 import type { MemberItem } from '../shared/model';
 
-/** One try per send: the SDK must not send an email again by itself. */
-/** Its agent marks an error raised before the request was written (lambda/shared/mail.ts). */
-const sesOnce = new SESv2Client({ requestHandler: { ...requestTimeout().requestHandler, httpsAgent: new SentPhaseAgent({ keepAlive: true, maxSockets: 50 }) }, maxAttempts: 1 });
+/**
+ * One try per send: the SDK must not send an email again by itself. Its
+ * agent marks an error raised before the request was written
+ * (lambda/shared/mail.ts), and keeps no connection alive: every send makes
+ * its own TLS connection, so a failure before its handshake ended is
+ * provably not sent (a stale kept-alive socket would make it unknown).
+ */
+export const sesOnce = new SESv2Client({ requestHandler: { ...requestTimeout().requestHandler, httpsAgent: new SentPhaseAgent({ keepAlive: false, maxSockets: 50 }) }, maxAttempts: 1 });
+/** One try per write, for the daily count's ADD: an SDK retry of an increment that had been applied would count it twice. */
+export const ddbOnce = DynamoDBDocumentClient.from(new DynamoDBClient({ ...requestTimeout(), maxAttempts: 1 }), { marshallOptions: { removeUndefinedValues: true } });
 const sqs = new SQSClient(requestTimeout());
 
 const DAY_S = 86_400;
@@ -127,11 +135,17 @@ If this wasn't you, contact support@vettid.org right away.
 
 const isoOf = (s: unknown) => (typeof s === 'number' && Number.isFinite(s) ? new Date(s * 1000).toISOString() : typeof s === 'string' && s ? s : 'an unknown time');
 
-/** What became of a message's email (the record's fields). */
+/**
+ * What became of a message's email (the record's fields). `uncertain`: the
+ * number of earlier sends with an unknown outcome, when the email is
+ * finished without a send of its own after one: its delivery is uncertain
+ * (`delivery: "uncertain"`, `unknown_outcomes`), never a plain "not mailed".
+ */
 interface Done {
   mailed: boolean;
   reason?: string;
   error?: string;
+  uncertain?: number;
 }
 
 /** The ids a log line and the audit carry. */
@@ -146,12 +160,14 @@ const ids = (m: MailMessage) => (m.type === 'vault_alarm' ? { vault_id: m.vault_
  */
 async function auditDone(m: MailMessage, d: Done, acceptedAt?: string): Promise<void> {
   const once = d.mailed ? { at: acceptedAt ?? new Date(Date.now()).toISOString(), key: mailedAuditKey(m) } : { at: auditAt(m), key: auditKey(m) };
-  const extra = { ...(d.reason ? { reason: d.reason } : {}), ...(d.error ? { error: d.error } : {}) };
+  const outcome = d.uncertain ? { delivery: 'uncertain', unknown_outcomes: d.uncertain } : { mailed: d.mailed };
+  const extra = { ...outcome, ...(d.reason ? { reason: d.reason } : {}), ...(d.error ? { error: d.error } : {}) };
   if (m.type === 'vault_alarm') {
-    await within((s) => audit('system', 'vault.alarm_email', m.user_guid ?? '', { vault_id: m.vault_id, kind: m.kind, alarm_id: m.alarm_id, mailed: d.mailed, ...extra }, once, s));
+    await within((s) => audit('system', 'vault.alarm_email', m.user_guid ?? '', { vault_id: m.vault_id, kind: m.kind, alarm_id: m.alarm_id, ...extra }, once, s));
   } else {
     // The change itself was audited by the hand-off.
-    await within((s) => audit('system', d.mailed ? 'member.name_change_mailed' : 'member.name_change_not_mailed', m.user_guid, { vault_id: m.vault_id, seq: m.seq, mailed: d.mailed, ...extra }, once, s));
+    const action = d.mailed ? 'member.name_change_mailed' : d.uncertain ? 'member.name_change_mail_uncertain' : 'member.name_change_not_mailed';
+    await within((s) => audit('system', action, m.user_guid, { vault_id: m.vault_id, seq: m.seq, ...extra }, once, s));
   }
 }
 
@@ -161,7 +177,7 @@ type Step = { done: true } | { retry: number | 'backoff' };
 interface Claimed { unknown: number; unknownAt?: number; acceptedAt?: string; refused?: string }
 
 /** The fields of a finished email's record, which a new claim over an expired record clears. */
-const RECORD_FIELDS = 'mailed, done_at, #reason, #err, audited, unknown_count, unknown_at, attempt_by, accepted_at, refused';
+const RECORD_FIELDS = 'mailed, done_at, #reason, #err, audited, unknown_count, unknown_at, attempt_by, accepted_at, refused, #dl, unknown_outcomes';
 
 /** Claim the email's record; or the step that ends this attempt. */
 async function claim(m: MailMessage, key: string, me: string, now: number): Promise<Claimed | Step> {
@@ -201,7 +217,7 @@ async function claim(m: MailMessage, key: string, me: string, now: number): Prom
           Key: { key },
           UpdateExpression: `SET #s = :sending, lease_until = :lease, #by = :me, expires_at = :exp REMOVE ${RECORD_FIELDS}`,
           ConditionExpression: '#s = :done AND expires_at <= :now',
-          ExpressionAttributeNames: { '#s': 'state', '#by': 'by', '#reason': 'reason', '#err': 'error' },
+          ExpressionAttributeNames: { '#s': 'state', '#by': 'by', '#reason': 'reason', '#err': 'error', '#dl': 'delivery' },
           ExpressionAttributeValues: { ...lease, ':done': 'done' },
         }));
         return { unknown: 0 };
@@ -267,7 +283,9 @@ async function work(m: MailMessage): Promise<Step> {
 
   // An earlier attempt already has the outcome: SES accepted the email (never sent again), or refused it for good (staging). Only the audit and the record are left.
   if (claimed.acceptedAt) return finish({ mailed: true }, claimed.acceptedAt);
-  if (claimed.refused) return finish({ mailed: false, reason: 'rejected', error: claimed.refused });
+  // After an unknown outcome, the email may have gone out: whatever ends it without a send of its own says so.
+  const uncertain = claimed.unknown > 0 ? { uncertain: claimed.unknown } : {};
+  if (claimed.refused) return finish({ mailed: false, reason: 'rejected', error: claimed.refused, ...uncertain });
   if (claimed.unknown >= MAIL_JOBS_UNKNOWN_MAX) {
     // SES may have the email already, twice over: no third send, no give-up, nothing deleted. The message keeps failing until it is in the DLQ, for the operator (RUNBOOK).
     count('MailJobsUnknownOutcome', 1);
@@ -290,8 +308,8 @@ async function work(m: MailMessage): Promise<Step> {
   const member = guid
     ? ((await db<{ Item?: MemberItem }>(new GetCommand({ TableName: table.members(), Key: { user_guid: guid }, ProjectionExpression: MEMBER_FIELDS, ConsistentRead: true }))).Item)
     : undefined;
-  if (!member) return finish({ mailed: false, reason: 'no_member' });
-  if (!member.email) return finish({ mailed: false, reason: m.type === 'vault_alarm' ? 'no_member' : 'no_address' });
+  if (!member) return finish({ mailed: false, reason: 'no_member', ...uncertain });
+  if (!member.email) return finish({ mailed: false, reason: m.type === 'vault_alarm' ? 'no_member' : 'no_address', ...uncertain });
   let subject: string;
   let text: string;
   if (m.type === 'vault_alarm') {
@@ -306,8 +324,9 @@ async function work(m: MailMessage): Promise<Step> {
   }
 
   // 3. The vault's daily count (alarm emails), of the UTC day of this attempt: the sends SES accepted that day. Read only; nothing is reserved.
+  // The late try after an unknown outcome is not held by it: it is the same email, not a new one.
   const day = dayOf(now);
-  if (limited && (await sentToday(m.vault_id, day)) >= MAX_MAILS_PER_DAY) return finish({ mailed: false, reason: 'rate_limited' });
+  if (limited && claimed.unknown === 0 && (await sentToday(m.vault_id, day)) >= MAX_MAILS_PER_DAY) return finish({ mailed: false, reason: 'rate_limited' });
 
   // 4. The attempt's marker, before SES is called: an attempt that dies, times out or loses its answer is counted by the next claim, once.
   try {
@@ -344,7 +363,7 @@ async function work(m: MailMessage): Promise<Step> {
         throw w;
       }
       if (!recorded) return { retry: 'backoff' };
-      return finish({ mailed: false, reason: 'rejected', error: name });
+      return finish({ mailed: false, reason: 'rejected', error: name, ...uncertain });
     }
     if ((e as { notSent?: boolean }).notSent === true) await releaseClaim(key, me);
     return { retry: 'backoff' };
@@ -402,14 +421,17 @@ async function settle(key: string, me: string, update: string, values: Record<st
 async function recordDone(key: string, me: string, d: Done): Promise<boolean> {
   for (let i = 1; ; i++) {
     try {
+      // An uncertain delivery has no `mailed`: it says `delivery: "uncertain"` and how many unknown outcomes there were.
+      const outcome = d.uncertain ? '#dl = :uncertain, unknown_outcomes = :n' : 'mailed = :mailed';
       await db(new UpdateCommand({
         TableName: table.ratelimits(),
         Key: { key },
-        UpdateExpression: `SET #s = :done, mailed = :mailed, done_at = :at${d.reason ? ', #reason = :reason' : ''}${d.error ? ', #err = :error' : ''}, expires_at = :exp REMOVE lease_until, attempt_by`,
+        UpdateExpression: `SET #s = :done, ${outcome}, done_at = :at${d.reason ? ', #reason = :reason' : ''}${d.error ? ', #err = :error' : ''}, expires_at = :exp REMOVE lease_until, attempt_by`,
         ConditionExpression: '#by = :me AND #s = :sending',
-        ExpressionAttributeNames: { '#s': 'state', '#by': 'by', ...(d.reason ? { '#reason': 'reason' } : {}), ...(d.error ? { '#err': 'error' } : {}) },
+        ExpressionAttributeNames: { '#s': 'state', '#by': 'by', ...(d.uncertain ? { '#dl': 'delivery' } : {}), ...(d.reason ? { '#reason': 'reason' } : {}), ...(d.error ? { '#err': 'error' } : {}) },
         ExpressionAttributeValues: {
-          ':done': 'done', ':sending': 'sending', ':mailed': d.mailed, ':at': new Date(Date.now()).toISOString(), ':me': me, ':exp': nowS() + DONE_TTL_S,
+          ':done': 'done', ':sending': 'sending', ':at': new Date(Date.now()).toISOString(), ':me': me, ':exp': nowS() + DONE_TTL_S,
+          ...(d.uncertain ? { ':uncertain': 'uncertain', ':n': d.uncertain } : { ':mailed': d.mailed }),
           ...(d.reason ? { ':reason': d.reason } : {}), ...(d.error ? { ':error': d.error } : {}),
         },
       }));
@@ -456,33 +478,44 @@ async function releaseClaim(key: string, me: string): Promise<void> {
   }
 }
 
-/** The alarm emails SES accepted for the vault on `day`. A failed read fails the message (retried). */
+/**
+ * The alarm emails sent for the vault on `day`: the worker's `sent_count`,
+ * plus what an older release kept under the same key until the day rolls
+ * over (the alarm ids `ids`, and a count `count`). A failed read fails the
+ * message (retried).
+ */
 async function sentToday(vaultId: string, day: number): Promise<number> {
   const item = (await db<{ Item?: Record<string, unknown> }>(new GetCommand({
     TableName: table.ratelimits(),
     Key: { key: countKey(vaultId, day) },
-    ProjectionExpression: '#n',
-    ExpressionAttributeNames: { '#n': 'sent_count' },
+    ProjectionExpression: '#n, #ids, #c',
+    ExpressionAttributeNames: { '#n': 'sent_count', '#ids': 'ids', '#c': 'count' },
     ConsistentRead: true,
   }))).Item;
-  return typeof item?.sent_count === 'number' ? item.sent_count : 0;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  const ids = item?.ids as { size?: unknown } | undefined;
+  return n(item?.sent_count) + n(ids?.size) + n(item?.count);
 }
 
 /**
  * One more accepted alarm email for the vault on `day`: one ADD, never
- * undone. Tried once: a failure is logged and the count stays one short
- * (the email is not held back for it; a retry never counts it again).
+ * undone, through a client that tries once (an SDK retry of an ADD that
+ * was applied and whose answer was lost would count it twice). A failure
+ * is logged and counted (`MailJobsDailyCountMissed`); the count then stays
+ * one short (the email is not held back for it; a retry never counts it
+ * again).
  */
 async function countSent(vaultId: string, day: number): Promise<void> {
   try {
-    await db(new UpdateCommand({
+    await within((abortSignal) => ddbOnce.send(new UpdateCommand({
       TableName: table.ratelimits(),
       Key: { key: countKey(vaultId, day) },
       UpdateExpression: 'ADD #n :one SET #exp = if_not_exists(#exp, :exp)',
       ExpressionAttributeNames: { '#n': 'sent_count', '#exp': 'expires_at' },
       ExpressionAttributeValues: { ':one': 1, ':exp': day + DAY_S + 60 },
-    }));
+    }), { abortSignal }));
   } catch (e) {
+    count('MailJobsDailyCountMissed', 1);
     console.error('mail job daily count not raised', JSON.stringify({ vault_id: vaultId, error: (e as Error).name }));
   }
 }

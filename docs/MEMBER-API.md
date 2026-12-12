@@ -47,7 +47,13 @@ changelog:
     `mail-jobs-stuck` fires when messages have been queued for 6 hours
     with none deleted, and `mail-jobs-retrying` looks at 20 minutes. The
     daily count is read last, after the member is read and the email
-    built. Each email has at
+    built; it adds what an older release kept under the day's key (`ids`,
+    `count`), its raise is sent once, and the late try is not held by it;
+    warnings in flight can pass it by one each (up to 8 that day). SES
+    sends use a new TLS connection each (no keep-alive). After an unknown
+    outcome, an email finished without a send of its own says
+    `delivery: "uncertain"` (`member.name_change_mail_uncertain` for a
+    name email), never a plain not mailed. Each email has at
     most two audit entries, never rewritten: one not mailed, keyed by its
     identity, and, if it is sent later, one that says mailed under its own
     key at the send time (`member.name_change_mailed` for a name email);
@@ -1872,7 +1878,11 @@ parent treats as done, and is not processed twice.
   Refusals are not emailed (the app shows them). An email is audited as
   `member.name_change_mailed`, or when not sent as `member.name_change_not_mailed` (`vault_id`,
   `seq`, `mailed: false`, `reason`: `no_member`, `no_address`,
-  `suppressed`, or in staging `rejected`), one entry per email: keyed by
+  `suppressed`, or in staging `rejected`), or, when an earlier send had
+  an unknown outcome and the email is then finished without a send of its
+  own (no member or address any more, or in staging a refusal), as
+  `member.name_change_mail_uncertain` (`delivery: "uncertain"`,
+  `unknown_outcomes`, `reason`, no `mailed`): it may have gone out. One entry per email: keyed by
   the email's identity (`user_guid`, `vault_id`, `seq`), whatever the
   number of messages or tries. If such an entry was written and the email
   is sent by a later try, a second entry `member.name_change_mailed`
@@ -3185,20 +3195,28 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   decision, 2026-10-03); since 2.15.0 only the sends SES accepted
   count. Before each send, under its claim,
   the worker reads the vault's count for the UTC day of the attempt
-  (the item `vault-alarm-mail#<vault_id>#<day>`, `sent_count`); at 4 or
-  more the alarm is audited, not mailed (`rate_limited`). After SES
-  accepts, one `ADD` raises the count by one. Nothing is reserved and
-  nothing given back: a refused send, or one whose outcome is unknown,
-  does not touch the count; a raise that fails is logged and leaves the
-  count one short. The count is read last (after the member is read and
+  (the item `vault-alarm-mail#<vault_id>#<day>`: `sent_count`, plus,
+  until the day rolls over, what an older release kept on it, the alarm
+  ids `ids` and a `count`); at 4 or more the alarm is audited, not
+  mailed (`rate_limited`). After SES accepts, one `ADD` raises the count
+  by one, sent once (no retry inside the SDK, which could count an
+  applied raise twice). Nothing is reserved and nothing given back: a
+  refused send, or one whose outcome is unknown, does not touch the
+  count; a raise that fails is logged, counted
+  (`MailJobsDailyCountMissed`) and leaves the count one short. The late
+  try after an unknown outcome is not held by the count: it is the same
+  email, not a new one. The count is read last (after the member is read and
   the email built, so a failed read counts nothing); a failed read of it
   fails the message, which is tried again. Accepted residual: warnings
   sent at the same time for one vault all read the count before any is
-  counted, so a fifth email can go out that day; a warning is never lost
+  counted, so the limit can be passed by one per warning in flight (up
+  to 8 that day with the worker's concurrency of 5); a warning is never lost
   or held back because of the count. A deletion notice is not counted.
 - **Audit:** `vault.alarm_email` (`vault_id`, `kind`, `alarm_id`,
   `mailed`; when not mailed, `reason`: `rate_limited`, `no_member`,
-  `suppressed` (RUNBOOK), or in staging `rejected`),
+  `suppressed` (RUNBOOK), or in staging `rejected`; after an unknown
+  outcome, an email finished without a send of its own has no `mailed`
+  but `delivery: "uncertain"` and `unknown_outcomes`, with its `reason`),
   written by the worker, at most two per email, never rewritten: a not
   mailed entry is keyed by the alarm's identity (`vault_id`, `alarm_id`)
   and its time is the alarm's own (the ULID's), not the time of the queue,
@@ -3231,7 +3249,8 @@ minutes held by this attempt; a record past its `expires_at` counts as
 absent, as the table's TTL deletes late), reads the member (consistent
 read, the address and the names only), builds the email, reads the
 vault's daily count of an alarm, sends with SES (no retry inside the
-SDK), records the accept and raises the count, writes the audit entry
+SDK, and a new TLS connection per send: no kept-alive one), records the
+accept and raises the count, writes the audit entry
 (one per email) and records the email `done` (30 days), only under its
 own claim. A record already `done` ends the message (a
 duplicate, or a suppression written by hand, RUNBOOK); one claimed by a
@@ -3249,7 +3268,10 @@ the claim stay until the lease ends and the next claim counts it once
 email and does not finish, audit or delete it: the message fails on to
 the DLQ, with the metric `MailJobsUnknownOutcome` and its alarm
 (RUNBOOK); its delivery is uncertain, and the operator checks the record,
-the audit log and SES before a redrive. A
+the audit log and SES before a redrive. An email finished without a send
+of its own after an unknown outcome (the member or address gone, or a
+staging refusal, at the late try) is recorded and audited with
+`delivery: "uncertain"` and `unknown_outcomes`, never a plain not mailed. A
 failed attempt backs the message off (1, 2, 4, 8, then 15 minutes);
 after 300 receives (about 3 days) it moves to `vettid-org-mail-jobs-dlq`
 (14 days from the message's first queue time) for an operator's

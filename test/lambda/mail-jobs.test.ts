@@ -20,6 +20,7 @@ import { ChangeMessageVisibilityCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { Call, ENDPOINT, LocalDdb, describeLocal, useLocal } from './ddb-local';
+import { checks } from '../../scripts/ops/mail-jobs-iam-check';
 
 useLocal();
 Object.assign(process.env, {
@@ -55,6 +56,15 @@ let log: jest.SpyInstance;
 let error: jest.SpyInstance;
 /** Every UpdateExpression DynamoDB Local evaluated in this file. */
 const evaluated = new Set<string>();
+/** Every DynamoDB call the worker made in this file: operation, table, key prefix, projected attributes. */
+const calls = new Set<string>();
+const OP = { get: 'GetItem', put: 'PutItem', update: 'UpdateItem', delete: 'DeleteItem', scan: 'Scan', query: 'Query' } as const;
+const TABLE: Record<string, string> = { rl: 'ratelimits', members: 'members', audit: 'audit' };
+const signature = (c: Call) => JSON.stringify([
+  OP[c.op], TABLE[c.table] ?? c.table,
+  c.table === 'rl' ? String(c.input.Key?.key ?? '').split('#')[0] : '',
+  c.input.ProjectionExpression ? String(c.input.ProjectionExpression).split(',').map((a: string) => a.trim()).map((a: string) => (a.startsWith('#') ? c.input.ExpressionAttributeNames[a] : a)).sort() : [],
+]);
 const named = (name: string, status?: number) => Object.assign(new Error('x'), { name, ...(status ? { $metadata: { httpStatusCode: status } } : {}) });
 const at = (op: Call['op'], table: string, what = '') => (c: Call) => c.op === op && c.table === table && JSON.stringify(c.input).includes(what);
 
@@ -73,6 +83,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
     const t = await db.create();
     Object.assign(process.env, { TABLE_MEMBERS: t.members, TABLE_AUDIT: t.audit, TABLE_RATELIMITS: t.rl });
     db.install(workerDdb);
+    db.install(worker.ddbOnce);
     jest.spyOn(Date, 'now').mockImplementation(() => now * 1000);
     log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -85,6 +96,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
   });
   afterEach(async () => {
     for (const e of db.evaluated) evaluated.add(e.update);
+    for (const c of db.calls) calls.add(signature(c));
     // Never logged: an address, a name, a body.
     expect(JSON.stringify([log.mock.calls, error.mock.calls])).not.toMatch(/m@x\.org|Grace|Hopper|Lovelace|enqueued_at/);
     jest.restoreAllMocks();
@@ -248,6 +260,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       expect(failed(await run(msg(alarm())))).toEqual([]);
       expect(await record()).toMatchObject({ state: 'done', mailed: true });
       expect(error).toHaveBeenCalledWith('mail job daily count not raised', expect.stringContaining('ProvisionedThroughputExceededException'));
+      expect(metric('MailJobsDailyCountMissed')).toEqual([1]);
       db.fail = () => false;
       await run(msg(alarm()));
       expect(await sentToday()).toBeUndefined();
@@ -257,6 +270,50 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       db.fail = at('update', 'rl', 'accepted_at = :at');
       expect(failed(await run(msg(alarm())))).toHaveLength(1);
       expect(await sentToday()).toBe(1);
+    });
+
+    test('the count is read strongly consistent', async () => {
+      await run(msg(alarm()));
+      const reads = db.calls.filter((c) => c.op === 'get' && c.table === 'rl' && String(c.input.Key.key).startsWith('vault-alarm-mail#'));
+      expect(reads).toHaveLength(1);
+      expect(reads[0].input.ConsistentRead).toBe(true);
+    });
+
+    test('an increment applied whose answer is lost is counted once: the ADD is sent by a client that tries once (a retrying client would count it twice)', async () => {
+      const isAdd = (i: any) => i.UpdateExpression === 'ADD #n :one SET #exp = if_not_exists(#exp, :exp)';
+      db.lostUnderRetry = isAdd;
+      expect(failed(await run(msg(alarm())))).toEqual([]);
+      expect(accepted).toBe(1);
+      expect(await sentToday()).toBe(1);
+      expect(await record()).toMatchObject({ state: 'done', mailed: true });
+      expect(error).toHaveBeenCalledWith('mail job daily count not raised', expect.stringContaining('TimeoutError'));
+      expect(metric('MailJobsDailyCountMissed')).toEqual([1]);
+      expect(await worker.ddbOnce.config.maxAttempts()).toBe(1);
+      // The same injection (one lost answer) through the worker's retrying client counts the one increment twice.
+      let once = 1;
+      db.lostUnderRetry = (i) => isAdd(i) && once-- > 0;
+      await workerDdb.send(new UpdateCommand({
+        TableName: process.env.TABLE_RATELIMITS, Key: { key: countKey(DAY + 86_400) },
+        UpdateExpression: 'ADD #n :one SET #exp = if_not_exists(#exp, :exp)', ExpressionAttributeNames: { '#n': 'sent_count', '#exp': 'expires_at' }, ExpressionAttributeValues: { ':one': 1, ':exp': 1 },
+      }));
+      expect(await sentToday(DAY + 86_400)).toBe(2);
+    });
+
+    test('rows an older release kept under the day\'s key count too: four alarm ids (`ids`) fill the day', async () => {
+      await db.seed('rl', { key: countKey(), ids: new Set(ULIDS.slice(0, 4).map((u) => `old-${u}`)), expires_at: DAY + 86_400 + 60 });
+      expect(failed(await run(msg(alarm({ alarm_id: ULIDS[4] }))))).toEqual([]);
+      expect(accepted).toBe(0);
+      expect(await record(`mail-sent#vault_alarm#${VID}#${ULIDS[4]}`)).toMatchObject({ state: 'done', mailed: false, reason: 'rate_limited' });
+    });
+
+    test('rows an older release kept under the day\'s key count too: ids, an older count and the worker\'s sent_count add up', async () => {
+      await db.seed('rl', { key: countKey(), ids: new Set(['x1', 'x2']), count: 1, expires_at: DAY + 86_400 + 60 });
+      expect(failed(await run(msg(alarm({ alarm_id: ULIDS[0] }))))).toEqual([]);
+      expect(accepted).toBe(1); // 3 before it
+      expect(await db.item('rl', countKey())).toMatchObject({ sent_count: 1, count: 1 });
+      expect(failed(await run(msg(alarm({ alarm_id: ULIDS[1] }))))).toEqual([]);
+      expect(accepted).toBe(1); // 2 + 1 + 1 = 4: the day is full
+      expect(await record(`mail-sent#vault_alarm#${VID}#${ULIDS[1]}`)).toMatchObject({ reason: 'rate_limited' });
     });
 
     test('a failed read of the count fails the message: retried, not sent, not rate limited', async () => {
@@ -521,6 +578,77 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       const handler = client.config.requestHandler as unknown as { config?: { httpsAgent?: unknown }; configProvider?: Promise<{ httpsAgent?: unknown }> };
       const config = handler.config ?? (await handler.configProvider);
       expect(config!.httpsAgent).toBeInstanceOf(SentPhaseAgent);
+      // No kept-alive connection: every send makes its own, so a failure before its handshake ended is provably not sent.
+      expect((config!.httpsAgent as { keepAlive?: boolean }).keepAlive).toBe(false);
+    });
+  });
+
+  describe('uncertainty is kept: after an unknown outcome', () => {
+    /** One unknown outcome, counted; then past the late-try wait. */
+    const toLateTry = async (body: unknown) => {
+      sesError = () => named('TimeoutError');
+      expect(failed(await run(msg(body)))).toHaveLength(1);
+      lapse();
+      expect(failed(await run(msg(body, 2)))).toHaveLength(1); // counted; waits
+      now += MAIL_JOBS_LATE_TRY_S;
+      sesError = () => null;
+    };
+    const uncertainAudit = (extra: Record<string, unknown>) => ({ vault_id: VID, kind: 'credential_clone', alarm_id: AID, delivery: 'uncertain', unknown_outcomes: 1, ...extra });
+
+    test('the late try is not held by the daily limit: the same email, not a new one', async () => {
+      await toLateTry(alarm());
+      await db.seed('rl', { key: countKey(), sent_count: MAX_MAILS_PER_DAY, expires_at: DAY + 86_400 + 60 });
+      const before = db.calls.length;
+      expect(failed(await run(msg(alarm(), 3)))).toEqual([]);
+      expect(accepted).toBe(1);
+      expect(await record()).toMatchObject({ state: 'done', mailed: true });
+      expect(db.calls.slice(before).filter((c) => c.op === 'get' && c.table === 'rl' && String(c.input.Key.key).startsWith('vault-alarm-mail#'))).toHaveLength(0);
+    });
+
+    test('a member gone at the late try: the record and audit say delivery uncertain, never a plain not mailed', async () => {
+      await toLateTry(alarm());
+      await db.remove('members', 'g1');
+      expect(failed(await run(msg(alarm(), 3)))).toEqual([]);
+      const rec = await record();
+      expect(rec).toMatchObject({ state: 'done', delivery: 'uncertain', unknown_outcomes: 1, reason: 'no_member' });
+      expect(rec).not.toHaveProperty('mailed');
+      expect((await audits('vault.alarm_email')).map((a) => a.detail)).toEqual([uncertainAudit({ reason: 'no_member' })]);
+    });
+
+    test('an address gone at the late try (a name email): uncertain, under its own audit action', async () => {
+      await toLateTry(change());
+      await db.seed('members', { user_guid: 'g1', first_name: 'Grace', last_name: 'Hopper', name_change_applied: { vault_id: VID, seq: 1, first_name: 'Ada', last_name: 'Lovelace' } });
+      expect(failed(await run(msg(change(), 3)))).toEqual([]);
+      const rec = await record(`mail-sent#name_change#g1#${VID}#1`);
+      expect(rec).toMatchObject({ state: 'done', delivery: 'uncertain', unknown_outcomes: 1, reason: 'no_address' });
+      expect(rec).not.toHaveProperty('mailed');
+      expect(await audits('member.name_change_not_mailed')).toEqual([]);
+      expect((await audits('member.name_change_mail_uncertain')).map((a) => a.detail)).toEqual([{ vault_id: VID, seq: 1, delivery: 'uncertain', unknown_outcomes: 1, reason: 'no_address' }]);
+    });
+
+    test('a staging refusal at the late try: uncertain (the first send may have gone out), with the refusal', async () => {
+      process.env.MAIL_REFUSED_GIVE_UP = '1';
+      await toLateTry(alarm());
+      sesError = () => named('MessageRejected', 400);
+      expect(failed(await run(msg(alarm(), 3)))).toEqual([]);
+      const rec = await record();
+      expect(rec).toMatchObject({ state: 'done', delivery: 'uncertain', unknown_outcomes: 1, reason: 'rejected', error: 'MessageRejected' });
+      expect(rec).not.toHaveProperty('mailed');
+      expect((await audits('vault.alarm_email')).map((a) => a.detail)).toEqual([uncertainAudit({ reason: 'rejected', error: 'MessageRejected' })]);
+    });
+
+    test('a refusal recorded at the late try whose finish failed: the next delivery still says uncertain', async () => {
+      process.env.MAIL_REFUSED_GIVE_UP = '1';
+      await toLateTry(alarm());
+      sesError = () => named('MessageRejected', 400);
+      db.fail = at('update', 'rl', 'SET #s = :done');
+      expect(failed(await run(msg(alarm(), 3)))).toHaveLength(1);
+      db.fail = () => false;
+      expect(await record()).toMatchObject({ refused: 'MessageRejected', unknown_count: 1 });
+      lapse();
+      expect(failed(await run(msg(alarm(), 4)))).toEqual([]);
+      expect(await record()).toMatchObject({ state: 'done', delivery: 'uncertain', unknown_outcomes: 1, reason: 'rejected' });
+      expect(accepted).toBe(0);
     });
   });
 
@@ -794,7 +922,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
   describe('every UpdateExpression of the worker ran against DynamoDB Local', () => {
     const EXPECTED = [
       'SET #s = :sending, lease_until = :lease, #by = :me, expires_at = :exp',
-      'SET #s = :sending, lease_until = :lease, #by = :me, expires_at = :exp REMOVE mailed, done_at, #reason, #err, audited, unknown_count, unknown_at, attempt_by, accepted_at, refused',
+      'SET #s = :sending, lease_until = :lease, #by = :me, expires_at = :exp REMOVE mailed, done_at, #reason, #err, audited, unknown_count, unknown_at, attempt_by, accepted_at, refused, #dl, unknown_outcomes',
       'ADD unknown_count :one SET unknown_at = :now REMOVE attempt_by',
       'SET attempt_by = :me',
       'SET mailed = :t, accepted_at = :at REMOVE attempt_by',
@@ -802,6 +930,8 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       'SET #s = :done, mailed = :mailed, done_at = :at, expires_at = :exp REMOVE lease_until, attempt_by',
       'SET #s = :done, mailed = :mailed, done_at = :at, #reason = :reason, expires_at = :exp REMOVE lease_until, attempt_by',
       'SET #s = :done, mailed = :mailed, done_at = :at, #reason = :reason, #err = :error, expires_at = :exp REMOVE lease_until, attempt_by',
+      'SET #s = :done, #dl = :uncertain, unknown_outcomes = :n, done_at = :at, #reason = :reason, expires_at = :exp REMOVE lease_until, attempt_by',
+      'SET #s = :done, #dl = :uncertain, unknown_outcomes = :n, done_at = :at, #reason = :reason, #err = :error, expires_at = :exp REMOVE lease_until, attempt_by',
       'SET audited = :t',
       'SET lease_until = :zero REMOVE attempt_by',
       'ADD #n :one SET #exp = if_not_exists(#exp, :exp)',
@@ -813,9 +943,23 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
 
     test('the worker has as many update calls as this list accounts for', () => {
       const src = readFileSync(join(__dirname, '../../lambda/jobs/mail-jobs.ts'), 'utf8');
-      // claim, reclaim, count, marker, settle (accept, refusal), done (3 forms), audited, release, daily count
+      // claim, reclaim, count, marker, settle (accept, refusal), done (5 forms), audited, release, daily count
       expect(src.match(/UpdateExpression:/g)).toHaveLength(9);
       expect(src.match(/return settle\(key, me, '/g)).toHaveLength(2);
+    });
+
+    test('every DynamoDB call the worker made has an allowed check in scripts/ops/mail-jobs-iam-check.ts (operation, table, key prefix, attributes)', () => {
+      const allowed = checks('prod', '123456789012').filter((c) => c.expect === 'allowed');
+      expect(calls.size).toBeGreaterThan(5);
+      for (const sig of calls) {
+        const [op, tbl, prefix, attrs] = JSON.parse(sig) as [string, string, string, string[]];
+        const match = allowed.filter((c) => c.action === `dynamodb:${op}` && c.resource.endsWith(`:table/vettid-org-${tbl}`)).find((c) => {
+          const keys = c.context.find((e) => e.ContextKeyName === 'dynamodb:LeadingKeys')?.ContextKeyValues ?? [];
+          const named = c.context.find((e) => e.ContextKeyName === 'dynamodb:Attributes')?.ContextKeyValues;
+          return (!prefix || keys.some((k) => k.split('#')[0] === prefix)) && (!named || attrs.every((a) => named.includes(a)));
+        });
+        expect({ call: sig, checked: !!match }).toEqual({ call: sig, checked: true });
+      }
     });
 
     test('DynamoDB Local refuses a reserved word left unaliased (the bug class this guards against)', async () => {

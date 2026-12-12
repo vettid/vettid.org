@@ -24,6 +24,8 @@ test.each([
   ['refused', 'a refused connection', true],
   ['corrupt_answer', 'a TLS error while the answer is read (a corrupt record after the request was written)', false],
   ['reset_after_write', 'a reset after the request was written', false],
+  ['reused_then_hung_up', 'a kept-alive socket reused from the free list, the request read and then hung up on', false],
+  ['queued_then_hung_up', 'a request queued behind another (maxSockets 1) that got the freed socket, read and hung up on', false],
 ])('%s: %s; not sent: %s', (name, _what, want) => {
   expect(seen[name]).not.toBeNull();
   expect(seen[name]!.notSent).toBe(want);

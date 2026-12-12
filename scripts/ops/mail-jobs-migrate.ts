@@ -15,7 +15,10 @@
  *          (mailed, not mailed, suppressed) and an owed entry's own `done`.
  *          An email that went out, or was suppressed, is not sent or queued
  *          again; each gets the full 30 days from now, and an outcome with
- *          no audit entry gets one (an idempotent key, no email);
+ *          no audit entry gets one (an idempotent key, no email). An
+ *          outcome whose carry or audit failed is counted failed; its owed
+ *          entry stays as it is (member, kind) and is not queued, so a
+ *          rerun finishes it;
  *       2. every alarm the item `vault-alarm-owed` still holds, that no
  *          outcome covers, is queued; each entry that was carried over
  *          (recorded or queued) is removed from the item, only if it is
@@ -135,6 +138,8 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
 
   // 1. The old outcomes: every `vault-alarm-sent#` record, whether or not an alarm is still owed.
   const covered = new Set<string>();
+  /** Old outcomes whose carry or audit failed: their owed entries stay, whole, and are not queued (a rerun finishes them). */
+  const notCarried = new Set<string>();
   let start: Record<string, unknown> | undefined;
   do {
     const page: ScanCommandOutput = await ddb.send(new ScanCommand({
@@ -153,6 +158,7 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
         covered.add(`${vaultId}#${alarmId}`);
         if (apply) r.records.written++;
       } else {
+        notCarried.add(`${vaultId}#${alarmId}`);
         r.records.failed++;
       }
     }
@@ -170,6 +176,10 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
       || (guid !== undefined && (typeof guid !== 'string' || !GUID_RE.test(guid)))) {
       console.error('owed entry not readable', JSON.stringify({ entry: entry.slice(0, 80) }));
       r.alarms.failed++;
+      continue;
+    }
+    if (notCarried.has(`${vaultId}#${alarmId}`)) {
+      r.alarms.failed++; // its old outcome is not carried over yet: never queued (it may have gone out), not removed
       continue;
     }
     // An outcome the old writer knew: the old record's (above, audited there with this entry's member and kind), or the entry's own.

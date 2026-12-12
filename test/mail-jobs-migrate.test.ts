@@ -144,6 +144,27 @@ test('an outcome whose audit cannot be written is not removed from the owed item
   expect(db.item('rl', OWED_KEY)![`${V1}#${A3}`]).toBeDefined();
 });
 
+test('an old outcome whose audit failed is tracked as failed: its owed entry stays whole and is not queued; a rerun finishes it with the known member and kind', async () => {
+  const seeded = structuredClone(db.item('rl', OWED_KEY)![`${V1}#${A1}`]);
+  let fails = 1;
+  db.fail = (c) => c.op === 'put' && c.table === 'audit' && JSON.stringify(c.input).includes(V1) && JSON.stringify(c.input).includes(A1) && fails-- > 0;
+  const r = await migrate(true);
+  expect(r.records.failed).toBe(1);
+  expect(r.alarms.failed).toBe(1);
+  // Mailed before the deploy: never queued, even with its audit missing.
+  expect(queued.filter((m) => m.vault_id === V1 && m.alarm_id === A1)).toEqual([]);
+  expect(db.item('rl', OWED_KEY)![`${V1}#${A1}`]).toEqual(seeded);
+  expect(error).toHaveBeenCalledWith('outcome not audited', expect.stringContaining(A1));
+  const again = await migrate(true);
+  expect(again.records.failed).toBe(0);
+  expect(again.alarms.failed).toBe(0);
+  expect(queued.filter((m) => m.vault_id === V1 && m.alarm_id === A1)).toEqual([]);
+  expect(db.item('rl', OWED_KEY)![`${V1}#${A1}`]).toBeUndefined();
+  const entry = [...db.tables.get('audit')!.values()].find((a) => a.action === 'vault.alarm_email' && a.detail.alarm_id === A1 && a.detail.vault_id === V1)!;
+  expect(entry).toMatchObject({ subject: 'g1', detail: { kind: 'credential_clone', mailed: true } });
+  expect(record(V1, A1)).toMatchObject({ state: 'done', mailed: true, audited: true });
+});
+
 test('a record the worker has already written is not touched', async () => {
   db.seed('rl', { key: `mail-sent#vault_alarm#${V1}#${A1}`, state: 'done', mailed: false, reason: 'suppressed', audited: true });
   await migrate(true);

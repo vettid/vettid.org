@@ -11,9 +11,11 @@
  *   DYNAMODB_LOCAL_ENDPOINT=http://127.0.0.1:8000 npx jest --maxWorkers=2 test/lambda/mail-jobs.test.ts
  *   podman stop ddb-local
  *
- * Without DYNAMODB_LOCAL_ENDPOINT these suites are skipped, with a warning;
- * in CI (`CI` set) a missing endpoint fails the run instead. CI runs the
- * same image as a service container (.github/workflows/ci.yml).
+ * Without DYNAMODB_LOCAL_ENDPOINT these suites fail, locally as in CI, so
+ * they are never skipped without notice. To skip them on purpose (no
+ * container at hand), set MAIL_JOBS_SKIP_DDB_LOCAL=1: they are then skipped
+ * with a warning. CI runs the same image as a service container
+ * (.github/workflows/ci.yml) and never sets it.
  *
  * `LocalDdb` wraps the code's own DocumentClient: each call is logged and
  * goes to DynamoDB Local, except where a test injects what DynamoDB Local
@@ -25,8 +27,9 @@ import { CreateTableCommand, DeleteTableCommand, DynamoDBClient, type CreateTabl
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 
 export const ENDPOINT = process.env.DYNAMODB_LOCAL_ENDPOINT;
-if (!ENDPOINT && process.env.CI) throw new Error('DYNAMODB_LOCAL_ENDPOINT is not set: CI runs these tests against DynamoDB Local');
-if (!ENDPOINT) console.warn('DYNAMODB_LOCAL_ENDPOINT not set: the DynamoDB Local suites are skipped (test/lambda/ddb-local.ts says how to run them)');
+const SKIP = process.env.MAIL_JOBS_SKIP_DDB_LOCAL === '1' && !process.env.CI;
+if (!ENDPOINT && !SKIP) throw new Error('DYNAMODB_LOCAL_ENDPOINT is not set: these tests run against DynamoDB Local (test/lambda/ddb-local.ts says how; MAIL_JOBS_SKIP_DDB_LOCAL=1 skips them)');
+if (!ENDPOINT) console.warn('MAIL_JOBS_SKIP_DDB_LOCAL=1: the DynamoDB Local suites are skipped');
 
 /** `describe`, or `describe.skip` without DynamoDB Local. */
 export const describeLocal: jest.Describe = ENDPOINT ? describe : describe.skip;
@@ -63,6 +66,12 @@ export class LocalDdb {
   fail: (c: Call) => boolean = () => false;
   /** Return true for a call whose write happens and whose answer is lost (it throws after). */
   lostResponse: (c: Call) => boolean = () => false;
+  /**
+   * Return true for a request whose write happens and whose answer is lost
+   * under the SDK's own retry (a retryable TimeoutError inside its retry
+   * loop): a client that retries sends it again. Gets the request's input.
+   */
+  lostUnderRetry: (input: any) => boolean = () => false;
   /** Return true for a call the SDK sends twice (an answer lost, then a retry): the second answer counts. */
   repeat: (c: Call) => boolean = () => false;
   /** Runs before a call is sent (a concurrent writer); a promise it returns is awaited first. */
@@ -117,8 +126,17 @@ export class LocalDdb {
   }
 
   /** Routes `client.send` through this: logged, injected failures, then DynamoDB Local. */
-  install(client: { send: (...a: any[]) => Promise<any> }): void {
+  install(client: { send: (...a: any[]) => Promise<any>; middlewareStack?: any }): void {
     const real = client.send.bind(client);
+    if (client.middlewareStack) {
+      // Inside the SDK's retry loop (the deserialize step): the write is done, then its answer is lost.
+      client.middlewareStack.remove('localDdbLostUnderRetry');
+      client.middlewareStack.add((next: any) => async (args: any) => {
+        const out = await next(args);
+        if (this.lostUnderRetry(args.input)) throw Object.assign(new Error('answer lost'), { name: 'TimeoutError' });
+        return out;
+      }, { step: 'deserialize', name: 'localDdbLostUnderRetry' });
+    }
     client.send = async (cmd: any, opts?: any) => {
       const op = [...OPS].find(([C]) => cmd instanceof (C as any))?.[1];
       const c: Call = { op: op ?? 'get', table: this.logical(cmd.input.TableName), input: cmd.input, opts };

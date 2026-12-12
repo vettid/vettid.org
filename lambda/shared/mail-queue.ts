@@ -46,8 +46,11 @@ export const MEMBER_FIELDS = 'email, first_name, last_name, name_change_applied'
 
 /**
  * Alarm emails a vault gets per UTC day (vault_deleted notices are not
- * counted): the sends SES accepted. Warnings sent at once for one vault may
- * pass it by the ones in flight (a fifth can go out).
+ * counted): the sends SES accepted, plus what an older release kept under
+ * the same key that day. Warnings sent at once for one vault may pass it by
+ * one per warning in flight (up to 8 that day with the worker's concurrency
+ * of 5). The late try after an unknown outcome is not held by it (the same
+ * email).
  */
 export const MAX_MAILS_PER_DAY = 4;
 

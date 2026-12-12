@@ -1,6 +1,7 @@
 import { Agent as HttpsAgent } from 'node:https';
 import type { ClientRequest } from 'node:http';
 import type { Socket } from 'node:net';
+import type { TLSSocket } from 'node:tls';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { env, ses } from './aws';
 
@@ -73,7 +74,8 @@ export function notSent(e: unknown, status: unknown): boolean {
  * An https agent that marks each request's error with whether the request
  * may have been written (`requestWritten`): false while the TLS connection
  * is not yet established (no request byte can leave before the handshake
- * ends), true from then on, and for a reused (kept-alive) connection. Its
+ * ends), true from then on, and for a connection that was already
+ * established when the request got it (a kept-alive one). Its
  * listener is the request's first, so the mark is on the error before the
  * SDK sees it.
  */
@@ -81,7 +83,8 @@ export class SentPhaseAgent extends HttpsAgent {
   addRequest(req: ClientRequest, options: unknown): void {
     let established = false;
     req.on('socket', (s: Socket) => {
-      if (req.reusedSocket) established = true;
+      // A socket from the agent's free list (also one a queued request gets when another request frees it) has finished its handshake already.
+      if (req.reusedSocket || (s as TLSSocket & { secureConnecting?: boolean }).secureConnecting === false) established = true;
       else s.once('secureConnect', () => { established = true; });
     });
     req.on('error', (err: unknown) => {
