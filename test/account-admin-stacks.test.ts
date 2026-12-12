@@ -124,6 +124,20 @@ describe('VettidOrgDataStack', () => {
     });
   });
 
+  test('members: the sparse notice index (a changed name\'s email not queued yet): keys only, one small partition, newest changes last', () => {
+    t.hasResourceProperties('AWS::DynamoDB::GlobalTable', {
+      TableName: 'vettid-org-members',
+      GlobalSecondaryIndexes: Match.arrayWith([
+        Match.objectLike({
+          IndexName: 'notice-index',
+          KeySchema: [{ AttributeName: 'name_notice_pending', KeyType: 'HASH' }, { AttributeName: 'name_notice_at', KeyType: 'RANGE' }],
+          Projection: { ProjectionType: 'KEYS_ONLY' },
+        }),
+      ]),
+      AttributeDefinitions: Match.arrayWith([{ AttributeName: 'name_notice_at', AttributeType: 'N' }]),
+    });
+  });
+
   test('magic links and rate limits expire via TTL', () => {
     for (const name of ['vettid-org-magic-links', 'vettid-org-ratelimits']) {
       t.hasResourceProperties('AWS::DynamoDB::GlobalTable', {
@@ -516,7 +530,7 @@ describe('VettidOrgMemberApiStack', () => {
     // The alarms' hand-off keeps nothing there: the worker claims, counts and records (docs/MAIL-JOBS-QUEUE.md).
     expect(on('VaultAlarmMailer')).toEqual([]);
     expect(on('MailJobsWorker')).toEqual([
-      [['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'], ['mail-sent#*']],
+      [['dynamodb:GetItem', 'dynamodb:UpdateItem'], ['mail-sent#*']],
       [['dynamodb:UpdateItem'], ['vault-alarm-mail#*']],
     ]);
     expect(on('VaultNamesJob')).toEqual([[['dynamodb:PutItem', 'dynamodb:DeleteItem'], ['vault-name-lock#*']]]);
@@ -953,7 +967,11 @@ describe('VettidOrgMemberApiStack', () => {
       expect(vaultWrites[0].Condition['ForAllValues:StringEquals']['dynamodb:Attributes']).toEqual(['vault_id', 'name_change', 'name_change_pending', 'name_change_result']);
       const memberWrites = own.filter((s: any) => str(s.Action).includes('UpdateItem') && str(s.Resource).includes('table/vettid-org-members'));
       expect(memberWrites).toHaveLength(1);
-      expect(memberWrites[0].Condition['ForAllValues:StringEquals']['dynamodb:Attributes']).toEqual(['user_guid', 'first_name', 'last_name', 'name_changed_at', 'name_change_applied', 'updated_at']);
+      expect(memberWrites[0].Condition['ForAllValues:StringEquals']['dynamodb:Attributes']).toEqual(['user_guid', 'first_name', 'last_name', 'name_changed_at', 'name_change_applied', 'name_notice_pending', 'name_notice_at', 'updated_at']);
+      // The check's own source of pending notices: a Query of the members' sparse index, its one partition, nothing else of the table.
+      const index = own.filter((s: any) => str(s.Action).includes('dynamodb:Query') && str(s.Resource).includes('table/vettid-org-members'));
+      expect(index).toHaveLength(1);
+      expect(index[0].Condition['ForAllValues:StringLike']['dynamodb:LeadingKeys']).toEqual(['y']);
       // Nothing else: no vault queue sends (account-push sends; its event source only reports to the failure queue), no deletes, no other table writes.
       const queues = own.filter((s: any) => str(s.Action).includes('sqs:'));
       expect(queues.map((s: any) => s.Resource)).toEqual([
@@ -983,7 +1001,16 @@ describe('VettidOrgMemberApiStack', () => {
         expect(vars.MAIL_QUEUE_URL).toEqual({ Ref: expect.stringMatching(/^MailJobs[0-9A-F]{8}$/) });
       }
       const worker = Object.values<any>(t.findResources('AWS::IAM::Policy')).find((p) => str(p.Properties.Roles).includes('MailJobsWorker'))!;
-      expect(worker.Properties.PolicyDocument.Statement.some((s: any) => str(s.Action).includes('ses:SendEmail'))).toBe(true);
+      const sends = worker.Properties.PolicyDocument.Statement.filter((s: any) => str(s.Action).includes('ses:SendEmail'));
+      // Mail from the configured sender only (a stage in the SES sandbox also names the recipients' identities, so only the From condition narrows there).
+      expect(sends).toHaveLength(1);
+      expect(sends[0].Condition).toEqual({ StringEquals: { 'ses:FromAddress': 'no-reply@vettid.org' } });
+      expect(str(sends[0].Resource)).toContain(':identity/vettid.org');
+      // The member row: the address and the names, nothing else; the ratelimits rights are reads and updates of the worker's own keys.
+      const members = worker.Properties.PolicyDocument.Statement.filter((s: any) => str(s.Resource).includes('table/vettid-org-members'));
+      expect(members.map((s: any) => [s.Action, s.Condition['ForAllValues:StringEquals']['dynamodb:Attributes']])).toEqual([['dynamodb:GetItem', ['email', 'first_name', 'last_name', 'name_change_applied']]]);
+      const audit = worker.Properties.PolicyDocument.Statement.filter((s: any) => str(s.Resource).includes('table/vettid-org-audit'));
+      expect(audit.map((s: any) => s.Action)).toEqual(['dynamodb:PutItem']);
     });
 
     test('vault rows are deleted only by the cleanup job and the deletion notice (§12.5)', () => {
