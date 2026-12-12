@@ -255,7 +255,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       expect(await record(`mail-sent#vault_alarm#${VID}#01JABCDEFGHJKMNPQRSTVWXYZ6`)).toMatchObject({ reason: 'rate_limited' });
     });
 
-    test('a count that cannot be raised does not hold the email back: it is done, the count stays one short, and nothing counts it again', async () => {
+    test('an unconfirmed count increment does not hold the email back: it is done, the count may stay one short, and nothing counts it again', async () => {
       db.fail = at('update', 'rl', 'vault-alarm-mail#');
       expect(failed(await run(msg(alarm())))).toEqual([]);
       expect(await record()).toMatchObject({ state: 'done', mailed: true });

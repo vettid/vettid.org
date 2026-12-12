@@ -13,7 +13,12 @@ changelog:
     suppressed). `MailJobsLateTryPending` is emitted where the 3-hour wait
     is decided, so a count whose answer was lost still alerts. The
     `mail-jobs-daily-count-missed` text: the increment is unconfirmed, and
-    an extra email that day is possible, not certain. No route changes.
+    an extra email that day is possible, not certain. Its log line is now
+    "mail job daily count unconfirmed" (was "mail job daily count not
+    raised"). The staging migration writes a carried suppression's audit
+    entry under `…#suppressed` too (the worker's key choice), and leaves a
+    record already in the worker's format (a suppression by hand,
+    `suppressed: true`) to the worker. No route changes.
   - 2.15.0 (2026-12-11; with the code; docs/MAIL-JOBS-QUEUE.md): the
     vault warning emails (a copied credential, a deleted vault, a changed
     name) go through a queue. The `vault-alarms` and `vault-names` jobs no
@@ -68,7 +73,9 @@ changelog:
     (`…#uncertain`). A suppression by hand updates the record (`suppressed`)
     and keeps its delivery history; its audit says the delivery as it
     stands. Alarms `mail-jobs-late-try-pending` (the first unknown outcome:
-    the late try is pending) and `mail-jobs-daily-count-missed`. Each
+    the late try is pending; since 2.15.1 emitted where the wait is
+    decided) and `mail-jobs-daily-count-missed` (2.15.1: the increment is
+    unconfirmed). The audit keys of a suppression are 2.15.1's. Each
     decision about an email has one audit entry, under its own key, written
     once, never rewritten: not mailed (keyed by its identity), uncertain
     (`#uncertain`), suppressed (`#suppressed`), mailed (`#mailed`, at the

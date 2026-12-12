@@ -329,7 +329,7 @@ job below.
   connecting, the SDK's connection timeout) is not an unknown outcome: it
   is retried with the backoff. The daily limit of 4 alarm emails per vault
   counts the sends SES accepted: warnings sent at once for one vault can
-  pass it by one per warning in flight (up to 8 that day: 3 already sent plus 5 in flight) (the accepted cost of keeping no reservations); a
+  pass it (up to 8 that day: 3 already sent plus 5 in flight) (the accepted cost of keeping no reservations); a
   warning is never held back by the count's bookkeeping. An accepted email whose audit or record could not be written
   is never sent again: a later delivery finishes the audit and record. An
   email has one audit entry per decision, each key written once: not

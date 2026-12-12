@@ -496,7 +496,11 @@ Production has no vaults yet. On staging, at deploy:
   the worker has no record. An alarm that was mailed or suppressed before
   is therefore not queued, nor mailed, again. An old outcome whose carry
   or audit failed is counted failed: its owed entry stays whole (member,
-  kind) and is not queued, and a rerun finishes it. Its dry run (the default)
+  kind) and is not queued, and a rerun finishes it. Where the worker's
+  record is already there in its own format (its outcome, or a
+  suppression by hand with `suppressed: true`), the migration writes no
+  audit entry and leaves it to the worker, which audits it by its own
+  rules (`#suppressed`, with the delivery as it stands). Its dry run (the default)
   writes nothing at all, however often it runs;
 - then it queues one message per owed alarm no outcome covers, and removes
   only the entries it migrated (carried over or queued), each conditional

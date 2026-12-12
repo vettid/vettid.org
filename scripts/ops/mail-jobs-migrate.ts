@@ -18,7 +18,9 @@
  *          no audit entry gets one (an idempotent key, no email). An
  *          outcome whose carry or audit failed is counted failed; its owed
  *          entry stays as it is (member, kind) and is not queued, so a
- *          rerun finishes it;
+ *          rerun finishes it. A worker's record already there in its own
+ *          format (its outcome, a suppression by hand) is left to the
+ *          worker, which audits it by its own rules;
  *       2. every alarm the item `vault-alarm-owed` still holds, that no
  *          outcome covers, is queued; each entry that was carried over
  *          (recorded or queued) is removed from the item, only if it is
@@ -84,6 +86,9 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
     try {
       const rec = (await ddb.send(new GetCommand({ TableName: rl, Key: { key }, ConsistentRead: true }))).Item;
       if (!rec || rec.state !== 'done' || rec.audited === true) return true;
+      // Only a record this migration wrote (`migrated`): one in the worker's own format (its own outcome, a suppression by hand
+      // with `suppressed: true`) is the worker's to audit, by its rules (`#suppressed`, with the delivery as it stands).
+      if (rec.migrated !== true) return true;
       const m: MailMessage = { v: 1, type: 'vault_alarm', vault_id: vaultId, ...(guid ? { user_guid: guid } : {}), kind: known.kind ?? 'unknown', alarm_id: alarmId, at: null, enqueued_at: new Date().toISOString() };
       const mailed = rec.mailed === true;
       await audit('system', 'vault.alarm_email', guid ?? '', {
