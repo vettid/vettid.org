@@ -461,7 +461,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       expect(failed(await run(msg(alarm())))).toEqual([]);
       expect(failed(await run(msg(alarm())))).toEqual([]);
       expect(accepted).toBe(0);
-      expect((await audits('vault.alarm_email')).map((a) => [a.ts_id, a.detail.reason])).toEqual([[`${AUDIT_AT}#mail#vault_alarm#${VID}#${AID}`, 'suppressed']]);
+      expect((await audits('vault.alarm_email')).map((a) => [a.ts_id, a.detail.reason])).toEqual([[`${AUDIT_AT}#mail#vault_alarm#${VID}#${AID}#suppressed`, 'suppressed']]);
       expect(await record()).toMatchObject({ audited: true });
       expect(db.calls.filter((c) => c.op === 'put' && c.table === 'audit')).toHaveLength(1); // not even tried again
     });
@@ -493,7 +493,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       expect(await record()).toMatchObject({ state: 'done', suppressed: true, unknown_count: 2, unknown_at: expect.any(Number) });
       expect(failed(await run(msg(alarm(), 5)))).toEqual([]);
       const entries = await audits('vault.alarm_email');
-      expect(entries.map((a) => [a.ts_id, a.detail])).toEqual([[`${AUDIT_AT}#mail#vault_alarm#${VID}#${AID}#uncertain`, { vault_id: VID, kind: 'credential_clone', alarm_id: AID, delivery: 'uncertain', unknown_outcomes: 2, reason: 'suppressed' }]]);
+      expect(entries.map((a) => [a.ts_id, a.detail])).toEqual([[`${AUDIT_AT}#mail#vault_alarm#${VID}#${AID}#suppressed`, { vault_id: VID, kind: 'credential_clone', alarm_id: AID, delivery: 'uncertain', unknown_outcomes: 2, reason: 'suppressed' }]]);
       expect(entries[0].detail).not.toHaveProperty('mailed');
     });
 
@@ -511,6 +511,33 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       await suppress(`mail-sent#vault_alarm#${VID}#${AID}`);
       expect(failed(await run(msg(alarm())))).toEqual([]);
       expect((await audits('vault.alarm_email')).map((a) => a.detail)).toEqual([{ vault_id: VID, kind: 'credential_clone', alarm_id: AID, mailed: false, reason: 'suppressed' }]);
+    });
+
+    test('a rate_limited audit written, its finish failed, then suppressed: the redelivery writes the suppression\'s own entry', async () => {
+      await db.seed('rl', { key: countKey(), sent_count: MAX_MAILS_PER_DAY, expires_at: DAY + 86_400 + 60 });
+      db.fail = at('update', 'rl', 'SET #s = :done');
+      expect(failed(await run(msg(alarm())))).toHaveLength(1); // audited rate_limited; the record not finished
+      db.fail = () => false;
+      lapse();
+      await suppress(`mail-sent#vault_alarm#${VID}#${AID}`);
+      expect(failed(await run(msg(alarm(), 2)))).toEqual([]);
+      expect((await audits('vault.alarm_email')).map((a) => [a.ts_id, a.detail.reason])).toEqual([
+        [`${AUDIT_AT}#mail#vault_alarm#${VID}#${AID}`, 'rate_limited'],
+        [`${AUDIT_AT}#mail#vault_alarm#${VID}#${AID}#suppressed`, 'suppressed'],
+      ]);
+      expect(await record()).toMatchObject({ state: 'done', suppressed: true, audited: true });
+      expect(accepted).toBe(0);
+    });
+
+    test('marked audited only once its entry is written: a failed audit write leaves it to the next delivery', async () => {
+      await suppress(`mail-sent#vault_alarm#${VID}#${AID}`);
+      db.fail = at('put', 'audit');
+      expect(failed(await run(msg(alarm())))).toHaveLength(1);
+      expect(await record()).not.toHaveProperty('audited');
+      db.fail = () => false;
+      expect(failed(await run(msg(alarm(), 2)))).toEqual([]);
+      expect(await record()).toMatchObject({ audited: true });
+      expect((await audits('vault.alarm_email')).map((a) => a.detail.reason)).toEqual(['suppressed']);
     });
   });
 
@@ -809,8 +836,12 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       expect(failed(await run(msg(alarm(), 2)))).toHaveLength(1); // the write happened, its answer was lost
       db.lostResponse = () => false;
       expect((await record())!.unknown_count).toBe(1);
+      expect(metric('MailJobsLateTryPending')).toEqual([]);
+      lapse();
+      expect(failed(await run(msg(alarm(), 3)))).toHaveLength(1); // the next delivery meets the wait: the alert, though nothing was counted now
+      expect(metric('MailJobsLateTryPending')).toEqual([1]);
       now += MAIL_JOBS_LATE_TRY_S;
-      expect(failed(await run(msg(alarm(), 3)))).toEqual([]);
+      expect(failed(await run(msg(alarm(), 4)))).toEqual([]);
       expect((await record())!.unknown_count).toBe(1); // sent once more, counted once
       expect(accepted).toBe(1);
     });
@@ -823,6 +854,7 @@ describeLocal('the mail-jobs worker, against DynamoDB Local', () => {
       expect(failed(await run(msg(alarm(), 2)))).toHaveLength(1);
       expect(visibility().at(-1)).toBe(MAIL_JOBS_LATE_TRY_S); // the wait, from the time the record has
       expect((await record())!.unknown_count).toBe(1);
+      expect(metric('MailJobsLateTryPending')).toEqual([1]); // decided at the wait, not at the count write (its repeat was refused)
     });
 
     test('an attempt that died before it could write anything after its send is still counted (its marker was written first)', async () => {

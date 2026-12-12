@@ -210,8 +210,8 @@ The worker, per message:
    A staging refusal (section 5) is recorded the same way first (`refused`,
    the marker removed), then audited: a retry after an audit outage only
    finishes the audit, and no unknown outcome is counted.
-6. **Audit**, at most two entries per email, never rewritten (the table is
-   append-only). A not-mailed entry has `ts_id` `<time>#mail#<kind>#<id>`,
+6. **Audit**, one entry per decision about the email, each under its own
+   key and written once, never rewritten (the table is append-only). A not-mailed entry has `ts_id` `<time>#mail#<kind>#<id>`,
    the time being the email's own (the alarm's ULID time; the change's
    time), never the queue's. A mailed entry has `ts_id`
    `<send time>#mail#<kind>#<id>#mailed`: when an email was audited as not
@@ -220,8 +220,18 @@ The worker, per message:
    has its own key, `<time>#mail#<kind>#<id>#uncertain`, at the email's own
    time: it never meets an earlier not-mailed entry of the same email (a
    `rate_limited` one written before the send whose outcome was unknown).
-   An uncertain entry and a mailed one both end the email, so there are
-   still at most two.
+   A suppression by hand (RUNBOOK) has its own key too,
+   `<time>#mail#<kind>#<id>#suppressed`. A decision whose audit entry was
+   written but whose record could not be finished can be followed by
+   another, so the history that can happen is, in this order and each at
+   most once: a not-mailed entry (`rate_limited`, `no_member`, ...), an
+   uncertain one, then either a mailed one or a suppressed one (both end
+   the email: a suppression is refused once SES accepted it). For example
+   `rate_limited`, then (the next day, after an unknown outcome, the
+   member gone at the late try) uncertain, then (its finish failed, the
+   member back) mailed: three entries. A second not-mailed decision (say
+   `no_member` after a `rate_limited` whose finish failed) meets the
+   first's key and writes nothing; the record has the later reason.
    Each write is conditional on the entry's absence, so duplicates and
    retries write one. Every email is audited: an alarm email as `vault.alarm_email`, a name
    email as `member.name_change_not_mailed` or, once sent,
@@ -586,8 +596,9 @@ it.
   outcome is audited with the owed entry's member and kind;
 - the IAM check covers every action the worker is granted, with the
   stage's names, and fails on a deny;
-- at most two audit entries per email, the first never rewritten, the
-  second under `#mailed`; the abort signal goes to the audit's write;
+- one audit entry per decision, each key written once (the not-mailed
+  one, `#uncertain`, `#suppressed`, `#mailed`); a `rate_limited` entry
+  does not swallow a later uncertain or suppressed one; the abort signal goes to the audit's write;
 - the names sweep: a pending notice with no vault row is found by the
   index, a busy member with a notice is a retry only while it is not in the index, the oldest age skips a malformed time, and the marker is removed
   only for its own change and vault;

@@ -89,7 +89,7 @@ they start and when they end; staging has the alarms without a recipient.
 | `mail-jobs-stuck` | Messages (waiting, or being tried) have been in `vettid-org-mail-jobs` for 6 hours with none deleted (a message deleted, or an empty queue, within the 6 hours keeps it quiet): the worker is stopped (look at the event source, `list-event-source-mappings`, below) or every attempt fails (`mail-jobs-retrying`). Messages are being queued and none deleted. Expected during the cutover while the worker is disabled on purpose (with `mail-jobs-backlog`). **The deadline: a message expires from the queue 14 days after it was queued, unsent and with no trace in the DLQ.** Recover before then. |
 | `mail-jobs-late-try-pending` | SES gave no answer to a send of a vault warning email (`MailJobsLateTryPending`, emitted when the first unknown outcome is counted; log `mail job outcome unknown, sent once more later`, with `type`, the ids and the wait): it may have gone out. The worker sends it once more by itself, 3 hours after that outcome was counted, so that a short SES outage needs no operator. **Do not send it by hand, and do not redrive or suppress it: wait for the late try.** If SES is down, see that it recovers within the 3 hours. If the late try's outcome is unknown too, `mail-jobs-unknown-outcome` fires and the DLQ evidence check applies; `mail-jobs-backlog` may fire during the wait. |
 | `mail-jobs-unknown-outcome` | An email has had SES give no answer to two sends of it (the second 3 hours after the first), so the worker sends it no more (log `mail job outcome unknown, not sent again`, with `type` and the ids). Its delivery is uncertain: the member may have it twice, once or not at all. It is not finished, audited or deleted: the message keeps failing until it is in the DLQ (`mail-jobs-dlq`). Check its record, the audit log and the SES evidence (the account's sending statistics around the times, an event destination if one is set), then decide in "The mail-jobs DLQ" below. |
-| `mail-jobs-daily-count-missed` | An alarm email SES accepted could not be added to its vault's daily count (`MailJobsDailyCountMissed`, in a day; log `mail job daily count not raised`, with the vault id and the error name). The email went out and is recorded; that vault's limit for the day lets one more email through (fail-open). Nothing to redo. If it repeats, look for a failing or throttled ratelimits table (the worker's other alarms) or a changed grant on `vault-alarm-mail#*` (`scripts/ops/mail-jobs-iam-check.ts`). |
+| `mail-jobs-daily-count-missed` | The daily-count increment for an alarm email SES accepted is unconfirmed (`MailJobsDailyCountMissed`, in a day; log `mail job daily count not raised`, with the vault id and the error name): it failed, or its answer was lost and it may have been applied. The email went out and is recorded. If the increment was not applied, that vault's limit for the day can let one more email through (fail-open): an extra email that day is possible, not certain. Nothing to redo. If it repeats, look for a failing or throttled ratelimits table (the worker's other alarms) or a changed grant on `vault-alarm-mail#*` (`scripts/ops/mail-jobs-iam-check.ts`). |
 | `mail-jobs-dlq` | A vault warning email was tried for about 3 days and is in `vettid-org-mail-jobs-dlq`, not finished. It may not have gone out, or, when an attempt had an unknown outcome, it may have: check its record, the audit log and the SES evidence before a redrive ("The mail-jobs DLQ", below). OK when the DLQ is empty. |
 | `stream-failures` | A stream job gave up on a record: the queue `vettid-org-stream-failures` holds a message. It emails once, however many follow. |
 | `vault-alarms-waiting`, `vault-names-waiting` | An email about a copied credential or a deleted vault, or a name change, has been waiting on a vault's row for more than half an hour: the stream did not handle it and neither could the 15-minute check; or a deleted vault's row should have been removed that long ago; or the check ran out of time before it had read the whole table (log `check: out of time`). OK when none is waiting. |
@@ -144,7 +144,9 @@ so it went out. Finish its audit instead: let the message arrive, or
 redrive it; the worker never sends it again, and writes its `mailed` audit
 entry and its `done` record.
 
-The snippet writes no audit entry and touches no vault row. `KEY` as above; `RL` the stage's
+The snippet writes no audit entry and touches no vault row. A suppressed
+record keeps `lease_until` and `attempt_by` (with `by`) as history;
+nothing acts on them once it is `done`. `KEY` as above; `RL` the stage's
 ratelimits table in the member API account, `vettid-org-ratelimits` or
 `vettid-org-staging-ratelimits`:
 
@@ -326,11 +328,12 @@ job below.
   connecting, the SDK's connection timeout) is not an unknown outcome: it
   is retried with the backoff. The daily limit of 4 alarm emails per vault
   counts the sends SES accepted: warnings sent at once for one vault can
-  take it to 5 that day (the accepted cost of keeping no reservations); a
+  pass it by one per warning in flight (up to 8 that day) (the accepted cost of keeping no reservations); a
   warning is never held back by the count's bookkeeping. An accepted email whose audit or record could not be written
   is never sent again: a later delivery finishes the audit and record. An
-  audit has at most two entries per email, the later one correcting the
-  first (`#mailed` in its `ts_id`).
+  email has one audit entry per decision, each key written once: not
+  mailed, uncertain (`#uncertain`), then mailed (`#mailed`) or suppressed
+  (`#suppressed`), at most three, the later ones correcting the earlier.
 - A malformed marked row (an `alarm_id` that is not a ULID, a `seq` that is
   not a positive integer, a `vault_id` of another form) is never worked on,
   and keeps the waiting alarm on. Only a fault of the host writes one. Find

@@ -1,8 +1,19 @@
 ---
 title: MEMBER-API
 status: v1 (Phase 2)
-version: 2.15.0
+version: 2.15.1
 changelog:
+  - 2.15.1 (2026-12-12; erratum, with the code): the mail-jobs worker's
+    audit. A suppression by hand is audited under its own key
+    (`…#suppressed`), so an earlier not-mailed entry (a `rate_limited`
+    whose record could not be finished) never stands in for it; the
+    record is marked audited only once that entry is written. The text
+    says the history that can happen: one entry per decision, each key
+    written once, at most three (not mailed, uncertain, then mailed or
+    suppressed). `MailJobsLateTryPending` is emitted where the 3-hour wait
+    is decided, so a count whose answer was lost still alerts. The
+    `mail-jobs-daily-count-missed` text: the increment is unconfirmed, and
+    an extra email that day is possible, not certain. No route changes.
   - 2.15.0 (2026-12-11; with the code; docs/MAIL-JOBS-QUEUE.md): the
     vault warning emails (a copied credential, a deleted vault, a changed
     name) go through a queue. The `vault-alarms` and `vault-names` jobs no
@@ -57,10 +68,12 @@ changelog:
     (`…#uncertain`). A suppression by hand updates the record (`suppressed`)
     and keeps its delivery history; its audit says the delivery as it
     stands. Alarms `mail-jobs-late-try-pending` (the first unknown outcome:
-    the late try is pending) and `mail-jobs-daily-count-missed`. Each email has at
-    most two audit entries, never rewritten: one not mailed, keyed by its
-    identity, and, if it is sent later, one that says mailed under its own
-    key at the send time (`member.name_change_mailed` for a name email);
+    the late try is pending) and `mail-jobs-daily-count-missed`. Each
+    decision about an email has one audit entry, under its own key, written
+    once, never rewritten: not mailed (keyed by its identity), uncertain
+    (`#uncertain`), suppressed (`#suppressed`), mailed (`#mailed`, at the
+    send time; `member.name_change_mailed` for a name email), at most
+    three per email in that order (mailed and suppressed each end it);
     the age metric is from the message's own
     `enqueued_at`. Names: a failed removal of the marker fails the run;
     a pending notice is queued from every path (the stream image before
@@ -1888,13 +1901,15 @@ parent treats as done, and is not processed twice.
   `member.name_change_mail_uncertain` (`delivery: "uncertain"`,
   `unknown_outcomes`, `reason`, no `mailed`; also a suppression after an
   unknown outcome, reason `suppressed`): it may have gone out. That entry
-  has its own key (`…#uncertain`), apart from a not-mailed one. One entry per email: keyed by
-  the email's identity (`user_guid`, `vault_id`, `seq`), whatever the
-  number of messages or tries. If such an entry was written and the email
-  is sent by a later try, a second entry `member.name_change_mailed`
+  has its own key (`…#uncertain`; a suppression by hand `…#suppressed`),
+  apart from a not-mailed one. One entry per decision: the not-mailed one
+  keyed by the email's identity (`user_guid`, `vault_id`, `seq`), whatever
+  the number of messages or tries. If such an entry was written and the
+  email is sent by a later try, an entry `member.name_change_mailed`
   (`mailed: true`, at the send time, under its own key) follows it; the
-  first stays. A name email sent at the first try writes the mailed entry
-  only.
+  first stays. The history that can happen, each at most once and in this
+  order: not mailed, uncertain, then mailed or suppressed. A name email
+  sent at the first try writes the mailed entry only.
 - **Audit:** `member.name_change` (`vault_id`, `seq`, the previous and
   the new names) or `member.name_change_refused` (`vault_id`, `seq`,
   `reason`), and (2.14.2) `member.name_change_not_mailed`, above (2.15.0:
@@ -3226,12 +3241,20 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
   under its own key (`…#uncertain`, at the alarm's own time), so it never
   meets an earlier not-mailed entry; a suppression after an unknown
   outcome is audited so too, reason `suppressed`),
-  written by the worker, at most two per email, never rewritten: a not
-  mailed entry is keyed by the alarm's identity (`vault_id`, `alarm_id`)
-  and its time is the alarm's own (the ULID's), not the time of the queue,
-  so duplicates and tries write one entry; an email sent later adds a
-  second entry (`mailed: true`) under its own key at the send time, which
-  corrects the first. Without a `user_guid` the event has no
+  written by the worker, one entry per decision, each under its own key
+  and written once, never rewritten: a not mailed entry is keyed by the
+  alarm's identity (`vault_id`, `alarm_id`) and its time is the alarm's
+  own (the ULID's), not the time of the queue, so duplicates and tries
+  write one entry; an uncertain one (`…#uncertain`) and a suppression by
+  hand (`…#suppressed`, reason `suppressed`) have their own keys at the
+  same time; an email sent later adds an entry (`mailed: true`) under its
+  own key at the send time. A decision whose entry was written but whose
+  record could not be finished can be followed by another, so an email's
+  history is, in this order and each at most once: not mailed, uncertain,
+  then mailed or suppressed (either ends it). For example `rate_limited`,
+  then uncertain (an unknown outcome the next day, the member gone at the
+  late try), then mailed: three entries. A second not-mailed decision
+  writes nothing (the first's key). Without a `user_guid` the event has no
   `subject` (2.14.2). An unknown kind is not audited: it fails into the
   DLQ, to be redriven after the deploy that knows it.
 - **Status.** `GET /api/vault/status` returns `alarm: {kind, at}` (the

@@ -113,6 +113,12 @@ export const mailedAuditKey = (m: MailMessage): string => `${auditKey(m)}#mailed
  * `rate_limited` written before the send whose outcome was unknown).
  */
 export const uncertainAuditKey = (m: MailMessage): string => `${auditKey(m)}#uncertain`;
+/**
+ * The key of the entry of a suppression by hand (RUNBOOK), written once, at
+ * the email's own time: never the same entry as an earlier not-mailed one
+ * (a `rate_limited` whose record could not be finished).
+ */
+export const suppressedAuditKey = (m: MailMessage): string => `${auditKey(m)}#suppressed`;
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 /** The time a ULID carries (its first 10 characters, milliseconds), as an ISO string. */
