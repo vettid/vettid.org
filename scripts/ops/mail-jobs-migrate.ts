@@ -1,16 +1,25 @@
 /**
  * Staging, once, right after the first deploy of the mail-jobs queue
  * (docs/MAIL-JOBS-QUEUE.md §11; RUNBOOK "Background jobs"): what the vault
- * jobs before it kept owed is queued for the mail-jobs worker.
+ * jobs before it did and kept owed is carried over to the mail-jobs worker.
+ * The worker is NOT yet running: deploy with `-c mailWorkerDisabled=true`,
+ * run this, then deploy again without it (RUNBOOK). The order is the point:
+ * the worker's records exist before it reads any message.
  *
  *   npx ts-node --transpile-only --prefer-ts-exts scripts/ops/mail-jobs-migrate.ts [--profile P]
  *       DRY RUN (the default): counts only. Queues nothing, writes nothing.
  *   ... --apply
- *       1. every alarm the item `vault-alarm-owed` (ratelimits table) still
- *          holds is queued, except one whose `vault-alarm-sent#` record says
- *          audited (settled); then the item is removed, only if every
- *          queueing succeeded;
- *       2. every member whose `name_change_applied.notice_pending` is set
+ *       1. every outcome the old writer knew becomes the worker's record
+ *          (`mail-sent#vault_alarm#<vault_id>#<alarm_id>`, state `done`,
+ *          written only where none is): the old `vault-alarm-sent#` records
+ *          (mailed, not mailed, suppressed) and an owed entry's own `done`.
+ *          An email that went out, or was suppressed, is not sent or queued
+ *          again;
+ *       2. every alarm the item `vault-alarm-owed` still holds, that no
+ *          outcome covers, is queued; each entry that was carried over
+ *          (recorded or queued) is removed from the item, only if it is
+ *          still the same alarm; an entry that failed stays;
+ *       3. every member whose `name_change_applied.notice_pending` is set
  *          (also "given_up") gets its change audited if it was not, and its
  *          email queued, by the vault-names job's own code (under its lock);
  *          the marker then goes.
@@ -23,18 +32,26 @@
  */
 import { execFileSync } from 'node:child_process';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
-import type { MailMessage } from '../../lambda/shared/mail-queue';
+import { DynamoDBDocumentClient, GetCommand, ScanCommand, type ScanCommandOutput, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { GUID_RE, type MailMessage } from '../../lambda/shared/mail-queue';
 
 const REGION = 'us-east-1';
 const STAGING = { account: '347272280361', profile: 'vault-staging', prefix: 'vettid-org-staging' } as const;
 export const OWED_KEY = 'vault-alarm-owed';
+const DONE_TTL_S = 30 * 86_400;
 
-interface Owed { vault_id?: unknown; user_guid?: unknown; alarm?: { kind?: unknown; alarm_id?: unknown; at?: unknown } }
-export interface Result { alarms: { found: number; settled: number; queued: number; failed: number; removed: boolean }; names: { found: number; queued: number; busy: number; failed: number } }
+interface Outcome { mailed?: unknown; reason?: unknown; error?: unknown; audited?: unknown }
+interface Owed { vault_id?: unknown; user_guid?: unknown; alarm?: { kind?: unknown; alarm_id?: unknown; at?: unknown }; done?: Outcome }
+export interface Result {
+  alarms: { found: number; settled: number; queued: number; failed: number; removed: number };
+  records: { found: number; written: number; failed: number };
+  names: { found: number; queued: number; busy: number; failed: number };
+}
 
 const VAULT_ID_RE = /^[0-9a-f]{32}$/;
 const ALARM_ID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const isCcf = (e: unknown) => (e as Error).name === 'ConditionalCheckFailedException';
+const recordKey = (v: string, a: string) => `mail-sent#vault_alarm#${v}#${a}`;
 
 /** The work, with the environment set (TABLE_*, MAIL_QUEUE_URL). Exported for tests. */
 export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }))): Promise<Result> {
@@ -44,23 +61,84 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
   const { queuePending } = require('../../lambda/jobs/vault-names') as typeof import('../../lambda/jobs/vault-names');
   /* eslint-enable */
   const rl = process.env.TABLE_RATELIMITS!;
-  const r: Result = { alarms: { found: 0, settled: 0, queued: 0, failed: 0, removed: false }, names: { found: 0, queued: 0, busy: 0, failed: 0 } };
+  const r: Result = { alarms: { found: 0, settled: 0, queued: 0, failed: 0, removed: 0 }, records: { found: 0, written: 0, failed: 0 }, names: { found: 0, queued: 0, busy: 0, failed: 0 } };
 
-  // 1. The owed alarms.
+  /** The worker's `done` record from an old outcome; only where there is no record. Whether one is there after it. */
+  const carry = async (vaultId: string, alarmId: string, o: Outcome, expiresAt?: unknown): Promise<boolean> => {
+    if (!apply) return true;
+    try {
+      await ddb.send(new UpdateCommand({
+        TableName: rl,
+        Key: { key: recordKey(vaultId, alarmId) },
+        UpdateExpression: 'SET #s = :done, mailed = :mailed, done_at = :at, expires_at = :exp, migrated = :t'
+          + `${typeof o.reason === 'string' ? ', reason = :reason' : ''}${typeof o.error === 'string' ? ', #err = :error' : ''}${o.audited === true ? ', audited = :t' : ''}`,
+        ConditionExpression: 'attribute_not_exists(#k)',
+        ExpressionAttributeNames: { '#k': 'key', '#s': 'state', ...(typeof o.error === 'string' ? { '#err': 'error' } : {}) },
+        ExpressionAttributeValues: {
+          ':done': 'done', ':mailed': o.mailed === true, ':at': new Date().toISOString(), ':t': true,
+          ':exp': typeof expiresAt === 'number' && expiresAt > Date.now() / 1000 ? expiresAt : Math.floor(Date.now() / 1000) + DONE_TTL_S,
+          ...(typeof o.reason === 'string' ? { ':reason': o.reason } : {}), ...(typeof o.error === 'string' ? { ':error': o.error } : {}),
+        },
+      }));
+    } catch (e) {
+      if (!isCcf(e)) {
+        console.error('outcome not carried over', JSON.stringify({ vault_id: vaultId, alarm_id: alarmId, error: (e as Error).name }));
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // 1. The old outcomes: every `vault-alarm-sent#` record, whether or not an alarm is still owed.
+  const covered = new Set<string>();
+  let start: Record<string, unknown> | undefined;
+  do {
+    const page: ScanCommandOutput = await ddb.send(new ScanCommand({
+      TableName: rl,
+      ProjectionExpression: '#k, mailed, reason, #err, audited, expires_at',
+      FilterExpression: 'begins_with(#k, :p)',
+      ExpressionAttributeNames: { '#k': 'key', '#err': 'error' },
+      ExpressionAttributeValues: { ':p': 'vault-alarm-sent#' },
+      ExclusiveStartKey: start,
+    }));
+    for (const old of page.Items ?? []) {
+      const [, vaultId, alarmId] = String(old.key).split('#');
+      if (!VAULT_ID_RE.test(vaultId ?? '') || !ALARM_ID_RE.test(alarmId ?? '')) continue;
+      r.records.found++;
+      if (await carry(vaultId, alarmId, old, old.expires_at)) {
+        covered.add(`${vaultId}#${alarmId}`);
+        if (apply) r.records.written++;
+      } else {
+        r.records.failed++;
+      }
+    }
+    start = page.LastEvaluatedKey;
+  } while (start);
+
+  // 2. The owed alarms.
   const owed = (await ddb.send(new GetCommand({ TableName: rl, Key: { key: OWED_KEY }, ConsistentRead: true }))).Item;
   const entries = Object.entries(owed ?? {}).filter(([k]) => k !== 'key') as [string, Owed][];
   r.alarms.found = entries.length;
+  const migrated: [string, string][] = [];
   for (const [entry, o] of entries) {
     const vaultId = o.vault_id;
     const alarmId = o.alarm?.alarm_id;
-    if (typeof vaultId !== 'string' || !VAULT_ID_RE.test(vaultId) || typeof alarmId !== 'string' || !ALARM_ID_RE.test(alarmId)) {
+    const guid = o.user_guid;
+    if (typeof vaultId !== 'string' || !VAULT_ID_RE.test(vaultId) || typeof alarmId !== 'string' || !ALARM_ID_RE.test(alarmId)
+      || (guid !== undefined && (typeof guid !== 'string' || !GUID_RE.test(guid)))) {
       console.error('owed entry not readable', JSON.stringify({ entry: entry.slice(0, 80) }));
       r.alarms.failed++;
       continue;
     }
-    const sent = (await ddb.send(new GetCommand({ TableName: rl, Key: { key: `vault-alarm-sent#${vaultId}#${alarmId}` }, ConsistentRead: true }))).Item;
-    if (sent?.audited === true) {
+    // An outcome the old writer knew: the old record's (above), or the entry's own.
+    const known = covered.has(`${vaultId}#${alarmId}`) || (o.done && typeof o.done === 'object' ? await carry(vaultId, alarmId, o.done) : null);
+    if (known === false) {
+      r.alarms.failed++; // its outcome could not be written: not queued, not removed
+      continue;
+    }
+    if (known) {
       r.alarms.settled++;
+      migrated.push([entry, alarmId]);
       continue;
     }
     if (!apply) { r.alarms.queued++; continue; }
@@ -68,7 +146,7 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
       v: 1,
       type: 'vault_alarm',
       vault_id: vaultId,
-      ...(typeof o.user_guid === 'string' ? { user_guid: o.user_guid } : {}),
+      ...(typeof guid === 'string' ? { user_guid: guid } : {}),
       kind: typeof o.alarm?.kind === 'string' ? o.alarm.kind : 'unknown',
       alarm_id: alarmId,
       at: typeof o.alarm?.at === 'number' ? o.alarm.at : null,
@@ -77,19 +155,34 @@ export async function migrate(apply: boolean, ddb = DynamoDBDocumentClient.from(
     try {
       await enqueueMail(m);
       r.alarms.queued++;
+      migrated.push([entry, alarmId]);
     } catch {
       r.alarms.failed++; // logged with its ids by enqueueMail
     }
   }
-  if (apply && owed && r.alarms.failed === 0) {
-    await ddb.send(new DeleteCommand({ TableName: rl, Key: { key: OWED_KEY } }));
-    r.alarms.removed = true;
+  // Only the entries carried over go, and each only while it is still that alarm.
+  if (apply) {
+    for (const [entry, alarmId] of migrated) {
+      try {
+        await ddb.send(new UpdateCommand({
+          TableName: rl,
+          Key: { key: OWED_KEY },
+          UpdateExpression: 'REMOVE #e',
+          ConditionExpression: '#e.alarm.alarm_id = :id',
+          ExpressionAttributeNames: { '#e': entry },
+          ExpressionAttributeValues: { ':id': alarmId },
+        }));
+        r.alarms.removed++;
+      } catch (e) {
+        if (!isCcf(e)) throw e; // already gone, or another alarm: left alone
+      }
+    }
   }
 
-  // 2. The applied name changes whose email was never queued.
-  let start: Record<string, unknown> | undefined;
+  // 3. The applied name changes whose email was never queued.
+  start = undefined;
   do {
-    const page = await ddb.send(new ScanCommand({
+    const page: ScanCommandOutput = await ddb.send(new ScanCommand({
       TableName: process.env.TABLE_MEMBERS,
       ProjectionExpression: 'user_guid',
       FilterExpression: 'attribute_exists(name_change_applied.notice_pending)',
@@ -131,10 +224,11 @@ async function main(): Promise<void> {
   });
   const r = await migrate(apply);
   const verb = apply ? 'queued' : 'to queue';
-  console.log(`owed alarms: ${r.alarms.found}; settled before (skipped): ${r.alarms.settled}; ${verb}: ${r.alarms.queued}; failed: ${r.alarms.failed}; item removed: ${r.alarms.removed}`);
+  console.log(`old outcomes: ${r.records.found}; ${apply ? 'carried over' : 'to carry over'}: ${apply ? r.records.written : r.records.found}; failed: ${r.records.failed}`);
+  console.log(`owed alarms: ${r.alarms.found}; settled before (not queued): ${r.alarms.settled}; ${verb}: ${r.alarms.queued}; failed: ${r.alarms.failed}; entries removed: ${r.alarms.removed}`);
   console.log(`name changes not queued: ${r.names.found}; ${verb}: ${r.names.queued}; busy (run again): ${r.names.busy}; failed: ${r.names.failed}`);
   if (!apply) console.log('dry run: nothing queued, nothing written. Pass --apply.');
-  if (r.alarms.failed || r.names.failed || r.names.busy) process.exitCode = 1;
+  if (r.alarms.failed || r.records.failed || r.names.failed || r.names.busy) process.exitCode = 1;
 }
 
 if (require.main === module) {
