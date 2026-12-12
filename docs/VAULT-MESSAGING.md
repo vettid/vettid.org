@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.6
-date: 2026-12-10
+version: 0.100.7
+date: 2026-12-11
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,80 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.7: erratum, 2026-12-11, for the owner's approval (the blind
+    pair on vettid/vettid-vault#374, Ground Control #26280; revised
+    after the blind reviews of this erratum). §12.2 "The unlock's drain",
+    §3.4.1 S1 and S9, §6.3 and §6.4 (the cap's exception), §6.3.1
+    Lifetimes (`B`) and "The rekey fallback", §3.4.2 RK6, RK9, RK10,
+    RK11, RK13, §3.4 "When the old key is deleted", A3. **Two behavior
+    changes, both adopted by the owner on 2026-12-12:** (a) a revoked standing token whose 24-hour S9 wait
+    has not started also gives S9's warning at S1's end (a running wait
+    gives it as normative text, a change from before); (b) a cap on
+    messages left unacked: 32 distinct outstanding relay IDs per open
+    handshake answer or pending request, from a fresh count at each
+    unlock, the rest acked, dropped and audited `drop.unacked_cap` once
+    per peer per unlock with a running count. The cost of an overflow is
+    a silent loss of legitimate messages, which the sender shows as
+    sent. (1) A message deposited by the cutoff counts as **handled**
+    for the drain and for S9's boundary when it is processed, deferred
+    under rule T (as before), or **left for redelivery**: the handler
+    recorded in this unlock that a rule of this specification leaves it
+    unacked (other than a rule-T deferral), and it was delivered in the
+    current unlock and not acked (examples: a message under a new epoch
+    before its `hs.fin`, §6.3; a connection request's message after the
+    member's own approval and before activation, §6.4). Before this
+    erratum one such message held the drain open until the vault locked,
+    and with it `B`, the rekey fallback, S9 and S1's end for every other
+    connection. It counts only while its rule still applies at the end
+    of the batch: once its `hs.fin` establishes the epoch, or its
+    request activates, in this unlock, it holds the drain and S9's
+    boundary again until it is processed or its retention expires.
+    Every outstanding collected ID (a rule-T deferral, a message left
+    for redelivery, an ID returned to the vault and held for
+    cross-mailbox ordering whose bytes the vault no longer has) counts
+    as handled once its `deposited_at` plus the relay's
+    `message_ttl_seconds` (T = 14 days where none is reported) plus 90 s
+    has passed; locally available bytes are still processed. A
+    completed drain stays complete and a running S9 wait keeps its
+    start. One rule of disposition serves both boundaries (for S9 a
+    disposition before `r` counts). Between release-29 peers no such
+    message carries what `B`, the fallback, S9 or S1 wait on. (2)
+    Messages already returned to the vault are processed in the normal
+    order before the batch-end decisions, whatever happens to their
+    mailbox; an obligation whose bytes are no longer available, and
+    whose mailbox has left the set, is retired. RK14's telling
+    re-deposits what the peer keeps above `last_msg_id`, which recovers
+    the payload; the fallback's reconnect and rule U restore the
+    protocol state, not a payload; the rest is a possible loss. (3) One
+    rule for S1's end (§3.4.1 S1, RK9, RK13): between vaults, once 30
+    counted days or 60 elapsed days have been reached (toward a device
+    or agent, 30 days from the second write, as before), S1 is judged
+    at the end of the first batch for which the current unlock's drain
+    is complete (an already completed drain qualifies), after the
+    batch's messages and S9. The S1 clock can reach its end while the
+    vault is locked; a non-token message from Q processed in the drain
+    does not rescue the record, only S2 does. In every batch the order
+    is: the batch's messages (S2 included), S9's judgment, then S1's end
+    and RK9; an empty collect is a batch. One visible warning: when both
+    causes fire in one batch there is one S9 feed item and
+    `connection.fork_suspected` is audited once per cause; RK9 gives the
+    counts per case. (4) Waits "until RK13's cap" (RK6, RK9, RK10,
+    RK11, the reconnect bound) end when S1's end is judged by that rule;
+    the 60-day waits outside S1 and RK14's hold limit stay independent.
+    While no drain completes, S1 does not end and the old key is kept;
+    this is outside A3. On staging, runs of STAGING-TIME-SCALE S19 to S21
+    need an unlock of 180 s or more. (5) S9's trigger is a numbered list;
+    its wait starts at the batch-end decision, after that batch's
+    messages, and after a lock its 24-hour judgment also waits for the
+    new unlock's drain. (6) §6.3.1: `B` is judged after the messages of
+    the batch that completes the drain. (7) If the final mailbox leaves
+    while an already-returned batch is processed, that batch is a real
+    batch; only a set already empty judges nothing. Residuals (§12.2,
+    A3): a token still ineligible at the judgment can arrive after S9's
+    warning (a token accepted in the judging batch suppresses it); a
+    full mailbox keeps the drain open even with the cap. A3's
+    deposit-to-processing bound applies to messages already eligible for
+    processing. Needs a vault release.
   - 0.100.6: erratum, 2026-12-10, for the owner's approval (the lead's
     blind pair on vettid/vettid-vault#366, RF1, Ground Control #25506,
     #25508; revised after rounds 1 to 3 of the blind pair on
@@ -5883,7 +5957,10 @@ create-only.
     with (§3.4.2 RK3).
   - **When the old key is deleted.** When every recipient has
     acknowledged, or (0.85.0) each recipient that has not acknowledged
-    has become `stale` (§3.4.1 S1), whichever is first, and not before
+    has become `stale` (§3.4.1 S1; (0.100.7) S1's end is judged as §3.4.2 RK13
+    says, after the unlock's drain, and while no drain completes the key
+    is kept),
+    whichever is first, and not before
     the grace ends while a recipient that has not acknowledged may still
     be reached by a reconnect with the old key (§3.4.1 S1), **and not while a notice to a removed device is
     undelivered**: a pending unlink (`device.unlinked{transferred}`,
@@ -6705,7 +6782,7 @@ rotation between two vaults (§3.4.2), three exceptions apply:
 - a `token_revoked` on a reconnect token Q issued for an earlier relay
   key of P's is no failed try, except as the next item says. "No
   reconnect token" is not judged while that is its only cause, until
-  RK13's cap (RK9);
+  S1's end at RK13's cap (RK9);
 - neither "no reconnect token" nor "no valid standing token" is judged
   while the side holds tokens from the peer's current mailbox, kept under
   rule T, that name its own newer relay key (RK11).
@@ -7036,9 +7113,15 @@ each recipient Q).
   recipient's key for it. A recipient whose key for P is not P's current
   key 30 days after the second write (divided by `time_scale`, §11.10.8;
   STAGING-TIME-SCALE S19, S20) becomes `stale` (§6.6 "Limits") and
-  no longer keeps a key. (0.90.0) Between two vaults the 30 days do not
+  no longer keeps a key. (0.100.7) Toward a device or agent, S1 is 30 days from the
+  second write, as before. Between vaults it is 30 counted days or 60
+  elapsed days after the second write (§3.4.2 RK13). Either end is
+  judged at the end of the first batch for which the current unlock's
+  drain is complete (an already completed drain qualifies), after the
+  batch's messages and S9's judgment; while no drain completes, S1
+  does not end. (0.90.0) Between two vaults the 30 days do not
   run while P has accepted an authenticated message from Q within the
-  last 16 days, and end in any case 60 days after the second write
+  last 16 days, and end at the cap, 60 days after the second write
   (§3.4.2 RK13; owner decision 2026-11-12). (0.97.1) A connection
   suspended when its S1 ends (30 days, or RK13's cap) does not become
   `stale`: its record ends (nothing is held for it, and it keeps no key
@@ -7142,23 +7225,42 @@ each recipient Q).
 - **S9, a sign of a fork.** If P gets `token_revoked` for a token Q
   issued to an earlier key of P while that key is still P's key for Q,
   and Q's token for P's current key has not arrived 24 hours after the
-  end of P's first batch, not before the unlock's drain completes
-  ((0.100.6) §12.2 "The unlock's drain"), after which, with `r` the time
-  of the refusal by P's clock, the set of mailboxes is not empty, every
-  mailbox in it has returned a long-poll collect started at least 180 s
-  after `r` with fewer than `max` messages, and every message collected
-  whose `deposited_at` is not later than `r` + 90 s has been processed
-  (if P locks first, the same after the next unlock; a mailbox never
-  short keeps it waiting, and no warning is given meanwhile), Q
-  has followed someone else's update: P audits
+  wait starts (below), Q has followed someone else's update: P audits
   `connection.fork_suspected` (`ref` = `relay_revoked`) with a feed item
   (NEW, for wording approval with the app PRs: "<connection name> may
   have connected to an old copy of your
   vault. Contact <connection name>."; (0.90.0) text approved by the owner
-  2026-11-12). (0.90.0) Between two vaults with §3.4.2, a revoked
+  2026-11-12). (0.100.7) The wait and the warning go in this order:
+  1. P's refusal, at `r` by P's clock.
+  2. The unlock's drain has completed ((0.100.6) §12.2).
+  3. Every message collected whose `deposited_at` is not later than
+     `r` + 90 s is handled (§12.2 "Handled"; a message left for
+     redelivery counts by the same rule as for the drain, including a
+     disposition before `r` in this unlock), the set of mailboxes is not
+     empty, and every mailbox in it has returned a long-poll collect
+     started at or after `r` + 180 s with fewer than `max` messages. If
+     P locks first, the same after the next unlock; a mailbox never
+     short keeps it waiting, and no warning is given meanwhile.
+  4. The wait starts at the batch-end decision at which 2 and 3 first
+     hold, after that batch's messages are processed (an empty collect
+     is a batch), not at the batch's start.
+  5. P gives the warning, judged at the end of a batch after its
+     messages, if Q's token for P's current key has not arrived 24
+     hours after the wait started. A token accepted in the judging
+     batch suppresses the warning. After a lock, this judgment also
+     waits for the new unlock's drain.
+  S1's end also gives S9's warning when S9's 24-hour wait is running
+  at that moment (0.100.7), and (0.100.7) when a
+  standing token Q issued for an earlier key of P was revoked during
+  this S1 (a refusal recorded), the wait has not started, and S9's
+  warning has not been given (§3.4.2 RK9). A qualifying token S2
+  accepts in the ending batch suppresses it.
+  (0.90.0) Between two vaults with §3.4.2, a revoked
   **reconnect** token starts no 24-hour wait: S9 is judged at S1's end
   instead, when S1 ends the recipient `stale` after such a revocation
-  (§3.4.2 RK9; owner decision 2026-11-12).
+  (§3.4.2 RK9; owner decision 2026-11-12). (0.100.7) S1's end is
+  judged only once the unlock's drain completes, after S9's judgment
+  (§12.2 "The order in every batch"; RK9 gives the results).
 
 **Residuals.**
 - (0.86.0) A second successor carried only by messages from a
@@ -7576,11 +7678,13 @@ each recipient Q).
     `message.not_delivered`. If this side was in its own S1, its stale
     text is the `relay_moved` one ("both moved"), which is then wrong.
   - **A recipient that does not acknowledge within S1** ends `stale`: 30
-    days of S1 time, at most 60 days. Where a reconnect token for an
+    days of S1 time, by RK13's rule (after 30 counted or 60 elapsed days). Where a reconnect token for an
     earlier key was revoked, the member sees S9's text (§3.4.2 RK9). An
     honest Q that followed has revoked that token too. So S9's text can
     be a false alarm, but only outside A3: Q followed, and its token did
-    not reach P before the cap.
+    not reach P before the cap. (0.100.7) A revoked standing
+    token gives S9's text at S1's end too, with the same false-alarm
+    case outside A3.
   - **A relay fork is shown at S1's end**, not 24 hours after the
     revocation.
   - **A device offline past the grace** is paired again (§6.6 "Limits").
@@ -7632,8 +7736,8 @@ each recipient Q).
     current key reaches it (a `relay.token.issued` of Q's, for example
     its re-mint near a token's end, §7.2, or Q's reconnect, §3.4.2 RK8):
     P's next resend then goes from its current key and is judged in
-    Table A's Current row. If none comes, RK13's cap ends the pair
-    `stale`.
+    Table A's Current row. If none comes, S1's end at RK13's cap ends
+    the pair `stale`.
   - (0.90.6) **A copy's flag-setting message from an earlier key after
     its cut-off.** Under a demoted epoch, such a message is refused
     (`superseded_relay`) by Table A before the demoted epoch's received
@@ -7763,12 +7867,15 @@ harness. This argument does not replace that check.
 - **A3, presence.** Each vault unlocks, completes its unlock's drain
   ((0.100.6) §12.2) and deposits its outbox at least once every
   `U` ≤ 4 days. A **hop** (a deposit until the peer processes it) then
-  takes at most `U`. A **round** (`hs.init`, `hs.resp`, `hs.fin`,
+  takes at most `U`, for a message already eligible for processing. A **round** (`hs.init`, `hs.resp`, `hs.fin`,
   `hs.confirm`) takes at most 4`U` ≤ 16 days. The lifetimes then hold
   with room to spare: 2`U` ≤ 8 < 16 days for `hs.resp` and for `hs.fin`
   within `L`, 2`U` < `B` = 32 days, and `U` < `T`. A standing token
   re-minted at an unlock with less than 10 days left (§7.2) reaches its
-  holder with at least 10 − 2`U` ≥ 2 days left.
+  holder with at least 10 − 2`U` ≥ 2 days left. (0.100.7) A peer can keep
+  a mailbox from ever returning a short collect by flooding it with
+  messages the vault leaves unacked; the drain and the rules that wait
+  on it then wait too, even with the cap of §12.2, which limits only what is left unacked per answer.
 - **A4, finite rotations.** Each side rotates its `ik` a finite number of
   times. `t_r` is the write of the last rotation by either side.
 - **A5, no relay-key rotation.** Release 29 does not rotate a vault's
@@ -8187,8 +8294,8 @@ confirmation (§6.3.1). It never uses a carried token that is not yet
 adopted, because carried tokens serve only their own handshake's
 messages (§6.3.1).
 - **No such token yet:** Q starts the reconnect again once it holds one.
-  It waits at most until RK13's cap, or, when Q is not itself in S1, 60
-  days after the follow.
+  It waits at most until S1's end at RK13's cap, or, when Q is not
+  itself in S1, 60 days after the follow.
 - (0.90.6) Any epoch established with P after the follow ends an owed
   restart (nothing is owed then), unless the current epoch is demoted.
   The same wait holds for every reconnect Q starts with P after a follow
@@ -8333,7 +8440,7 @@ device's relay key.
   - does not start S9.
 - **No reconnect token.** While P holds no reconnect token for Q only
   because of such revocations, P does not judge "no reconnect token",
-  until RK13's cap. P stops using that token and waits.
+  until S1's end at RK13's cap. P stops using that token and waits.
 - **What P waits for.** Q's reconnect, or Q's `relay.token.issued` for
   P's current key.
   - If P is itself demoted, it refuses Q's messages under the demoted
@@ -8343,7 +8450,7 @@ device's relay key.
     (§3.4.1 Residuals, roles swapped), which ends `stale` (0.100.2).
   - That resend goes under the epoch P's own demotion reconnect (RK8)
     made, at P's next unlock after that epoch is current. The wait is
-    bounded by RK13's cap.
+    bounded by S1's end at RK13's cap.
 - **S9 at S1's end** (owner decision 2026-11-12). Suppose S1 ends a
   recipient `stale` while a reconnect token Q issued for an earlier key
   of P was revoked during S1.
@@ -8353,6 +8460,43 @@ device's relay key.
   - The member gets one feed item, S9's, instead of `connection.stale`'s.
   - A reconnect-token revocation never starts S9's 24-hour wait. S9 as
     written still applies to a revoked **standing** token.
+  - (0.100.7) **When it is judged.** S1's end is judged by RK13's rule
+    (§12.2), in every batch after the batch's messages and S9's
+    judgment (§3.4.1 S9).
+- **S9 at S1's end for a standing token** (0.100.7). Suppose S1 ends a
+  recipient `stale` while S9's 24-hour wait for a revoked standing
+  token is running.
+  - S1's end gives S9's warning: the record becomes `stale`, P audits
+    `connection.stale` and `connection.fork_suspected` (`ref` =
+    `relay_revoked`), and the member gets S9's item instead of
+    `connection.stale`'s.
+  - The same when a standing token Q
+    issued for an earlier key of P was revoked during this S1 (a
+    refusal recorded) and the 24-hour wait has not started, and S9's
+    warning has not been given.
+  - If S2 accepts the qualifying token in the ending batch, there is no
+    warning.
+  - The suspended-connection exception of §3.4.1 S1 stands: a
+    connection suspended when S1 ends does not become `stale` and gives
+    no warning.
+- **Counts in one batch** (0.100.7). Feed items and audits, per case:
+  - **Reconnect cause at S1's end:** one S9 item; `connection.stale`
+    audited once, `connection.fork_suspected` once; no stale item.
+  - **Standing cause at the 24 hours:** one S9 item;
+    `connection.fork_suspected` once.
+  - **Standing cause at S1's end** (the case above): one S9 item;
+    `connection.stale` once, `connection.fork_suspected` once; no stale
+    item.
+  - **S9's item given in an earlier batch, no new cause now:** at S1's
+    end `connection.stale` audited once and its feed item given as
+    before (the two say different things); no `fork_suspected`.
+  - **An earlier standing-token item and a reconnect cause now:** the
+    reconnect cause gives its S9 item (one) and suppresses
+    `connection.stale`'s item; `connection.stale` once,
+    `connection.fork_suspected` once.
+  - **Both causes in one batch:** one S9 item in all; `connection.stale`
+    once, `connection.fork_suspected` once per cause (two); no stale
+    item.
 - (0.97.1) **Before the switch.** A vault that does not yet implement
   RK9 counts such a revocation as a failed try. No release turns
   relay-key rotation on without RK9 (#20438, #20678).
@@ -8378,16 +8522,16 @@ device's relay key.
     or as soon as a new reconnect token for the peer arrives.
 - **No newer mailbox known.** A `mailbox_unknown` is then not counted.
   The side waits for the peer's links, by rule U or RK8. The wait lasts
-  until RK13's cap, or, for a side not itself in S1, 60 days after the
-  first such refusal. If it reaches that limit, the connection becomes
+  until S1's end at RK13's cap, or, for a side not itself in S1, 60 days
+  after the first such refusal. If it reaches that limit, the connection becomes
   `stale` as S1 does.
 - (0.97.1) **With or without a token.** RK10's waits hold whether or not
   the refusal left the side a reconnect token: while one runs, neither
   the "no reconnect token" judgment nor a demoted epoch's retry (RK1-a)
   makes the
   connection `stale`. RK10's own ends still apply: the try's expiry or a
-  new reconnect token, and for the wait after `mailbox_unknown` its cap
-  (RK13's, or 60 days) (#20889 item 4).
+  new reconnect token, and for the wait after `mailbox_unknown` its end
+  (S1's end at RK13's cap, or 60 days) (#20889 item 4).
 - **Other refusals.** Any other refusal of a reconnect `hs.init` stays
   silent, as "The reconnect bound" says, and the next try comes at the
   try's expiry, except `token_revoked` and `token_invalid` on the held
@@ -8431,8 +8575,8 @@ device's relay key.
 - **The rule.** While that holds, X does not judge "no valid standing
   token" (§8.6) or "no reconnect token" (§3.4.1 "The reconnect bound")
   toward Y.
-- **How the wait ends.** At the earlier of those tokens' `exp` and RK13's
-  cap for X's own rotation; after that the judgments run as before. Or
+- **How the wait ends.** At the earlier of those tokens' `exp` and S1's end at
+  RK13's cap for X's own rotation; after that the judgments run as before. Or
   sooner: Y's `relay.token.issued` for X's newer key advances X's S2 and
   ends it.
 - **What it changes.** RK11 extends §6.3.1 "No reconnect while carried
@@ -8463,8 +8607,18 @@ S1's clock.
     `hs.fin`; a reconnect `hs.init`, whose signature is checked only at
     its `hs.fin`, does not count by itself);
   - a message under an epoch.
-- **The cap.** The clock ends in any case 60 days after the second
-  write.
+- **The cap.** The clock ends 60 days after the second
+  write. (0.100.7) **S1's end is one rule.** Once 30 counted
+  days (this clock) or 60 elapsed days after the second write have been
+  reached, S1 is judged at the end of the first batch for which the
+  current unlock's drain is complete (an already completed drain
+  qualifies), after the batch's messages and S9's judgment (§12.2).
+  While no drain completes, S1 does not end and the old key is kept
+  (§3.4 "When the old key is deleted"). The clock can reach its end
+  while the vault is locked; a non-token message from Q processed in
+  the drain does not rescue the record, only S2 does. This 30 and 60
+  applies between vaults; toward a device or agent S1 is 30 days from
+  the second write, as before.
 - (0.97.1) **A pause, not a condition.** While a counted message is
   within its 16 days, the clock stands still. When the last one falls
   out of the window, the clock runs on from where it stopped, not from
@@ -8485,7 +8639,9 @@ S1's clock.
   whole time still counts. They stay real time on staging, where the relay's times are
   not scaled.
 - **What it bounds.** RK6, RK9, RK10, RK11 and §3.4 "When the old key is
-  deleted", for a side in its own S1. A side not in its own S1 bounds
+  deleted", for a side in its own S1. (0.100.7) Each wait "until RK13's
+  cap" ends when S1's end is judged by the rule above, not at the cap's
+  clock time; elapsed time and token `exp` still count. A side not in its own S1 bounds
   RK6's and RK10's waits at 60 days (the vault's own waits, divided by
   `time_scale`, STAGING-TIME-SCALE S22) from the follow or the first
   refusal instead.
@@ -8933,7 +9089,7 @@ deposits re-addressed at a follow.
   may have reached the relay.
 
 **When both sides' old mailboxes end.** Suppose a side is in its own S1
-toward the peer, and S1, or RK10's wait for links reaching RK13's cap,
+toward the peer, and S1, or RK10's wait for links reaching S1's end at RK13's cap,
 ends the connection `stale` while the side still holds RK14 deposits to
 it.
 - Its `connection.stale` feed item and `connection.event` then carry
@@ -8989,8 +9145,8 @@ Invariants).
   is about six hops of `U` (§3.4.1, A3). When both sides rotate, it is
   about 13`U` after the last rotation (0.88.2's settling, then a hop),
   which can pass S1's 30 days. RK13's pause covers it while the peer's
-  authenticated messages arrive, and its 60-day cap bounds it in any
-  case.
+  authenticated messages arrive, and its 60-day cap, judged by its rule
+  for S1's end, bounds it.
 
 **RK16. Readings confirmed as built** (0.97.1; the lead's rulings,
 Ground Control #20657 E, on the readings in #20656). Each is the narrow
@@ -11041,7 +11197,8 @@ history), and the mailbox does not keep order (§8.4), so `R`
   under the handshake's keys it decrypts as a message other than
   `hs.fin`, or it names an epoch `R` has not established. `R` MUST leave
   such a message **unacked**, without processing, dropping or auditing
-  it, so that the relay redelivers it after `hs.fin` has established the
+  it (except (0.100.7) past the cap of §12.2 "A cap on
+  left-unacked messages"), so that the relay redelivers it after `hs.fin` has established the
   epoch (then it is processed normally, or, if the handshake expired or
   was aborted, it is dropped by the usual rules when it next arrives).
   This binds every responder: the vault (which has always left it
@@ -11162,9 +11319,10 @@ rest of that peer's per-peer housekeeping (the carried tokens' bound,
 the resend of `hs.confirm`, the pruning of epochs, a rekey that is due)
 waits for the next batch. The batch's messages are handled as they come,
 so `R`'s own valid `hs.fin`, later rekey or reconnect in it can end the
-epoch first, as at any time (not as `B`). Before `B`, and in any other
-batch, nothing changes: `B` is judged before the batch's messages, as
-before.
+epoch first, as at any time (not as `B`). Before `B`, and in a later batch
+after the unlock's drain has completed, nothing changes: `B` is judged
+before the batch's messages, as before. (0.100.7) The batch that
+completes the drain judges `B` after its messages.
 
 In the write that abandons it, `I` records the revocation of the tokens
 its `hs.init` carried (a rekey's standing token, if it carried one, (0.88.2) which no release-29 rekey does; a
@@ -11960,7 +12118,9 @@ Rules:
     handshake, `connection.approved` and (0.10.5) `connection.declined`,
     the last whether or not its own member has approved. Before its own member's approval, anything
     else is acked, dropped and audited (`drop.unapproved_peer`); after
-    it, anything else is left unacked and processed at activation (the
+    it, anything else is left unacked (except (0.100.7) past the
+    cap of §12.2 "A cap on left-unacked messages") and processed at
+    activation (the
     peer may already be active and its messages may overtake its
     `connection.approved`).
   - A `connection.approved` that arrives once the connection is active
@@ -32308,8 +32468,8 @@ check. A held vault may still be locked by any trigger of §12.3.
     collects (a key refused, §3.4.2); an ordinary `mailbox_unknown` for
     it is waited out (above), and the drain stays open meanwhile. With
     no mailbox left, the drain needs only the messages already
-    collected to be processed; S9 (§3.4.1) does not start its wait while
-    the set is empty, since nothing can arrive.
+    collected to be handled (below); S9 (§3.4.1) does not start its wait
+    while the set is empty, since nothing can arrive.
   - **A mailbox's drain point** is its first long-poll collect started
     at least 180 s after `u` that returns fewer than `max` messages. A
     failed collect is not one. Its collected-to time (§3.4.1 "Order of
@@ -32325,16 +32485,86 @@ check. A held vault may still be locked by any trigger of §12.3.
   - **It completes** at the end of the first batch after which every
     mailbox in the set has reached its drain point and every message
     collected whose `deposited_at` is not later than `t` has been
-    processed (a rule-T deferral, §3.4.1, counts as processed). Later
-    deposits and later collects do not move `t` or a drain point. Once
-    complete, it stays complete until the vault locks.
+    handled. Later deposits and later collects do not move `t` or a
+    drain point. Once complete, it stays complete until the vault locks.
+  - **Handled** (0.100.7). A message deposited by `t` is handled when
+    it is processed; deferred under rule T (§3.4.1); or **left for
+    redelivery**: the handler recorded in this unlock that a rule of
+    this specification leaves it unacked (other than a rule-T deferral),
+    and it was delivered in the current unlock and not acked. The
+    explicit decision is what the name means, not the lack of an ack.
+    Examples: a message under a new epoch before its `hs.fin` (§6.3),
+    and a connection request's message after the member's own approval
+    and before activation (§6.4 "Before activation"). Such a message
+    remains unprocessed until it becomes eligible or expires, so it
+    holds neither the drain nor S9's boundary (§3.4.1 S9; for S9 a
+    disposition before `r` in the current unlock counts as well). It
+    counts as handled only while its rule still applies at the end of
+    the batch: once its `hs.fin` establishes the epoch, or its request
+    activates, in this unlock, it holds the drain and S9's boundary
+    again until it is processed or its retention expires. If it is
+    opened after the drain it is processed then, under the normal
+    rules. Between release-29 peers no such message carries what `B`,
+    the rekey fallback, S9 or S1 wait on: an initiator sends under a new
+    epoch only at confirmation (§6.3.1), after the responder has
+    processed `hs.fin`, and request peers are not rotation recipients.
+  - **Retention expiry of every outstanding ID.** An **obligation** is
+    a collected ID the vault has not acked or dropped: a rule-T
+    deferral, a message left for redelivery, or an ID returned to the
+    vault and held for cross-mailbox ordering (§3.4.1 "Order of
+    processing") whose bytes the vault no longer has. Bytes the vault
+    still has are processed. An outstanding ID counts as handled once
+    its `deposited_at` plus the relay's `message_ttl_seconds`
+    (RELAY-PROTOCOL §6.1; T = 14 days where the relay reports none, as
+    RK14 does) plus 90 s (the skew allowance above) has passed, since
+    the relay may drop a message at its retention while the mailbox
+    stays live. A completed drain stays complete, and a running S9 wait
+    keeps its start.
+  - **A mailbox that leaves the set.** Messages already returned to the
+    vault are processed in the normal order before the batch-end
+    decisions, whatever happens to their mailbox. Only an obligation
+    whose bytes are no longer available, and whose mailbox has left the
+    set, is retired. What recovers it: RK14's telling re-deposits the
+    messages the peer keeps (§3.4.2 RK14 step 3) above `last_msg_id`,
+    which recovers the payload; the fallback's reconnect and rule U
+    restore the protocol state (epoch, tokens), not a payload. Any
+    other message is a possible loss.
+  - **The last real batch.** If the final mailbox leaves the set while
+    an already-returned batch is being processed, that batch is a real
+    batch: it completes the drain and judges as usual, including a
+    running S9 wait. A set already empty, with no further batches,
+    judges nothing. Starting S9's timer still needs a set that is not
+    empty.
+  - **A cap on left-unacked messages** (0.100.7). At most 32 distinct outstanding relay IDs are left
+    unacked per open handshake answer or pending request; a repeat
+    delivery of an ID takes no new slot. A slot is released when its
+    message is processed or expires, and the count starts fresh at each
+    unlock. It is separate from rule T's limit. A message past the cap
+    is acked, dropped and audited `drop.unacked_cap` (the peer and a
+    running count only), once per peer per unlock. This is the
+    exception §6.3 and §6.4 name. This specification does not fix how
+    many open answers or pending requests one peer can hold, so it does
+    not fix the bound per peer. The cost of an overflow is a silent loss
+    of legitimate messages, which the sender shows as sent.
   - **Collects.** While the drain is open, and while the vault collects
     from more than one mailbox, it collects by long-poll, also when it
     otherwise uses a WebSocket (a development option, RELAY-PROTOCOL
     §6.4; the enclave always uses the long-poll), and while S9 waits for
     short collects (§3.4.1), since a WebSocket session never shows a
     short collect. A lock closes any WebSocket session.
-  - **Residual.** A message leased to a collect whose answer the vault
+  - **Residual.** (0.100.7) A token still ineligible at S9's judgment
+    can arrive after its warning; a token accepted in the judging batch
+    suppresses it. A revoked standing token whose wait has not started
+    gives S9's text at S1's end too, with the false-alarm
+    case outside A3. S1's end follows RK13's rule: while no drain
+    completes, S1 does not end and the old key is kept, which is
+    outside A3. With a set already empty (the refused state, §3.4.2
+    RK14) there are no collects and no batches, so `B`, the rekey
+    fallback, S1's end and S9 are not judged until a mailbox is back in
+    the set, which is the safe side. A peer can still keep a mailbox
+    from returning a short collect by filling it, even with the cap,
+    since a per-answer limit does not guarantee a short collect, and the
+    rules then wait. A message leased to a collect whose answer the vault
     did not receive, or held by a collect made before the unlock past
     180 s (a relay with a longer visibility timeout), or by another
     collector of the mailbox (an old copy, §3.4.1 Residuals), is collectable again
@@ -32343,10 +32573,24 @@ check. A held vault may still be locked by any trigger of §12.3.
     unlocks that all last under 180 s, keep the drain open, and the rules below are not judged
     meanwhile: they wait, which is the safe side.
   - **The rules judged after it** (`B`, §6.3.1 "The rekey fallback",
-    §3.4.1 S9) are not judged before it completes. Each is first judged
-    at the end of the batch in which it completes, after that batch's
-    messages, and from then on as its own section says, in every later
-    batch while the vault stays unlocked.
+    §3.4.1 S9, and (0.100.7) S1's end: §3.4.1 S1, §3.4.2 RK9 "S9 at
+    S1's end", RK13) are not judged before it completes. Each is first
+    judged at the end of the batch in which it completes, after that
+    batch's messages, and from then on as its own section says, in every
+    later batch while the vault stays unlocked. An empty collect is a
+    batch for these judgments.
+  - **The order in every batch** (0.100.7). The batch's messages are
+    applied (S2 included); then S9's standing-token judgment (§3.4.1);
+    then S1's end and RK9 (§3.4.2), which give the results RK9 defines,
+    by RK13's rule.
+    So a due warning is given before the record goes stale.
+  - **Waits that end with S1's end** (0.100.7). The waits "until RK13's
+    cap" (RK6, RK9 "No reconnect token", RK10, RK11, §3.4.1 "The
+    reconnect bound") end when S1's end is judged by RK13's rule, not
+    at the cap's clock time; elapsed time and token `exp` still count.
+    Deliberate exceptions, which stay independent of the drain: the
+    60-day waits of RK6 and RK10 after the follow or the first refusal
+    for a side not in its own S1, and RK14's hold limit.
 
 #### 12.2.1 Shared connections (0.27.2, as built)
 
