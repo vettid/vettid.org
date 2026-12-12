@@ -35,8 +35,8 @@ changelog:
     after the blind reviews of this erratum). §12.2 "The unlock's drain",
     §3.4.1 S1 and S9, §6.3 and §6.4 (the cap's exception), §6.3.1
     Lifetimes (`B`) and "The rekey fallback", §3.4.2 RK6, RK9, RK10,
-    RK11, RK13, §3.4 "When the old key is deleted", A3. **The owner's
-    two choices:** (a) a revoked standing token whose 24-hour S9 wait
+    RK11, RK13, §3.4 "When the old key is deleted", A3. **Two behavior
+    changes, both adopted by the owner on 2026-12-12:** (a) a revoked standing token whose 24-hour S9 wait
     has not started also gives S9's warning at S1's end (a running wait
     gives it as normative text, a change from before); (b) a cap on
     messages left unacked: 32 distinct outstanding relay IDs per open
@@ -7250,7 +7250,7 @@ each recipient Q).
      batch suppresses the warning. After a lock, this judgment also
      waits for the new unlock's drain.
   S1's end also gives S9's warning when S9's 24-hour wait is running
-  at that moment (0.100.7), and (proposed, owner decision (a)) when a
+  at that moment (0.100.7), and (0.100.7) when a
   standing token Q issued for an earlier key of P was revoked during
   this S1 (a refusal recorded), the wait has not started, and S9's
   warning has not been given (§3.4.2 RK9). A qualifying token S2
@@ -7682,7 +7682,7 @@ each recipient Q).
     earlier key was revoked, the member sees S9's text (§3.4.2 RK9). An
     honest Q that followed has revoked that token too. So S9's text can
     be a false alarm, but only outside A3: Q followed, and its token did
-    not reach P before the cap. (0.100.7, proposed) A revoked standing
+    not reach P before the cap. (0.100.7) A revoked standing
     token gives S9's text at S1's end too, with the same false-alarm
     case outside A3.
   - **A relay fork is shown at S1's end**, not 24 hours after the
@@ -7875,8 +7875,7 @@ harness. This argument does not replace that check.
   holder with at least 10 − 2`U` ≥ 2 days left. (0.100.7) A peer can keep
   a mailbox from ever returning a short collect by flooding it with
   messages the vault leaves unacked; the drain and the rules that wait
-  on it then wait too, even with the cap of §12.2 (proposed; owner
-  decision (b)), which limits only what is left unacked per answer.
+  on it then wait too, even with the cap of §12.2, which limits only what is left unacked per answer.
 - **A4, finite rotations.** Each side rotates its `ik` a finite number of
   times. `t_r` is the write of the last rotation by either side.
 - **A5, no relay-key rotation.** Release 29 does not rotate a vault's
@@ -8471,7 +8470,7 @@ device's relay key.
     `connection.stale` and `connection.fork_suspected` (`ref` =
     `relay_revoked`), and the member gets S9's item instead of
     `connection.stale`'s.
-  - **Proposed, owner decision (a).** The same when a standing token Q
+  - The same when a standing token Q
     issued for an earlier key of P was revoked during this S1 (a
     refusal recorded) and the 24-hour wait has not started, and S9's
     warning has not been given.
@@ -11198,7 +11197,7 @@ history), and the mailbox does not keep order (§8.4), so `R`
   under the handshake's keys it decrypts as a message other than
   `hs.fin`, or it names an epoch `R` has not established. `R` MUST leave
   such a message **unacked**, without processing, dropping or auditing
-  it (except (0.100.7, proposed) past the cap of §12.2 "A cap on
+  it (except (0.100.7) past the cap of §12.2 "A cap on
   left-unacked messages"), so that the relay redelivers it after `hs.fin` has established the
   epoch (then it is processed normally, or, if the handshake expired or
   was aborted, it is dropped by the usual rules when it next arrives).
@@ -12119,7 +12118,7 @@ Rules:
     handshake, `connection.approved` and (0.10.5) `connection.declined`,
     the last whether or not its own member has approved. Before its own member's approval, anything
     else is acked, dropped and audited (`drop.unapproved_peer`); after
-    it, anything else is left unacked (except (0.100.7, proposed) past the
+    it, anything else is left unacked (except (0.100.7) past the
     cap of §12.2 "A cap on left-unacked messages") and processed at
     activation (the
     peer may already be active and its messages may overtake its
@@ -32536,8 +32535,7 @@ check. A held vault may still be locked by any trigger of §12.3.
     running S9 wait. A set already empty, with no further batches,
     judges nothing. Starting S9's timer still needs a set that is not
     empty.
-  - **A cap on left-unacked messages** (0.100.7, proposed; owner
-    decision (b)). At most 32 distinct outstanding relay IDs are left
+  - **A cap on left-unacked messages** (0.100.7). At most 32 distinct outstanding relay IDs are left
     unacked per open handshake answer or pending request; a repeat
     delivery of an ID takes no new slot. A slot is released when its
     message is processed or expires, and the count starts fresh at each
@@ -32557,7 +32555,7 @@ check. A held vault may still be locked by any trigger of §12.3.
   - **Residual.** (0.100.7) A token still ineligible at S9's judgment
     can arrive after its warning; a token accepted in the judging batch
     suppresses it. A revoked standing token whose wait has not started
-    gives S9's text at S1's end too (proposed), with the false-alarm
+    gives S9's text at S1's end too, with the false-alarm
     case outside A3. S1's end follows RK13's rule: while no drain
     completes, S1 does not end and the old key is kept, which is
     outside A3. With a set already empty (the refused state, §3.4.2
