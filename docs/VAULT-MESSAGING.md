@@ -30,20 +30,27 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
-  - 0.100.8: normative, 2026-12-12; owner decision a (Ground Control
-    #26806, on #26805, from #26655). **Held neutral answers wait for the
-    unlock's drain.** A neutral answer to a suppressed ask that fell due
-    while the vault was locked (§10.4.1) is sent once the unlock's drain
-    (§12.2, 0.100.6) has completed, or 240 s after the unlock if it has
-    not by then, so a `withdraw` collected in the drain still drops it.
-    Before, the text said "after the first mailbox drain that follows
-    the unlock", and vaults ended the hold 60 s after the unlock at the
-    latest, before the drain's earliest point (180 s); a `withdraw`
-    deposited while the vault was locked could then come after the
-    answer, letting the challenger tell a suppressed challenge from an
-    open one. A legitimate answer, already late, can wait up to about
-    4 minutes more. §12.2's Residual names what stays past 240 s. Needs
-    a vault release. Sections: §10.4.1, §12.2.
+  - 0.100.8: normative, 2026-12-12; owner decisions a (Ground Control
+    #26806, on #26805, from #26655) and a (#26830, on #26816). **Held
+    neutral answers wait for the unlock's drain.** A neutral answer to a
+    suppressed ask (§10.4.1) that falls due while the vault is locked, or
+    after an unlock and before that unlock's drain (§12.2, 0.100.6) has
+    completed, is sent once the drain has completed, at the end of the
+    batch that completes it, so a `withdraw` processed by then still
+    drops it. If the drain has not completed 240 s after the unlock, the
+    answers still held are sent at the end of the first batch at or after
+    that time; a lock cancels the wait and the next unlock starts it
+    again. Before, the text said "after the first mailbox drain that
+    follows the unlock", and vaults ended the hold 60 s after the unlock
+    at the latest, before the drain's earliest point (a collect started
+    at 180 s); a `withdraw` deposited while the vault was locked could
+    then come after the answer, letting the challenger tell a suppressed
+    challenge from an open one. A legitimate answer, already late, can
+    wait up to about 4 minutes more; one whose ask expires meanwhile is
+    still sent and dropped by the requester. §12.2's Residual names what
+    stays open past 240 s. §10.4 "A suppressed challenge": the 20 minutes
+    bound the due time, not the send. Needs a vault release. Sections:
+    §10.4, §10.4.1, §12.2.
   - 0.100.7: erratum, 2026-12-11, for the owner's approval (the blind
     pair on vettid/vettid-vault#374, Ground Control #26280; revised
     after the blind reviews of this erratum). §12.2 "The unlock's drain",
@@ -16354,8 +16361,9 @@ vault signs a fresh challenge with the member's **credential key**
     min(now + d, `exp` − 1 minute), d drawn from 1 to 20 minutes
     (§10.4.1). With a long `exp` that is now + d; it does not wait for
     `exp`, so the challenger learns nothing more from the longer life,
-    and the 16 held answers per connection are held for at most 20
-    minutes as before.
+    and the 16 held answers per connection are due at most 20
+    minutes after the ask as before (an unlock's hold, §10.4.1, can
+    delay sending them).
   - **Staging** (STAGING-TIME-SCALE N16). The vault has no new timer
     here: the receiver's 24-hour cap is a bound, not a wait, and is not
     scaled. The challenger is service-vault, which has no `time_scale`;
@@ -17119,15 +17127,29 @@ minutes, so that its timing does not tell an automatic refusal from a
 person's. Exactly (0.23.1): the answer is due at min(now + d, `exp` − 1
 minute), d the random delay, and never earlier than now (an ask whose
 `exp` is less than a minute away is answered at the vault's next send).
-Held answers are kept in DEK state (State, above); one that falls due
-while the vault is locked is sent after it is unlocked, **once the
-unlock's drain has completed** ((0.100.8) §12.2 "The unlock's drain";
-before, "after the first mailbox drain that follows the unlock"), so a
-`withdraw` collected in that drain still drops it (0.80.0). (0.100.8) If
-the drain has not completed 240 s after the unlock (by the vault's
-clock), the held answers are sent then: 240 s is the drain's earliest
-point (180 s) plus one long-poll wait and margin, and it keeps a mailbox
-that never drains from holding them for good. A location
+Held answers are kept in DEK state (State, above). (0.100.8) One that
+falls due while the vault is locked, or after an unlock and before that
+unlock's drain has completed, is sent **once the unlock's drain has
+completed** (§12.2 "The unlock's drain"; before, "after the first
+mailbox drain that follows the unlock"), at the end of the batch that
+completes it, after that batch's messages, so a `withdraw` processed by
+then still drops it (0.80.0). If the drain has not completed 240 s after
+the unlock (by the vault's clock), the answers still held are sent at
+the end of the first batch that ends at or after that time, after its
+messages, or at the vault's next send if no batch comes; a `withdraw`
+not yet processed then can arrive too late to drop its answer (§12.2
+Residual). 240 s is past the drain's ordinary completion for a mailbox
+that answers at once: its drain point is a collect started at or after
+180 s, which may first wait for the collect then running and then for
+its own (at most 25 s each), so about 231 s; with more than one mailbox
+in the set, or a slow relay, the drain can complete later and the cap
+applies. The cap also keeps a mailbox that never drains, or an empty
+set, from holding the answers for good. Both are counted from the
+current unlock: a lock before then keeps the answers held (State,
+above), and the next unlock starts the wait again. An answer whose ask's
+`exp` passes during the hold is still sent when released; the requester
+drops an answer to an expired id. Answers that fall due after the drain
+has completed are sent at their due time, as before. A location
 request gets no answer, as when the member does not share. The vault
 holds at most 16 such answers per connection; asks beyond that are
 dropped without an answer, as an unanswered ask. So a connection cannot
@@ -32591,10 +32613,12 @@ check. A held vault may still be locked by any trigger of §12.3.
     mailbox that fails every collect, or (with a mailbox in the set)
     unlocks that all last under 180 s, keep the drain open, and the rules below are not judged
     meanwhile: they wait, which is the safe side. (0.100.8) Held
-    neutral answers (§10.4.1) wait for the drain too, but at most 240 s
-    after the unlock: past that, a `withdraw` the drain had yet to
-    collect can no longer drop its answer, and that challenger can tell
-    a suppressed challenge from an open one.
+    neutral answers (§10.4.1) due before the drain completes wait for it
+    too, but at most 240 s after the unlock: past that, a `withdraw` not
+    yet processed can no longer drop its answer, and that challenger can
+    tell a suppressed challenge from an open one. An unlock that ends
+    before 240 s with the drain still open sends none of them; they wait
+    for the next unlock's drain or its 240 s.
   - **The rules judged after it** (`B`, §6.3.1 "The rekey fallback",
     §3.4.1 S9, and (0.100.7) S1's end: §3.4.1 S1, §3.4.2 RK9 "S9 at
     S1's end", RK13) are not judged before it completes. Each is first
