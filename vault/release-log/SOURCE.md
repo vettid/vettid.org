@@ -51,8 +51,9 @@ accepted or not read by the apps (VAULT-RELEASES §7.1 "Which logs").
 ## `production/trusted_root.json`
 
 Sigstore's **public** instance (`https://rekor.sigstore.dev`), as its TUF
-repository publishes it. The folder is `production/`, the name both apps
-already package it under (vettid-android `release-log/production/`),
+repository publishes it. The folder is `production/`, the name vettid-android
+already packages it under (`release-log/production/`) and the iOS pin
+work names,
 while the channel's id elsewhere in this repository is `prod`
 (`vault/releases/prod.json`); code that builds the path from a channel id
 maps `prod` to `production`. Production app builds will
