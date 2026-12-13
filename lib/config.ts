@@ -85,8 +85,9 @@ export interface AppConfig {
   readonly vault: VaultConfig | undefined;
   /**
    * Where members get the Android app (the account site's Vault tab links
-   * to it): the Google Play listing in production, the test build's page
-   * in staging. Context `androidAppUrl` in prod, `<stage>AndroidAppUrl`
+   * to it): https://vettid.org/download/ in production, the staging
+   * download page in staging (no Google Play listing). Set only once the
+   * page serves a build. Context `androidAppUrl` in prod, `<stage>AndroidAppUrl`
    * elsewhere; an https URL. Unset until one exists: the site then says the
    * app is not available yet (never a placeholder link).
    */

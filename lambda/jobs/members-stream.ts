@@ -4,7 +4,10 @@
  *  - "Your account is ready, sign in": once a person is `registered` AND
  *    their address has passed SES verification (whichever happens last:
  *    admin approval, invite registration, or the verification click).
- *    `welcome_sent` makes it once-only.
+ *    `welcome_sent` makes it once-only. It is written after SES accepted the
+ *    email, so a run that fails before that sends it at the stream's retry;
+ *    if only that write fails, the retry sends it again. The records of one
+ *    row come one after the other, so no second run can get in between.
  *  - "We have your request" (MEMBER-API 2.6.0): once, at the moment a
  *    request (`requested`) becomes verified, with the link that withdraws
  *    it. Amazon's verification mail cannot carry our link, and before
@@ -13,7 +16,11 @@
  *    sends: a request that was already verified before this change (no
  *    token, no mail) is never mailed from here, whatever is written to its
  *    row later (scripts/ops/request-mail-backfill.ts is the operator's
- *    choice for those).
+ *    choice for those). A failed send is not tried again; it is counted
+ *    (RequestMailFailures), and an alarm watches the count. A run killed
+ *    between the claim and the send leaves the token's hash on the row:
+ *    that request got no email, nothing counts it, and the script does not
+ *    list it (it looks for rows without a hash).
  *  - "Your VettID account will be deleted" (MEMBER-API 2.14.0,
  *    ACCOUNT-ADMIN-PLAN §5.4.3): once per account deletion, with the
  *    cancel link, whose token is minted here (sendDeletionConfirmation).
@@ -22,6 +29,7 @@ import type { DynamoDBStreamHandler } from 'aws-lambda';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb, env, table } from '../shared/aws';
+import { count } from '../shared/emf';
 import { nowIso } from '../shared/ids';
 import { sendMail } from '../shared/mail';
 import type { MemberItem } from '../shared/model';
@@ -180,6 +188,7 @@ export const handler: DynamoDBStreamHandler = async (event) => {
     // A request that has just become verified (or arrived verified).
     if (verifiedRequest(m) && !verifiedRequest(old) && !m.request_mail_at && !m.withdraw_token_hash) {
       const outcome = await sendRequestReceived(m);
+      if (outcome === 'failed') count('RequestMailFailures', 1);
       // The request's own notice already said "already verified" when it arrived so.
       if (outcome !== 'skipped' && old) {
         try {
@@ -194,16 +203,24 @@ export const handler: DynamoDBStreamHandler = async (event) => {
 
     if (m.state !== 'registered' || !m.email_verified || m.welcome_sent || m.account_status !== 'active') continue;
 
-    // Claim the send first so a retry or a concurrent record can't double-send.
+    // The record may be old: never email someone who has since been
+    // suspended or canceled, or who has the email already.
+    const live = (await ddb.send(new GetCommand({ TableName: table.members(), Key: { user_guid: m.user_guid }, ConsistentRead: true }))).Item as MemberItem | undefined;
+    if (!live || live.state !== 'registered' || live.email_verified !== true || live.welcome_sent || live.account_status !== 'active') continue;
+    await sendMail(
+      live.email,
+      'Your VettID account is ready',
+      `Your VettID account is ready. Sign in here — we'll email you a one-time link:\n\n` +
+        `https://${env('ACCOUNT_HOST')}/signin/\n\n` +
+        'Once you are in, review and accept the membership terms to become a member.\n\n— VettID\n',
+    );
     try {
       await ddb.send(
         new UpdateCommand({
           TableName: table.members(),
           Key: { user_guid: m.user_guid },
           UpdateExpression: 'SET welcome_sent = :t',
-          // Re-check the live row: never recreate a deleted member (an
-          // UpdateItem on a missing key would), nor email someone who has
-          // since been suspended or canceled.
+          // Never recreate a deleted member (an UpdateItem on a missing key would).
           ConditionExpression:
             'attribute_exists(user_guid) AND attribute_not_exists(welcome_sent) AND #s = :reg AND account_status = :active AND email_verified = :t',
           ExpressionAttributeNames: { '#s': 'state' },
@@ -211,15 +228,7 @@ export const handler: DynamoDBStreamHandler = async (event) => {
         }),
       );
     } catch (e) {
-      if ((e as Error).name === 'ConditionalCheckFailedException') continue;
-      throw e;
+      if ((e as Error).name !== 'ConditionalCheckFailedException') throw e; // else deleted or changed while the email went out
     }
-    await sendMail(
-      m.email,
-      'Your VettID account is ready',
-      `Your VettID account is ready. Sign in here — we'll email you a one-time link:\n\n` +
-        `https://${env('ACCOUNT_HOST')}/signin/\n\n` +
-        'Once you are in, review and accept the membership terms to become a member.\n\n— VettID\n',
-    );
   }
 };

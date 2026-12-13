@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- launchd agent (macOS): wt-clean daily at 05:00. install-wt-clean
+     writes it to ~/Library/LaunchAgents with HOME filled in. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>org.vettid.wt-clean</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@HOME@/.local/bin/wt-clean</string>
+    <string>--apply</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>5</integer><key>Minute</key><integer>0</integer></dict>
+  <key>Nice</key><integer>19</integer>
+  <key>LowPriorityIO</key><true/>
+  <key>StandardOutPath</key><string>@HOME@/.local/state/wt-clean/launchd.out</string>
+  <key>StandardErrorPath</key><string>@HOME@/.local/state/wt-clean/launchd.err</string>
+</dict>
+</plist>

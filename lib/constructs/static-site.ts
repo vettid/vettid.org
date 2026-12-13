@@ -30,6 +30,42 @@ export interface StaticSiteProps {
   readonly apiOriginDomain?: string;
   /** Extra headers CloudFront adds to /api/* origin requests (e.g. an origin-verify secret). */
   readonly apiOriginHeaders?: Record<string, string>;
+  /**
+   * The viewer headers forwarded to the API, replacing the standard set
+   * (Content-Type, X-VettID-CSRF, X-VettID-App, CloudFront-Viewer-Address),
+   * e.g. `['Content-Type', 'Accept']` for an API that needs neither the
+   * apps' headers nor the viewer's address. Default: the standard set.
+   */
+  readonly apiForwardHeaders?: string[];
+  /**
+   * CloudFront standard access logs (with viewer addresses) in a private
+   * per-site bucket, 90 days. Default true; false for a site that promises
+   * to keep no addresses (no log bucket is created).
+   */
+  readonly accessLogs?: boolean;
+  /**
+   * Path prefixes served by one page, e.g. `{ '/s/': '/s/index.html' }`:
+   * every request under the prefix gets that page (a client-side route
+   * such as /s/<id>). Default: none.
+   */
+  readonly pageRoutes?: Record<string, string>;
+  /**
+   * More file patterns that revalidate on every visit, like the HTML. For a
+   * site whose scripts and styles keep their names between versions, so a
+   * browser never runs last week's script against today's service.
+   */
+  readonly revalidate?: string[];
+  /**
+   * Page routes with a JSON twin, e.g. `{ '/s/': '/api/s/' }`: a request
+   * under the prefix whose Accept does not contain text/html (agents and
+   * curl: application/json, a wildcard, or no Accept; browser navigations
+   * always send text/html) gets a 307 to the same rest of the path under
+   * the target (/s/<id> -> /api/s/<id>), so an agent can fetch the page's
+   * address. The rest must be one path segment of [A-Za-z0-9_-]. The
+   * redirect runs before the cookie gate, so a site may not have both
+   * (refused). Default: none.
+   */
+  readonly jsonRoutes?: Record<string, string>;
   /** Extra CSP connect-src sources beyond 'self' (e.g. a Cognito or API host). */
   readonly connectSrc?: string[];
   /** ARN of a CLOUDFRONT-scope WAF web ACL (us-east-1). */
@@ -119,7 +155,8 @@ export function isExcludedSitePath(relPath: string): boolean {
  */
 export class StaticSite extends Construct {
   readonly bucket: s3.Bucket;
-  readonly logBucket: s3.Bucket;
+  /** Undefined when `accessLogs` is false. */
+  readonly logBucket?: s3.Bucket;
   readonly distribution: cloudfront.Distribution;
 
   constructor(scope: Construct, id: string, props: StaticSiteProps) {
@@ -139,14 +176,17 @@ export class StaticSite extends Construct {
     // CloudFront writes them with an ACL grant, so the bucket must keep ACLs
     // enabled (OBJECT_WRITER). Still private (BLOCK_ALL), TLS-only, SSE-S3.
     // Raw request logs keep 90 days (logging spec §5); cookies never logged.
-    this.logBucket = new s3.Bucket(this, 'LogBucket', {
-      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      enforceSSL: true,
-      objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
-      lifecycleRules: [{ expiration: cdk.Duration.days(90) }],
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
-    });
+    const accessLogs = props.accessLogs ?? true;
+    if (accessLogs) {
+      this.logBucket = new s3.Bucket(this, 'LogBucket', {
+        blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+        encryption: s3.BucketEncryption.S3_MANAGED,
+        enforceSSL: true,
+        objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
+        lifecycleRules: [{ expiration: cdk.Duration.days(90) }],
+        removalPolicy: cdk.RemovalPolicy.RETAIN,
+      });
+    }
 
     const certificate = new acm.Certificate(this, 'Certificate', {
       domainName: props.hostName,
@@ -247,15 +287,40 @@ var NOT_FOUND = ${JSON.stringify(page)};
       ? `var GATE = ${JSON.stringify({ prefix: props.requireCookie.pathPrefix, cookie: props.requireCookie.cookie, to: props.requireCookie.redirectTo, except: props.requireCookie.except ?? [] })};`
       : 'var GATE = null;';
     const raw = `var RAW = ${JSON.stringify(Object.fromEntries(wellKnownRaw.map(([name]) => [`/.well-known/${name}`, 1])))};`;
+    const routes = Object.entries(props.pageRoutes ?? {});
+    for (const [prefix, page] of routes) {
+      if (!/^\/[a-z0-9-]+\/$/.test(prefix) || !/^\/[a-z0-9/-]+\.html$/.test(page)) throw new Error(`${props.hostName}: pageRoutes ${prefix} -> ${page}: expected '/x/' -> '/x/page.html'`);
+    }
+    const jsonRoutes = Object.entries(props.jsonRoutes ?? {});
+    for (const [prefix, to] of jsonRoutes) {
+      if (!/^\/[a-z0-9-]+\/$/.test(prefix) || !/^\/[a-z0-9-][a-z0-9/-]*\/$/.test(to) || to.includes('//')) throw new Error(`${props.hostName}: jsonRoutes ${prefix} -> ${to}: expected '/x/' -> '/y/x/'`);
+    }
+    if (jsonRoutes.length && props.requireCookie) throw new Error(`${props.hostName}: jsonRoutes redirect before the cookie gate; a site cannot have both`);
+    // Empty when unused, so the function of a site without page routes is unchanged.
+    const routeDecl = (routes.length ? `\nvar ROUTES = ${JSON.stringify(routes)};` : '')
+      + (jsonRoutes.length ? `\nvar JSON_ROUTES = ${JSON.stringify(jsonRoutes)};` : '');
+    const jsonCheck = jsonRoutes.length
+      ? `\n  // Anything but a browser (no text/html in Accept) at a page's address is sent to its JSON twin.
+  var accept = (req.headers.accept && req.headers.accept.value || '').toLowerCase();
+  if (accept.indexOf('text/html') === -1) {
+    for (var j = 0; j < JSON_ROUTES.length; j++) {
+      var rest = uri.indexOf(JSON_ROUTES[j][0]) === 0 ? uri.slice(JSON_ROUTES[j][0].length) : '';
+      if (/^[A-Za-z0-9_-]+$/.test(rest)) return { statusCode: 307, statusDescription: 'Temporary Redirect', headers: { location: { value: JSON_ROUTES[j][1] + rest }, 'cache-control': { value: 'no-store' }, vary: { value: 'Accept' } } };
+    }
+  }`
+      : '';
+    const routeCheck = jsonCheck + (routes.length
+      ? `\n  // One page answers every path under a prefix (a client-side route).\n  for (var i = 0; i < ROUTES.length; i++) { if (uri.indexOf(ROUTES[i][0]) === 0 && uri.length > ROUTES[i][0].length) { req.uri = ROUTES[i][1]; return req; } }`
+      : '');
     const rewriteCode = `${decls}
 ${gate}
-${raw}
+${raw}${routeDecl}
 function handler(event) {
   var req = event.request;
 
   var uri = req.uri;
   // Extensionless well-known files are served as they are, never as /x/index.html.
-  if (RAW[uri]) { return req; }
+  if (RAW[uri]) { return req; }${routeCheck}
   if (uri.endsWith('/')) {
     uri = uri + 'index.html';
   } else if (uri.lastIndexOf('.') < uri.lastIndexOf('/') + 1) {
@@ -287,7 +352,7 @@ function handler(event) {
         comment: `${props.hostName} /api/*`,
         cookieBehavior: cloudfront.OriginRequestCookieBehavior.all(),
         queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.all(),
-        headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList('Content-Type', 'X-VettID-CSRF', 'X-VettID-App', 'CloudFront-Viewer-Address'),
+        headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList(...(props.apiForwardHeaders ?? ['Content-Type', 'X-VettID-CSRF', 'X-VettID-App', 'CloudFront-Viewer-Address'])),
       });
       additionalBehaviors['/api/*'] = {
         origin: new origins.HttpOrigin(props.apiOriginDomain, { customHeaders: props.apiOriginHeaders }),
@@ -310,10 +375,14 @@ function handler(event) {
       priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
       defaultRootObject: 'index.html',
       webAclId: props.webAclArn,
-      enableLogging: true,
-      logBucket: this.logBucket,
-      logFilePrefix: 'cloudfront/',
-      logIncludesCookies: false, // logging spec §5
+      ...(accessLogs
+        ? {
+            enableLogging: true,
+            logBucket: this.logBucket,
+            logFilePrefix: 'cloudfront/',
+            logIncludesCookies: false, // logging spec §5
+          }
+        : { enableLogging: false }),
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(this.bucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
@@ -333,7 +402,7 @@ function handler(event) {
     // static assets cache for a week. Each pass's include/exclude filter also
     // scopes its pruning to its own files. config.json rides in the
     // revalidating pass so it is never stale and never pruned.
-    const revalidate = ['*.html', '*.json', '*.txt', '*.xml'];
+    const revalidate = ['*.html', '*.json', '*.txt', '*.xml', ...(props.revalidate ?? [])];
     const rawKeys = wellKnownRaw.map(([name]) => `.well-known/${name}`);
     const content = s3deploy.Source.asset(props.sourceDir, { exclude: SITE_EXCLUDE });
     new s3deploy.BucketDeployment(this, 'DeployAssets', {

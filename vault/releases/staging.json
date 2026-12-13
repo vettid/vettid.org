@@ -1,6 +1,6 @@
 {
   "channel": "staging",
-  "signed_serial": 37,
+  "signed_serial": 39,
   "releases": [
     {
       "release": 1,
@@ -1036,7 +1036,7 @@
     },
     {
       "release": 32,
-      "status": "deprecated",
+      "status": "removed",
       "published_at": "2026-11-18T00:54:18Z",
       "pcr0": "a65e9238633989f59af1d163fb6616c9f6a9391cbb7130b55676733047ce1618ffd638829f447997e0b3139ce14ea99a",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
@@ -1067,17 +1067,6 @@
         "d820a8f3d3887ae300d42e396b2aa550e70a91ad4180cbb2b30d5120c575786a1a251b56c8e4092938736ab6e3633219"
       ],
       "notes": "https://staging.vettid.org/security/releases/32/",
-      "host": {
-        "tag": "release/staging/32",
-        "source_commit": "99a64eeff1ede84d6e9870486e936ba7511b34ea",
-        "measurements_sha256": "9c17c2e3ff212070dcff93f46e28e6774fb4586041c8fead30332a483c384c6b",
-        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
-        "nitro_cli_version": "1.5.0",
-        "base_ami": "ami-04048e843b318bc37",
-        "ami_revision": 0,
-        "min_instances": 0,
-        "max_instances": 2
-      },
       "log": {
         "summary": "Release 32 checks the staging vote site's list of voting services with the site's new signing key, and opens release 31 vaults as they are.",
         "changes": [
@@ -1088,11 +1077,12 @@
           "Built from vettid-vault commit 99a64ee (tag release/staging/32) and independently rebuilt on 2026-11-17 with a matching PCR0."
         ],
         "security": "none"
-      }
+      },
+      "ends_at": "2026-12-04T18:10:15Z"
     },
     {
       "release": 33,
-      "status": "deprecated",
+      "status": "removed",
       "published_at": "2026-11-23T16:09:03Z",
       "pcr0": "7d9c299db485f6addb44087b30d7c50195d27749278fbc2b65241c1532c0ee7392780db0b11d5ba81c09a59247b19168",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
@@ -1124,17 +1114,6 @@
         "a65e9238633989f59af1d163fb6616c9f6a9391cbb7130b55676733047ce1618ffd638829f447997e0b3139ce14ea99a"
       ],
       "notes": "https://staging.vettid.org/security/releases/33/",
-      "host": {
-        "tag": "release/staging/33",
-        "source_commit": "41de73099cadc01e4381158471e781cc28fc1d42",
-        "measurements_sha256": "c570daac489577359477a7018f78a682c5283849b1a55d8712339a30f329f114",
-        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
-        "nitro_cli_version": "1.5.0",
-        "base_ami": "ami-04048e843b318bc37",
-        "ami_revision": 0,
-        "min_instances": 0,
-        "max_instances": 2
-      },
       "log": {
         "summary": "Release 33 lets you choose how agents may use each secret, checks votes more closely, clears more data from memory, and opens release 32 vaults as they are.",
         "changes": [
@@ -1159,11 +1138,12 @@
         ],
         "security": "recommended",
         "security_text": "Release 33 stops your vault keeping a copy of a secret value it gave an agent: before, the same agent could get that value again for up to a day by repeating its request, even after its session ended or it was suspended, and the value stayed in your vault's data after the item was deleted. It also erases a vault in a safer order: before, a vault being erased could wipe its relay key while a request was still signing with it. It clears more copies of decrypted data from memory, and votes check more of what a voting service sends. The Go language's web code had a flaw that could crash some web servers (GO-2026-6859); your vault's only web server does not use the affected part. We know of no use of any of these against any vault. Your PIN and credential password were not exposed. Vaults on releases 30 to 32 are affected."
-      }
+      },
+      "ends_at": "2026-12-04T22:22:10Z"
     },
     {
       "release": 35,
-      "status": "active",
+      "status": "deprecated",
       "pcr0": "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
       "pcr2": "655df6bd0d26c1b37237ca9cec8b72c1424e0c64a0368af092ad7be8963d79ed447a3c399ef32e23fb412d72cceeba35",
@@ -1217,6 +1197,82 @@
         ]
       },
       "published_at": "2026-11-28T23:40:03Z"
+    },
+    {
+      "release": 36,
+      "status": "deprecated",
+      "published_at": "2026-12-04T18:10:15Z",
+      "pcr0": "9f25afa20758ebd3668020b4e028c2990379d77a489158faabbba139fdb8460868d78852d6c0798f845df790ceeeece8",
+      "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
+      "pcr2": "78e98d9137bf9aa7529be51e786d8c080d525dff9a6c6465b72963cc7c5a6c8b733aa77d4c44ac2abbca872075f683aa",
+      "seal_key": "arn:aws:kms:us-east-1:347272280361:key/7f2cc70e-4b1a-45f6-81f9-debf4fe8bf0c",
+      "admitted_pcr0s": [
+        "d820a8f3d3887ae300d42e396b2aa550e70a91ad4180cbb2b30d5120c575786a1a251b56c8e4092938736ab6e3633219",
+        "a65e9238633989f59af1d163fb6616c9f6a9391cbb7130b55676733047ce1618ffd638829f447997e0b3139ce14ea99a",
+        "7d9c299db485f6addb44087b30d7c50195d27749278fbc2b65241c1532c0ee7392780db0b11d5ba81c09a59247b19168",
+        "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b"
+      ],
+      "notes": "https://staging.vettid.org/security/releases/36/",
+      "host": {
+        "tag": "release/staging/36",
+        "source_commit": "d778554dcfadfa2038a2037570cf10e6147e3ae7",
+        "measurements_sha256": "dbfa0d61da343ca99b62412f16fe5411e577a8345caf70f98e00191b5c2a65ca",
+        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
+        "nitro_cli_version": "1.5.0",
+        "base_ami": "ami-04048e843b318bc37",
+        "ami_revision": 0,
+        "min_instances": 0,
+        "max_instances": 2
+      },
+      "log": {
+        "summary": "Release 36 lets your app offer automatic sharing rules for agents.",
+        "changes": [
+          "Your vault now tells your app that it never gives an agent a secret's value unless you allow that for the item. Your app can then offer \"Share automatically\" in an agent's sharing rule. Before, it offered only \"Ask me each time\", because it couldn't tell.",
+          "Nothing else changes from release 35.",
+          "Time scale: 1 day = 1 hour (staging)",
+          "Built from vettid-vault commit d778554 (tag release/staging/36) and independently rebuilt on 2026-12-04 with a matching PCR0."
+        ],
+        "security": "none"
+      }
+    },
+    {
+      "release": 37,
+      "status": "active",
+      "published_at": "2026-12-04T22:22:10Z",
+      "pcr0": "f1eb26898e00ce9ee0980405845d20893028fbe4cc0625aea7b27dabc3aeeaedbe68d0195f434ce1e3cf205f712f3e54",
+      "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
+      "pcr2": "b4983ef097720c4a910d4cfe620eec0cca5307d3a3071a5d1ed640540ced7e651c11bf457431e93ff551cddde1e9f741",
+      "seal_key": "arn:aws:kms:us-east-1:347272280361:key/60916d68-b55b-4447-b50e-0dafe49c5ecf",
+      "admitted_pcr0s": [
+        "d820a8f3d3887ae300d42e396b2aa550e70a91ad4180cbb2b30d5120c575786a1a251b56c8e4092938736ab6e3633219",
+        "a65e9238633989f59af1d163fb6616c9f6a9391cbb7130b55676733047ce1618ffd638829f447997e0b3139ce14ea99a",
+        "7d9c299db485f6addb44087b30d7c50195d27749278fbc2b65241c1532c0ee7392780db0b11d5ba81c09a59247b19168",
+        "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b",
+        "9f25afa20758ebd3668020b4e028c2990379d77a489158faabbba139fdb8460868d78852d6c0798f845df790ceeeece8"
+      ],
+      "notes": "https://staging.vettid.org/security/releases/37/",
+      "host": {
+        "tag": "release/staging/37",
+        "source_commit": "9daa71f0604b6f5df2c85f3086018bd4024e56db",
+        "measurements_sha256": "3816e8ba49698b3146e22211876bc2672c31bc0c4258bcc5ce346fc9eab9426a",
+        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
+        "nitro_cli_version": "1.5.0",
+        "base_ami": "ami-04048e843b318bc37",
+        "ami_revision": 0,
+        "min_instances": 0,
+        "max_instances": 2
+      },
+      "log": {
+        "summary": "Release 37 asks you on your phone every time an agent uses an item under an \"ask\" rule.",
+        "changes": [
+          "An agent sharing rule set to \"ask\" now asks you each time the agent wants to use an item it covers, not only when the item is first shared. Rules set to share automatically work as before.",
+          "When an \"ask\" rule and an automatic rule both cover an item, your vault asks.",
+          "Nothing else changes from release 36.",
+          "Time scale: 1 day = 1 hour (staging)",
+          "Built from vettid-vault commit 9daa71f (tag release/staging/37) and independently rebuilt on 2026-12-04 with a matching PCR0."
+        ],
+        "security": "none"
+      }
     }
   ]
 }

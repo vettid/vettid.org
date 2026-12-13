@@ -1,8 +1,125 @@
 ---
 title: MEMBER-API
 status: v1 (Phase 2)
-version: 2.14.1
+version: 2.15.1
 changelog:
+  - 2.15.1 (2026-12-12; erratum, with the code): the mail-jobs worker's
+    audit. A suppression by hand is audited under its own key
+    (`…#suppressed`), so an earlier not-mailed entry (a `rate_limited`
+    whose record could not be finished) never stands in for it; the
+    record is marked audited only once that entry is written. The text
+    says the history that can happen: one entry per decision, each key
+    written once, at most three (not mailed, uncertain, then mailed or
+    suppressed). `MailJobsLateTryPending` is emitted where the 3-hour wait
+    is decided, so a count whose answer was lost still alerts. The
+    `mail-jobs-daily-count-missed` text: the increment is unconfirmed, and
+    an extra email that day is possible, not certain. Its log line is now
+    "mail job daily count unconfirmed" (was "mail job daily count not
+    raised"). The staging migration writes a carried suppression's audit
+    entry under `…#suppressed` too (the worker's key choice), and leaves a
+    record already in the worker's format (a suppression by hand,
+    `suppressed: true`) to the worker. No route changes.
+  - 2.15.0 (2026-12-11; with the code; docs/MAIL-JOBS-QUEUE.md): the
+    vault warning emails (a copied credential, a deleted vault, a changed
+    name) go through a queue. The `vault-alarms` and `vault-names` jobs no
+    longer send: each queues the email as its own message (ids and times,
+    no address, no names) and then does the row's own work; the new
+    mail-jobs worker sends each email once (a claim and a record in the
+    ratelimits table, `mail-sent#…`), with the daily limit of alarm
+    emails (4 per vault and UTC day) checked under the claim: the count
+    holds the sends SES accepted, read before a send and raised by one
+    `ADD` after an accept, with no reservation; concurrent warnings for
+    one vault can let a fifth email go out that day (accepted), and a
+    warning is never lost because of the limit's bookkeeping. A failed attempt is retried with a
+    backoff (1 to 15 minutes) for about 3 days, then the message waits in
+    a DLQ for an operator's redrive (alarm `mail-jobs-dlq`). Late
+    warnings are sent; a refusal (`MessageRejected`) is retried like any
+    failure (in staging, whose SES sandbox refuses unverified addresses,
+    it is given up at once). Removed: the owed item `vault-alarm-owed`,
+    the alarm lock, the 24-hour give-up, the 7-day rule, `alarm.emailed_at`
+    and `name_change_applied.mailed_at`/`given_up`; `notice_pending` now
+    means "applied, its email not queued yet". The hand-off queues an
+    alarm from the stream record's own image, so an alarm a newer one
+    replaces is still mailed. New alarms: `mail-jobs-dlq`,
+    `mail-jobs-retrying`, `mail-jobs-backlog`, `mail-jobs-stuck`,
+    `mail-jobs-unknown-outcome`, `mail-enqueue-failures`,
+    `job-errors-mail-jobs`, `job-iterator-age-vault-alarms`,
+    `job-iterator-age-vault-names`. A name change's email whose names are
+    gone by the time it is sent (a newer change applied) says when the
+    name was changed instead. An email is one alarm of a vault or one
+    change of a member in a vault (`mail-sent#name_change#<user_guid>#
+    <vault_id>#<seq>`: `seq` counts per vault); a record past its
+    `expires_at` is no record. A send is released only on a clear refusal
+    (SES answered 400 to 499) or when its request was never written (no
+    connection, or a failure before the TLS handshake ended); any other
+    outcome is unknown, counted on the record once per attempt; the email
+    is sent once more 3 hours later, and after a second unknown outcome
+    the worker stops sending it: it is not finished, audited or deleted,
+    and the message fails on to the DLQ (alarm
+    `mail-jobs-unknown-outcome`, RUNBOOK). An email SES accepted is recorded
+    as such before its audit, so an audit outage never sends it again; a
+    staging refusal is recorded before its audit too. The worker takes one
+    message per run (no time budget). The queue keeps a message 14 days;
+    `mail-jobs-stuck` fires when messages have been queued for 6 hours
+    with none deleted, and `mail-jobs-retrying` looks at 20 minutes. The
+    daily count is read last, after the member is read and the email
+    built; it adds what an older release kept under the day's key (`ids`,
+    `count`), its raise is sent once, and the late try is not held by it;
+    warnings in flight can pass it by one each (up to 8 that day). SES
+    sends use a new TLS connection each (no keep-alive). After an unknown
+    outcome, an email finished without a send of its own says
+    `delivery: "uncertain"` (`member.name_change_mail_uncertain` for a
+    name email), never a plain not mailed, under its own audit key
+    (`…#uncertain`). A suppression by hand updates the record (`suppressed`)
+    and keeps its delivery history; its audit says the delivery as it
+    stands. Alarms `mail-jobs-late-try-pending` (the first unknown outcome:
+    the late try is pending; since 2.15.1 emitted where the wait is
+    decided) and `mail-jobs-daily-count-missed` (2.15.1: the increment is
+    unconfirmed). The audit keys of a suppression are 2.15.1's. Each
+    decision about an email has one audit entry, under its own key, written
+    once, never rewritten: not mailed (keyed by its identity), uncertain
+    (`#uncertain`), suppressed (`#suppressed`), mailed (`#mailed`, at the
+    send time; `member.name_change_mailed` for a name email), at most
+    three per email in that order (mailed and suppressed each end it);
+    the age metric is from the message's own
+    `enqueued_at`. Names: a failed removal of the marker fails the run;
+    a pending notice is queued from every path (the stream image before
+    its age and live-row exits, the check's own source of members with a
+    pending notice: the new sparse index `notice-index` of the members
+    table, `name_notice_pending` and `name_notice_at`, set and cleared
+    with the marker) and a busy member with a notice is a retry. No route
+    changes.
+  - 2.14.2 (2026-12-11; erratum, with the code): the jobs that email
+    members. "Name changes from the vault", "Vault alarms" and "Vault
+    deletion": the pending mark on the vault row stays until the work is
+    finished and goes in the same write as the result; a failed run
+    writes nothing to the row; one run at a time per member (names) or
+    vault (alarms), by a lock in the ratelimits table; an email SES
+    accepted is recorded and not sent again; a check every 15 minutes
+    takes up what the stream did not finish, and after 10 minutes only
+    the check does. What an applied name change still owes (audit entry,
+    email) is marked on the member row and settled before the next
+    change; an alarm is owed (`vault-alarm-owed` in the ratelimits table)
+    from its first run until it is settled, so that one a newer alarm
+    replaces is still mailed. An email SES refuses is tried for a day,
+    with an alarm each; a day after the change or the alarm any failed
+    send is given up and audited (new event
+    `member.name_change_not_mailed`). The daily limit of alarm emails
+    counts the alarms mailed, each once. The check reads the table in
+    parts from a random one on, works each page as it comes and starts
+    nothing after 75 s; each try of a DynamoDB or SES call of these jobs
+    waits at most 10 s for an answer. The check owes an alarm before it
+    tries it; what became of an alarm whose record cannot be written is
+    kept in its owed entry. A name change's email given up is marked so
+    first (`notice_pending: "given_up"`). The pointer row goes before the vault row, and
+    stays when it names a setup code; a vault row whose record cannot be
+    written stays pending. Events about a row without a
+    member are audited without `subject`. "Vault release notices": a
+    notice is recorded after it was sent, not before, and one run works
+    at a time (a scheduled run that finds another fails, to be tried
+    again). "Emails" (requests):
+    "account ready" is marked after it was sent; a "we have your request"
+    that fails is counted and alarmed. No route changes
   - 2.14.1 (erratum, with the code, vettid.org#515; ACCOUNT-ADMIN-PLAN
     0.3.1 §5.4.7): deleting the account. The confirmation stops after 3
     failed sends (`account_deletion.mail_failures`); an account is due at
@@ -941,7 +1058,8 @@ member-supplied text (names) in them.
   and the token hash, conditional on the row still being a verified
   request without a token), so a retry cannot send twice; if the send
   fails the token hash is taken off again and the failure is logged
-  by error name. An address somebody else typed into the form gets
+  by error name and counted (`RequestMailFailures`, with an alarm;
+  2.14.2): it is not tried again by itself. An address somebody else typed into the form gets
   this email only if SES had already verified it (or its owner
   clicks Amazon's email); the link is then how its owner removes the
   request.
@@ -950,7 +1068,11 @@ member-supplied text (names) in them.
   `email_verified` flag still lagged behind SES gets this email only:
   the approval sets the flag in the same write as the state, so the
   row is never a verified pending request and the email above is not
-  sent seconds before this one.
+  sent seconds before this one. (2.14.2) The mailer reads the live row
+  first (not for an account deleted, suspended or canceled since), and
+  sets `welcome_sent` after SES accepted the email; a failed run is
+  retried by the stream, and sends it again only if that write was what
+  failed.
 - **No email** is sent for a decline, a withdrawal or an expiry.
 - **To the administrative mailbox** (`ADMIN_EMAIL`), without a name,
   an address or a registration code: "VettID: a request for early
@@ -1677,9 +1799,14 @@ parent treats as done, and is not processed twice.
 
 - **The job.** The `vaults` table's stream (new images) feeds a
   `vault-names` job Lambda, filtered on `name_change_pending = true`. It
-  claims the request with a conditional `REMOVE name_change_pending`
-  (condition: still true, same `seq`), finds the member by the row's
-  `user_guid`, and refuses the change (`status: "refused"`) when:
+  takes the lock for the member (2.14.2, "Once, and not lost"
+  below), reads the row (still pending, same `seq`; otherwise there is
+  nothing to do), finds the member by the row's
+  `user_guid`, and queues what the member's last applied change still
+  owes (2.15.0, below). A request already applied (the member row's
+  `name_change_applied` names its vault and `seq`) is `applied`, whatever
+  the account or the vault has become since. Otherwise it refuses the
+  change (`status: "refused"`) when:
   - `account`: the account is not `active`, or not in state
     `registered` or `member`, or the vault row is not the member's
     current vault;
@@ -1696,32 +1823,120 @@ parent treats as done, and is not processed twice.
   Otherwise it updates the member row's `first_name`, `last_name` and
   `name_changed_at` (conditional on `name_changed_at` unchanged, so two
   requests cannot both pass the 30 days) with `status: "applied"`.
-- **Then**, either way, it writes `name_change_result = {seq, status,
-  reason?}` on the vault row (conditional on `seq` not lower than the
-  stored result's), and pushes the snapshot to the vault's live
+- **Then**, either way, after the audit entry and the queueing of the
+  email (2.15.0), its last
+  write sets `name_change_result = {seq, status, reason?}` on the vault
+  row and removes `name_change_pending` (one update, conditional on the
+  request's `seq` being the same; 2.14.2), and it pushes the snapshot to the vault's live
   leaseholder (Account snapshot to the vault, above); with no live lease
   the next unlock carries it. The vault settles the app's request from
   the snapshot's `name_change.last` and, after an applied change, sends
-  the new names to every connection. If the job fails before the
-  result is written, it restores `name_change_pending` so the stream
-  retries.
-- **Email.** After an applied change the member is emailed with the
-  system mailer: "The name on your VettID account was changed from …
-  to … in your VettID app; your connections now see it. If this
-  wasn't you, contact support." Refusals are not emailed (the app
-  shows them).
+  the new names to every connection. A request whose `seq` is below the
+  stored result's only loses its mark.
+- **Once, and not lost** (2.14.2; the vault alarms work the same way,
+  `lambda/shared/pending-jobs.ts`). The mark stays on the row until that
+  last write, so a run that fails leaves the request pending and the row
+  unwritten: any write to a row that is still marked is a stream record
+  that starts the job again. So is every other write of the host to a
+  marked row: it renews a running vault's lease about every minute, and
+  each record is tried up to 4 times, then reported (RUNBOOK "Background
+  jobs"). From 10 minutes after the request the job leaves its stream
+  records alone, and only the check tries: every 15 minutes the job
+  looks for requests pending for more than 10 minutes (`name_change.at`;
+  a missing or odd time counts as old) and handles them in the same way,
+  each on its own. It reads the table in 8 parts (a parallel scan's
+  segments), from a random one on, works each page before it reads the
+  next, and starts nothing, neither a row nor a page, 75 s after it
+  started. Each try of a DynamoDB call of the job waits at most
+  10 s for an answer (3 tries at most), and (2.15.0) each call, its
+  tries and the reading of its answer, ends after 10 s
+  (`AWS_CALL_DEADLINE_MS`): that bounds a call that hangs, not the whole
+  run. A run that overruns its 120 s anyway is ended by
+  Lambda; its lock expires, and the silent-job alarm sees the missing
+  finished run.
+  `VaultNameChangesWaiting` counts the requests still pending after it
+  (or not reached) and older than 30 minutes, and one for each part it
+  did not read to the end, with an alarm. A lock
+  in the ratelimits table (`vault-name-lock#<user_guid>`, or the
+  `vault_id` for a row without a member; 150 s, longer than the function
+  may run, released at the end) lets one run at a time work for a member;
+  a run that finds it held leaves the row pending.
+- **What an applied change owes** (2.14.2; 2.15.0). The write that
+  applies a change also sets `name_change_applied = {vault_id, seq,
+  first_name, last_name, notice_pending: true}` (the previous names) on
+  the member row: "applied, its email not queued yet". Its audit entry
+  is written once (`audited_at`), then its email is queued, then the
+  marker goes (conditional on the change's `vault_id` and `seq`). Every
+  run for the member does this first, also one for a newer request, for
+  another vault, or (found from the stream record's `user_guid`, before
+  the 10-minute rule and before the live row is looked at) one whose row
+  is gone or replaced, so a change is not lost when a newer request
+  replaces it or the account is suspended. A run that finds the member
+  held by another run while the member has a notice to queue fails, to be
+  tried again (it is not a success). A failed queueing throws and keeps
+  the marker; so does a failed removal of the marker (tried twice): the
+  run fails and queues again (the worker sends the email once). The audit
+  entry is written once by the change's identity (`member.name_change`,
+  keyed by `user_guid`, `vault_id` and `seq`, at the change's time).
+  **The sparse index.** The write that applies the change also sets the
+  top-level `name_notice_pending: "y"` and `name_notice_at` (epoch
+  seconds), and the marker's removal clears them with it; they are the
+  keys of the members table's index `notice-index` (keys only), so the
+  15-minute check also finds a member whose notice is pending by a Query
+  of that index (one partition, oldest first), whatever has become of the
+  vault row, and queues it like any run does. A notice older than 30
+  minutes that is still pending counts in `VaultNameChangesWaiting`;
+  `VaultNameNoticeOldestAge` (EMF) is the seconds the oldest one that is
+  still pending has waited. (An index, not a scan: a scan reads the whole
+  members table every 15 minutes, a cost that grows with the members.) Changes applied before 2.14.2 have no marker and owe nothing; a
+  marker kept as given up by 2.14.2 (`notice_pending: "given_up"`) is
+  queued like any other. Nothing is lost when a run ends before the
+  queueing: the notice stays on the member row, and the index finds it
+  whatever has become of the vault row.
+- **Email** (2.15.0). The mail-jobs worker ("The mail-jobs queue",
+  below) sends it with the system mailer: "The name on your VettID
+  account was changed from … to … in your VettID app; your connections
+  now see it. If this wasn't you, contact support." If a newer change
+  has been applied by then, the old names are gone and the email says
+  when the name was changed instead (the message's `changed_at`).
+  Refusals are not emailed (the app shows them). An email is audited as
+  `member.name_change_mailed`, or when not sent as `member.name_change_not_mailed` (`vault_id`,
+  `seq`, `mailed: false`, `reason`: `no_member`, `no_address`,
+  `suppressed`, or in staging `rejected`), or, when an earlier send had
+  an unknown outcome and the email is then finished without a send of its
+  own (no member or address any more, or in staging a refusal), as
+  `member.name_change_mail_uncertain` (`delivery: "uncertain"`,
+  `unknown_outcomes`, `reason`, no `mailed`; also a suppression after an
+  unknown outcome, reason `suppressed`): it may have gone out. That entry
+  has its own key (`…#uncertain`; a suppression by hand `…#suppressed`),
+  apart from a not-mailed one. One entry per decision: the not-mailed one
+  keyed by the email's identity (`user_guid`, `vault_id`, `seq`), whatever
+  the number of messages or tries. If such an entry was written and the
+  email is sent by a later try, an entry `member.name_change_mailed`
+  (`mailed: true`, at the send time, under its own key) follows it; the
+  first stays. The history that can happen, each at most once and in this
+  order: not mailed, uncertain, then mailed or suppressed. A name email
+  sent at the first try writes the mailed entry only.
 - **Audit:** `member.name_change` (`vault_id`, `seq`, the previous and
   the new names) or `member.name_change_refused` (`vault_id`, `seq`,
-  `reason`).
+  `reason`), and (2.14.2) `member.name_change_not_mailed`, above (2.15.0:
+  written by the worker; a sent name email is not audited again).
 - **What the app shows** comes from the vault (VAULT-MESSAGING §10.8):
   "Name change requested" while pending, the new names once applied,
   and for `too_soon` "You can change your name once every 30 days. You
   can change it again on <allowed_after>."
 - **IAM.** Only the enclave host writes `name_change` and sets
   `name_change_pending`; the job may only clear `name_change_pending`
-  and write `name_change_result` on the vault row, update the names and
-  `name_changed_at` on the member row, and read both. No route of the
-  member API or the admin API changes the names. The admin API shows
+  and write `name_change_result` on the vault row, update the names,
+  `name_changed_at`, the change's record and its two index attributes on
+  the member row, and read both. No route of the
+  member API or the admin API changes the names. (2.14.2) It may `Scan`
+  the vaults table for `vault_id`, `name_change` and
+  `name_change_pending` only, and put and delete its locks
+  (`vault-name-lock#*`) in the ratelimits table. (2.15.0) It sends no
+  email (no SES right), may queue one (`sqs:SendMessage` on the
+  mail-jobs queue) and may Query the members table's `notice-index` (its
+  one partition). The admin API shows
   them (ADMIN-API "People"); if an admin edit is ever added, it MUST
   push the snapshot as the job does.
 - **Why the vault path** (owner decision of 2026-10-07, VAULT-MESSAGING
@@ -1781,10 +1996,18 @@ line and bounded (160 and 1,000 characters). If the log cannot be read,
 the deadline notices still go out with the links and without summaries;
 urgent emails wait for the next run.
 
-Each notice goes to a member at most once per release, end date and
-milestone: a conditional put of `vault-notice#…` in the ratelimits table
-claims it (expiring 60 days after the end date); a failed send releases
-the claim and the next run retries. Mails are plain text from the system
+Each notice goes to a member once per release, end date and milestone:
+after SES accepted it, `vault-notice#…` is put in the ratelimits table
+(expiring 60 days after the end date), and a notice with that record is
+skipped. Whatever fails before the record is tried again by the next run
+(2.14.2: so a run that stops halfway loses no notice that is still due at
+the next one; if only the record fails, the next run sends the email
+again). One run works at a time (a lock, `vault-notices-lock`, 6 minutes,
+longer than the function may run): a second one sends nothing and does not
+count as a finished run. A scheduled run that finds the lock held fails,
+so that Lambda tries it again (twice, within minutes); one started by hand
+answers `"busy"`. An address SES refuses is
+counted at every run (`VaultNoticesRefused`), with an alarm. Mails are plain text from the system
 sender (members are SES-verified identities) and are audited as
 `vault.release_notice` (release number and milestone only). The job reads
 the vault account's tables only through the access matrix
@@ -2966,33 +3189,146 @@ whatever the lease: `alarm = {kind: "credential_clone", alarm_id, at}`
 (`alarm_id` a ULID made by the parent, `at` epoch seconds) and
 `alarm_pending = true`.
 
-- **Email.** The `vaults` table has a DynamoDB stream (new images). The
-  `vault-alarms` job Lambda receives only records whose new image has
-  `alarm_pending = true` (event-source filter). For each it claims the
-  send with a conditional `REMOVE alarm_pending SET alarm.emailed_at`
-  (condition: `alarm_pending` still true and the same `alarm_id`), finds
-  the member by the row's `user_guid` and emails them with the system
-  mailer: their credential was presented by another device; credential
-  use is frozen until their app confirms, then the app rotates the
-  credential; if it was not them, change the PIN and the password, and
-  use recovery if the phone is gone. No secret, device or version is in
-  the email (the alarm carries none). If the send fails, the Lambda
-  restores `alarm_pending` so the stream retries.
+- **The hand-off** (2.15.0). The `vaults` table has a DynamoDB stream
+  (new images). The `vault-alarms` job Lambda receives only records
+  whose new image has `alarm_pending = true` (event-source filter). For
+  each it queues the alarm's email on the mail-jobs queue (below) from
+  the record's own image (`{v: 1, type: "vault_alarm", vault_id,
+  user_guid, kind, alarm_id, at, enqueued_at}`), whatever the row holds
+  by then. Then, if the row still names the alarm and it is pending, its
+  last write removes `alarm_pending` and sets `alarm.handled_at` (one
+  update, conditional on the same `alarm_id`), or for `vault_deleted`
+  it removes the rows ("Vault deletion"). It reads no member, writes no
+  audit entry and sends nothing.
+- **Once, and not lost** (2.14.2; 2.15.0). A failed queueing is counted
+  (`MailEnqueueFailures`, with an alarm), throws and leaves the mark; a
+  failed run writes nothing to the row. The stream retries, and every 15
+  minutes the job hands off the rows still marked after 10 minutes
+  (`alarm.at`; `VaultAlarmsWaiting`) from the row as it is then. Every
+  record of a pending alarm (the host renews a running vault's lease
+  about every minute) queues it again: the worker sends it once. An
+  alarm a newer one replaces on the row is still mailed, as its own
+  record queues it. Lost is only an alarm whose every stream record
+  failed to queue (alarm `stream-failures`) or expired unread (the
+  stream more than 24 hours behind: the iterator-age alarm fires after
+  an hour) and that a newer alarm replaced before the check came round.
+- **Email** (the mail-jobs worker). To the member found by the message's
+  `user_guid`, with the system mailer: their credential was presented by
+  another device; credential use is frozen until their app confirms,
+  then the app rotates the credential; if it was not them, change the
+  PIN and the password, and use recovery if the phone is gone. The
+  email names the alarm's time; late ones are sent. No secret, device
+  or version is in the email (the alarm carries none).
 - **Rate limit:** at most 4 alarm emails per vault per day (owner
-  decision, 2026-10-03); further alarms are recorded on the row but not
-  mailed.
-- **Audit:** `vault.alarm_email` (`vault_id`, `kind`, `alarm_id`;
-  `suppressed: true` when rate-limited).
+  decision, 2026-10-03); since 2.15.0 only the sends SES accepted
+  count. Before each send, under its claim,
+  the worker reads the vault's count for the UTC day of the attempt
+  (the item `vault-alarm-mail#<vault_id>#<day>`: `sent_count`, plus,
+  until the day rolls over, what an older release kept on it, the alarm
+  ids `ids` and a `count`); at 4 or more the alarm is audited, not
+  mailed (`rate_limited`). After SES accepts, one `ADD` raises the count
+  by one, sent once (no retry inside the SDK, which could count an
+  applied raise twice). Nothing is reserved and nothing given back: a
+  refused send, or one whose outcome is unknown, does not touch the
+  count; a raise that fails or whose answer is lost is logged and
+  counted (`MailJobsDailyCountMissed`): unconfirmed, it may leave the
+  count one short, so an extra email that day is possible, not certain. The late
+  try after an unknown outcome is not held by the count: it is the same
+  email, not a new one. The count is read last (after the member is read and
+  the email built, so a failed read counts nothing); a failed read of it
+  fails the message, which is tried again. Accepted residual: warnings
+  sent at the same time for one vault all read the count before any is
+  counted, so the limit can be passed by one per warning in flight (up
+  to 8 that day with the worker's concurrency of 5); a warning is never lost
+  or held back because of the count. A deletion notice is not counted.
+- **Audit:** `vault.alarm_email` (`vault_id`, `kind`, `alarm_id`,
+  `mailed`; when not mailed, `reason`: `rate_limited`, `no_member`,
+  `suppressed` (RUNBOOK), or in staging `rejected`; after an unknown
+  outcome, an email finished without a send of its own has no `mailed`
+  but `delivery: "uncertain"` and `unknown_outcomes`, with its `reason`,
+  under its own key (`…#uncertain`, at the alarm's own time), so it never
+  meets an earlier not-mailed entry; a suppression after an unknown
+  outcome is audited so too, reason `suppressed`),
+  written by the worker, one entry per decision, each under its own key
+  and written once, never rewritten: a not mailed entry is keyed by the
+  alarm's identity (`vault_id`, `alarm_id`) and its time is the alarm's
+  own (the ULID's), not the time of the queue, so duplicates and tries
+  write one entry; an uncertain one (`…#uncertain`) and a suppression by
+  hand (`…#suppressed`, reason `suppressed`) have their own keys at the
+  same time; an email sent later adds an entry (`mailed: true`) under its
+  own key at the send time. A decision whose entry was written but whose
+  record could not be finished can be followed by another, so an email's
+  history is, in this order and each at most once: not mailed, uncertain,
+  then mailed or suppressed (either ends it). For example `rate_limited`,
+  then uncertain (an unknown outcome the next day, the member gone at the
+  late try), then mailed: three entries, at most, within a record's life.
+  A second decision of a kind already audited (a second not mailed, a
+  second uncertain) writes nothing (the first's key): the audit keeps the
+  first reason, the record (30 days) the final one. Without a `user_guid` the event has no
+  `subject` (2.14.2). An unknown kind is not audited: it fails into the
+  DLQ, to be redriven after the deploy that knows it.
 - **Status.** `GET /api/vault/status` returns `alarm: {kind, at}` (the
   last alarm) or `null`, for the account site. Advisory: the vault's own
   alert to the app is the authoritative signal.
-- **SES** as for recovery notices (`ses:SendEmail`, sandbox rules; a
-  failed send is logged).
 - **IAM.** Only the enclave host writes `alarm` and sets `alarm_pending`;
   the alarm Lambda may only clear `alarm_pending` and set
-  `alarm.emailed_at` or (2.7.1) `alarm.handled_at` (conditional update),
-  and read `members`. The member
-  API never writes either.
+  (2.7.1) `alarm.handled_at` (conditional update), and (2.15.0) queue
+  (`sqs:SendMessage` on the mail-jobs queue); it has no SES, member,
+  audit or ratelimits right. `alarm.emailed_at`, written before 2.15.0,
+  is no longer written or read. The member API never writes either.
+
+### The mail-jobs queue (2.15.0; docs/MAIL-JOBS-QUEUE.md)
+
+The vault warning emails (above, and "Name changes from the vault")
+are each one message on the SQS standard queue `vettid-org-mail-jobs`
+(SSE-SQS, TLS only, 14 days), read by the `mail-jobs` worker Lambda,
+one message per run, with partial batch responses. An email is one alarm
+of a vault, or one change of a member in a vault. Per message the
+worker: claims the email in the ratelimits table
+(`mail-sent#vault_alarm#<vault_id>#<alarm_id>` or
+`mail-sent#name_change#<user_guid>#<vault_id>#<seq>`, a lease of 9
+minutes held by this attempt; a record past its `expires_at` counts as
+absent, as the table's TTL deletes late), reads the member (consistent
+read, the address and the names only), builds the email, reads the
+vault's daily count of an alarm, sends with SES (no retry inside the
+SDK, and a new TLS connection per send: no kept-alive one), records the
+accept and raises the count, writes the audit entry
+(one per decision) and records the email `done` (30 days), only under its
+own claim. A record already `done` ends the message (a
+duplicate, or a suppression written by hand, RUNBOOK); one claimed by a
+live attempt waits for its lease. The one duplicate: SES may have
+accepted an email whose send timed out after its request was written, or
+whose accept could not be recorded; then it is sent once more, 3 hours
+after that outcome was counted, so that a short SES outage needs no
+operator. Only a clear refusal (SES answered with a status 400 to 499) or
+a request never written (no connection, the SDK's connection timeout, or
+a TLS or protocol error before the handshake ended) releases the claim;
+any other failure, also an error with status 200 or 5xx and a TLS error
+while the answer is read, is an unknown outcome: the attempt's marker and
+the claim stay until the lease ends and the next claim counts it once
+(`unknown_count`). After 2 unknown outcomes the worker stops sending the
+email and does not finish, audit or delete it: the message fails on to
+the DLQ, with the metric `MailJobsUnknownOutcome` and its alarm
+(RUNBOOK); its delivery is uncertain, and the operator checks the record,
+the audit log and SES before a redrive. An email finished without a send
+of its own after an unknown outcome (the member or address gone, or a
+staging refusal, at the late try) is recorded and audited with
+`delivery: "uncertain"` and `unknown_outcomes`, never a plain not mailed. A
+failed attempt backs the message off (1, 2, 4, 8, then 15 minutes);
+after 300 receives (about 3 days) it moves to `vettid-org-mail-jobs-dlq`
+(14 days from the message's first queue time) for an operator's
+redrive. A refusal (`MessageRejected`) is counted
+(`VaultAlarmMailsRefused`, `NameChangeMailsRefused`) and retried; with
+`MAIL_REFUSED_GIVE_UP` (staging only) it is given up at once: recorded
+on the email's record first, then audited `rejected`. Every call the
+worker makes ends after 4 s, at most 16 calls per message, write retries
+and the visibility call included: 64 s inside its 90 s timeout. Every failed attempt
+writes `MailJobsRetrying` (EMF; the seconds since the message's own
+`enqueued_at`, which a redrive keeps); alarms in RUNBOOK "Background
+jobs". The worker's role reads the member's `email`, `first_name`,
+`last_name` and `name_change_applied`, gets and updates `mail-sent#*`
+records and the vaults' daily counts, puts audit entries, and sends
+mail from the configured address only.
 
 ### Vault deletion (VAULT-MESSAGING 0.9.0 §12.5)
 
@@ -3009,24 +3345,28 @@ Its own audit log goes with it, so the member is told by email.
 - **Notice.** On the lifecycle event `deleted` the parent records, on
   the vault row and whatever the lease, `state = deleted`,
   `alarm = {kind: "vault_deleted", alarm_id, at}` and
-  `alarm_pending = true`. The `vault-alarms` Lambda claims it as for a
-  clone alarm and emails the member: their vault was deleted at that
+  `alarm_pending = true`. The `vault-alarms` Lambda handles it as a
+  clone alarm and (2.15.0) queues the email the worker sends: their vault was deleted at that
   time, it cannot be restored, and whom to contact if it was not them.
   No rate limit applies (one notice per deletion). Audit:
   `vault.alarm_email` with `kind: vault_deleted`.
-- **Rows.** After the email (or when no member is found) the Lambda
-  deletes the vault row (condition: `state = deleted` and, 2.7.1, no
-  `att_sweep_pending`) and the pointer row `user#<guid>` if it still
-  names this vault, so the member's next enrollment is a fresh one with
-  a new `vault_id`. (2.11.0) Before it deletes the vault row it puts
+- **Rows.** After the notice is queued (2.15.0) the Lambda
+  deletes the pointer row `user#<guid>` if it still names this vault and
+  (2.14.2) no setup code that may be live (`enroll_live`, with the row
+  written in the last 10 minutes: without the row a live code is void; a
+  pointer kept for this names a vault that is gone, which every reader
+  takes as "no vault" and the next enrollment replaces),
+  then the vault row (condition: `state = deleted` and, 2.7.1, no
+  `att_sweep_pending`), so the member's next enrollment is a fresh one
+  with a new `vault_id`. In this order (2.14.2) because a retry starts
+  from the vault row: a pointer that could not be deleted is tried again. (2.11.0) Before it deletes the vault row it puts
   the vault's record in the request table (What a phone is told,
   below); when that put fails, the row is kept (still `deleted`, which
-  answers the same) and stamped `alarm.handled_at`; that stamp is a
-  record for the follow-up below, which tries once more. When the
-  follow-up's own put fails it throws, so the stream retries the record
-  (`retryAttempts` 3, with bisection); after those the row stays
-  `deleted` (it answers `410` from the row) until a later record of it
-  reaches the follow-up (an operator can re-stamp `alarm.handled_at`).
+  answers the same) and the run throws (2.14.2: here and in the follow-up
+  below). The row stays pending, or in the follow-up handled, and the
+  stream and then the check try again: the check also takes the rows the
+  follow-up is for, and counts those handled more than 30 minutes ago in
+  `VaultAlarmsWaiting`.
   Each failure is logged: `vault tombstone not written`, `vault_id`
   and the error name only. A row whose image shows
   `att_sweep_pending` is not tried (its delete would fail): it is
@@ -3038,15 +3378,17 @@ Its own audit log goes with it, so the member is told by email.
   `vaults/<vault_id>/att/`; a parent that restarts finds the sweeps
   left pending by that attribute. While it is set, the row's delete
   fails its condition: the Lambda then stamps `alarm.handled_at`
-  (epoch seconds; condition: the same `alarm_id`) and keeps the row.
+  (epoch seconds; condition: the same `alarm_id`), removes
+  `alarm_pending` in the same write (2.14.2) and keeps the row.
   The vaults stream's second filter for the Lambda passes the records
   whose new image has `state = deleted`, no `att_sweep_pending` and an
   `alarm` of kind `vault_deleted` with `handled_at`; for those the
-  Lambda deletes the row under the same condition, and mails, claims
-  and audits nothing. The parent's removal of `att_sweep_pending` is
+  Lambda deletes the row under the same condition, and queues and
+  audits nothing. The parent's removal of `att_sweep_pending` is
   such a record (or the stamp itself, when the sweep finished first).
-  The stamp is what keeps a row whose notice may still be retried (a
-  failed send) from being removed. A row still pending is listed by
+  The stamp is what keeps a row whose notice may still be retried from
+  being removed (2.15.0: the stamp is written after the notice is
+  queued). A row still pending is listed by
   RUNBOOK "Vault attachment sweep".
 - **Account cancellation.** (2.14.0: no longer started by a new account
   deletion, which is refused while the member has a vault and never
@@ -3246,8 +3588,13 @@ Its own audit log goes with it, so the member is told by email.
   days (VAULT-RELEASES §8.2, §11.4): the erased objects, still sealed,
   are gone 7 days after the deletion (VAULT-MESSAGING §12.5).
 - **IAM.** The alarm Lambda may delete vault rows and pointer rows
-  (conditional) in addition to its alarm updates, and (2.11.0) put
-  items keyed `vdeleted#*` in the vault-requests table, no other item
+  (conditional) in addition to its alarm updates, read a vault row
+  (`GetItem`) and (2.14.2) `Scan` the vaults table for `vault_id`,
+  `alarm`, `alarm_pending`, `state` and `att_sweep_pending` only;
+  (2.15.0) nothing in the ratelimits table (the mail-jobs worker keeps
+  the records and the daily count); and
+  (2.11.0) put, and (2.14.2) get, items keyed `vdeleted#*` in the
+  vault-requests table, no other item
   (`dynamodb:LeadingKeys`, in its own role and the table's resource
   policy); the cleanup job may send to the vault-control queues as the
   API does, and (2.11.0) write `account_deleted_at` on a vault row.
@@ -3403,7 +3750,8 @@ host writes the fields marked *host*):
   lease_expires_at (epoch s)}`, `sealed_release`, `vault_version`,
   `state_version`, later `state`; `alarm {kind, alarm_id, at}` and
   `alarm_pending: true` when the vault reports a host alarm (below; the
-  alarm Lambda adds `alarm.emailed_at` and removes `alarm_pending`).
+  alarm Lambda adds `alarm.handled_at` and removes `alarm_pending`;
+  `alarm.emailed_at` before 2.15.0).
   Pointer rows `user#<guid>` →
   `current_vault_id` (API only; no `user_guid`, so they stay out of the index).
   API: `recovery {recovery_id, state (pending|registered|cancelled|unavailable),

@@ -130,7 +130,7 @@ describe('staging (-c stage=staging)', () => {
       .flatMap((p) => p.Properties.PolicyDocument.Statement)
       .filter((s: any) => [s.Action].flat().includes('ses:SendEmail'));
     expect(send.length).toBeGreaterThan(0);
-    for (const s of send) expect(s.Resource).toBe('*');
+    for (const s of send.filter((x: any) => !x.Condition)) expect(s.Resource).toBe('*'); // the mail-jobs worker's own is narrower: any identity, on the From address only
   });
 
   test('the member API uses the staging vault tables and the staging stream, never prod\'s', () => {
@@ -171,6 +171,11 @@ describe('staging (-c stage=staging)', () => {
     for (const e of readReleaseFile(ROOT, 'staging', STAGING).releases.filter((r) => r.status !== 'candidate')) {
       expect(fnCode).toContain(`"/security/releases/${e.release}/index.html":1`);
     }
+  });
+
+  test('the mail-jobs worker gives a refusal up at once in staging only (the SES sandbox)', () => {
+    const worker = (json: any) => Object.entries<any>(json.Resources).find(([id, r]) => r.Type === 'AWS::Lambda::Function' && id.startsWith('MailJobsWorker'))![1];
+    expect(worker(t('VettidOrgMemberApiStack')).Properties.Environment.Variables.MAIL_REFUSED_GIVE_UP).toBe('1');
   });
 
   test('left out of staging: public site, signup, admin, relay, audit, delegation', () => {

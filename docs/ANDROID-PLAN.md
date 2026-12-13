@@ -1,9 +1,13 @@
 ---
 title: ANDROID-PLAN
 status: draft
-version: 0.1.150
-date: 2026-12-01
+version: 0.1.154
+date: 2026-12-11
 changelog:
+  - 0.1.154: erratum, 2026-12-11 (owner-approved card GC #25793; owner decision b, GC #19650, 2026-11-27). §7 "Signing and the two distributions" records that VettID is never distributed through Google Play: F-Droid proper first, VettID's own F-Droid repository only as its fallback, and direct installs from `https://vettid.org/download/` (0.1.153). Production's F-Droid and direct APKs are `fossRelease`; the staging app is `fullStaging`. Whether a direct `full` production APK (Google push) is also published stays open under card GC #19654. What the section says about Play is kept as the record of the decision and applies to no published build; the "Installed from" row's Play explanation is named as now false, owed a rewording and an app change, and not shown in new builds until reworded (the row and its signing certificate digest show without it); the transfer confirmation's Play halves are unreachable while `google_play` is never pinned. No new text here.
+  - 0.1.153: erratum, 2026-12-10, **for the owner's approval of the text** (owner-approved card GC #25724; the blind pair on vettid/vettid-android#500). Two gaps in §4. (1) **The update link.** `release_log_update_app` asked for "a link to where this build was installed from" with no label and no addresses. It now has a button, **Get the update** (`release_log_update_app_link`), opening an update source for the build, an address built in: every staging build opens VettID's staging download page; a production build installed by an F-Droid client opens VettID's F-Droid page; any other production build opens VettID's download page on vettid.org. Its addresses are checked when a channel is pinned, and before a change leaves installed builds unable to check the release list, every address they open already serves a newer build that can. When an address cannot be opened, a notice says so (`release_log_update_app_open_failed`). There is no Play branch (owner, 2026-11-27, GC #19650 b). (2) **A refusal while a line reads "Not checked".** A refusal after line 10 was described only with every line "Passed", and neither approved body is true when a line was not checked (line 2 in a build whose channel is not pinned): it now has a body of its own, "The checks that ran passed, but this phone refused the release: <reason>" (`settings_attestation_refused_unchecked_body`), with the same four reasons; the test clauses cover pinned and unpinned builds and each address. IOS-PLAN 0.1.97 takes both. Three new texts.
+  - 0.1.152: erratum, 2026-12-10 (the lead's rulings, Ground Control #25605 and its revision after the blind pair on vettid/vettid.org#740, card GC #8503). §4's release log check, "No production build ships without the check": "the release build task" is the Gradle task `:app:checkReleaseLogPinned`, and it fails secure: every production release build depends on it, so a build of an unpinned production fails on any machine and in F-Droid's rebuild, through each variant's `pre<Variant>Build`, and only a non-publishing CI job may skip it, explicitly on its own command line (`-PvettidAllowUnpinnedProduction=true`, never inherited from a properties file or the environment), to test unsigned APKs until the production values land. A new bullet, "CI and the gate": while production is unpinned, CI requires the task's own failure; the pull request that lands the values makes CI require success and removes the exception. IOS-PLAN is unchanged.
+  - 0.1.151: 2026-12-03, **for the owner's approval** (owner decisions a, GC #8494, #8536, #8537, #8538, #8559 and #8560, and the owner's decisions of 2026-12-04, GC #23178; VAULT-MESSAGING 0.99.0 §11.10.1 "The release log check", VAULT-RELEASES 0.1.37 §7.1; IOS-PLAN 0.1.93). The app trusts a release manifest only with a valid entry in the release transparency log: a DSSE envelope over the manifest and its Rekor v1 `dsse` entry, checked offline against a trusted root built into the app, from the channel's cutover serial (production 1, from the first build). The RFC 3161 timestamp is not checked. The attestation screen gains check line 2, "Logged publicly" (the lines after it move down by one; a refusal now comes after line 10). New §4 "The release log check" covers the pinned values and their CI checks, the messages and the tests. No production build ships without it. The attestation screen and "What the phone keeps" show and hold the log, its index and the integrated time. The blind pair's round 1 fixes (vettid/vettid.org#706): the test vectors are marked live or mutation-only, the latter under the synthetic test log key, test manifest key and TrustedRoot of `testdata/release-log/`; tests assert the check's own reason; the v2 `validFor.end` vector only with a v2 profile; the deliberate staging entries the monitor reports are named as expected. The blind pair's round 2 fixes: the synthetic test path is in the test source set only, and CI fails a release or staging APK that contains the synthetic root or keys. The blind pair's round 3 fixes: the CI scan's encodings (raw, SPKI DER, base64, hex), with the positive pins as the real control. Owner decisions #23178 folded in (owner, 2026-12-04): Rekor v1 only (revising #8538 a), so no v2 profile, no Ed25519 checkpoint and no v2 vectors; adding a v2 profile later is an app update plus a spec change. (Note: the v2 vectors, the `validFor.end` one included, were dropped with v2 by owner decision #23178. Final pair: a `hashedrekord` entry maps to "could not be checked", and only a `dsse` entry of another `apiVersion` to "Update the app".)
   - 0.1.150: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21564; owner decisions b, Ground Control #21519, and 1a 2a, #21550; the lead's ruling #21553; IOS-PLAN 0.1.92). §4 "The approvals indicator", 9, *The 1 s guard*: a request screen also takes no decision for 1 s when a notification tap had to wait for a screen to go away (the app lock, the daily owner check, the vault's unlock screen, a cold start, the release gate), and when it is already open as the app lock, the daily check or the vault's unlock lifts; everything else stays live. §4 "Access requests" and decision 6: the iPhone's length rule (the preselected length never exceeds the requested one, except a request under a minute, offered as 1 minute; any row may still be chosen; Allow sends the rounded-down length) is noted as a difference until Android matches it (card #21566). No new text.
   - 0.1.149: erratum, 2026-12-01, for the owner's approval (owner-approved card GC #21443; VAULT-MESSAGING 0.98.1; IOS-PLAN 0.1.91). §4 "Video in calls (C4)": **Voice only** takes effect at once and stays pending until an update carries it, and the call is not ended (the lead's ruling #21315); "Couldn't change the call. It's still going." is shown only for a change the member asked for, once per failed change (#21380 item 8); the app feeds black frames into the enabled track when the camera is off (#21242); the camera stops when the app goes to the background, not when a system dialog covers it (#21334); while video is on the call screen holds `SecureWindow()` (owner decision a, #21358); the SDP rules of VAULT-MESSAGING 0.98.1 "Sections" (codec preferences, so no `flexfec`; the reused video section; `port 0`; no direction attribute). No new text. #21355's camera text does not apply to Android (the lead's ruling #21467): Android has no app-wide camera usage text, since the system dialog carries none, and the per-use rationale "To show your face in a call…" stays.
   - 0.1.148: 2026-11-30, for the owner's approval (owner-approved card GC #21125; the owner's decisions of Ground Control #21162: video frames under video keys of their own, no one-way video in C4, no camera-off signal, CallKit's "video" accepted; VAULT-MESSAGING 0.98.0 §10.10 "Changing a call"; CALLS-PLAN 0.1.14; IOS-PLAN 0.1.90). Video frames are encrypted under the video direction keys of VAULT-MESSAGING "Video frames", not audio's; the app derives them against the vectors of §16. §4 "Video in calls (C4)": the app side of C4 and V7, written out. A video call starts with video, and the callee answers with or without video. Video is turned on or off in a call by `call.update`, and the other member is asked before video is turned on. The camera is switched between front and back. The camera permission is asked only when video is first used, never at install, and a refusal leaves a voice call. On a Wi-Fi to mobile data change, or back, the app sends an ICE-restart `call.update` with no action by the member. The in-call screen: the remote video, a small self-view and the buttons. NEW texts, for the owner's approval, are listed in the section; each choice the spec did not force is marked "(chosen; not in the spec)". Not built; the vault, the apps and the exit test are carded.
@@ -8387,10 +8391,15 @@ all" is hidden. When the last verification failed: a notice
 "Verification failed" (`settings_attestation_failed_title`), "This
 phone couldn't verify your vault's enclave, so it sent it nothing. The
 check that failed is marked below." (`settings_attestation_failed_body`).
-A verification refused after line 9, with every line "Passed", has
+A verification refused after the last line (10), with every line "Passed", has
 the same title with "Every check passed, but this phone refused the
-release: <reason>" (`settings_attestation_refused_body`), the reason
-being one of its own texts (0.1.125, GC #8641), never the unlock's
+release: <reason>" (`settings_attestation_refused_body`). A
+verification refused after the last line with no line "Failed" and one
+or more "Not checked" (line 2, in a build whose channel is not pinned;
+0.1.153) has the same title with "The checks that ran passed, but this
+phone refused the release: <reason>"
+(`settings_attestation_refused_unchecked_body`). In both, the reason is
+one of its own texts (0.1.125, GC #8641), never the unlock's
 error text: not active for an enrollment
 (`settings_attestation_refused_not_active`), older than a release this
 phone has used (`settings_attestation_refused_older`), a descriptor
@@ -8436,25 +8445,29 @@ in the order the apps make them, each "Passed"
 | # | Line | What the app verified |
 |---|---|---|
 | 1 | "Release list signed by VettID" | the release manifest's format, its signature under a key the app pins and its serial not going back (§11.10.1); under it, once this line passed, the key id and the manifest's serial |
-| 2 | "Certificate chain to the AWS Nitro root" | the document's format (a COSE_Sign1, ES384 and nothing else) and its certificate chain to the root the app pins; under it "Root fingerprint (SHA-256)" (`settings_attestation_root_fingerprint`): the SHA-256 of the root certificate's DER, as AWS publishes it |
-| 3 | "Signed by AWS Nitro hardware" | the document's COSE_Sign1 ES384 signature by the chain's leaf |
-| 4 | "Covers the key this phone encrypts to" | the descriptor's format, and `user_data` = SHA-256("vettid/vms/2/etk" ‖ descriptor) |
-| 5 | "Recent" | the document is less than 26 hours old, and at most 5 minutes ahead of the phone's clock |
-| 6 | "Not a debug enclave" | no debug PCRs |
-| 7 | "Names its own release" | the descriptor's `release` equals PCR0 |
-| 8 | "Within its validity" | `not_after` in the future and at most 24 h + 5 min after the document |
-| 9 | "Measurements match a signed release" | PCR0–2 equal to an entry of the manifest (an entry that is not `active` for an enrollment is a refusal after line 9) |
+| 2 | "Logged publicly" (0.1.151) | the manifest's entry in the release transparency log (§4 "The release log check"); under it "Log index" (shown as the log's host and the index) and, for a Rekor v1 entry, "Logged at" (the entry's integrated time), both of the manifest this verification used |
+| 3 | "Certificate chain to the AWS Nitro root" | the document's format (a COSE_Sign1, ES384 and nothing else) and its certificate chain to the root the app pins; under it "Root fingerprint (SHA-256)" (`settings_attestation_root_fingerprint`): the SHA-256 of the root certificate's DER, as AWS publishes it |
+| 4 | "Signed by AWS Nitro hardware" | the document's COSE_Sign1 ES384 signature by the chain's leaf |
+| 5 | "Covers the key this phone encrypts to" | the descriptor's format, and `user_data` = SHA-256("vettid/vms/2/etk" ‖ descriptor) |
+| 6 | "Recent" | the document is less than 26 hours old, and at most 5 minutes ahead of the phone's clock |
+| 7 | "Not a debug enclave" | no debug PCRs |
+| 8 | "Names its own release" | the descriptor's `release` equals PCR0 |
+| 9 | "Within its validity" | `not_after` in the future and at most 24 h + 5 min after the document |
+| 10 | "Measurements match a signed release" | PCR0–2 equal to an entry of the manifest (an entry that is not `active` for an enrollment is a refusal after line 10) |
 
 **"Passed" only with a recorded pass; anything not run is "Not
 checked".** A check that failed is "Failed" and every later one "Not
 checked". A manifest whose signature fails is refused before any
 enclave is checked: line 1 "Failed", the rest "Not checked", and the
-Enclave section shows only "Environment". Each line is read by the
+Enclave section shows only "Environment". (0.1.151) A manifest whose
+signature passes but whose log entry fails is refused the same way:
+line 1 "Passed", line 2 "Failed", the rest "Not checked", only
+"Environment". A record made by a build from before the release log
+check shows line 2 "Not checked", never "Passed"; so does one made by a build that never pins the check (`debug`, `devStack`). Each line is read by the
 screen reader as "<line>: <state>", and the state is shown in text and
-glyph, never by color alone. The root fingerprint and the manifest
-keys come from the values built into the app, never from the network.
-The apps do not check a transparency log for enclave releases (none is
-specified yet; GC #8494 adds it), so there is no such line.
+glyph, never by color alone. The root fingerprint, the manifest
+keys and the log's trusted root come from the values built into the
+app, never from the network.
 
 **Release** (`settings_attestation_section_release`, "Release"):
 "Source" (`settings_attestation_source`), the signed tag VAULT-RELEASES names for it
@@ -8541,6 +8554,7 @@ text, not its color.
 | `settings_attestation_section_checks` / `_release` | Checks / Release |
 | `settings_attestation_device` (today's; iPhone `ios_settings_attestation_device`) | This phone (This iPhone) |
 | `settings_attestation_refused_body` | Every check passed, but this phone refused the release: %s |
+| `settings_attestation_refused_unchecked_body` (0.1.153) | The checks that ran passed, but this phone refused the release: %s |
 | `settings_attestation_refused_not_active` | it isn't offered to new phones. |
 | `settings_attestation_refused_older` | it's older than a release this phone has already used. |
 | `settings_attestation_refused_other_instance` | your vault's address named a different enclave. |
@@ -8557,7 +8571,12 @@ text, not its color.
 | `settings_attestation_not_verified` | Not verified |
 | `settings_attestation_copy` / `_copied` / `_copy_all` | Copy / Copied / Copy all |
 | `settings_attestation_rebuild` | How to rebuild it |
-| the nine check lines, the other row labels | as in the tables above |
+| the check lines (ten from 0.1.151), the other row labels | as in the tables above |
+| `settings_attestation_log_index` / `_logged_at` (0.1.151) | Log index / Logged at |
+| `release_log_update_app` (0.1.151) | Update the app to continue. This version can't check VettID's latest release list. |
+| `release_log_update_app_link` (0.1.153) | Get the update |
+| `release_log_update_app_open_failed` (0.1.153) | Couldn't open %s. Go there from another device or browser. |
+| `release_log_failed` (0.1.151) | VettID's release list could not be checked against the public log. Try again. |
 
 The new keys replace today's `settings_attestation_release` ("Last
 verified release", now the "Release" row) and `settings_attestation_version`
@@ -8570,12 +8589,16 @@ verified release", now the "Release" row) and `settings_attestation_version`
 - Security shows its six rows and Advanced security its rows, each
   opening as before; a notification for a moved row opens Advanced
   security at it.
-- Attestation: a verification that passed shows every check "Passed";
-  one failed at each check (including the format errors of lines 1, 2
-  and 4, a non-ES384 document and a manifest serial going back) shows
+- Attestation: a verification that passed shows every check "Passed",
+  except line 2 "Not checked" in a build whose channel is not pinned
+  (0.1.153; tested both pinned and unpinned);
+  one failed at each check (including the format errors of lines 1, 3
+  and 5, a non-ES384 document and a manifest serial going back) shows
   it "Failed" and the later ones "Not checked"; each of the four
-  refusals after line 9 shows every line "Passed" and its own reason
-  text, never the unlock's; a 410 (a removed release) and a
+  refusals after line 10 shows every line "Passed" with
+  `settings_attestation_refused_body`, or, unpinned, line 2 "Not
+  checked" with `settings_attestation_refused_unchecked_body` (0.1.153),
+  and its own reason text, never the unlock's; a 410 (a removed release) and a
   ROUTE_PENDING whose fetches all passed leave the last record as it
   was, and a failure during the wait is recorded; a failed manifest signature
   shows only line 1 "Failed", without the key id and serial;
@@ -8609,6 +8632,206 @@ elsewhere (§4 Notifications).
 
 When `relay_held` goes, the messages show their usual state again: sent
 once deposited, or "couldn't be delivered" if the vault ended them.
+
+### The release log check (0.1.151)
+
+The app trusts a release manifest only if it is in VettID's release
+transparency log (VAULT-RELEASES §7.1). The check is normative in
+VAULT-MESSAGING §11.10.1 "The release log check". On Android:
+
+- **Pinned values**, per build flavor, beside the manifest keys in
+  `core/attestation` (`manifest/ManifestKeys.kt`):
+  - `RELEASE_LOG_TRUSTED_ROOT`, a Sigstore TrustedRoot JSON as a raw
+    resource (production: Sigstore's public instance; staging: its
+    staging instance);
+  - `RELEASE_LOG_FROM_SERIAL`, the channel's cutover serial (**1 for
+    production**, from the first production build; staging's once it is
+    known).
+
+  Never fetched, never overridable in a release build, and changed only
+  by an app release.
+- **No production build ships without the check.** (0.1.152) The
+  Gradle task `:app:checkReleaseLogPinned` fails unless both production
+  values are set (the approved TrustedRoot and cutover serial 1), with a
+  message naming the missing value. It fails secure: every production
+  release variant (`fullRelease` and `fossRelease`) depends on it
+  through its `pre<Variant>Build` task, so assembling, bundling or
+  installing one (`:app:assembleRelease`, `assembleFossRelease`,
+  `bundleFullRelease`) fails while production is unpinned, on a
+  developer's machine, in a release procedure and in F-Droid's rebuild
+  of a tag alike.
+- **The one exception**, until the production values land: a
+  non-publishing CI job that tests unsigned APKs (the pull request and
+  branch workflow) may skip the dependency, by passing
+  `-PvettidAllowUnpinnedProduction=true` on its own command line. The
+  build honors it only when the value `true` is among Gradle's
+  command-line project properties of that invocation
+  (`gradle.startParameter.projectProperties`), no
+  `ORG_GRADLE_PROJECT_vettidAllowUnpinnedProduction` environment variable
+  or `org.gradle.project.vettidAllowUnpinnedProduction` system property
+  is set, and the job is that CI job (`GITHUB_ACTIONS` is `true` and
+  `GITHUB_JOB` is `android`, as in vettid-android
+  `.github/workflows/ci.yml`; a guard against accidents, not a control).
+  If Gradle sees the property any other way, for example from a
+  `gradle.properties` file, or it is requested outside that job, the
+  build fails.
+  CI fails if a committed `gradle.properties` sets it. APKs from that
+  job are never signed, uploaded or published; every distribution path
+  builds its artifact with the gate on. F-Droid's recipe
+  (`gradle: [foss]`) builds `assembleFossRelease`, so its rebuild runs
+  the gate: an unpinned tag builds nothing, and F-Droid publishes
+  nothing for it (§7 "Signing and the two distributions").
+- **CI and the gate.** While production is unpinned, CI runs
+  `:app:checkReleaseLogPinned` on its own and requires that it ran and
+  failed with that message; a success, a missing task or any other
+  build failure fails CI. The pull request that lands the production
+  values changes CI to require success, with that expectation written
+  in the workflow, not derived from the values, so a value removed later
+  fails CI; the same pull request removes the exception from CI.
+  Staging keeps its own channel checks.
+- **CI** checks that the bundled root is, byte for byte, a file in
+  vettid.org `vault/release-log/<channel>/` on `master`. Like the
+  `check*Apk` tasks for hosts today, it also checks that a release or
+  staging build carries its own environment's root and manifest keys,
+  never the other's.
+- **Where the check runs:** in `ReleaseManifestManager`, after the
+  signature, the format and the serial (line 1), before the serial is
+  stored, before any attestation is checked against the manifest or
+  anything is sealed to an enclave key, and before any request that
+  carries `manifest_sha256`. It also covers `CanaryManifest`
+  (installation and every selection).
+- **What it verifies.** The app gains its first Sigstore bundle
+  verifier (the votes bundles are checked by the vault, not the app):
+  - the bundle, with the envelope's payload restored from the manifest;
+  - the DSSE envelope's signature over PAE;
+  - the Rekor v1 `dsse` 0.0.1 body;
+  - Merkle inclusion;
+  - the checkpoint's signed note (ECDSA P-256);
+  - v1's signed entry timestamp.
+
+  It uses the platform's P-256 and SHA-256 against the pinned root,
+  with no network. Only Rekor v1 is accepted (owner, 2026-12-04, GC
+  #23178); adding a v2 profile later is an app update plus a spec
+  change. **The RFC 3161 timestamp is not checked**
+  (owner decision a, GC #8537), so there is no CMS parser.
+- **Messages** (VAULT-MESSAGING §11.10.1, which maps each failure to one
+  of the two; both apps use the same message for the same case; texts in
+  the table above):
+  - `release_log_update_app`, with a button **Get the update**
+    (`release_log_update_app_link`, 0.1.153) that opens an update
+    source for this build, an address built into the build (never
+    fetched), in the app the system picks for it:
+    - **every staging build**, whatever installed it:
+      `https://vettid.org/download/staging/`, which serves the
+      current staging APK (`com.vettid.app.staging`, signed by VettID);
+    - **a production build installed by an F-Droid client**
+      (`getInstallSourceInfo(packageName).installingPackageName` is
+      `org.fdroid.fdroid` or `org.fdroid.basic`):
+      `https://f-droid.org/packages/com.vettid.app/`;
+    - **any other production build** (another installer, none
+      recorded, or the call failing): `https://vettid.org/download/`,
+      which serves the current production APK (`com.vettid.app`, the
+      `foss` APK of §7, signed by VettID; F-Droid's build is the same
+      APK, so either source updates either install).
+
+    There is no Play branch (owner, 2026-11-27, GC #19650 b). If
+    VettID's own F-Droid repository is used instead of F-Droid proper,
+    the F-Droid address changes by erratum. **Availability:** the
+    pull request that pins a channel checks its routing, and that each
+    of its addresses serves, or is set up to serve, that channel's
+    application id under VettID's signer; the release procedure checks
+    the first pinned release's delivery at each address after it is
+    published, and the release is not announced until each serves it. Before a change to the
+    release list or the log's pins leaves installed builds unable to
+    check it (the case this message is for), every address those
+    builds open already serves a build with the same application id and
+    signer and a higher `versionCode` that can check it. When the address cannot be opened
+    (no app for it), the message
+    and its button stay, and a notice says so:
+    `release_log_update_app_open_failed`, "Couldn't open %s. Go there
+    from another device or browser." with the address;
+  - `release_log_failed`, with Retry.
+
+  Tested (0.1.153): a staging build opens the staging address whatever
+  installed it; a production build installed by `org.fdroid.fdroid` or
+  `org.fdroid.basic` opens the F-Droid page; another installer, none
+  recorded, or a lookup that throws opens `vettid.org/download/`; with
+  no app able to open the address, the message and its button stay and
+  `release_log_update_app_open_failed` shows the address.
+
+  Both appear where a manifest error appears today (the unlock, enroll
+  and recovery screens). Neither says the vault is unsafe, locked or
+  gone, and no PIN is sent.
+- **Stored:** the verified entry's log, index and integrated time. They go in the verification record (§5 "What the
+  phone keeps"), with the manifest that verification used, so the
+  screen shows that manifest's entry and not a later one's.
+- **The attestation screen:** "Logged publicly" is check line 2
+  (above), with "Logged at" from the entry's integrated time.
+
+#### Tests
+
+- The vectors (`core/attestation/src/test/…`) are copied from vettid.org
+  `testdata/release-log/` with a `SOURCE.md` naming the source commit
+  and each file's `sha256sum` (VAULT-MESSAGING §16): a staging served
+  document with a v1 `tlog`. It passes. `SOURCE.md` marks each failing vector
+  **live** (from the staging log, or a live bundle edited where the
+  edit is the first thing the check refuses) or **mutation-only**
+  (validly signed under the synthetic test log key, test manifest key
+  and TrustedRoot in the same directory, loaded by the test in place of
+  the pinned values through a path in the test source set only; no
+  shipped build, release or staging, has it). The synthetic keys and
+  root, whose private keys are committed as test-only, live only in
+  test sources: a CI task fails if any release or staging APK contains
+  the synthetic root's bytes or either synthetic public key, as raw
+  bytes, SubjectPublicKeyInfo DER, base64 or hex. That scan is a
+  backstop; the real control is the positive pins above (the bundled
+  root is a file of `vault/release-log/<channel>/`, the manifest keys
+  are `manifestKeys`). Each test
+  asserts the check's own reason, not only the message, so a vector
+  cannot pass by failing an earlier signature. Each of these fails:
+  - live: `tlog` missing, too large or malformed, or an envelope whose
+    payload isn't empty as served;
+  - live: two signatures, or an envelope signature that doesn't verify
+    over PAE; mutation-only: another `payloadType`;
+  - live: a high-s envelope signature or `sig`, or the envelope
+    signature as (r, n − s);
+  - live: a body whose `payloadHash` is of other bytes, or whose
+    signature isn't the envelope's;
+  - live: another key, or the right key inside a certificate;
+  - live: a `hashedrekord` entry;
+  - live: a broken inclusion proof; mutation-only: a proof whose size
+    or root isn't the checkpoint's;
+  - live: a wrong note key ID; mutation-only: a checkpoint signed by an
+    unpinned key, with another origin, or with two matching signature
+    lines;
+  - live: a bad signed entry timestamp; mutation-only: one whose
+    index, time or another field differs from the bundle's;
+  - live: a log the root doesn't list; mutation-only: a v1 entry from
+    another host;
+  - live: a serial below the cutover (a staging document from before
+    it).
+
+  The "right key inside a certificate" and `hashedrekord` vectors are
+  entries made deliberately under the staging key. The monitor reports
+  them as `replayed` or `forgeable` (VAULT-RELEASES §7.1), and
+  `SOURCE.md` and the RUNBOOK name them as expected.
+
+  A mutation-only checkpoint with extra note lines after the root hash
+  passes. A log, or a key, that the pinned root lacks gives the "Update the
+  app" message, and so does a `dsse` entry of another `apiVersion`; a
+  `hashedrekord` or any other entry kind gives "could not be checked"
+  (VAULT-MESSAGING §11.10.1). A bundle whose RFC 3161 timestamp is broken still
+  passes.
+- A canary manifest without a valid `tlog` is not installed, and an
+  installed one that loses it is removed.
+- The phone's clock set a year ahead or behind doesn't change any
+  result.
+- The attestation screen:
+  - the line passes with the log index and "Logged at" shown;
+  - a log failure shows line 1 "Passed", line 2 "Failed" and the rest
+    "Not checked";
+  - a record from a build before the check shows line 2 "Not checked";
+  - the log index shown is that of the manifest the verification used.
 
 ## 5. Architecture
 
@@ -8720,7 +8943,7 @@ What the phone does keep, and why:
 | Transport state: session keys, relay token, the sealed credential blob, one-time keys, the outbox | Encrypted state file (AES-GCM) in no-backup storage | The Keystore key above | Wipe; each part when it is used up or replaced | None |
 | Account ids and flags (user_guid, vault_id, the masked email hint, markers); with location (not built yet), its "Not now" entries {request_id, exp} | Encrypted state file in no-backup storage | The same | Wipe; an entry at its `exp` | None |
 | Owner-check state, the lock record, the canary manifest | Encrypted state file in no-backup storage | The same (0.1.91: the lock record is encrypted as the others are; being fixed) | Wipe (the lock record is rewritten, never deleted otherwise) | None |
-| (0.1.124) The last enclave verification's record: each check's result, the values the attestation screen shows, when it was made | Encrypted state file in no-backup storage | The same | Wipe; replaced at the next verification | None |
+| (0.1.124) The last enclave verification's record: each check's result, the values the attestation screen shows (0.1.151: the manifest's log, its index and its integrated time), when it was made | Encrypted state file in no-backup storage | The same | Wipe; replaced at the next verification | None |
 | Settings and non-secret state: theme, app lock (on/off, method, timeout), notification mode, previews, push-registration flags, release-notice state (DataStore); the identity slot in use, the attestation-key list, the last served (public) release manifest, the pending-lock notice (SharedPreferences) | DataStore / SharedPreferences | None needed: no secrets, no vault content | Wipe; uninstall | None |
 | (0.1.110) With the wallet: the chain server per network, the testnet4 label, the backed-up flag per `wallet_id` | Encrypted state file in no-backup storage | The Keystore key above (a member's own server can point at their home node) | Wipe; uninstall | None |
 | App lock key | Android Keystore, bound to user authentication (class 3 biometric or the device credential) | Hardware | Turned off; a new biometric (Biometrics method); wipe | None |
@@ -9016,6 +9239,38 @@ schema for the cache and the request verb belong to the location batch.
   setup code (MEMBER-API 2.0.0). The app itself never signs in.
 
 ### Signing and the two distributions (0.1.36; decided: option (a))
+
+**No Google Play (0.1.154; owner decision b, GC #19650, 2026-11-27).**
+VettID is not distributed through Google Play, now or later. Android
+installs come from F-Droid proper first, from VettID's own F-Droid
+repository only if F-Droid proper cannot take the app, and directly
+from `https://vettid.org/download/` (§4 "The release log check",
+0.1.153). Production's F-Droid APK and the direct APK are
+`fossRelease`; the staging app (`com.vettid.app.staging`, from
+`/download/staging/`) is `fullStaging`, as §4 Notification modes, 4
+says. Every one is signed by VettID's own keys, never given to Google.
+**Open (owner):** whether VettID also publishes a direct `full`
+production APK, the only production build with Google push (FCM mode
+(b)), is asked under card GC #19654; until it is answered no published
+production build carries FCM, and §4's "`full` (Google Play and
+VettID's own releases)" and "a `full` direct build" below describe
+that option, not a published build.
+
+Every statement in this section about Google Play is kept as the
+record of how option (a) was chosen and applies to no build VettID
+publishes: Play App Signing and the key Google would hold, the signer
+class `google_play` (never pinned), the Play certificate's later
+release and its App Links digest, the Play listing, "both
+distributions", and release 1 not waiting for the Play account.
+**Member text that is now false:** the app as built (vettid-android
+#116) shows Play in the "Installed from" row's explanation ("The
+Google Play version is signed by Google…"), on every F-Droid or direct
+install. It is owed a rewording for the owner's approval and an app
+change (a follow-up card); until then a new build shows the row
+and its card without that explanation (the signing certificate's
+SHA-256 is still shown). The transfer confirmation's Play halves
+are unreachable while `google_play` is never pinned; the confirmation
+itself stays, unchanged.
 
 **Versions.** Both distributions of a release have the same
 `versionCode` and `versionName`, and each release is a tag

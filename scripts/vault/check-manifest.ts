@@ -1,6 +1,8 @@
 /**
  * `npm run check:manifest` (CI): the committed release manifests and the
- * release log (VAULT-RELEASES §7). For each channel: the release file, the
+ * release log (VAULT-RELEASES §7). Across channels: no file under
+ * vault/release-log/ and no pinned manifest key is the release log check's
+ * synthetic test material (VAULT-RELEASES §7.1). For each channel: the release file, the
  * served manifest (signature under the keys pinned in lib/config.ts, exact
  * render of the release file, signed_serial), the history of the served
  * file in git (serials strictly increasing, successor rules), status and
@@ -18,6 +20,7 @@ import { join } from 'node:path';
 import { channelVault } from '../../lib/config';
 import { HistoryVersion, checkChannel, servedManifest } from '../../lib/vault/manifest-check';
 import { CHANNELS, Channel, SERVED_PATHS, readReleaseFile } from '../../lib/vault/release-list';
+import { filesUnder, readSyntheticMaterial, syntheticProblems } from '../../lib/vault/release-log-synthetic';
 import { checkReleaseLog } from './release-log';
 
 const ROOT = join(__dirname, '..', '..');
@@ -73,6 +76,15 @@ function main(): number {
     if (!problems.length) {
       console.log(`check:manifest ${channel}: ${served ? `serial ${servedManifest(served).serial}` : 'nothing published yet'}, ${file.releases.length} release(s) listed`);
     }
+  }
+  // The synthetic TrustedRoot and test keys of testdata/release-log/ are never pinned (VAULT-RELEASES §7.1).
+  try {
+    const keys = CHANNELS.map((c) => ({ channel: c, keys: channelVault(c).vault.manifestKeys }));
+    const found = syntheticProblems(filesUnder(ROOT, 'vault/release-log'), keys, readSyntheticMaterial(ROOT));
+    problems.push(...found);
+    if (!found.length) console.log('check:manifest: no synthetic release log material under vault/release-log/ or in manifestKeys');
+  } catch (e) {
+    problems.push(`the release log's synthetic material (testdata/release-log/synthetic/): ${(e as Error).message}`);
   }
   if (problems.length) {
     console.error(`check:manifest FAILED (${problems.length}):`);

@@ -167,7 +167,9 @@
       <div class="nav-drop">
         <a href="/use-cases">Use Cases</a>
         <a href="/security">Security</a>
+        <a href="/security/releases/">Vault Releases</a>
         <a href="/open-source" aria-current="page">Open Source</a>
+        <a href="/download/">Get the App</a>
       </div>
     </div>
     <div class="nav-group">
@@ -187,7 +189,7 @@
       </div>
     </div>
   </nav>
-  <span class="coming-soon-chip">Coming Soon</span>
+  <span class="coming-soon-chip">Alpha</span>
   <button class="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
     <span></span><span></span><span></span>
   </button>
@@ -202,8 +204,11 @@
   <span class="nav-menu-group">Technology</span>
   <a class="nav-menu-sub" href="/use-cases">Use Cases</a>
   <a class="nav-menu-sub" href="/security">Security</a>
+  <a class="nav-menu-sub" href="/security/releases/">Vault Releases</a>
   <a class="nav-menu-sub" href="/open-source" aria-current="page">Open Source</a>
+  <a class="nav-menu-sub" href="/download/">Get the App</a>
   <span class="nav-menu-group">AI</span>
+  <a class="nav-menu-sub" href="/ai">VettID and AI</a>
   <a class="nav-menu-sub" href="/ai/leash">LEASH</a>
   <a class="nav-menu-sub" href="/ai/aaif">AAIF Membership</a>
   <a class="nav-menu-sub" href="/ai/how-we-use-ai">How We Use AI</a>
@@ -248,27 +253,27 @@
     </a>
     <a class="repo-card" href="https://github.com/vettid/vettid-push" target="_blank" rel="noopener noreferrer">
       <h3>vettid-push</h3>
-      <p>The push gateway: wakes your phone through Google or Apple with a push that carries no content. It takes registrations only from vaults that prove by attestation that they run a published release, and it sees a phone&rsquo;s push token and when a wake happens, not which member the phone belongs to or what the wake is for. In testing; not yet switched on for members.</p>
+      <p>The push gateway: wakes your phone through Google or Apple with a push that carries no content. It takes registrations only from vaults that prove by attestation that they run a published release, and it sees a phone&rsquo;s push token and when a wake happens, not which member the phone belongs to or what the wake is for. Built and deployed on staging, with no push platform switched on yet; not switched on for members.</p>
       <div class="chips"><span class="chip">Go</span></div>
     </a>
     <a class="repo-card" href="https://github.com/vettid/vettid-android" target="_blank" rel="noopener noreferrer">
       <h3>vettid-android</h3>
-      <p>The Android app &mdash; credential handling, vault pairing, and session crypto on your phone. In testing; not yet released.</p>
+      <p>The Android app &mdash; credential handling, vault pairing, and session crypto on your phone. In alpha testing; not yet released.</p>
       <div class="chips"><span class="chip">Kotlin</span><span class="chip">Jetpack Compose</span></div>
     </a>
     <a class="repo-card" href="https://github.com/vettid/vettid-ios" target="_blank" rel="noopener noreferrer">
       <h3>vettid-ios</h3>
-      <p>The iOS app &mdash; the same member experience, built native for iPhone. Not yet released.</p>
+      <p>The iOS app &mdash; the same member experience, built native for iPhone. In alpha testing; not yet released.</p>
       <div class="chips"><span class="chip">Swift</span><span class="chip">SwiftUI</span></div>
     </a>
     <a class="repo-card" href="https://github.com/vettid/vettid-desktop" target="_blank" rel="noopener noreferrer">
       <h3>vettid-desktop</h3>
-      <p>The desktop companion &mdash; time-limited, capability-scoped sessions where your phone stays in control. Not yet released.</p>
+      <p>The desktop companion &mdash; time-limited, capability-scoped sessions where your phone stays in control. In alpha testing; not yet released.</p>
       <div class="chips"><span class="chip">Rust</span><span class="chip">Tauri v2</span><span class="chip">Svelte</span></div>
     </a>
     <a class="repo-card" href="https://github.com/vettid/vettid-agent" target="_blank" rel="noopener noreferrer">
       <h3>vettid-agent</h3>
-      <p>The Agent Connector &mdash; the sidecar an AI agent will run to use its owner&rsquo;s vault under LEASH: paired with the vault as an agent device, acting only under grants the owner signs and can revoke, never holding the vault&rsquo;s keys. The code here predates the current vault and relay and is being rebuilt for them.</p>
+      <p>The VettID Agent Connector, the sidecar an AI agent runs to use its owner&rsquo;s vault under LEASH. It pairs with the vault as an agent device, acts only under grants the owner signs and can revoke, and never holds the vault&rsquo;s keys. Rebuilt for the current vault and relay; in alpha testing; not released.</p>
       <div class="chips"><span class="chip">Go</span><span class="chip">LEASH</span></div>
     </a>
     <a class="repo-card" href="https://github.com/vettid/vettid-service-vault" target="_blank" rel="noopener noreferrer">
@@ -309,7 +314,7 @@
 <footer>
   <div class="battlement-mini"></div>
 <!-- nav:footer — generated by scripts/sync-nav.mjs; edit scripts/nav-data.mjs, then `npm run sync:nav` -->
-  <p class="footer-nav"><a href="/">Home</a> &middot; <a href="/why">Why VettID</a> &middot; <a href="/about">About</a> &middot; <a href="/contact">Contact</a> &middot; <a href="/playbooks/">Playbooks</a> &middot; <a href="/tools-we-trust">Tools We Trust</a> &middot; <a href="/use-cases">Use Cases</a> &middot; <a href="/security">Security</a> &middot; <a href="/ai/leash">LEASH</a> &middot; <a href="/open-source">Open Source</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a> &middot; <a href="https://github.com/vettid" target="_blank" rel="noopener noreferrer">GitHub</a></p>
+  <p class="footer-nav"><a href="/">Home</a> &middot; <a href="/why">Why VettID</a> &middot; <a href="/about">About</a> &middot; <a href="/contact">Contact</a> &middot; <a href="/playbooks/">Playbooks</a> &middot; <a href="/tools-we-trust">Tools We Trust</a> &middot; <a href="/use-cases">Use Cases</a> &middot; <a href="/security">Security</a> &middot; <a href="/ai/leash">LEASH</a> &middot; <a href="/open-source">Open Source</a> &middot; <a href="/download/">Get the App</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a> &middot; <a href="https://github.com/vettid" target="_blank" rel="noopener noreferrer">GitHub</a></p>
 <!-- /nav:footer -->
   <p>&copy; 2026 The VettID Project. Site source available under AGPL-3.0-or-later: see <a href="/terms">Terms</a>.</p>
   <p class="footer-privacy">No trackers, no analytics, no third-party resources &mdash; this site loads nothing from anyone but us.</p>

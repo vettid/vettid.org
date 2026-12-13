@@ -70,9 +70,9 @@ function appDownload() {
   const c = config ?? { staging: false, androidAppUrl: null };
   if (c.androidAppUrl) {
     return el('p', {}, "Don't have the app yet? ",
-      el('a', { href: c.androidAppUrl, rel: 'noopener noreferrer' }, c.staging ? 'Get the VettID Staging app' : 'Get VettID on Google Play'), '.');
+      el('a', { href: c.androidAppUrl, rel: 'noopener noreferrer' }, c.staging ? 'Get the VettID Staging app' : 'Get the VettID app'), '.');
   }
-  return el('p', { class: 'muted' }, c.staging ? 'Ask the VettID team for the staging build of the app.' : "The VettID app isn't on Google Play yet.");
+  return el('p', { class: 'muted' }, c.staging ? 'Ask the VettID team for the staging build of the app.' : "The VettID app isn't available yet.");
 }
 
 /** Before a code is issued (and after one ended). */

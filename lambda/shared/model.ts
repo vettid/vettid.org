@@ -41,9 +41,11 @@ export interface MemberItem {
   /**
    * MEMBER-API 2.2.0: the request that last changed the names, and the names
    * it replaced, so a retried job run recognizes its own change
-   * (lambda/jobs/vault-names.ts).
+   * (lambda/jobs/vault-names.ts). `notice_pending` (2.14.2): its audit entry (`'given_up'`: the email is given up, its audit entry still owed)
+   * or its email is still owed; a later run for this member settles that
+   * first. Changes applied before 2.14.2 have neither it nor the times.
    */
-  name_change_applied?: { vault_id: string; seq: number; first_name: string; last_name: string };
+  name_change_applied?: { vault_id: string; seq: number; first_name: string; last_name: string; notice_pending?: boolean | 'given_up'; given_up?: { reason: string; error?: string; at?: string }; audited_at?: string; mailed_at?: string };
   /**
    * MEMBER-API 2.6.0, requests only. True when the request's own
    * CreateEmailIdentity call succeeded: only then is the address's SES

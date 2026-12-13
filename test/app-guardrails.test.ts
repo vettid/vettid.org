@@ -41,6 +41,11 @@ describe('app guardrails', () => {
   const stacks = synthAll();
   const templates = stacks.map((s) => ({ name: s.stackName, json: Template.fromStack(s).toJSON() }));
 
+  test('the member API deploys after the data stack (the members table\'s notice-index, which its jobs query)', () => {
+    const api = stacks.find((s) => s.stackName === 'VettidOrgMemberApiStack')!;
+    expect(api.dependencies.map((d) => d.stackName)).toContain('VettidOrgDataStack');
+  });
+
   test('app synthesizes the expected stacks', () => {
     expect(templates.map((t) => t.name)).toEqual(
       expect.arrayContaining([

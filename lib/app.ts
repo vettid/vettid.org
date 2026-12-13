@@ -31,6 +31,7 @@ import { VettidOrgStageSiteStack } from './stacks/stage-site-stack';
 import { VettidOrgStageDelegationStack } from './stacks/stage-delegation-stack';
 import { VettidOrgStageTestMailStack } from './stacks/stage-test-mail-stack';
 import { VettidOrgCiReadOnlyStack } from './stacks/ci-readonly-stack';
+import { VettidOrgSnacksStack } from './stacks/snacks-stack';
 import { hostSpecs, keySpecs, readReleaseFile } from './vault/release-list';
 
 /**
@@ -209,12 +210,17 @@ export function buildApp(app: cdk.App): void {
   // Deploy only after the old VettIDStack is deleted (alias exclusivity).
   new VettidDevRedirectStack(app, 'VettidDevRedirectStack', { env });
 
+  // ---- The LEASH snack demo at snacks.vettid.org (docs/SNACKS.md) ----
+  // Independent of every other stack (page + service + table in one).
+  //   npx cdk deploy VettidOrgSnacksStack
+  new VettidOrgSnacksStack(app, 'VettidOrgSnacksStack', { config, env });
+
   // ---- Account + admin (docs/ACCOUNT-ADMIN-PLAN.md) ----
   // Deploy order: Auth, Data → AdminAccess (reads the admin pool ARN via SSM)
   //   → AdminApi, AdminSite (read pool/client IDs, egress IP, web ACL via SSM)
   //   → MemberApi → AccountSite (reads the API domain + origin secret).
   new VettidOrgAuthStack(app, 'VettidOrgAuthStack', { config, ...stateful });
-  new VettidOrgDataStack(app, 'VettidOrgDataStack', { config, ...stateful });
+  const prodData = new VettidOrgDataStack(app, 'VettidOrgDataStack', { config, ...stateful });
   if (config.adminAccess.headscaleLoginServer) {
     new VettidOrgAdminAccessStack(app, 'VettidOrgAdminAccessStack', { config, ...stateful });
   } else {
@@ -225,7 +231,9 @@ export function buildApp(app: cdk.App): void {
   }
   new VettidOrgAdminApiStack(app, 'VettidOrgAdminApiStack', { config, env });
   new VettidOrgAdminSiteStack(app, 'VettidOrgAdminSiteStack', { config, env });
-  new VettidOrgMemberApiStack(app, 'VettidOrgMemberApiStack', { config, env });
+  // The member API's jobs query the members table's indexes: its tables deploy first.
+  const prodMemberApi = new VettidOrgMemberApiStack(app, 'VettidOrgMemberApiStack', { config, env });
+  prodMemberApi.addStackDependency(prodData);
   new VettidOrgAccountSiteStack(app, 'VettidOrgAccountSiteStack', { config, env });
 
   // ---- Relay (docs/RELAY-PROTOCOL.md; code: github.com/vettid/vettid-relay) ----

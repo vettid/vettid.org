@@ -27,6 +27,11 @@ npm run deploy:all                                # everything
   them in `.calls-archives/` (not committed); `VETTID_CALLS_ARCHIVES=<dir>`
   keeps them elsewhere, for the fetch and the synth alike. Without them a
   staging synth fails and says so ("Calling service" below).
+- **Before a production deploy, diff every stack in both production
+  accounts** (the default profile, and `--profile vault-prod`): a member
+  API change can need `VettidOrgVaultStack` too, whose table policies name
+  the member API's roles. **After it,** every background job must show a
+  finished run before the deploy is called done ("Background jobs" below).
 - Deploy what you merge, from an up-to-date master with `npm ci`'d
   dependencies and the default `cdk.out`. A daily check alerts when
   production differs from master ("Production drift" below).
@@ -63,6 +68,366 @@ turning that off in code (or the console) first.
 | `VettidOrgPushDataStack` | Only with context `pushStages`. Management account, for both channels: the key `alias/vettid-org-push` (the secrets `vettid-org/<stage>/push/{apns,fcm,blob-keys}` under it are created by the operator, not by a stack), the log groups `/vettid-org/<stage>/push-service` (14 days), the zone `push.staging.vettid.org`, the alarm topic `vettid-org-push-alerts`. Stateful. See "Push gateway". |
 | `VettidOrgPushStack` | Only with `pushImage` or `stagingPushImage`. push.vettid.org and push.staging.vettid.org: one Fargate service per channel (2 tasks) in the relay's cluster, behind the relay's ALB (host rule, own certificate, own target group), task role, security group, alarms. No state. |
 | `VettidOrgStagePushDelegationStack` | **Staging only**, once context `stagingPushZoneNs` is set: the one NS record delegating push.staging.vettid.org to the management account's zone. |
+
+## Background jobs
+
+On 2026-12-11 the job `VaultAttemptsJob` failed on every run for 80
+minutes after a production deploy and nothing said so. Since then every
+schedule in the member API alarms when its task does not finish, and every
+job fed by a table stream alarms when it fails; `test/job-alarms.test.ts`
+fails for one without. Production's alarms email the security alerts, when
+they start and when they end; staging has the alarms without a recipient.
+
+| Alarm `vettid-org-…` | Means |
+|---|---|
+| `job-silent-<job>` | No finished run of a scheduled task: an error, a timeout, throttling, a disabled schedule, or a run that could not do part of its work (a vault's queue refused a message, a release notice could not be emailed, the release log could not be read). The five-minute tasks (`vault-attempts`, `cleanup-start-over`) after 20 to 30 minutes (29 when one was stopped on staging to try it), the fifteen-minute ones (`verifications`, `cleanup-requests`, `vault-alarms-waiting`, `vault-names-waiting`) after an hour or a little more, the daily ones (`cleanup-daily`, `vault-notices`) after 26 hours. |
+| `job-errors-<job>` | A stream job (`members-stream`, `vault-alarms`, `vault-names`) failed. The stream tries a record up to 4 times; for the two vault jobs the host's writes to a waiting row bring further records (for a name change, for the first 10 minutes). `job-errors-mail-jobs`: the mail-jobs worker failed or was throttled as a whole (its Errors plus Throttles); its messages come back after the visibility timeout (9 minutes). |
+| `job-iterator-age-vault-alarms`, `job-iterator-age-vault-names` | The stream job is more than an hour behind the vaults stream, which keeps a record for 24 hours. Look at the job's errors and at its event source (`list-event-source-mappings`, below). |
+| `mail-enqueue-failures` | A vault job could not queue a vault warning email (`mail not queued` in its log, with `type` and `vault_id`). The mark stays on the vault row (for a name change, on the member row): the stream tries again, then the 15-minute check. Look at the queue (`vettid-org-mail-jobs`) and the job's role. |
+| `mail-jobs-retrying` | A vault warning email has failed attempts for 30 minutes or more since it was queued (by the message's own `enqueued_at`): SES refusing or throttling, a table failing, or an email sent whose record could not be written (log `mail job failed` or `mail job send failed`, with `type`, the ids and the error name). It is retried with a backoff for about 3 days, then moved to the DLQ, where its record and the SES evidence are checked before a redrive ("The mail-jobs DLQ"). A failed attempt comes at most every 15 minutes, so the alarm looks at 20 minutes: it stays on while the email fails and is OK 20 minutes after the last such attempt. A send whose outcome is unknown, waiting 3 hours for its one late try, does not normally fire it: `mail-jobs-late-try-pending` does. |
+| `mail-jobs-backlog` | The oldest message in `vettid-org-mail-jobs` has waited 30 minutes: the worker does not run or cannot keep up (its event source disabled, its concurrency at 0). Messages received 3 times or more are left out of this metric: those show in `mail-jobs-retrying`. An email whose send had an unknown outcome and that waits 3 hours (in flight) for its one late try may fire it too; that wait is signaled by `mail-jobs-late-try-pending`. |
+| `mail-jobs-stuck` | Messages (waiting, or being tried) have been in `vettid-org-mail-jobs` for 6 hours with none deleted (a message deleted, or an empty queue, within the 6 hours keeps it quiet): the worker is stopped (look at the event source, `list-event-source-mappings`, below) or every attempt fails (`mail-jobs-retrying`). Messages are being queued and none deleted. Expected during the cutover while the worker is disabled on purpose (with `mail-jobs-backlog`). **The deadline: a message expires from the queue 14 days after it was queued, unsent and with no trace in the DLQ.** Recover before then. |
+| `mail-jobs-late-try-pending` | SES gave no answer to a send of a vault warning email (`MailJobsLateTryPending`, emitted at each delivery that finds the email waiting for its late try, also after a lost answer at the count write, so repeat samples can be the same email; if the worker is stopped past the wait, the late try goes at once with no sample; log `mail job outcome unknown, sent once more later`, with `type`, the ids and the wait): it may have gone out. The worker sends it once more by itself, 3 hours after that outcome was counted, so that a short SES outage needs no operator. **Do not send it by hand, and do not redrive or suppress it: wait for the late try.** If SES is down, see that it recovers within the 3 hours. If the late try's outcome is unknown too, `mail-jobs-unknown-outcome` fires and the DLQ evidence check applies; `mail-jobs-backlog` may fire during the wait. |
+| `mail-jobs-unknown-outcome` | An email has had SES give no answer to two sends of it (the second 3 hours after the first), so the worker sends it no more (log `mail job outcome unknown, not sent again`, with `type` and the ids). Its delivery is uncertain: the member may have it twice, once or not at all. It is not finished, audited or deleted: the message keeps failing until it is in the DLQ (`mail-jobs-dlq`). Check its record, the audit log and the SES evidence (the account's sending statistics around the times, an event destination if one is set), then decide in "The mail-jobs DLQ" below. |
+| `mail-jobs-daily-count-missed` | The daily-count increment for an alarm email SES accepted is unconfirmed (`MailJobsDailyCountMissed`, in a day; log `mail job daily count unconfirmed`, with the vault id and the error name): it failed, or its answer was lost and it may have been applied. The email went out and is recorded. If the increment was not applied, that vault's limit for the day can let one more email through (fail-open): an extra email that day is possible, not certain. Nothing to redo. If it repeats, look for a failing or throttled ratelimits table (the worker's other alarms) or a changed grant on `vault-alarm-mail#*` (`scripts/ops/mail-jobs-iam-check.ts`). |
+| `mail-jobs-dlq` | A vault warning email was tried for about 3 days and is in `vettid-org-mail-jobs-dlq`, not finished. It may not have gone out, or, when an attempt had an unknown outcome, it may have: check its record, the audit log and the SES evidence before a redrive ("The mail-jobs DLQ", below). OK when the DLQ is empty. |
+| `stream-failures` | A stream job gave up on a record: the queue `vettid-org-stream-failures` holds a message. It emails once, however many follow. |
+| `vault-alarms-waiting`, `vault-names-waiting` | An email about a copied credential or a deleted vault, or a name change, has been waiting on a vault's row for more than half an hour: the stream did not handle it and neither could the 15-minute check; or a deleted vault's row should have been removed that long ago; or the check ran out of time before it had read the whole table (log `check: out of time`). OK when none is waiting. |
+| `vault-alarm-mail-refused`, `name-change-mail-refused` | SES refused (`MessageRejected`) one of those emails. The member's address, or our own sender identity: check that first (`aws sesv2 get-account`, `aws sesv2 get-email-identity --email-identity vettid.org`), as then no email goes out at all. The worker tries again with its backoff for about 3 days, then the message is in the DLQ (`mail-jobs-dlq`): redrive it once SES takes it, or suppress it ("Suppressing a vault warning email") and write to the member another way. In staging (`MAIL_REFUSED_GIVE_UP`, the SES sandbox) a refusal is given up at once, audited with reason `rejected`. |
+| `recovery-attempt-notice-failing`, `recovery-cancel-notice-failing` | Emails to members about their recovery fail, in `vault-attempts` or while the member's app asks (in 3 of the last 6 five-minute periods). |
+| `request-mail-failing` | A "we have your request" email failed. It is not sent again by itself: "Membership requests", `request-mail-backfill.ts`. A run killed between its claim and the send (timeout, memory) is not counted here and not listed by that script, because the claim's `withdraw_token_hash` stays on the row: look for `members-stream` runs that ended with `Task timed out`. |
+| `vault-notices-refused` | SES refused a member's address (or every address) for a release notice. Tried again at each daily run; OK when a run has none. |
+
+A task writes the metric `VettID/Jobs` `JobDone` (dimension `Job`) when a
+run finishes. `job-silent-…` reads its absence, so **a new one is in ALARM
+from its first deploy until the task's first finished run**: minutes, but up
+to a day for the two daily tasks. The `…-waiting` and `vault-notices-refused`
+alarms read a count that every run writes, and keep their state between runs. The pause watcher has its own alarm
+(`vault-service-watch-silent`), and the mailing list's sweep alarms on
+errors ("Mailing list").
+
+**The order of a deploy** that changes `lib/vault/access.ts`:
+`VettidOrgVaultStack` first, then `VettidOrgMemberApiStack`. The other way
+round the jobs are refused by the vault account's tables until it follows.
+
+**The vault warning emails** (a copied credential, a deleted vault, a
+changed name; MEMBER-API 2.15.0, docs/MAIL-JOBS-QUEUE.md) go through the
+queue `vettid-org-mail-jobs` (staging: `vettid-org-staging-mail-jobs`). The
+two vault jobs queue each one as a message of ids and times (no address, no
+names); the `mail-jobs` worker sends it once: it claims it in the ratelimits
+table (`mail-sent#vault_alarm#<vault_id>#<alarm_id>` or
+`mail-sent#name_change#<user_guid>#<vault_id>#<seq>`: a change counts per
+vault), reads the member, sends, audits (one entry per decision) and records
+it `done`. A message whose record is `done` is deleted unsent; a record
+past its `expires_at` counts as no record (the table's TTL deletes late).
+
+**Suppressing a vault warning email** (it must not go out: long out of date,
+or the member was told another way). Mark its record `done` and
+`suppressed` by hand, with an update that keeps what the record already
+says of the email's delivery (`unknown_count`, `unknown_at`, an attempt's
+marker `attempt_by`, `by`): the snippet sets `state`, `suppressed`,
+`done_at` and `expires_at` and nothing else. The write is refused while an
+attempt holds the email (`sending` with a lease not yet over: wait 9
+minutes and try again), when it is `done` already (sent, or not mailed for
+a reason the audit log has), and when the record has `accepted_at`
+(below). Then let the message arrive, or redrive it from the DLQ: the
+worker deletes it and writes its own audit entry (`ts_id` `…#suppressed`;
+`vault.alarm_email`, or for a name email `member.name_change_not_mailed`),
+reason `suppressed`,
+with the delivery as the record has it: `mailed: false` when no send had
+an unknown outcome; otherwise `delivery: "uncertain"` and
+`unknown_outcomes` (the counted ones, plus one for an attempt's marker
+that was never resolved), under `member.name_change_mail_uncertain` for a
+name email. It may have gone out: a suppression does not say it did not.
+
+A record with `accepted_at` cannot be suppressed: SES accepted that email,
+so it went out. Finish its audit instead: let the message arrive, or
+redrive it; the worker never sends it again, and writes its `mailed` audit
+entry and its `done` record.
+
+The snippet writes no audit entry and touches no vault row. A suppressed
+record keeps `lease_until` and `attempt_by` (with `by`) as history;
+nothing acts on them once it is `done`. `KEY` as above; `RL` the stage's
+ratelimits table in the member API account, `vettid-org-ratelimits` or
+`vettid-org-staging-ratelimits`:
+
+```bash
+KEY='mail-sent#vault_alarm#<vault_id>#<alarm_id>'; RL=vettid-org-ratelimits; NOW=$(date +%s); AT=$(date -u +%FT%T.000Z)
+# An update, not a put: the record's delivery history stays. The read-back only if the write succeeded.
+aws dynamodb update-item --table-name $RL \
+  --key "{\"key\":{\"S\":\"$KEY\"}}" \
+  --update-expression 'SET #s = :done, suppressed = :t, done_at = :at, expires_at = :exp' \
+  --condition-expression 'attribute_not_exists(#k) OR (#s = :sending AND lease_until <= :now AND attribute_not_exists(accepted_at))' \
+  --expression-attribute-names '{"#k":"key","#s":"state"}' \
+  --expression-attribute-values "{\":done\":{\"S\":\"done\"},\":t\":{\"BOOL\":true},\":at\":{\"S\":\"$AT\"},\":exp\":{\"N\":\"$((NOW + 30*86400))\"},\":sending\":{\"S\":\"sending\"},\":now\":{\"N\":\"$NOW\"}}" &&
+[ "$(aws dynamodb get-item --consistent-read --table-name $RL --key "{\"key\":{\"S\":\"$KEY\"}}" --query 'Item.suppressed.BOOL' --output text)" = True ] &&
+echo suppressed || { echo "NOT suppressed: look before trying again" >&2; false; }
+```
+
+Note each in the owner's log. A `vault_deleted` notice suppressed so still
+lets the vault job remove the rows: that is what should happen.
+
+**The mail-jobs DLQ.** A message there was tried for about 3 days (300
+receives) and is not finished. Its body is ids and times only, so it may be
+read.
+
+*Its delivery may be uncertain.* Many failures are clear (SES refused, a
+table refused), but an attempt that timed out after its request was
+written, or an email sent whose record could not be written, may have gone
+out, and that is the usual reason an old message is still there. Before a
+redrive, for each message, check the evidence: the record
+(`mail-sent#...` in the ratelimits table: `state`, `accepted_at`,
+`unknown_count`, `unknown_at`, `lease_until`, and on a `done` one
+`delivery` and `unknown_outcomes`), the audit log
+(`vault.alarm_email` or
+`member.name_change_not_mailed`/`member.name_change_mailed`/`member.name_change_mail_uncertain`
+for the ids)
+and SES (the sending statistics around the times of the attempts, the
+account's event destination if one is set). Decide per message: redrive
+it, or suppress it first (above) when the member has had it. A record with
+`accepted_at` went out: redrive it, and the worker only finishes its audit
+and record. A message whose record has `unknown_count` 2 is there because
+the worker stopped sending it (two unknown outcomes, 3 hours apart): a
+redrive alone only fails it again, with no email. If SES shows it was not
+delivered, set the count to 1 (`SET unknown_count = :one` on its record;
+the worker then sends it once more, at once) and redrive; if the member has
+it, suppress it and redrive. The same check (record, audit entry, SES
+evidence) comes before any other contact with the member, for a message
+that expired at the source below as well as one in the DLQ. A record or
+audit entry with `delivery: "uncertain"` (and `unknown_outcomes: n`) is an
+email finished without a send of its own after n unknown outcomes (the
+member or address gone, or a staging refusal, at the late try): it may
+have gone out. It is never a plain `mailed: false`; check SES for it the
+same way.
+
+*The deadline.* A message moved to the DLQ keeps its first queue time:
+the DLQ keeps it 14 days from then, so about 11 days after it arrives.
+Redrive within that. A message that was never moved (the worker was
+stopped; `mail-jobs-stuck`) expires from `vettid-org-mail-jobs` itself 14
+days after it was queued, and leaves **no trace in the DLQ**. Tell them
+apart by the DLQ and the record: an email in the DLQ is a transfer
+(`mail-jobs-dlq` fired); an email that is in neither queue, with no
+`mail-sent#` record or one still `sending`, and an alarm or change more
+than 14 days old, expired at the source: it was not sent, the hand-off's
+mark is gone, and the member has to be told another way (the audit entry
+`vault.alarm_email` or `member.name_change` of that alarm or change is
+where to start, and the vault row's `alarm`).
+
+*The redrive.* Fix the cause first (SES, the member row, a table), then
+move every message back to the queue. The move gives each message a new
+enqueue time and receive count (AWS's SQS DLQ redrive documentation), so
+the queue's own age metrics start again; the worker's age metric
+(`MailJobsRetrying`) and the audit use the envelope's own `enqueued_at`,
+which the move keeps:
+
+```bash
+DLQ=$(aws sqs get-queue-url --queue-name vettid-org-mail-jobs-dlq --query QueueUrl --output text)
+DLQ_ARN=$(aws sqs get-queue-attributes --queue-url $DLQ --attribute-names QueueArn --query Attributes.QueueArn --output text)
+aws sqs get-queue-attributes --queue-url $DLQ --attribute-names ApproximateNumberOfMessages
+# Look without taking them: each comes back after 60 s.
+aws sqs receive-message --queue-url $DLQ --visibility-timeout 60 --max-number-of-messages 10 --query 'Messages[].Body' --output text
+aws sqs start-message-move-task --source-arn $DLQ_ARN     # back to vettid-org-mail-jobs
+aws sqs list-message-move-tasks --source-arn $DLQ_ARN --query 'Results[0].[Status,ApproximateNumberOfMessagesMoved,FailureReason]'
+```
+
+A message that must not be sent: suppress it first (above), then redrive;
+the worker deletes it with its audit entry. Never purge the DLQ: every
+message in it is an email a member has not had. A message of an unknown
+kind (`UnknownKind` in the worker's log: a vault job newer than the worker)
+waits for the deploy that knows it, then is redriven.
+
+**The first deploy of the mail-jobs queue** (staging only; production has
+no vaults). The order is: deploy with the worker's event source off,
+migrate, check the worker's role, then enable the worker. Every `cdk` command here takes the
+staging context and profile: `-c stage=staging --profile vault-staging`
+(the stage defaults to production, which has no such stacks). 1. `cdk
+deploy VettidOrgDataStack -c stage=staging --profile vault-staging` (the
+members table's `notice-index`; it deploys before the member API, which
+depends on it), then `VettidOrgMemberApiStack -c stage=staging --profile
+vault-staging -c mailWorkerDisabled=true`: the queue and the worker exist,
+nothing is read from the queue, and `mail-jobs-backlog` and
+`mail-jobs-stuck` may fire while it stays so: expected. 2. Run
+`scripts/ops/mail-jobs-migrate.ts` (its header
+says how; first without `--apply`): it turns every old outcome (the
+`vault-alarm-sent#` records and an owed entry's own outcome) into the
+worker's `done` record, queues every alarm no outcome covers, removes only
+the entries it carried over, and queues the email of every member whose
+`name_change_applied.notice_pending` is still set. An alarm mailed or
+suppressed before is not mailed again. Each carried record gets the full 30
+days from the migration, and an outcome with no audit entry gets one (no
+email). The result must be clean (nothing failed, nothing busy; run it again
+until it is) before the worker is enabled. 3. Check the worker's role with
+the IAM policy simulator: `npx ts-node --transpile-only --prefer-ts-exts
+scripts/ops/mail-jobs-iam-check.ts --stage staging --profile vault-staging
+--role <role>`, the role being the `MailJobsWorker` function's (`aws lambda
+get-function-configuration --function-name <its name> --query Role`). It
+simulates every call the worker makes, with the resources and condition
+keys those calls carry, and a few it must never make. Any deny of a needed
+call (or allow of a forbidden one) fails it: fix the grant and deploy
+again (still with the flag) before going on. 4. Deploy
+`VettidOrgMemberApiStack` again without the flag (same context and
+profile): the worker's event source is on. 5. Send one canary email
+through the worker, to a test account of the operator's (a name change
+in a test vault, applied in its app): the IAM simulator does not see
+SCPs or the SES configuration set, so only a real send shows them. It must
+arrive, and its record be `done` with `mailed: true` and its audit entry
+`member.name_change_mailed`; if not, disable the event source again and
+look at the worker's log. Rows with a mark
+are handed off by the first 15-minute check by themselves; run the script
+again if its output says anything failed or busy.
+
+**After a deploy:** set `SINCE` to when the deploy finished, wait 20
+minutes, and look for a run since then of the first six (the daily two: the
+next day, with a `SINCE` less than 24 hours old). Then check that the streams are read: **a stream that is not read
+runs nothing, so no alarm sees it.** Each must be `Enabled`, and its last
+result must not name a problem.
+
+```bash
+SINCE=2026-12-11T12:10:00Z
+for j in verifications cleanup-requests cleanup-start-over vault-attempts vault-alarms-waiting vault-names-waiting cleanup-daily vault-notices; do
+  echo "$j $(aws cloudwatch get-metric-statistics --namespace VettID/Jobs --metric-name JobDone --dimensions Name=Job,Value=$j \
+    --start-time $SINCE --end-time $(date -u +%FT%TZ) --period 60 --statistics Sum --query 'sum(Datapoints[].Sum)')"
+done
+aws lambda list-event-source-mappings --query 'EventSourceMappings[].[FunctionArn,State,LastProcessingResult]' --output table
+aws cloudwatch describe-alarms --alarm-name-prefix vettid-org- --state-value ALARM --query 'MetricAlarms[].AlarmName'
+```
+
+**When one alarms:** read the function's log (`VettidOrgMemberApiStack`,
+the function named after the job; `cleanup-…` are all `CleanupJob`).
+`AccessDeniedException` on a vault table or queue means the vault account's
+policies lag: deploy `VettidOrgVaultStack`.
+
+**What finishes by itself, and what does not.** The jobs record an email
+after it was sent, so a failed run is tried again; where the record itself
+fails, a member can get an email twice. What can still be lost is said per
+job below.
+
+- `vault-alarms`, `vault-names`: the row keeps its mark (`alarm_pending`,
+  `name_change_pending`) until the email is queued and the row's own work is
+  done (an applied name change keeps `notice_pending` on the member row until
+  its email is queued). After `job-errors-…`, `mail-enqueue-failures` or
+  `stream-failures`, fix the cause; the 15-minute check does the rest.
+  Nothing has to be replayed, except the one case below ("A record the stream
+  gave up on"). While one waits, look at its vault row and the function's log
+  (`vault_id` and the error name). Do not set or remove a mark by hand: every
+  write to a row that has one starts the job. *Lost:* a copied-credential
+  alarm whose every stream record failed to queue (only a replay finds it)
+  or expired unread (the stream more than 24 hours behind:
+  `job-iterator-age-…` fires after one hour), and that a newer alarm replaced
+  before the check came round. An applied name change whose email was not
+  queued (a run that ended before the queueing) is not lost, whatever
+  became of the vault row: it waits on the member row (`notice_pending`),
+  and the next 15-minute check finds it through the members table's
+  `notice-index`.
+- The mail-jobs worker: an email whose attempts fail is retried for about 3
+  days (`mail-jobs-retrying`), then waits in the DLQ (`mail-jobs-dlq`) until
+  it is redriven. Sent twice only when SES accepted an email whose send
+  timed out after its request was written (an unknown outcome): it is sent
+  once more, 3 hours later, and never a third time; after that the worker
+  stops sending it and it waits in the DLQ for a decision. A send that
+  failed before its request was written (no connection, a TLS failure while
+  connecting, the SDK's connection timeout) is not an unknown outcome: it
+  is retried with the backoff. The daily limit of 4 alarm emails per vault
+  counts the sends SES accepted: warnings sent at once for one vault can
+  pass it (up to 8 that day: 3 already sent plus 5 in flight) (the accepted cost of keeping no reservations); a
+  warning is never held back by the count's bookkeeping. An accepted email whose audit or record could not be written
+  is never sent again: a later delivery finishes the audit and record. An
+  email has one audit entry per decision, each key written once: not
+  mailed, uncertain (`#uncertain`), then mailed (`#mailed`) or suppressed
+  (`#suppressed`), at most three within a record's life, the later ones
+  correcting the earlier. A second decision of a kind already audited
+  writes nothing: the audit keeps the first reason, the record (30 days)
+  the final one.
+- A malformed marked row (an `alarm_id` that is not a ULID, a `seq` that is
+  not a positive integer, a `vault_id` of another form) is never worked on,
+  and keeps the waiting alarm on. Only a fault of the host writes one. Find
+  it with the scan above, keep a copy of the row for the vault team, tell the
+  member by hand if it was an alarm, and then remove that mark alone
+  (`REMOVE alarm_pending` or `REMOVE name_change_pending`, condition: the
+  mark is `true` and the bad value is the one you saw). The app goes on
+  showing such a name change as requested: that is for the vault team too.
+- A deleted vault's row stamped `alarm.handled_at` has no mark any more. If
+  the follow-up that removes it gave up, the 15-minute check removes it
+  ("Vault attachment sweep").
+- `members-stream`: nothing looks again after the stream's 4 tries. "Your
+  account is ready" needs the replay below. The deletion's confirmation is
+  **not** sent by a replay: its three failed sends are used up
+  (`account_deletion.mail_failures`); see "Account deletions held", reason
+  `mail`. "We have your request" has its own alarm and command (above).
+- `vault-notices`: the next daily run sends what is missing, while the notice
+  is due. One run at a time: a run by hand next to another sends nothing
+  (`another run is at work`); after a killed run the next can start 6 minutes
+  after it began.
+- The recovery emails are given up after 2 to 4 hours: after one of their
+  alarms, look for `notice abandoned` in the logs of `vault-attempts` and the
+  vault routes. The alarm then reads OK.
+
+**A record the stream gave up on** stays in the stream for 24 hours, and the
+queue's message (kept 14 days) says where; it holds nothing of the record
+itself. Read it, from a Linux machine:
+
+```bash
+Q=$(aws sqs get-queue-url --queue-name vettid-org-stream-failures --query QueueUrl --output text)
+aws sqs receive-message --queue-url $Q --visibility-timeout 900 --max-number-of-messages 10 --query 'Messages[].[ReceiptHandle,Body]' --output text
+# Set from one message: RECEIPT, and from its body FN (requestContext.functionArn) and, under
+# DDBStreamBatchInfo, STREAM (streamArn), SHARD (shardId), SEQ (startSequenceNumber).
+# For a stream of the vault account, add --profile vault-prod to the two dynamodbstreams calls.
+IT=$(aws dynamodbstreams get-shard-iterator --stream-arn $STREAM --shard-id $SHARD \
+  --shard-iterator-type AT_SEQUENCE_NUMBER --sequence-number $SEQ --query ShardIterator --output text)
+# Personal data: in memory only. One record; if batchSize is more than 1, read on up to endSequenceNumber.
+(umask 077; aws dynamodbstreams get-records --shard-iterator $IT --limit 1 --query '{Records: Records}' > /dev/shm/records.json)
+# For the two vault jobs, keep only the records the stream would have given them: an invoke skips its filters,
+# and the shard holds every other write to the table. MARK is alarm_pending or name_change_pending; the second
+# half of the condition is the vault-alarms job's other filter, the follow-up that removes a deleted vault's row.
+(umask 077; jq --arg m $MARK '{Records: [.Records[] | select(.dynamodb.NewImage as $n | ($n[$m].BOOL == true) or
+    ($m == "alarm_pending" and $n.state.S == "deleted" and ($n | has("att_sweep_pending") | not)
+      and $n.alarm.M.kind.S == "vault_deleted" and ($n.alarm.M | has("handled_at"))))]}' \
+  /dev/shm/records.json > /dev/shm/marked.json && mv /dev/shm/marked.json /dev/shm/records.json)
+```
+
+Once the cause is fixed, run the job on it again (for the two vault jobs the
+check has usually done it by then; a name change still on its row and older
+than 10 minutes is left to the check in a replay too). The one case a replay
+is needed there is the one above: a copied-credential alarm that is on no
+row and has no record `mail-sent#vault_alarm#<vault_id>#<alarm_id>`, because
+the stream gave up before it was queued. A replay queues it (a second
+message for an alarm already queued is harmless: the worker sends it once).
+An
+answer with `FunctionError` means that it failed again: keep the message. The
+output goes to a file: `lambda invoke` prints that answer itself, and
+`/dev/stdout` would mix the two.
+
+```bash
+(umask 077; aws lambda invoke --function-name $FN --cli-binary-format raw-in-base64-out --payload file:///dev/shm/records.json /dev/shm/out.json)
+cat /dev/shm/out.json; rm /dev/shm/records.json /dev/shm/out.json
+```
+
+Delete the message only after checking that the work was done (the email in
+the log or the audit log, the name on the member's row):
+
+```bash
+aws sqs delete-message --queue-url $Q --receipt-handle "$RECEIPT"
+```
+
+**Many messages at once** (an outage: the host's writes to a waiting row can
+leave several per minute). Do not purge the queue: one message among them may
+be for another job, or for an alarm that is on no row.
+
+1. Fix the cause. Wait for two runs of the check, until `vault-alarms-waiting`
+   and `vault-names-waiting` are OK.
+2. Receive the messages in batches of 10, as above, and sort them by `FN`.
+   `members-stream`: each by itself, as above.
+3. `vault-names`: once its waiting alarm is OK, these can be deleted: what
+   they were about is done, queued, or on the member row (`notice_pending`).
+4. `vault-alarms`: read each record within its 24 hours and filter it. Note
+   its `vault_id` and `alarm_id`. If the ratelimits table has the record
+   `mail-sent#vault_alarm#<vault_id>#<alarm_id>`, or the audit log a
+   `vault.alarm_email` with that `alarm_id`, delete the message: it was
+   queued. If neither, replay it (a replay of one queued already is
+   harmless). Records older than 24
+   hours are gone from the stream: look for audit events of the alarm's time
+   for the vaults that have a newer alarm, and tell the member by hand when
+   in doubt.
 
 ## Production drift
 
@@ -1752,10 +2117,22 @@ role's `dynamodb:Scan` statement).
   remove the record by hand; the job then removes the row:
   `aws dynamodb update-item $P --table-name $T --key '{"vault_id":{"S":"<vault_id>"}}' --update-expression 'REMOVE att_sweep_pending' --condition-expression '#s = :d' --expression-attribute-names '{"#s":"state"}' --expression-attribute-values '{":d":{"S":"deleted"}}'`.
 - *Step 4 lists a row:* if its `alarm` has `handled_at`, the stream's
-  retries ran out; delete it by hand
-  (`aws dynamodb delete-item $P --table-name $T --key '{"vault_id":{"S":"<vault_id>"}}' --condition-expression '#s = :d AND attribute_not_exists(att_sweep_pending)' …`).
+  retries ran out, and the job's 15-minute check removes it (alarm
+  `vault-alarms-waiting` when it cannot: see the function's log, usually
+  `vault tombstone not written`). **Never delete the row by hand unless its
+  record exists**: without the record the member's phone is never told that
+  the vault was deleted, and keeps its data. Check with
+  `aws dynamodb get-item $P --table-name <stage's vault-requests table> --key '{"request_id":{"S":"vdeleted#<vault_id>"}}'`.
+  If it is missing, do not write it by hand either (it holds the vault's app
+  keys in the form the API compares); let the job do it. If the check does
+  not take the row because its `alarm` is not a `vault_deleted` one with
+  `handled_at`, stamp it:
+  `aws dynamodb update-item $P --table-name $T --key '{"vault_id":{"S":"<vault_id>"}}' --update-expression 'SET alarm.handled_at = :now' --condition-expression '#s = :d AND alarm.kind = :k AND attribute_not_exists(alarm_pending) AND attribute_not_exists(att_sweep_pending)' --expression-attribute-names '{"#s":"state"}' --expression-attribute-values '{":d":{"S":"deleted"},":k":{"S":"vault_deleted"},":now":{"N":"<epoch seconds>"}}'`.
+  That write starts the job, which writes the record and removes the row; a
+  row with an `alarm` of another kind goes to the vault on-call.
   Without `handled_at` the deletion email has not been handled yet
-  (`alarm_pending` set) or was never recorded: see "Vault alarms" in
+  (`alarm_pending` set: the job's 15-minute check takes it up, alarm
+  `vault-alarms-waiting`) or was never recorded: see "Vault alarms" in
   MEMBER-API and the `vault-alarms` function's log first.
 - Never delete objects under another vault's prefix, and never delete a
   row that is not `deleted`.
@@ -2511,10 +2888,12 @@ unchanged.
 
 The account site's Vault tab links to the Android app from
 `/config.json`, which the account site stack writes at deploy from CDK
-context: `androidAppUrl` (production, the Google Play listing) and
-`stagingAndroidAppUrl` (staging, the test build's page). Both are unset
-until the link exists, and the page then says the app is not available
-yet. To set one, add it to cdk.json `"context"` (https only; the synth
+context: `androidAppUrl` (production: `https://vettid.org/download/`)
+and `stagingAndroidAppUrl` (staging: `https://vettid.org/download/staging/`).
+There is no Google Play listing (ANDROID-PLAN §7). Both stay unset until
+that page serves an installable build, and the account page then says
+the app is not available yet; set each only once its page offers a
+build. To set one, add it to cdk.json `"context"` (https only; the synth
 fails otherwise), commit it (PR) and deploy `VettidOrgAccountSiteStack`
 for that stage.
 
@@ -2621,12 +3000,14 @@ the vault row; the `VaultNamesJob` Lambda (role
 `name_change_pending = true`) applies or refuses it (`account`,
 `invalid`, `too_soon`: one applied change per 30 days, from the member
 row's `name_changed_at`), audits `member.name_change` or
-`member.name_change_refused`, emails the member after an applied change,
-writes `name_change_result` and invokes the account push. A failed run
-puts `name_change_pending` back, so the stream retries; a request stuck
-with `name_change_pending = true` (the stream's retries exhausted) is
-retried by removing the flag and setting it again, in two updates (an
-update that changes nothing makes no stream record). Like the alarm mailer, it has no event source until
+`member.name_change_refused`, queues the member's email after an applied change
+(the mail-jobs worker sends it),
+writes `name_change_result`, removes `name_change_pending` in the same
+write, and invokes the account push. A failed run leaves the row as it is;
+the stream retries, and after that the job's own check, every 15 minutes,
+takes up whatever has been pending for more than 10. A request pending for
+more than half an hour raises `vault-names-waiting` ("Background jobs"):
+fix the cause, and leave the flag alone. Like the alarm mailer, it has no event source until
 the vaults stream ARN is in context. No admin route edits names; if one
 is ever added, it must push the snapshot as the job does.
 

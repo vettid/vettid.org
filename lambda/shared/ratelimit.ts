@@ -25,6 +25,13 @@ export async function hit(key: string, limit: number, windowSeconds: number): Pr
   return { allowed: count <= limit, retryAfter: windowStart + windowSeconds - now, count };
 }
 
+/** The count of `hit`s in the current window, without adding one. */
+export async function peek(key: string, windowSeconds: number): Promise<number> {
+  const now = Math.floor(Date.now() / 1000);
+  const r = await ddb.send(new GetCommand({ TableName: tableName(), Key: { key: `${key}#${now - (now % windowSeconds)}` }, ConsistentRead: true }));
+  return Number(r.Item?.count ?? 0);
+}
+
 /**
  * Failure counter with a lockout (e.g. PIN attempts): `failures(key)` reads,
  * `fail(key)` increments (TTL = lockout period from the latest failure),

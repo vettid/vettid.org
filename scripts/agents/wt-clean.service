@@ -1,0 +1,12 @@
+# systemd user service: run wt-clean --apply once (started by wt-clean.timer).
+# Installed by install-wt-clean into ~/.config/systemd/user/.
+[Unit]
+Description=Remove finished review clones, scratch folders and worktrees (wt-clean)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/wt-clean --apply
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=2h

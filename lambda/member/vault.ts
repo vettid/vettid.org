@@ -176,6 +176,7 @@ import {
   qrMac,
 } from '../shared/enroll-code';
 import { CONTROL_RE, HttpError, Router, badRequest, forbidden, notFound } from '../shared/http';
+import { count } from '../shared/emf';
 import { nowIso } from '../shared/ids';
 import { ApiError, MemberRequest, RateLimited, WithStatus, memberHandler, requireSession } from '../shared/member-http';
 import { canSignIn, currentTerms, memberByEmail, memberByGuid, vaultPointerKey } from '../shared/members';
@@ -1433,7 +1434,7 @@ router.on('GET', '/api/vault/requests/{id}', async (req) => {
         const v = await vaultRow(String(item.vault_id));
         if (v && v.user_guid === m.user_guid) await noticeAttempt(m, v, v.recovery, item);
       } catch (e) {
-        console.error('recovery attempt not noticed', JSON.stringify({ request_id: requestId, error: (e as Error).name }));
+        noticeFailed('RecoveryAttemptNoticeFailures', 'recovery attempt not noticed', { request_id: requestId }, e);
       }
     }
     // 2.9.0: the app polls its unlock's result: a recovery the unlock ended
@@ -1443,7 +1444,7 @@ router.on('GET', '/api/vault/requests/{id}', async (req) => {
         const v = await vaultRow(String(item.vault_id));
         if (v && v.user_guid === m.user_guid) await noticeAppCancel(m, v, String(item.cancelled_recovery_id), { kind: 'slot', slot: item });
       } catch (e) {
-        console.error('recovery cancel not noticed', JSON.stringify({ request_id: requestId, error: (e as Error).name }));
+        noticeFailed('RecoveryCancelNoticeFailures', 'recovery cancel not noticed', { request_id: requestId }, e);
       }
     }
   }
@@ -2037,6 +2038,18 @@ ${cancelUrl}` : 'If this was not you, sign in to your account page and check tha
 
 If you still have your phone, open the VettID app and enter your PIN and password.`;
 
+/**
+ * A notice that failed while a client was asking: logged, and counted in
+ * the metric the 5-minute job writes for its own failures, which two alarms
+ * watch. The job alone would not show it: an app that keeps polling takes
+ * the notice up again as soon as its claim is stale, so the job finds
+ * nothing to do.
+ */
+function noticeFailed(metric: 'RecoveryAttemptNoticeFailures' | 'RecoveryCancelNoticeFailures', message: string, ids: Record<string, unknown>, e: unknown): void {
+  console.error(message, JSON.stringify({ ...ids, error: (e as Error).name }));
+  count(metric, 1);
+}
+
 /** 2.7.0: a notice that did not finish (its mail, audit or link failed) may be taken up again after this long. */
 export const ATTEMPT_RETRY_S = 300;
 /** 2.7.0: after this many tries the notice is given up, recorded and logged (an address SES will never deliver to). */
@@ -2151,7 +2164,7 @@ async function noticeOpenSlots(m: MemberItem, v: VaultRow, r: RecoveryRow): Prom
     try {
       cur = (await noticeAttempt(m, v, cur, slot!)) ?? cur;
     } catch (e) {
-      console.error('recovery attempt not noticed', JSON.stringify({ request_id: id, error: (e as Error).name }));
+      noticeFailed('RecoveryAttemptNoticeFailures', 'recovery attempt not noticed', { request_id: id }, e);
     }
     const after = (await ddb.send(new GetCommand({ TableName: table.vaultRequests(), Key: { request_id: id }, ConsistentRead: true }))).Item;
     if (after && after.attempt_noticed_at === undefined) unnoticed++;
@@ -2481,7 +2494,7 @@ async function noticeAppCancels(m: MemberItem, v: VaultRow): Promise<VaultRow> {
     try {
       if (await noticeAppCancel(m, cur, rowId, { kind: 'row' })) await reread();
     } catch (e) {
-      console.error('recovery cancel not noticed', JSON.stringify({ vault_id: v.vault_id, error: (e as Error).name }));
+      noticeFailed('RecoveryCancelNoticeFailures', 'recovery cancel not noticed', { vault_id: v.vault_id }, e);
       await reread(); // the cancel write may have run before the failure
     }
   }
@@ -2494,7 +2507,7 @@ async function noticeAppCancels(m: MemberItem, v: VaultRow): Promise<VaultRow> {
     try {
       if (await noticeAppCancel(m, cur, String(slot!.cancelled_recovery_id), { kind: 'slot', slot: slot! })) await reread();
     } catch (e) {
-      console.error('recovery cancel not noticed', JSON.stringify({ request_id: id, error: (e as Error).name }));
+      noticeFailed('RecoveryCancelNoticeFailures', 'recovery cancel not noticed', { request_id: id }, e);
       await reread();
     }
   }

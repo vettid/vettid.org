@@ -22,7 +22,7 @@ export function normalize(raw) {
     stage,
     staging: stage !== 'prod',
     releaseLogUrl,
-    /** Google Play (or, in staging, the test build) link; null until one exists. */
+    /** The app's download page (in staging, the staging build's); null until a build is published. */
     androidAppUrl: typeof c.android_app_url === 'string' && HTTPS_URL.test(c.android_app_url) ? c.android_app_url : null,
     /** 1, or 24 on the staging stage only (config.json's `time_scale`, written only there): 1 day = 1 hour. */
     timeScale: stage === 'staging' && c.time_scale === 24 ? 24 : 1,

@@ -272,8 +272,8 @@ function renderEnrollment(sec) {
     ];
   } else {
     getApp = c.androidAppUrl
-      ? el('div', { class: 'actions' }, el('a', { class: 'btn btn-primary', href: c.androidAppUrl, rel: 'noopener noreferrer' }, 'Get VettID on Google Play'))
-      : el('p', {}, "The VettID app isn't on Google Play yet. We'll email you when you can install it.");
+      ? el('div', { class: 'actions' }, el('a', { class: 'btn btn-primary', href: c.androidAppUrl, rel: 'noopener noreferrer' }, 'Get the VettID app'))
+      : el('p', {}, "The VettID app isn't available yet. We'll email you when you can install it.");
   }
 
   fill(sec,

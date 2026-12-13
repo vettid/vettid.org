@@ -12,8 +12,8 @@ Expires: 2027-05-25T00:00:00Z
 # E23A 83D6 7828 2CD7 9E95 E5F7 1523 8C03 B404 DAEB
 #
 # In scope: vault enclave (vettid-vault), mobile apps (Android/iOS; in
-# development), desktop app (in development), agent connector (being
-# rebuilt), account.vettid.org (member API),
+# alpha testing), desktop app (in alpha testing), agent connector (in
+# alpha testing), account.vettid.org (member API),
 # relay.vettid.org, admin site + admin API,
 # vettid.org web surfaces.
 #
