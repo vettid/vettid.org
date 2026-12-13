@@ -5,7 +5,7 @@
 // roots"). Read-only: it only fetches.
 //
 //	go run ./fetchroot -instance staging -out ../../vault/release-log/staging/trusted_root.json
-//	go run ./fetchroot -instance production -out ../../vault/release-log/prod/trusted_root.json
+//	go run ./fetchroot -instance production -out ../../vault/release-log/production/trusted_root.json
 //
 // It prints the TUF root version the fetch was verified under and the
 // file's sha256, for SOURCE.md.

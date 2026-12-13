@@ -48,11 +48,14 @@ What the release log check uses from it: the `tlogs[]` entry whose
 its certificate authorities, CT logs and timestamp authorities are not
 accepted or not read by the apps (VAULT-RELEASES §7.1 "Which logs").
 
-## `prod/trusted_root.json`
+## `production/trusted_root.json`
 
 Sigstore's **public** instance (`https://rekor.sigstore.dev`), as its TUF
-repository publishes it. The folder is named for the production channel's
-id, `prod`, as in `vault/releases/prod.json`. Production app builds will
+repository publishes it. The folder is `production/`, the name both apps
+already package it under (vettid-android `release-log/production/`),
+while the channel's id elsewhere in this repository is `prod`
+(`vault/releases/prod.json`); code that builds the path from a channel id
+maps `prod` to `production`. Production app builds will
 pin this file with cutover serial `C` = 1 once it is on `master`
 (VAULT-RELEASES §7.1 "Cutover, per channel", step 2); no app build pins it
 yet.
@@ -72,10 +75,10 @@ How, as for staging:
 
 ```sh
 cd scripts/release-log
-go run ./fetchroot -instance production -out ../../vault/release-log/prod/trusted_root.json
+go run ./fetchroot -instance production -out ../../vault/release-log/production/trusted_root.json
 # mirror https://tuf-repo-cdn.sigstore.dev
 # tuf_root_version 16 (expires 2027-04-22T19:27:31Z)
-# sha256 6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66  ../../vault/release-log/prod/trusted_root.json
+# sha256 6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66  ../../vault/release-log/production/trusted_root.json
 ```
 
 The file is byte for byte the test-only copy at

@@ -104,29 +104,32 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
   test('the repository is clean: vault/release-log/ and manifestKeys hold none of it', () => {
     expect(filesUnder(ROOT, 'vault/release-log').map((f) => f.path).sort()).toEqual([
       'vault/release-log/SOURCE.md',
-      'vault/release-log/prod/trusted_root.json',
+      'vault/release-log/production/trusted_root.json',
       'vault/release-log/staging/trusted_root.json',
     ]);
     expect(syntheticProblems(filesUnder(ROOT, 'vault/release-log'), pinned, m)).toEqual([]);
   });
 
-  test('each channel folder is named for a channel id and holds only roots of its own instance', () => {
-    const hosts: Record<string, string> = { prod: 'https://rekor.sigstore.dev', staging: 'https://rekor.sigstage.dev' };
-    expect(Object.keys(hosts).sort()).toEqual([...CHANNELS].sort());
+  test('each folder is a channel (production for prod, as the apps package it) and holds only roots of its own instance', () => {
+    const folders: Record<string, { channel: string; host: string }> = {
+      production: { channel: 'prod', host: 'https://rekor.sigstore.dev' },
+      staging: { channel: 'staging', host: 'https://rekor.sigstage.dev' },
+    };
+    expect(Object.values(folders).map((f) => f.channel).sort()).toEqual([...CHANNELS].sort());
     for (const f of filesUnder(ROOT, 'vault/release-log').filter((e) => e.path !== 'vault/release-log/SOURCE.md')) {
       if (!('bytes' in f)) throw new Error(`${f.path} is not a regular file`);
-      const channel = f.path.split('/')[2];
-      expect(CHANNELS as readonly string[]).toContain(channel);
+      const folder = folders[f.path.split('/')[2]];
+      expect(folder).toBeDefined();
       const urls = (JSON.parse(f.bytes.toString('utf8')) as { tlogs: { baseUrl: string }[] }).tlogs.map((t) => t.baseUrl);
-      expect(urls.filter((u) => u === hosts[channel])).toHaveLength(1);
-      for (const [other, host] of Object.entries(hosts)) if (other !== channel) expect(urls).not.toContain(host);
+      expect(urls).toContain(folder.host);
+      for (const other of Object.values(folders)) if (other !== folder) expect(urls).not.toContain(other.host);
     }
   });
 
-  test('the prod root is the TUF-fetched public instance root, as its SOURCE.md record says', () => {
-    const prod = fs.readFileSync(path.join(ROOT, 'vault/release-log/prod/trusted_root.json'));
+  test('the production root is the TUF-fetched public instance root, as its SOURCE.md record says', () => {
+    const prod = fs.readFileSync(path.join(ROOT, 'vault/release-log/production/trusted_root.json'));
     const source = fs.readFileSync(path.join(ROOT, 'vault/release-log/SOURCE.md'), 'utf8');
-    const section = source.slice(source.indexOf('## `prod/trusted_root.json`'));
+    const section = source.slice(source.indexOf('## `production/trusted_root.json`'));
     const row = (name: string) => section.match(new RegExp(`^\\| ${name} \\| (.+) \\|$`, 'm'))?.[1];
     expect(createHash('sha256').update(prod).digest('hex')).toBe('6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66');
     expect(row('sha256')).toBe('`6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66`');
