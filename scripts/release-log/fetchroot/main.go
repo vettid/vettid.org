@@ -5,7 +5,7 @@
 // roots"). Read-only: it only fetches.
 //
 //	go run ./fetchroot -instance staging -out ../../vault/release-log/staging/trusted_root.json
-//	go run ./fetchroot -instance production -out ../../test/fixtures/release-log/sigstore-production-trusted_root.json
+//	go run ./fetchroot -instance production -out ../../vault/release-log/production/trusted_root.json
 //
 // It prints the TUF root version the fetch was verified under and the
 // file's sha256, for SOURCE.md.
@@ -24,12 +24,12 @@ import (
 )
 
 func main() {
-	instance := flag.String("instance", "staging", "staging or production")
+	instance := flag.String("instance", "", "staging or production (required)")
 	out := flag.String("out", "", "where to write trusted_root.json")
 	flag.Parse()
 	rootJSON, mirror := tuf.StagingRoot(), tuf.StagingMirror
 	switch {
-	case *out == "":
+	case *out == "" || *instance == "":
 		fmt.Fprintln(os.Stderr, "usage: fetchroot -instance staging|production -out <file>")
 		os.Exit(2)
 	case *instance == "production":
