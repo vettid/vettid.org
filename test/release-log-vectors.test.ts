@@ -102,8 +102,19 @@ describe('check:manifest refuses the synthetic material (VAULT-RELEASES §7.1)',
   const pinned = CHANNELS.map((c) => ({ channel: c, keys: channelVault(c).vault.manifestKeys }));
 
   test('the repository is clean: vault/release-log/ and manifestKeys hold none of it', () => {
-    expect(filesUnder(ROOT, 'vault/release-log').map((f) => f.path)).toContain('vault/release-log/staging/trusted_root.json');
+    const files = filesUnder(ROOT, 'vault/release-log').map((f) => f.path);
+    expect(files).toContain('vault/release-log/staging/trusted_root.json');
+    expect(files).toContain('vault/release-log/production/trusted_root.json');
     expect(syntheticProblems(filesUnder(ROOT, 'vault/release-log'), pinned, m)).toEqual([]);
+  });
+
+  test('the production root is the TUF-fetched public instance root, byte for byte as recorded in SOURCE.md', () => {
+    const prod = fs.readFileSync(path.join(ROOT, 'vault/release-log/production/trusted_root.json'));
+    expect(createHash('sha256').update(prod).digest('hex')).toBe('6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66');
+    expect(fs.readFileSync(path.join(ROOT, 'vault/release-log/SOURCE.md'), 'utf8')).toContain('6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66');
+    const tlogs = (JSON.parse(prod.toString('utf8')) as { tlogs: { baseUrl: string }[] }).tlogs.map((t) => t.baseUrl);
+    expect(tlogs).toContain('https://rekor.sigstore.dev');
+    expect(tlogs).not.toContain('https://rekor.sigstage.dev');
   });
 
   test('reads every synthetic public key', () => {

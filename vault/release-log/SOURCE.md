@@ -11,7 +11,7 @@ channel folders so that those hold only root files.
 ## `staging/trusted_root.json`
 
 Sigstore's **staging** instance (`https://rekor.sigstage.dev`), as its TUF
-repository publishes it. No production root is here yet.
+repository publishes it.
 
 | | |
 |---|---|
@@ -47,6 +47,46 @@ What the release log check uses from it: the `tlogs[]` entry whose
 2021-01-12T11:53:27Z). Its other `tlogs[]` entries (the Rekor v2 shards),
 its certificate authorities, CT logs and timestamp authorities are not
 accepted or not read by the apps (VAULT-RELEASES §7.1 "Which logs").
+
+## `production/trusted_root.json`
+
+Sigstore's **public** instance (`https://rekor.sigstore.dev`), as its TUF
+repository publishes it. Production app builds pin it with cutover serial
+`C` = 1 (VAULT-RELEASES §7.1 "Cutover, per channel", step 2).
+
+| | |
+|---|---|
+| sha256 | `6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66` |
+| size | 6,787 bytes |
+| TUF repository | `https://tuf-repo-cdn.sigstore.dev` |
+| TUF target | `trusted_root.json` |
+| TUF root version | 16 (expires 2027-04-22T19:27:31Z) |
+| fetched | 2026-12-13 |
+| client | sigstore-go v1.3.0 `pkg/tuf` (go-tuf v2.4.2) |
+| initial trusted root | the production TUF root embedded in sigstore-go v1.3.0 (`tuf.DefaultRoot()`) |
+
+How, as for staging:
+
+```sh
+cd scripts/release-log
+go run ./fetchroot -instance production -out ../../vault/release-log/production/trusted_root.json
+# mirror https://tuf-repo-cdn.sigstore.dev
+# tuf_root_version 16 (expires 2027-04-22T19:27:31Z)
+# sha256 6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66  ../../vault/release-log/production/trusted_root.json
+```
+
+The file is byte for byte the test-only copy at
+`test/fixtures/release-log/sigstore-production-trusted_root.json`.
+
+What the release log check uses from it: the `tlogs[]` entry whose
+`baseUrl` is exactly `https://rekor.sigstore.dev` (ECDSA P-256, valid from
+2021-01-12T11:53:27Z). Its other `tlogs[]` entry (the Rekor v2 shard
+`log2025-1.rekor.sigstore.dev`), its certificate authorities, CT logs and
+timestamp authorities are not accepted or not read by the apps
+(VAULT-RELEASES §7.1 "Which logs").
+
+Production has served no document with a `tlog` yet, so `check:manifest`
+has nothing to verify against this root until production release 1.
 
 `check:manifest` refuses any file here that is, or contains, the synthetic
 test material of `testdata/release-log/` (VAULT-RELEASES §7.1).
