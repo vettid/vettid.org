@@ -1,6 +1,6 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
-status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
+status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
 version: 0.1.12
 date: 2026-12-14
 owner: Al Liebl (Mesmer)
@@ -1170,7 +1170,9 @@ in this mode.
     whole set, and says what is missing. A refusal for a missing entry
     is kept in the service's state until `install --upgrade` or the
     repair restores it. (0.1.12) Only a missing entry is kept; a top
-    folder that can't be read refuses that run only. Until
+    folder that can't be read refuses that run only. The hold binds the
+    running service at once; it lasts across a restart once its file is
+    written. Until
     `install --upgrade` exists (A5.5 part 7), nothing clears the hold
     but removing the pairing (by hand until uninstall, A5.5 part 6) and
     installing it again. Uninstall removes only that pairing's runners'
