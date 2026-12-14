@@ -43,7 +43,7 @@ changelog:
     #27485; the "if longer" branch is gone; not yet built in the
     vault), and bounds the relay's other limits in seconds
     (vettid-vault#382). §11.10.5: while a release
-    starts, an app may ask again every 2 s, sooner than `retry_after`,
+    starts, an app asks again about every 2 s, sooner than `retry_after`,
     for at most 10 minutes (owner decision a, Ground Control #27593;
     the Go client's bound not yet built).
   - 0.100.9: erratum, 2026-12-13, for the owner's approval; no new rule
@@ -14818,12 +14818,12 @@ The same applies when the connection ends while the entry waits:
    minutes (§8.4's future skew) past, nothing the
    peer deposited can still arrive, so no rekey or reconnect of its can
    make the connection active again (a new invitation replaces the
-   record, case 4). (0.100.10) Residual: a relay that holds messages
-   longer, against RELAY-PROTOCOL §6.1, can still deliver a late rekey
-   or reconnect after this end. Each of its waiting durable messages, held or sealed,
+   record, case 4). Each of its waiting durable messages, held or sealed,
    is then audited `drop.undelivered_stale`. With no token recorded for
    the peer at all, the bound cannot be judged and the messages are
-   kept;
+   kept. (0.100.10) Residual: a relay that holds messages longer, against
+   RELAY-PROTOCOL §6.1, can still deliver a late rekey or reconnect
+   after this end;
 7. the connection is suspended on fork evidence (§6.6): nothing is sent
    to it, and each waiting message is audited
    `drop.undelivered_suspended`;
