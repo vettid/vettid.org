@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.11
+version: 0.100.12
 date: 2026-12-14
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,19 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.12: erratum, 2026-12-14, for the owner's approval, from what
+    vettid/vettid-vault#386 builds. §8.6: every relay call a vault makes
+    under its lock is one attempt, every deposit included (a volatile
+    response and `vault.locking` no longer keep the transport retries);
+    only calls made without the lock keep them, and the deletion's
+    current and pending mailboxes within its bounds. A secret answer to
+    an agent, or a pairing code, lost to one failed attempt is not sent
+    again; a repeat of the request gets the cached copy without the secret
+    (`withheld: true`, or for a pairing code no `code`) (a held call
+    message, §10.10, is still deposited again from memory). §10.10: a call's
+    held message is one attempt too, sent again only from memory.
+    Describes vettid-vault#386; needs that vault release. Sections:
+    §8.6, §10.10.
   - 0.100.11: erratum, 2026-12-14; no new rule. §11.10.5: the Go
     client's 10-minute bound is built (vettid-vault#385), so its
     "not yet built" note is removed.
@@ -15308,12 +15321,32 @@ while an entry to the same mailbox waits for a fresh token after
   (`client/`, used by the agents) and by the desktop's relay client;
   other devices as their own plans say.
 
-(0.88.7) A vault's outbox deposit is one attempt per try (other
-deposits, such as a volatile response or `vault.locking`, keep these
-retries): its outbox retries it with its own backoff (0.25 s × 2ⁿ,
+(0.88.7) A vault's outbox deposit is one attempt per try: its outbox retries it with its own backoff (0.25 s × 2ⁿ,
 capped at 30 s, and not before a `429`'s `retry_after`, as capped
 above), so that it
 judges each attempt's answer (§8.3 "Re-sealed at a key change").
+
+(0.100.12, vettid-vault#386) **A vault does not wait out a relay's
+retries under its own lock, except for a deletion's own mailboxes
+(below).** Every relay call it makes while it holds
+it is one attempt: every deposit (outbox, volatile responses,
+`vault.locking`), acks, claims, pair codes, revocations and claim
+deletions. Only calls made without the lock keep the transport retries
+above: the registration at enroll, unlock and recovery open (before the
+vault is shared); blob uploads to a recipient's mailbox, and blob
+reads, listings and deletes in any of the vault's own mailboxes (the
+attachment transfers and their
+maintenance, a blob request's fetch and delete, §5.5); and the
+collector's next read. The exception is a deletion's current and
+pending mailboxes (§12.5), which keep them within the deletion's
+bounds; the best-effort outbox drain still follows, and then the vault
+locks (step 3). What one attempt costs: a volatile
+response lost to one failed attempt is not sent again, so the requester
+asks again (§8.2); a memory-only answer (§8.2: a secret to an agent, a
+pairing code) is lost, and the device must make a new request, counted
+and decided like any other; a `vault.locking` that fails is not sent
+again (ephemeral, §8.5), so that device gets no lock wake either
+(§14.2), and learns of the lock from the vault's status.
 
 **Application retries** reuse the inner `id`, at most twice. (0.44.0)
 After a lost answer to `pin.change` or `credential.password.change`
@@ -20862,7 +20895,7 @@ them on.
   as before, and the cached copy of such an answer is that same answer,
   without `withheld`.
   - **Deposited again while the call lasts.** If such a message's
-    deposit fails after the transport retries (§8.6), the vault
+    deposit fails (one attempt, §8.6, 0.100.12), the vault
     deposits it again from memory with the same inner `id` and body
     (sealed again under a newer epoch if the first one is gone), with
     the outbox's backoff (§8.6), while it holds the call's ICE
@@ -20870,7 +20903,7 @@ them on.
     offer's `exp` has not passed. Then it drops it and wipes it. A
     terminal answer for that mailbox (any answer §8.6 does not retry on
     that token, such as `token_revoked` or `mailbox_unknown`) ends the
-    retries at once, and the transport retries end too
+    retries at once, and these retries end
     when these bounds do. A device that got the first copy dedupes a
     later one by its `id`.
   - **Order.** While such a message waits in memory for its deposit,
