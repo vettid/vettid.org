@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.10
+version: 0.100.11
 date: 2026-12-14
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,9 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.11: erratum, 2026-12-14; no new rule. §11.10.5: the Go
+    client's 10-minute bound is built (vettid-vault#385), so its
+    "not yet built" note is removed.
   - 0.100.10: erratum, 2026-12-14, for the owner's approval; no new rule
     beyond the owner's decisions and what vettid-vault builds. §10.8: a `profile.update` that
     fails to send leaves that connection owed one, sent at the end of that
@@ -27286,7 +27289,7 @@ Several releases run at once.
   soon as the release is up, and begins no new wait once 10 minutes have
   passed since its first ask ((0.100.10) this replaces "the app retries
   after `retry_after`": owner decision a, Ground Control #27593; the Go
-  client's 10-minute bound is not yet built, card GC #26060). A release
+  client's bound since vettid-vault#385, 0.100.11). A release
   that is
   unknown or whose image can no longer be started answers `410` with error
   `release_unavailable`; so does a `removed` release (0.10.0), unless
