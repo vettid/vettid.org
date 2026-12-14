@@ -39,7 +39,7 @@ changelog:
     §10.4: `connection.invite.create` answers `ttl_not_allowed` or
     `relay_error`, and which is which (vettid-vault#384). §3.4.2 RK14 and
     §8.3 case 6: the vault takes a relay's `message_ttl_seconds` above 14
-    days as 14 days, so T is 14 days (owner decision a, Ground Control
+    days as 14 days, so case 6's T is 14 days (owner decision a, Ground Control
     #27485; the "if longer" branch is gone; not yet built in the
     vault), and bounds the relay's other limits in seconds
     (vettid-vault#382). §11.10.5: while a release
@@ -8740,8 +8740,7 @@ vault does not rely on more: it takes a reported `message_ttl_seconds`
 above 14 days as 14 days (owner decision a, Ground Control #27485; not
 yet built in the vault, a card in plan GC #23805). Every other limit in
 seconds a relay reports is taken as at most 100 years, and a negative
-one as 0, which the vault reads as none, as where the relay reports
-none (vettid-vault#382).
+one as 0 (vettid-vault#382).
 
 **The hold** applies between two vaults, and replaces §3.4 (b)'s "a
 definite refusal ... ends the resends" for `mailbox_unknown` there.
@@ -18719,7 +18718,9 @@ The **profile object** holds the extras' display name and photo. Sent by
   active, or whose rotation is pending (only under the order below),
   stays owed, and so does one whose send fails again. The features
   advertisement (below) marks none owed, though its successful send
-  clears a mark. A connection
+  clears a mark. While the shared profile's core is incomplete, nothing
+  is sent and the marks wait; a connection that is gone, or suspended
+  by §6.6's fork detection, loses its mark. A connection
   that is gone, or suspended by §6.6's fork detection, is sent nothing,
   and a change sent to every connection skips a suspended one. Its
   `version` is a counter of the shared profile, distinct from the
@@ -27281,12 +27282,13 @@ Several releases run at once.
   `sealed_release` (the leased one if there is a lease, §11.1). If none is
   running, the API requests one and answers `503` with error
   `release_starting` (MEMBER-API error body plus `code`, `release` and
-  `retry_after`); the app retries after `retry_after`. (0.100.10) While
-  a release starts, an app asks again about every 2 s (the Go client
+  `retry_after`); the app asks again about every 2 s (the Go client
   after 1 to 2 s), sooner than `retry_after`, so the member gets in as
-  soon as the release is up; it begins no new wait once 10 minutes have
-  passed since its first ask (owner decision a, Ground Control #27593;
-  the Go client's 10-minute bound is not yet built, card GC #26060). A release that is
+  soon as the release is up, and begins no new wait once 10 minutes have
+  passed since its first ask ((0.100.10) this replaces "the app retries
+  after `retry_after`": owner decision a, Ground Control #27593; the Go
+  client's 10-minute bound is not yet built, card GC #26060). A release
+  that is
   unknown or whose image can no longer be started answers `410` with error
   `release_unavailable`; so does a `removed` release (0.10.0), unless
   operations have reopened it for a rescue. The API learns each release's
