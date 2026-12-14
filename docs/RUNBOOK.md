@@ -124,7 +124,8 @@ past its `expires_at` counts as no record (the table's TTL deletes late).
 **Suppressing a vault warning email** (it must not go out: long out of date,
 or the member was told another way). Not before the cutover migration has run with
 `--apply` and come out clean (the cutover order, below): a suppression made
-before it is never audited. Mark its record `done` and
+before it may never be audited (the cutover order below says when).
+Mark its record `done` and
 `suppressed` by hand, with an update that keeps what the record already
 says of the email's delivery (`unknown_count`, `unknown_at`, an attempt's
 marker `attempt_by`, `by`): the snippet sets `state`, `suppressed`,

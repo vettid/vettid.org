@@ -38,16 +38,16 @@ changelog:
     decision a, Ground Control #26996, on #26993); the full list of what counts, and the
     `hs.fin` that establishes an epoch, are as built (vettid-vault
     `relayrk7.go`). §12.2 Residual: a `withdraw` held for order and
-    still unprocessed when the held answers are released at the 240 s
-    bound with no batch being processed loses, and the held answer is
-    sent; one in the releasing batch wins (as built in vettid-vault#378
+    still unprocessed when the held answers are released at or after
+    the 240 s bound loses, and the held answer is sent; one in the
+    releasing batch wins (as built in vettid-vault#378
     and #379). §12.2 "A cap on left-unacked messages": one cadence for
     `drop.unacked_cap`, an entry at counts 1, 2, 4, 8, ... of a peer's
     drops in an unlock, filed under the connection or the device (as
     built in vettid-vault#374). §12.2 "A relay's `retry_after`", new:
     the delay a relay's `retry_after` asks is taken as at most 3,600 s,
-    jitter aside; §3.4, §8.6 (for devices too) and §10.5.1 point to it
-    (as built in vettid-vault#370). Sections: §3.4, §3.4.2, §8.6,
+    jitter aside; §3.4, §8.6 (also the reference Go client's cap) and
+    §10.5.1 point to it (as built in vettid-vault#370). Sections: §3.4, §3.4.2, §8.6,
     §10.5.1, §12.2.
   - 0.100.8: normative, 2026-12-12; owner decisions a (Ground Control
     #26806, on #26805, from #26655), a (#26830, on #26816) and a
@@ -8389,11 +8389,12 @@ refusing them:
 under that epoch or a later one, a message from a relay key of P's later
 than the message's `sender`.
 - (0.100.9) **Accepted** means: the message opens under that epoch,
-  `acceptFrom` does not refuse it at steps 1–4, §6.3.1's epoch checks
-  do not refuse it (a destroyed, ended or demoted epoch:
+  §6.6 "Fork detection" and the `rejected_ik` refusal before `acceptFrom`
+  do not drop it, `acceptFrom` does not refuse it at steps 1–4, §6.3.1's
+  epoch checks do not refuse it (a destroyed, ended or demoted epoch:
   `superseded_epoch`, `ancestor_ik`, R29-K9, a fork suspension), rule T
-  does not defer it, and its handler does not refuse it as a peer key
-  (`drop.peer_key`, Table A or Table B). Any other outcome of its
+  does not defer it, and no `drop.peer_key` refusal meets it (Table A,
+  Table B, rule U or rule C), in its handler or before. Any other outcome of its
   handler does not undo it: a rekey `hs.init` refused by its own checks
   (audited `rekey_rejected`) still closes the pass (owner decision a,
   Ground Control #26996). An `hs.fin` that establishes an epoch counts
@@ -15275,8 +15276,10 @@ while an entry to the same mailbox waits for a fresh token after
 
 - full jitter, starting at 0.25 s × 2ⁿ and capped at 30 s;
 - every attempt is re-signed;
-- `retry_after` is honored, taken as at most 3,600 s, by a vault
-  (§12.2, "A relay's `retry_after`") and by a device.
+- `retry_after` is honored, taken as at most 3,600 s by a vault
+  (§12.2, "A relay's `retry_after`") and by the reference Go client
+  (`client/`, used by the desktop and agents); other devices as their
+  own plans say.
 
 (0.88.7) A vault's outbox deposit is one attempt per try (other
 deposits, such as a volatile response or `vault.locking`, keep these
@@ -32690,8 +32693,9 @@ check. A held vault may still be locked by any trigger of §12.3.
     are released, not when the clock reaches 240 s: a `withdraw` held for
     order (behind a mailbox that keeps failing, or in a hand-off between
     collects of several mailbox keys) that is still unprocessed when they
-    are released at the 240 s bound with no batch being processed loses,
-    and the held answer is sent; one that enters the releasing batch
+    are released at or after the 240 s bound loses, and the held answer
+    is sent: so does one held in another mailbox when a batch ending at
+    or after 240 s releases them. One that enters the releasing batch
     wins. A held answer not yet due, or past its ask's `exp`, is not
     affected (§10.4.1).
   - **The rules judged after it** (`B`, §6.3.1 "The rekey fallback",
