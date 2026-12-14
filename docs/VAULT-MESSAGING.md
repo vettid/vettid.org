@@ -31,13 +31,17 @@ related:
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
   - 0.100.10: erratum, 2026-12-14, for the owner's approval; no new rule
-    beyond what vettid-vault builds. §10.8: a `profile.update` that
+    beyond the owner's decision and what vettid-vault builds. §10.8: a `profile.update` that
     fails to send leaves that connection owed one, sent at the end of a
     later batch (vettid-vault#381). §11.4: `retry` also covers the
     relay refusing the unlock's registration, and then carries the
     relay's `retry_after`, which is not a PIN delay (vettid-vault#383).
     §10.4: `connection.invite.create` answers `ttl_not_allowed` or
-    `relay_error`, and which is which (vettid-vault#384).
+    `relay_error`, and which is which (vettid-vault#384). §3.4.2 RK14 and
+    §8.3 case 6: the vault takes a relay's `message_ttl_seconds` above 14
+    days as 14 days, so T is 14 days (owner decision a, Ground Control
+    #27485; the "if longer" branch is gone), and bounds the relay's other
+    limits in seconds (vettid-vault#382).
   - 0.100.9: erratum, 2026-12-13, for the owner's approval; no new rule
     beyond the owner's decision and what vettid-vault builds. §3.4.2 RK7:
     "accepted", for closing a pass, is a message that opened under the
@@ -8727,7 +8731,12 @@ rotate, so at least a day before the grace ends (step 1). A longer grace
 would only lengthen the time the relay accepts deposits (`201`) into K
 that P does not collect, which reach P only through the telling. Such a
 relay also keeps `message_ttl_seconds` at 14 days or less
-(RELAY-PROTOCOL §6.1), which step 2's bound assumes.
+(RELAY-PROTOCOL §6.1), which step 2's bound assumes. (0.100.10) The
+vault enforces it: a relay that reports a longer `message_ttl_seconds`
+is taken as reporting 14 days (owner decision a, Ground Control #27485).
+Every other limit in seconds a relay reports is taken as at most 100
+years, and a negative one as 0, which the vault reads as none and which
+fails closed (vettid-vault#382).
 
 **The hold** applies between two vaults, and replaces §3.4 (b)'s "a
 definite refusal ... ends the resends" for `mailbox_unknown` there.
@@ -14798,9 +14807,9 @@ The same applies when the connection ends while the entry waits:
    reconnect): one adopted, or one in a handshake still in flight (an
    `hs.resp` or `hs.init` of the vault's not yet activated), revoked or
    not. Once the latest `exp` among them is more than T (14 days, the
-   relay's hold, or the relay's `message_ttl_seconds` if longer; (0.90.2)
-   a relay that serves vaults keeps it at 14 days or less,
-   RELAY-PROTOCOL §6.1) plus 5
+   relay's hold; (0.90.2) a relay that serves vaults keeps
+   `message_ttl_seconds` at 14 days or less, RELAY-PROTOCOL §6.1, and
+   (0.100.10) the vault takes a longer one as 14 days, RK14) plus 5
    minutes (§8.4's future skew) past, nothing the
    peer deposited can still arrive, so no rekey or reconnect of its can
    make the connection active again (a new invitation replaces the
