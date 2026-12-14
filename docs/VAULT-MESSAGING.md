@@ -15333,8 +15333,9 @@ it is one attempt: every deposit (outbox, volatile responses,
 `vault.locking`), acks, claims, pair codes, revocations and claim
 deletions. Only calls made without the lock keep the transport retries
 above: the registration at enroll, unlock and recovery open (before the
-vault is shared); blob uploads, reads, listings and deletes in any of
-the vault's own mailboxes (the attachment transfers and their
+vault is shared); blob uploads to a recipient's mailbox, and blob
+reads, listings and deletes in any of the vault's own mailboxes (the
+attachment transfers and their
 maintenance, a blob request's fetch and delete, §5.5); and the
 collector's next read. The exception is a deletion's current and
 pending mailboxes (§12.5), which keep them within the deletion's
