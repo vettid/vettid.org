@@ -17,8 +17,11 @@ changelog:
     (sealed under its DPAPI, one generation, replaced together), and
     how it tries them (once each, after a durable attempt mark, never
     again once refused or left unanswered, so no lockout by the
-    service; a refused slot waits for a new pair). No change of what is
-    allowed. AGENT-PLAN 0.1.31.
+    service; a refused slot waits for a new pair and the service's next
+    start). §3 and §4: the elevated administrator's operations listed
+    as built (also the live query and `runners`), with `pair` and
+    `forget` narrowed on Windows as AGENT-PLAN A5.5 says. AGENT-PLAN
+    0.1.31.
   - 0.1.10: 2026-12-09, erratum, the lead's call from what
     vettid/vettid-agent#92 (A3.10c part 3, the run folders) built and
     its blind reviews (Opus, codex-test, four rounds) checked; §3
@@ -2195,21 +2198,24 @@ alone. The open
   attempt with the runner's password should fail with 1385, and RDP
   denial cannot be checked that way). Their passwords are random, meet
   the local complexity policy (`install` checks it) and never expire.
-  (0.1.11, as vettid/vettid-agent#100 built) The installer hands both
-  passwords to the running service by the elevated `runners` operation
-  (an administrator only; its answer holds no password). The service
-  seals each under its own DPAPI and keeps both as one generation, in
-  one durable write, in a folder only SYSTEM and the service reach
-  (`runners\` in its state folder): a new pair replaces both, never one
-  without the other, and is never shown or logged. At its start the
-  service tries each stored password once by a batch logon, and only
-  after an attempt mark for it is written durably: a password marked
-  refused, or whose attempt mark was left (a crash), is not tried
-  again, so the service never walks a runner into its lockout. A wrong
-  password keeps its slot out of use until an administrator stores a
-  new pair by the `runners` operation (a new generation, with no
-  marks); a runner locked out, disabled or expired keeps its slot out
-  of use for that start only. A
+  (0.1.11, as vettid/vettid-agent#100 built the operation and the
+  service's side; the installer's call comes with A5.5) The installer
+  hands both passwords to the running service by the elevated
+  `runners` operation (an administrator only; its answer holds no
+  password). The service seals each under its own DPAPI and keeps both
+  as one generation, in one durable write, in a folder only SYSTEM and
+  the service reach (`runners\` in its state folder): a new pair
+  replaces both, never one without the other, and is never shown or
+  logged. Each password of a generation is tried at most once by a
+  batch logon, at the service's start or at a run, and only after an
+  attempt mark for that slot and generation is written durably: a
+  password marked refused, or whose attempt mark was left (a crash), is
+  not tried again in that generation, so the service never walks a
+  runner into its lockout. A wrong password, or any logon error the
+  service does not know, marks its slot refused; a runner locked out,
+  disabled or expired keeps its slot out of use for that start only. A
+  new pair takes effect at the service's next start: storing one does
+  not by itself put a refused slot of the running service back in use. A
   process that guesses a password can lock a runner, a denial of
   service only; `status` says the runner is locked. **Said plainly:**
   the launcher's token has BATCH, CONSOLE LOGON and LOCAL and no
@@ -2365,7 +2371,8 @@ alone. The open
   installer is the administrator, so the member is named explicitly
   (`--member`) and confirmed. Only that user's processes may use the
   channel. (0.1.2: plus an elevated administrator or root, only for
-  `pair`, `forget` and `status`; §4.)
+  `pair`, `forget` and `status`; 0.1.11: also the live query and
+  `runners`; §4.)
 - **The operator's flags.** `--run-path` and `--run-env` are no longer
   the stub's: an agent could set them by editing its own MCP
   configuration. They live in the service's configuration file, which
@@ -2419,11 +2426,15 @@ processes include the agent, which may use the tools anyway. What the
 channel must stop is any other user reaching the tools, and anyone
 standing in for either end. (0.1.2, the lead's call of 2026-11-21) An
 elevated administrator, or root, is also admitted, only for `pair`,
-`forget` and `status`, never for tools: on Windows by the client's
+`forget`, `status`, (0.1.11) the live query and `runners`, never for
+tools (`share`, when it comes, is one of them): on Windows by the client's
 token (the Administrators group enabled, high integrity or above,
 System included), on Linux and macOS by peer uid 0. The service refuses
 `pair` and `forget` from the member's normal process (`status` needs no
-elevation, §5). Every failed check refuses the connection,
+elevation, §5). (0.1.11) On Windows `pair` and `forget` are narrowed
+further, as AGENT-PLAN A5.5 says: refused when User Account Control is
+not in force, when the member is the built-in Administrator, and to a
+member that holds Administrators. Every failed check refuses the connection,
 and the service never takes another name.
 
 - **Windows**: a named pipe `\\.\pipe\vettid-agent-<n>-<random>`.
