@@ -1161,7 +1161,10 @@ in this mode.
     runner could still change after its entry, such as one it owns,
     refuses the install. A top folder that grants the runner any of
     those rights beyond the top entry refuses the install too. On CI's
-    Windows image 16 of 329 items needed an entry of their own. **The service itself reads both top folders'
+    Windows image 16 of 329 items needed an entry of their own. On this
+    path (a real run's launch, vettid/vettid-agent#112's end-to-end
+    test) `schtasks /create` as the runner is measured refused; the
+    other routes above are measured on the seclogon path only. **The service itself reads both top folders'
     descriptors before every run** (measured: it can) and refuses runs
     if a runner's entry is missing; the elevated `status` re-checks the
     whole set, and says what is missing. A refusal for a missing entry
@@ -1169,7 +1172,8 @@ in this mode.
     repair restores it. (0.1.12) Only a missing entry is kept; a top
     folder that can't be read refuses that run only. Until
     `install --upgrade` exists (A5.5 part 7), nothing clears the hold
-    but removing the pairing and installing it again. Uninstall removes only that pairing's runners'
+    but removing the pairing (by hand until uninstall, A5.5 part 6) and
+    installing it again. Uninstall removes only that pairing's runners'
     entries, one by one (never a saved descriptor put back), before it
     deletes the accounts. (The probe restored a saved descriptor; that
     is a test method, not how uninstall works.) Runners now hold the
