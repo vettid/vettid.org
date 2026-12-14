@@ -36,7 +36,7 @@ changelog:
     response and `vault.locking` no longer keep the transport retries);
     only calls made without the lock keep them, and the deletion's
     current and pending mailboxes within its bounds. A memory-only
-    answer lost to one refusal is not sent again. §10.10: a call's
+    answer lost to one failed attempt is not sent again. §10.10: a call's
     held message is one attempt too, sent again only from memory.
     Describes vettid-vault#386; needs that vault release. Sections:
     §8.6, §10.10.
@@ -15329,18 +15329,18 @@ it is one attempt: every deposit (outbox, volatile responses,
 `vault.locking`), acks, claims, pair codes, revocations and claim
 deletions. Only calls made without the lock keep the transport retries
 above: the registration at enroll, unlock and recovery open (before the
-vault is shared), the attachment transfers and their maintenance, a
-blob calls, their blob reads and deletes in any of the vault's own
-mailboxes (a relay-key rotation keeps more than one), and the collector's next
-read. The exception is a deletion's current and pending mailboxes
-(§12.5), which keep them within the deletion's bounds; the vault locks
-right after. What one attempt costs: a volatile response lost to one
-refusal is not sent again, so the requester asks again (§8.2); a
-memory-only answer (a secret to an agent, §8.2) is lost, and the agent
-must make a new request, counted and referred like any other; a
-`vault.locking` that fails is not sent again: it is not queued
-(§8.5), and a device that misses it learns of the lock from the
-vault's status.
+vault is shared); blob uploads, reads, listings and deletes in any of
+the vault's own mailboxes (the attachment transfers and their
+maintenance, a blob request's fetch and delete, §5.5); and the
+collector's next read. The exception is a deletion's current and
+pending mailboxes (§12.5), which keep them within the deletion's
+bounds; the vault locks right after. What one attempt costs: a volatile
+response lost to one failed attempt is not sent again, so the requester
+asks again (§8.2); a memory-only answer (§8.2: a secret to an agent, a
+pairing code) is lost, and the device must make a new request, counted
+and decided like any other; a `vault.locking` that fails is not sent
+again (ephemeral, §8.5), so that device gets no lock wake either
+(§14.2), and learns of the lock from the vault's status.
 
 **Application retries** reuse the inner `id`, at most twice. (0.44.0)
 After a lost answer to `pin.change` or `credential.password.change`
