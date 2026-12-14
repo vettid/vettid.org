@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.8
-date: 2026-12-12
+version: 0.100.9
+date: 2026-12-13
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,21 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.9: erratum, 2026-12-13, for the owner's approval; no new rule
+    beyond the owner's decision and what vettid-vault builds. §3.4.2 RK7:
+    "accepted", for closing a pass, means opened under the epoch and not
+    refused by Table A or Table B, whatever the handler then does, so a
+    rekey audited `rekey_rejected` closes it (owner decision a, Ground
+    Control #26996, on #26993). §12.2 Residual: a `withdraw` collected
+    but still held for order when the 240 s pass loses, and the held
+    answer is sent (as built in vettid-vault#378 and #379). §12.2 "A cap
+    on left-unacked messages": the running count of `drop.unacked_cap`
+    is shown by an entry at the peer's first drop in an unlock and at
+    each power of two, filed under the connection or the device (as built
+    in vettid-vault#374). §12.2 "A relay's `retry_after`", new, and the
+    attachments' delivery (§10.5.1): every wait taken from a relay's `retry_after`
+    is at most 3,600 s (as built in vettid-vault#370). Sections: §3.4.2,
+    §10.5.1, §12.2.
   - 0.100.8: normative, 2026-12-12; owner decisions a (Ground Control
     #26806, on #26805, from #26655), a (#26830, on #26816) and a
     (#26871, on #26836). **Held neutral answers wait for the unlock's
@@ -8368,6 +8383,12 @@ refusing them:
 **When the pass closes.** Each pass closes per epoch: once Q has accepted,
 under that epoch or a later one, a message from a relay key of P's later
 than the message's `sender`.
+- (0.100.9) **Accepted** means opened under that epoch and not refused
+  by Table A or Table B, whatever Q's handler then does with it: a rekey
+  `hs.init` refused by its own checks (audited `rekey_rejected`) still
+  closes the pass. The closure records that P's side uses the later
+  relay key under that epoch, which a message that opens there shows
+  whatever its body (owner decision a, Ground Control #26996).
 - (0.90.2) **Epoch order.** "Later" is establishment order at Q: the
   position at Q of the message that established each epoch (§3.4.1
   Terms, "Epoch signer"). Positions compare as in "Cut-off": in one
@@ -17837,7 +17858,8 @@ per-sender limit, blob transfer slots and blob byte budgets
 (RELAY-PROTOCOL 0.9.0 §7.2, limits 12 and 13: a blob byte budget per
 authenticated key, so per vault, under a higher ceiling per network,
 and transfer slots).
-A `429` is retried after `retry_after`.
+A `429` is retried after `retry_after`, at most 3,600 s (§12.2, "A
+relay's `retry_after`").
 
 **Held and locked.** While the vault is held for the owner check
 (§3.6.3) it keeps collecting and storing: receiving (all steps),
@@ -32603,7 +32625,12 @@ check. A held vault may still be locked by any trigger of §12.3.
     message is processed or expires, and the count starts fresh at each
     unlock. It is separate from rule T's limit. A message past the cap
     is acked, dropped and audited `drop.unacked_cap` (the peer and a
-    running count only), once per peer per unlock. This is the
+    running count only), once per peer per unlock. (0.100.9) The History
+    is appended to, never changed, so the running count is shown by
+    further entries: one at the peer's first drop in the unlock and one
+    each time that unlock's count of its drops reaches a power of two (2,
+    4, 8, ...), each carrying the count, filed under the connection (or
+    the device) the peer is. This is the
     exception §6.3 and §6.4 name. This specification does not fix how
     many open answers or pending requests one peer can hold, so it does
     not fix the bound per peer. The cost of an overflow is a silent loss
@@ -32614,6 +32641,12 @@ check. A held vault may still be locked by any trigger of §12.3.
     §6.4; the enclave always uses the long-poll), and while S9 waits for
     short collects (§3.4.1), since a WebSocket session never shows a
     short collect. A lock closes any WebSocket session.
+  - **A relay's `retry_after`** (0.100.9). Every wait the vault takes
+    from a relay's `retry_after` (a collect, a deposit, an attachment
+    upload, a restart) is at most 3,600 s; a longer value counts as
+    3,600 s, and a value of 0 or less as none. So a relay cannot hold the
+    vault, or the first collects after an unlock, back for longer than an
+    hour at a time.
   - **Residual.** (0.100.7) A token still ineligible at S9's judgment
     can arrive after its warning; a token accepted in the judging batch
     suppresses it. A revoked standing token whose wait has not started
@@ -32642,7 +32675,10 @@ check. A held vault may still be locked by any trigger of §12.3.
     whose `withdraw` was still unprocessed then can tell a suppressed
     challenge from an open one. An unlock that ends before 240 s with the
     drain still open sends none of them; they wait for the next unlock's
-    drain or its 240 s.
+    drain or its 240 s. (0.100.9) A `withdraw` that was collected but is
+    still held for order when the 240 s pass (behind a mailbox that keeps
+    failing, or in a hand-off between collects of several mailbox keys) is
+    not processed, so it loses: the held answer is sent.
   - **The rules judged after it** (`B`, §6.3.1 "The rekey fallback",
     §3.4.1 S9, and (0.100.7) S1's end: §3.4.1 S1, §3.4.2 RK9 "S9 at
     S1's end", RK13) are not judged before it completes. Each is first

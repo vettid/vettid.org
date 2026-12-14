@@ -238,7 +238,11 @@ waits for the deploy that knows it, then is redriven.
 
 **The first deploy of the mail-jobs queue** (staging only; production has
 no vaults). The order is: deploy with the worker's event source off,
-migrate, check the worker's role, then enable the worker. Every `cdk` command here takes the
+migrate, check the worker's role, then enable the worker. **Suppress no
+vault warning email by hand ("Suppressing a vault warning email") until the
+migration (step 2) has run:** the migration settles an owed entry it finds
+already suppressed without queueing a message, so that suppression is never
+audited. Every `cdk` command here takes the
 staging context and profile: `-c stage=staging --profile vault-staging`
 (the stage defaults to production, which has no such stacks). 1. `cdk
 deploy VettidOrgDataStack -c stage=staging --profile vault-staging` (the
