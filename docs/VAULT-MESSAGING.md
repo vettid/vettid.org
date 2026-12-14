@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.11
+version: 0.100.12
 date: 2026-12-14
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,13 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.12: erratum, 2026-12-14, for the owner's approval, from what
+    vettid/vettid-vault#386 builds. §8.6: every relay call a vault makes
+    under its lock is one attempt, every deposit included (a volatile
+    response and `vault.locking` no longer keep the transport retries);
+    only calls made without the lock keep them, and the deletion's
+    current and pending mailboxes within its bounds. A memory-only
+    answer lost to one refusal is not sent again.
   - 0.100.11: erratum, 2026-12-14; no new rule. §11.10.5: the Go
     client's 10-minute bound is built (vettid-vault#385), so its
     "not yet built" note is removed.
@@ -15308,12 +15315,26 @@ while an entry to the same mailbox waits for a fresh token after
   (`client/`, used by the agents) and by the desktop's relay client;
   other devices as their own plans say.
 
-(0.88.7) A vault's outbox deposit is one attempt per try (other
-deposits, such as a volatile response or `vault.locking`, keep these
-retries): its outbox retries it with its own backoff (0.25 s × 2ⁿ,
+(0.88.7) A vault's outbox deposit is one attempt per try: its outbox retries it with its own backoff (0.25 s × 2ⁿ,
 capped at 30 s, and not before a `429`'s `retry_after`, as capped
 above), so that it
 judges each attempt's answer (§8.3 "Re-sealed at a key change").
+
+(0.100.12, vettid-vault#386) **A vault never waits out a relay's
+retries under its own lock.** Every relay call it makes while it holds
+it is one attempt: every deposit (outbox, volatile responses,
+`vault.locking`), acks, claims, pair codes, revocations and claim
+deletions. Only calls made without the lock keep the transport retries
+above: the registration at enroll, unlock and recovery open (before the
+vault is shared), the attachment transfers and their maintenance, a
+relay-key rotation's blob reads and deletes, and the collector's next
+read. The exception is a deletion's current and pending mailboxes
+(§12.5), which keep them within the deletion's bounds; the vault locks
+right after. What one attempt costs: a volatile response lost to one
+refusal is not sent again, so the requester asks again (§8.2); a
+memory-only answer (a secret to an agent, §8.2) is lost, and the agent
+must make a new request, counted and referred like any other; a
+`vault.locking` that fails is not sent again (it is best effort, §12.3).
 
 **Application retries** reuse the inner `id`, at most twice. (0.44.0)
 After a lost answer to `pin.change` or `credential.password.change`
