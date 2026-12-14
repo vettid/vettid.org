@@ -15277,9 +15277,9 @@ while an entry to the same mailbox waits for a fresh token after
 - full jitter, starting at 0.25 s × 2ⁿ and capped at 30 s;
 - every attempt is re-signed;
 - `retry_after` is honored, taken as at most 3,600 s by a vault
-  (§12.2, "A relay's `retry_after`") and by the reference Go client
-  (`client/`, used by the desktop and agents); other devices as their
-  own plans say.
+  (§12.2, "A relay's `retry_after`"), by the reference Go client
+  (`client/`, used by the agents) and by the desktop's relay client;
+  other devices as their own plans say.
 
 (0.88.7) A vault's outbox deposit is one attempt per try (other
 deposits, such as a volatile response or `vault.locking`, keep these
