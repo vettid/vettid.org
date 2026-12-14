@@ -1,15 +1,31 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
-version: 0.1.10
-date: 2026-12-09
+version: 0.1.11
+date: 2026-12-13
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.30) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.31) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.11: 2026-12-13, erratum from what vettid/vettid-agent#100
+    (A3.10c part 5a, the runner passwords and slots) built; §3, the
+    runners' passwords: how the installer hands them to the service
+    (the elevated `runners` operation), how the service keeps them
+    (sealed under its DPAPI, one generation, replaced together), and
+    how it tries them (every logon, at start and at each run, after a
+    durable attempt mark; a password refused as wrong or for an unknown
+    reason, or whose answer is lost, is not tried again in that
+    generation, so no lockout by the service; a success or a refusal
+    that does not last clears the mark; a refused slot waits for a new
+    pair and the service's next start). §6 "Outputs": the mount point
+    at `work\out` is measured, and the stub writes to the request's
+    output folder as AGENT-PLAN A3.8b says. §3 and §4: the elevated administrator's operations listed
+    as built (also the live query and `runners`), with `pair` and
+    `forget` narrowed on Windows as AGENT-PLAN A5.5 says. AGENT-PLAN
+    0.1.31.
   - 0.1.10: 2026-12-09, erratum, the lead's call from what
     vettid/vettid-agent#92 (A3.10c part 3, the run folders) built and
     its blind reviews (Opus, codex-test, four rounds) checked; §3
@@ -2185,7 +2201,26 @@ alone. The open
   measured by vettid/vettid-agent#60; not measured: a network-logon
   attempt with the runner's password should fail with 1385, and RDP
   denial cannot be checked that way). Their passwords are random, meet
-  the local complexity policy (`install` checks it) and never expire. A
+  the local complexity policy (`install` checks it) and never expire.
+  (0.1.11, as vettid/vettid-agent#100 built the operation and the
+  service's side; the installer's call comes with A5.5) The installer
+  hands both passwords to the running service by the elevated
+  `runners` operation (an administrator only; its answer holds no
+  password). The service seals each under its own DPAPI and keeps both
+  as one generation, in one durable write, in a folder only SYSTEM and
+  the service reach (`runners\` in its state folder): a new pair
+  replaces both, never one without the other, and is never shown or
+  logged. Every logon with a stored password, at the service's start
+  and at each run, is made only after its attempt mark for that slot
+  and generation is written durably. Once a logon is refused as wrong
+  or for a reason the service does not know, or its answer is lost (a
+  crash leaves the mark), that password is not tried again in that
+  generation, so the service never walks a runner into its lockout. A
+  success, or a refusal that does not last (locked out, disabled,
+  expired), clears the mark; such a refusal keeps the slot out of use
+  for that start only. A
+  new pair takes effect at the service's next start: storing one does
+  not by itself put a refused slot of the running service back in use. A
   process that guesses a password can lock a runner, a denial of
   service only; `status` says the runner is locked. **Said plainly:**
   the launcher's token has BATCH, CONSOLE LOGON and LOCAL and no
@@ -2341,7 +2376,8 @@ alone. The open
   installer is the administrator, so the member is named explicitly
   (`--member`) and confirmed. Only that user's processes may use the
   channel. (0.1.2: plus an elevated administrator or root, only for
-  `pair`, `forget` and `status`; §4.)
+  `pair`, `forget` and `status`; 0.1.11: also the live query and
+  `runners`; §4.)
 - **The operator's flags.** `--run-path` and `--run-env` are no longer
   the stub's: an agent could set them by editing its own MCP
   configuration. They live in the service's configuration file, which
@@ -2395,11 +2431,16 @@ processes include the agent, which may use the tools anyway. What the
 channel must stop is any other user reaching the tools, and anyone
 standing in for either end. (0.1.2, the lead's call of 2026-11-21) An
 elevated administrator, or root, is also admitted, only for `pair`,
-`forget` and `status`, never for tools: on Windows by the client's
+`forget`, `status`, (0.1.11) the live query and `runners` (and
+`share`, when it comes), never for tools: on Windows by the client's
 token (the Administrators group enabled, high integrity or above,
 System included), on Linux and macOS by peer uid 0. The service refuses
 `pair` and `forget` from the member's normal process (`status` needs no
-elevation, §5). Every failed check refuses the connection,
+elevation, §5). (0.1.11) On Windows `pair` and `forget` are narrowed
+further, as AGENT-PLAN A5.5 says: refused when User Account Control is
+not in force and when the member is the built-in Administrator; and
+`pair` (not an elevated `forget`) is refused to a member that holds
+Administrators (GC #27295). Every failed check refuses the connection,
 and the service never takes another name.
 
 - **Windows**: a named pipe `\\.\pipe\vettid-agent-<n>-<random>`.
@@ -2678,8 +2719,10 @@ cannot read the member's files**. This is the main cost.
         <names> (… not a plain file …)"; no new text. Otherwise it
         keeps that handle and opens every output entry relative to it
         (`NtCreateFile` with `RootDirectory` set to that handle),
-        so the reparse check and the reads hit the same folder. Design,
-        from Windows' semantics, not measured; an A3.10d test.
+        so the reparse check and the reads hit the same folder.
+        (0.1.11) Measured by vettid/vettid-agent#103 in CI: a runner can
+        make `work\out` a mount point with `FILE_WRITE_DATA` on it
+        alone, and every named output is then reported `link`.
       - It accepts only regular files owned by the slot's runner, with a
         link count of 1, opened with `O_NOFOLLOW`, never a reparse point
         or a symbolic link. A run can't link an output to the
@@ -2692,8 +2735,10 @@ cannot read the member's files**. This is the main cost.
         dot with trailing spaces dropped).
       - Caps: at most 16 files, 16 MiB each, 64 MiB in all; past them, the
         rest is dropped, and the answer says so.
-    - **Writing them**: the stub writes into the folder the member chose
-      for that item (in the binding). It creates each file new
+    - **Writing them**: the stub writes into the request's output
+      folder, the string the vault checked against the binding, as
+      AGENT-PLAN A3.8b says (opened by handle; a link, or a final path
+      other than that string, is refused). It creates each file new
       (`O_CREAT|O_EXCL`, `CREATE_NEW`) and never overwrites; a name taken
       gets a numbered suffix. It never follows a link in the destination.
     - **Redaction**: output files would bypass the redaction of standard
