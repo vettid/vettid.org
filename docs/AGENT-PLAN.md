@@ -9,9 +9,10 @@ changelog:
     and A3.10d: the "not measured" note on a mount point at `work\out`
     is replaced by the measurement. (2) A3.8b: the copy-back's
     destination in one order (the request's string checked as text by
-    the vault, passed as is to the stub's write, which verifies it, and
-    checked against the binding again by the service at copy-back); a folder-mounted
-    volume refused as a link; the two errors told by fixed notices.
+    the vault, checked again against the binding by the service at
+    copy-back before any file is made, then passed as is to the stub's
+    write, which verifies it); a folder-mounted volume refused as a
+    link; the two errors told by fixed notices.
     (3) A5.5: the member checks and the service's elevation re-check
     as built: a local standard account only (owner decision a, GC
     #27162), and, each marked as chosen and not in the spec before, a
