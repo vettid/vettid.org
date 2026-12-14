@@ -1,15 +1,24 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
-version: 0.1.10
-date: 2026-12-09
+version: 0.1.11
+date: 2026-12-13
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.30) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.31) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.11: 2026-12-13, erratum from what vettid/vettid-agent#100
+    (A3.10c part 5a, the runner passwords and slots) built; §3, the
+    runners' passwords: how the installer hands them to the service
+    (the elevated `runners` operation), how the service keeps them
+    (sealed under its DPAPI, one generation, replaced together), and
+    how it tries them (once each, after a durable attempt mark, never
+    again once refused or left unanswered, so no lockout by the
+    service; a refused slot waits for a new pair). No change of what is
+    allowed. AGENT-PLAN 0.1.31.
   - 0.1.10: 2026-12-09, erratum, the lead's call from what
     vettid/vettid-agent#92 (A3.10c part 3, the run folders) built and
     its blind reviews (Opus, codex-test, four rounds) checked; §3
@@ -2185,7 +2194,22 @@ alone. The open
   measured by vettid/vettid-agent#60; not measured: a network-logon
   attempt with the runner's password should fail with 1385, and RDP
   denial cannot be checked that way). Their passwords are random, meet
-  the local complexity policy (`install` checks it) and never expire. A
+  the local complexity policy (`install` checks it) and never expire.
+  (0.1.11, as vettid/vettid-agent#100 built) The installer hands both
+  passwords to the running service by the elevated `runners` operation
+  (an administrator only; its answer holds no password). The service
+  seals each under its own DPAPI and keeps both as one generation, in
+  one durable write, in a folder only SYSTEM and the service reach
+  (`runners\` in its state folder): a new pair replaces both, never one
+  without the other, and is never shown or logged. At its start the
+  service tries each stored password once by a batch logon, and only
+  after an attempt mark for it is written durably: a password marked
+  refused, or whose attempt mark was left (a crash), is not tried
+  again, so the service never walks a runner into its lockout. A wrong
+  password keeps its slot out of use until an administrator stores a
+  new pair by the `runners` operation (a new generation, with no
+  marks); a runner locked out, disabled or expired keeps its slot out
+  of use for that start only. A
   process that guesses a password can lock a runner, a denial of
   service only; `status` says the runner is locked. **Said plainly:**
   the launcher's token has BATCH, CONSOLE LOGON and LOCAL and no
