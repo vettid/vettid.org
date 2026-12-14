@@ -1,15 +1,23 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. Nothing here is built; AGENT-PLAN and the code follow
-version: 0.1.11
-date: 2026-12-13
+version: 0.1.12
+date: 2026-12-14
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.31) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.34) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.12: 2026-12-14, erratum from what vettid/vettid-agent#112
+    (A5.5 part 5) built, merged on the owner's go (GC #27864). §3,
+    scheduled tasks: the deny on existing task files and folders is a
+    stricter one than the top folders' (it adds delete-child, delete and
+    write-owner; on folders it reaches files below); the walk judges
+    "could change" with an access check for the runner's groups; the
+    install refuses a top folder that grants the runner more than its
+    entry covers; the hold is kept only for a missing entry.
   - 0.1.11: 2026-12-13, erratum from what vettid/vettid-agent#100
     (A3.10c part 5a, the runner passwords and slots) built; §3, the
     runners' passwords: how the installer hands them to the service
@@ -1140,12 +1148,24 @@ in this mode.
     puts the same runner deny on every existing task file and folder
     whose access list would let that runner change it**, before a
     runner's first run (design; whether it closes every such file is
-    not measured, #21903). **The service itself reads both top folders'
+    not measured, #21903). (0.1.12, as vettid/vettid-agent#112 built)
+    On those items the deny is stricter than the top folders': it also
+    denies delete-child, delete and write-owner, and reaches files only
+    on folders (CI). "Would let that runner change it" is an access
+    check for the runner with its groups (batch, local, this
+    organization), for any right the stricter deny covers; an item the
+    runner could still change after its entry, such as one it owns,
+    refuses the install. A top folder that grants the runner any of
+    those rights beyond the top entry refuses the install too. On CI's
+    Windows image 16 of 329 items needed an entry of their own. **The service itself reads both top folders'
     descriptors before every run** (measured: it can) and refuses runs
     if a runner's entry is missing; the elevated `status` re-checks the
     whole set, and says what is missing. A refusal for a missing entry
     is kept in the service's state until `install --upgrade` or the
-    repair restores it. Uninstall removes only that pairing's runners'
+    repair restores it. (0.1.12) Only a missing entry is kept; a top
+    folder that can't be read refuses that run only. Until
+    `install --upgrade` exists (A5.5 part 7), nothing clears the hold
+    but removing the pairing and installing it again. Uninstall removes only that pairing's runners'
     entries, one by one (never a saved descriptor put back), before it
     deletes the accounts. (The probe restored a saved descriptor; that
     is a test method, not how uninstall works.) Runners now hold the
