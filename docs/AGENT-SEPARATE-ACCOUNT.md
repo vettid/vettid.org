@@ -2438,8 +2438,9 @@ System included), on Linux and macOS by peer uid 0. The service refuses
 `pair` and `forget` from the member's normal process (`status` needs no
 elevation, §5). (0.1.11) On Windows `pair` and `forget` are narrowed
 further, as AGENT-PLAN A5.5 says: refused when User Account Control is
-not in force, when the member is the built-in Administrator, and to a
-member that holds Administrators. Every failed check refuses the connection,
+not in force and when the member is the built-in Administrator; and
+`pair` (not an elevated `forget`) is refused to a member that holds
+Administrators (GC #27295). Every failed check refuses the connection,
 and the service never takes another name.
 
 - **Windows**: a named pipe `\\.\pipe\vettid-agent-<n>-<random>`.
