@@ -41,7 +41,9 @@ changelog:
     §8.3 case 6: the vault takes a relay's `message_ttl_seconds` above 14
     days as 14 days, so T is 14 days (owner decision a, Ground Control
     #27485; the "if longer" branch is gone), and bounds the relay's other
-    limits in seconds (vettid-vault#382).
+    limits in seconds (vettid-vault#382). §11.10.5: while a release
+    starts, an app may ask again every 2 s, sooner than `retry_after`,
+    for at most 10 minutes (owner decision a, Ground Control #27593).
   - 0.100.9: erratum, 2026-12-13, for the owner's approval; no new rule
     beyond the owner's decision and what vettid-vault builds. §3.4.2 RK7:
     "accepted", for closing a pass, is a message that opened under the
@@ -27271,7 +27273,12 @@ Several releases run at once.
   `sealed_release` (the leased one if there is a lease, §11.1). If none is
   running, the API requests one and answers `503` with error
   `release_starting` (MEMBER-API error body plus `code`, `release` and
-  `retry_after`); the app retries after `retry_after`. A release that is
+  `retry_after`); the app retries after `retry_after`. (0.100.10) While
+  a release starts, an app (the Go client included) may ask again after
+  at most 2 s, sooner than `retry_after`, so the member gets in as soon
+  as the release is up; it begins no new wait once 10 minutes have
+  passed since its first ask (owner decision a, Ground Control
+  #27593). A release that is
   unknown or whose image can no longer be started answers `410` with error
   `release_unavailable`; so does a `removed` release (0.10.0), unless
   operations have reopened it for a rescue. The API learns each release's
