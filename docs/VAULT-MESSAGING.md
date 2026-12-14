@@ -36,7 +36,10 @@ changelog:
     response and `vault.locking` no longer keep the transport retries);
     only calls made without the lock keep them, and the deletion's
     current and pending mailboxes within its bounds. A memory-only
-    answer lost to one refusal is not sent again.
+    answer lost to one refusal is not sent again. §10.10: a call's
+    held message is one attempt too, sent again only from memory.
+    Describes vettid-vault#386; needs that vault release. Sections:
+    §8.6, §10.10.
   - 0.100.11: erratum, 2026-12-14; no new rule. §11.10.5: the Go
     client's 10-minute bound is built (vettid-vault#385), so its
     "not yet built" note is removed.
@@ -15327,14 +15330,17 @@ it is one attempt: every deposit (outbox, volatile responses,
 deletions. Only calls made without the lock keep the transport retries
 above: the registration at enroll, unlock and recovery open (before the
 vault is shared), the attachment transfers and their maintenance, a
-relay-key rotation's blob reads and deletes, and the collector's next
+blob calls, their blob reads and deletes in any of the vault's own
+mailboxes (a relay-key rotation keeps more than one), and the collector's next
 read. The exception is a deletion's current and pending mailboxes
 (§12.5), which keep them within the deletion's bounds; the vault locks
 right after. What one attempt costs: a volatile response lost to one
 refusal is not sent again, so the requester asks again (§8.2); a
 memory-only answer (a secret to an agent, §8.2) is lost, and the agent
 must make a new request, counted and referred like any other; a
-`vault.locking` that fails is not sent again (it is best effort, §12.3).
+`vault.locking` that fails is not sent again: it is not queued
+(§8.5), and a device that misses it learns of the lock from the
+vault's status.
 
 **Application retries** reuse the inner `id`, at most twice. (0.44.0)
 After a lost answer to `pin.change` or `credential.password.change`
@@ -20883,7 +20889,7 @@ them on.
   as before, and the cached copy of such an answer is that same answer,
   without `withheld`.
   - **Deposited again while the call lasts.** If such a message's
-    deposit fails after the transport retries (§8.6), the vault
+    deposit fails (one attempt, §8.6, 0.100.12), the vault
     deposits it again from memory with the same inner `id` and body
     (sealed again under a newer epoch if the first one is gone), with
     the outbox's backoff (§8.6), while it holds the call's ICE
@@ -20891,7 +20897,7 @@ them on.
     offer's `exp` has not passed. Then it drops it and wipes it. A
     terminal answer for that mailbox (any answer §8.6 does not retry on
     that token, such as `token_revoked` or `mailbox_unknown`) ends the
-    retries at once, and the transport retries end too
+    retries at once, and these retries end
     when these bounds do. A device that got the first copy dedupes a
     later one by its `id`.
   - **Order.** While such a message waits in memory for its deposit,
