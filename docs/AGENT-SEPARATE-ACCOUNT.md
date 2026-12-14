@@ -15,7 +15,7 @@ changelog:
     scheduled tasks: the deny on existing task files and folders is a
     stricter one than the top folders' (it adds delete-child, delete and
     write-owner; on a folder it is container-inherit, reaching the
-    subfolders that inherit, and each task file gets its own); the walk judges
+    subfolders that inherit, and each task file the runner could change gets its own); the walk judges
     "could change" with an access check for the runner's groups; the
     install refuses a top folder that grants the runner more than its
     entry covers; the hold is kept only for a missing entry.
