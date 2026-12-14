@@ -14,7 +14,8 @@ changelog:
     (A5.5 part 5) built, merged on the owner's go (GC #27864). §3,
     scheduled tasks: the deny on existing task files and folders is a
     stricter one than the top folders' (it adds delete-child, delete and
-    write-owner; on folders it reaches files below); the walk judges
+    write-owner; on a folder it is container-inherit, reaching the
+    subfolders that inherit, and each task file gets its own); the walk judges
     "could change" with an access check for the runner's groups; the
     install refuses a top folder that grants the runner more than its
     entry covers; the hold is kept only for a missing entry.
@@ -1145,15 +1146,18 @@ in this mode.
     (a lower bound: 14 writable task files, 2 of them running as SYSTEM
     or a service, on the CI image; the measurement was stopped, owner's
     decision b on #21903). So **`install` also walks the Tasks tree and
-    puts the same runner deny on every existing task file and folder
+    puts the same runner deny (0.1.12: a stricter one, below) on every existing task file and folder
     whose access list would let that runner change it**, before a
     runner's first run (design; whether it closes every such file is
     not measured, #21903). (0.1.12, as vettid/vettid-agent#112 built)
     On those items the deny is stricter than the top folders': it also
-    denies delete-child, delete and write-owner, and reaches files only
-    on folders (CI). "Would let that runner change it" is an access
-    check for the runner with its groups (batch, local, this
-    organization), for any right the stricter deny covers; an item the
+    denies delete-child, delete and write-owner. On a folder it is
+    container-inherit (CI), so it reaches the subfolders that inherit;
+    each task file the runner could change gets an entry of its own.
+    "Would let that runner change it" is an Authz access check for the
+    runner's SID with the groups Authz finds for it, plus the batch
+    logon's BATCH, LOCAL and This Organization, for any right the
+    stricter deny covers; an item the
     runner could still change after its entry, such as one it owns,
     refuses the install. A top folder that grants the runner any of
     those rights beyond the top entry refuses the install too. On CI's
