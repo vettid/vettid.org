@@ -35,8 +35,10 @@ changelog:
     under its lock is one attempt, every deposit included (a volatile
     response and `vault.locking` no longer keep the transport retries);
     only calls made without the lock keep them, and the deletion's
-    current and pending mailboxes within its bounds. A memory-only
-    answer lost to one failed attempt is not sent again. §10.10: a call's
+    current and pending mailboxes within its bounds. A secret answer to
+    an agent, or a pairing code, lost to one failed attempt is not sent
+    again; a repeat of the request gets the withheld copy (a held call
+    message, §10.10, is still deposited again from memory). §10.10: a call's
     held message is one attempt too, sent again only from memory.
     Describes vettid-vault#386; needs that vault release. Sections:
     §8.6, §10.10.
@@ -15323,8 +15325,9 @@ capped at 30 s, and not before a `429`'s `retry_after`, as capped
 above), so that it
 judges each attempt's answer (§8.3 "Re-sealed at a key change").
 
-(0.100.12, vettid-vault#386) **A vault never waits out a relay's
-retries under its own lock.** Every relay call it makes while it holds
+(0.100.12, vettid-vault#386) **A vault does not wait out a relay's
+retries under its own lock, except for a deletion's own mailboxes
+(below).** Every relay call it makes while it holds
 it is one attempt: every deposit (outbox, volatile responses,
 `vault.locking`), acks, claims, pair codes, revocations and claim
 deletions. Only calls made without the lock keep the transport retries
@@ -15334,7 +15337,8 @@ the vault's own mailboxes (the attachment transfers and their
 maintenance, a blob request's fetch and delete, §5.5); and the
 collector's next read. The exception is a deletion's current and
 pending mailboxes (§12.5), which keep them within the deletion's
-bounds; the vault locks right after. What one attempt costs: a volatile
+bounds; the best-effort outbox drain still follows, and the vault locks
+at the end of step 2. What one attempt costs: a volatile
 response lost to one failed attempt is not sent again, so the requester
 asks again (§8.2); a memory-only answer (§8.2: a secret to an agent, a
 pairing code) is lost, and the device must make a new request, counted
