@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.9
-date: 2026-12-13
+version: 0.100.10
+date: 2026-12-14
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,22 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.10: erratum, 2026-12-14, for the owner's approval; no new rule
+    beyond the owner's decisions and what vettid-vault builds. §10.8: a `profile.update` that
+    fails to send leaves that connection owed one, sent at the end of that
+    batch and each one after (vettid-vault#381). §11.4: `retry` also covers the
+    relay refusing or not answering the unlock's registration, and then carries the
+    relay's `retry_after`, which is not a PIN delay (vettid-vault#383).
+    §10.4: `connection.invite.create` answers `ttl_not_allowed` or
+    `relay_error`, and which is which (vettid-vault#384). §3.4.2 RK14 and
+    §8.3 case 6: the vault takes a relay's `message_ttl_seconds` above 14
+    days as 14 days, so case 6's T is 14 days (owner decision a, Ground Control
+    #27485; the "if longer" branch is gone; not yet built in the
+    vault), and bounds the relay's other limits in seconds
+    (vettid-vault#382). §11.10.5: while a release
+    starts, an app asks again about every 2 s, sooner than `retry_after`,
+    for at most 10 minutes (owner decision a, Ground Control #27593;
+    the Go client's bound not yet built).
   - 0.100.9: erratum, 2026-12-13, for the owner's approval; no new rule
     beyond the owner's decision and what vettid-vault builds. §3.4.2 RK7:
     "accepted", for closing a pass, is a message that opened under the
@@ -8719,7 +8735,12 @@ rotate, so at least a day before the grace ends (step 1). A longer grace
 would only lengthen the time the relay accepts deposits (`201`) into K
 that P does not collect, which reach P only through the telling. Such a
 relay also keeps `message_ttl_seconds` at 14 days or less
-(RELAY-PROTOCOL §6.1), which step 2's bound assumes.
+(RELAY-PROTOCOL §6.1), which step 2's bound assumes. (0.100.10) The
+vault does not rely on more: it takes a reported `message_ttl_seconds`
+above 14 days as 14 days (owner decision a, Ground Control #27485; not
+yet built in the vault, a card in plan GC #23805). Every other limit in
+seconds a relay reports is taken as at most 100 years, and a negative
+one as 0 (vettid-vault#382).
 
 **The hold** applies between two vaults, and replaces §3.4 (b)'s "a
 definite refusal ... ends the resends" for `mailbox_unknown` there.
@@ -14790,16 +14811,19 @@ The same applies when the connection ends while the entry waits:
    reconnect): one adopted, or one in a handshake still in flight (an
    `hs.resp` or `hs.init` of the vault's not yet activated), revoked or
    not. Once the latest `exp` among them is more than T (14 days, the
-   relay's hold, or the relay's `message_ttl_seconds` if longer; (0.90.2)
-   a relay that serves vaults keeps it at 14 days or less,
-   RELAY-PROTOCOL §6.1) plus 5
+   relay's hold; (0.90.2) a relay that serves vaults keeps
+   `message_ttl_seconds` at 14 days or less, RELAY-PROTOCOL §6.1, and
+   (0.100.10) the vault takes a longer one as 14 days, RK14, not yet
+   built in the vault) plus 5
    minutes (§8.4's future skew) past, nothing the
    peer deposited can still arrive, so no rekey or reconnect of its can
    make the connection active again (a new invitation replaces the
    record, case 4). Each of its waiting durable messages, held or sealed,
    is then audited `drop.undelivered_stale`. With no token recorded for
    the peer at all, the bound cannot be judged and the messages are
-   kept;
+   kept. (0.100.10) Residual: a relay that holds messages longer, against
+   RELAY-PROTOCOL §6.1, can still deliver a late rekey or reconnect
+   after this end;
 7. the connection is suspended on fork evidence (§6.6): nothing is sent
    to it, and each waiting message is audited
    `drop.undelivered_suspended`;
@@ -15992,7 +16016,7 @@ device belongs to the unlock it ends.
 
 | Type | Request body | Response / event body |
 |---|---|---|
-| `connection.invite.create` (app) | `{ttl_seconds: 600 \| 3600 \| 86400 \| 604800}` | `{invite_id, link, exp, remote}` |
+| `connection.invite.create` (app) | `{ttl_seconds: 600 \| 3600 \| 86400 \| 604800}` | `{invite_id, link, exp, remote}`. (0.100.10) `ttl_not_allowed` when `ttl_seconds` (1 to 2,592,000; outside that, `bad_request`) is not one of these or is above the relay's limits the vault holds (§6.4); `relay_error` when the relay refuses or does not answer the claim upload, or the invitation cannot be made locally; neither carries a message, and the vault keeps no invitation |
 | `connection.invite.list` | `{}` | `{invites: [{invite_id, exp, remote}]}` |
 | `connection.invite.cancel` | `{invite_id}` | `{}` |
 | `connection.invite.accept` (app) | `{link}` (the bare payload, §6.4) | `{connection_id, state: "waiting", remote, exp, name?, peer_kind?}`: an outgoing request (§6.4); the SAS and the peer's `ik` follow in `connection.request.outgoing` once the handshake has run (0.10.3, 0.83.7; the answer carries no `ik`, since nothing has been checked against it yet); `name` is the bundle's `hint.name`; `peer_kind` (0.69.0) is `"service"` when the bundle declared it, else absent (§6.4 "Service connections"). `exists` with body `{connection_id}` for a vault already connected or requested; `blocked`, `limit`, `claim_unavailable`, `bad_request`, `accept_failed`; `internal` from a vault without the account's names (§10.8, 0.19.0) |
@@ -18686,7 +18710,18 @@ The **profile object** holds the extras' display name and photo. Sent by
 - **When it is sent.** After a change of the profile object,
   `sync.event{kind: "profile.changed"}`. The vault sends `profile.update`
   to the peer when a connection becomes active (§9.3) and, whenever the
-  shared profile changes, to every active connection (§9.3); its
+  shared profile changes, to every active connection (§9.3). (0.100.10)
+  A send that fails leaves that connection owed an update: at the end of
+  each batch from then on, that batch included (§12.2), the vault sends
+  every owed connection that is active the shared profile as it is then
+  (reduced for a service), in that connection's current epoch; one not
+  active, or whose rotation is pending (only under the order below),
+  stays owed, and so does one whose send fails again. The features
+  advertisement (below) marks none owed, though its successful send
+  clears a mark. While the shared profile's core is incomplete, nothing
+  is sent and the marks wait; a connection that is gone, or suspended
+  by §6.6's fork detection, loses its mark and is sent nothing, and a
+  change sent to every connection skips a suspended one. Its
   `version` is a counter of the shared profile, distinct from the
   profile object's, +1 per change. The shared profile changes when:
   1. the display name, the photo, or an `@profile` item's tag, name,
@@ -25458,7 +25493,13 @@ than that of the latest successful unlock result it received.
 On `state_rollback`, the app MUST warn the user that the vault's stored state
 is older than state this device has already seen (§13.2). `release_key`
 means the running release's own sealing key failed its check (§11.10.7);
-`retry` covers state write conflicts (§11.9) and KMS or store failures.
+`retry` covers state write conflicts (§11.9) and KMS or store failures,
+and (0.100.10) the relay refusing or not answering the unlock's registration: when it
+answered 429 or a 5xx with a `retry_after`, the result's `retry_after`
+is that wait, taken as §12.2 says (at most 3,600 s); with any other
+refusal, no answer, or no positive value, it is 0. That wait is not a
+PIN delay: the vault does not enforce it, and it does not count against
+the PIN.
 
 When no unlock key in the header matches `device_ik`, the signature does
 not verify, or the release holds no header for `vault_id`, there is no key
@@ -27240,7 +27281,13 @@ Several releases run at once.
   `sealed_release` (the leased one if there is a lease, §11.1). If none is
   running, the API requests one and answers `503` with error
   `release_starting` (MEMBER-API error body plus `code`, `release` and
-  `retry_after`); the app retries after `retry_after`. A release that is
+  `retry_after`); the app asks again about every 2 s (the Go client
+  after 1 to 2 s), sooner than `retry_after`, so the member gets in as
+  soon as the release is up, and begins no new wait once 10 minutes have
+  passed since its first ask ((0.100.10) this replaces "the app retries
+  after `retry_after`": owner decision a, Ground Control #27593; the Go
+  client's 10-minute bound is not yet built, card GC #26060). A release
+  that is
   unknown or whose image can no longer be started answers `410` with error
   `release_unavailable`; so does a `removed` release (0.10.0), unless
   operations have reopened it for a rescue. The API learns each release's
@@ -32615,7 +32662,8 @@ check. A held vault may still be locked by any trigger of §12.3.
     still has are processed. An outstanding ID counts as handled once
     its `deposited_at` plus the relay's `message_ttl_seconds`
     (RELAY-PROTOCOL §6.1; T = 14 days where the relay reports none, as
-    RK14 does) plus 90 s (the skew allowance above) has passed, since
+    RK14 does, and (0.100.10) at most 14 days, RK14, not yet built in
+    the vault) plus 90 s (the skew allowance above) has passed, since
     the relay may drop a message at its retention while the mailbox
     stays live. A completed drain stays complete, and a running S9 wait
     keeps its start.
