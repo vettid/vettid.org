@@ -122,7 +122,9 @@ it `done`. A message whose record is `done` is deleted unsent; a record
 past its `expires_at` counts as no record (the table's TTL deletes late).
 
 **Suppressing a vault warning email** (it must not go out: long out of date,
-or the member was told another way). Mark its record `done` and
+or the member was told another way). Not before the cutover migration has run with
+`--apply` and come out clean (the cutover order, below): a suppression made
+before it is never audited. Mark its record `done` and
 `suppressed` by hand, with an update that keeps what the record already
 says of the email's delivery (`unknown_count`, `unknown_at`, an attempt's
 marker `attempt_by`, `by`): the snippet sets `state`, `suppressed`,
@@ -239,9 +241,11 @@ waits for the deploy that knows it, then is redriven.
 **The first deploy of the mail-jobs queue** (staging only; production has
 no vaults). The order is: deploy with the worker's event source off,
 migrate, check the worker's role, then enable the worker. **Suppress no
-vault warning email by hand ("Suppressing a vault warning email") until the
-migration (step 2) has run:** the migration settles an owed entry it finds
-already suppressed without queueing a message, so that suppression is never
+vault warning email by hand ("Suppressing a vault warning email") until step
+2 has run with `--apply` and come out clean** (a dry run or a partial run
+does not count): an alarm with an old outcome (a `vault-alarm-sent#` record,
+or its owed entry's own `done`) and a record suppressed by hand is settled
+without a message, so neither the suppression nor the old outcome is
 audited. Every `cdk` command here takes the
 staging context and profile: `-c stage=staging --profile vault-staging`
 (the stage defaults to production, which has no such stacks). 1. `cdk
