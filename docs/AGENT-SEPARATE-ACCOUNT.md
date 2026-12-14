@@ -15,10 +15,14 @@ changelog:
     runners' passwords: how the installer hands them to the service
     (the elevated `runners` operation), how the service keeps them
     (sealed under its DPAPI, one generation, replaced together), and
-    how it tries them (once each, after a durable attempt mark, never
-    again once refused or left unanswered, so no lockout by the
-    service; a refused slot waits for a new pair and the service's next
-    start). §3 and §4: the elevated administrator's operations listed
+    how it tries them (every logon, at start and at each run, after a
+    durable attempt mark; a password refused as wrong or for an unknown
+    reason, or whose answer is lost, is not tried again in that
+    generation, so no lockout by the service; a success or a refusal
+    that does not last clears the mark; a refused slot waits for a new
+    pair and the service's next start). §6 "Outputs": the mount point
+    at `work\out` is measured, and the stub writes to the request's
+    output folder as AGENT-PLAN A3.8b says. §3 and §4: the elevated administrator's operations listed
     as built (also the live query and `runners`), with `pair` and
     `forget` narrowed on Windows as AGENT-PLAN A5.5 says. AGENT-PLAN
     0.1.31.
@@ -2206,14 +2210,15 @@ alone. The open
   as one generation, in one durable write, in a folder only SYSTEM and
   the service reach (`runners\` in its state folder): a new pair
   replaces both, never one without the other, and is never shown or
-  logged. Each password of a generation is tried at most once by a
-  batch logon, at the service's start or at a run, and only after an
-  attempt mark for that slot and generation is written durably: a
-  password marked refused, or whose attempt mark was left (a crash), is
-  not tried again in that generation, so the service never walks a
-  runner into its lockout. A wrong password, or any logon error the
-  service does not know, marks its slot refused; a runner locked out,
-  disabled or expired keeps its slot out of use for that start only. A
+  logged. Every logon with a stored password, at the service's start
+  and at each run, is made only after its attempt mark for that slot
+  and generation is written durably. Once a logon is refused as wrong
+  or for a reason the service does not know, or its answer is lost (a
+  crash leaves the mark), that password is not tried again in that
+  generation, so the service never walks a runner into its lockout. A
+  success, or a refusal that does not last (locked out, disabled,
+  expired), clears the mark; such a refusal keeps the slot out of use
+  for that start only. A
   new pair takes effect at the service's next start: storing one does
   not by itself put a refused slot of the running service back in use. A
   process that guesses a password can lock a runner, a denial of
@@ -2426,8 +2431,8 @@ processes include the agent, which may use the tools anyway. What the
 channel must stop is any other user reaching the tools, and anyone
 standing in for either end. (0.1.2, the lead's call of 2026-11-21) An
 elevated administrator, or root, is also admitted, only for `pair`,
-`forget`, `status`, (0.1.11) the live query and `runners`, never for
-tools (`share`, when it comes, is one of them): on Windows by the client's
+`forget`, `status`, (0.1.11) the live query and `runners` (and
+`share`, when it comes), never for tools: on Windows by the client's
 token (the Administrators group enabled, high integrity or above,
 System included), on Linux and macOS by peer uid 0. The service refuses
 `pair` and `forget` from the member's normal process (`status` needs no
@@ -2713,8 +2718,10 @@ cannot read the member's files**. This is the main cost.
         <names> (… not a plain file …)"; no new text. Otherwise it
         keeps that handle and opens every output entry relative to it
         (`NtCreateFile` with `RootDirectory` set to that handle),
-        so the reparse check and the reads hit the same folder. Design,
-        from Windows' semantics, not measured; an A3.10d test.
+        so the reparse check and the reads hit the same folder.
+        (0.1.11) Measured by vettid/vettid-agent#103 in CI: a runner can
+        make `work\out` a mount point with `FILE_WRITE_DATA` on it
+        alone, and every named output is then reported `link`.
       - It accepts only regular files owned by the slot's runner, with a
         link count of 1, opened with `O_NOFOLLOW`, never a reparse point
         or a symbolic link. A run can't link an output to the
@@ -2727,8 +2734,10 @@ cannot read the member's files**. This is the main cost.
         dot with trailing spaces dropped).
       - Caps: at most 16 files, 16 MiB each, 64 MiB in all; past them, the
         rest is dropped, and the answer says so.
-    - **Writing them**: the stub writes into the folder the member chose
-      for that item (in the binding). It creates each file new
+    - **Writing them**: the stub writes into the request's output
+      folder, the string the vault checked against the binding, as
+      AGENT-PLAN A3.8b says (opened by handle; a link, or a final path
+      other than that string, is refused). It creates each file new
       (`O_CREAT|O_EXCL`, `CREATE_NEW`) and never overwrites; a name taken
       gets a numbered suffix. It never follows a link in the destination.
     - **Redaction**: output files would bypass the redaction of standard
