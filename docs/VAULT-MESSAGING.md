@@ -32,9 +32,9 @@ related:
 changelog:
   - 0.100.10: erratum, 2026-12-14, for the owner's approval; no new rule
     beyond the owner's decisions and what vettid-vault builds. §10.8: a `profile.update` that
-    fails to send leaves that connection owed one, sent at the end of a
-    later batch (vettid-vault#381). §11.4: `retry` also covers the
-    relay refusing the unlock's registration, and then carries the
+    fails to send leaves that connection owed one, sent at the end of that
+    batch and each one after (vettid-vault#381). §11.4: `retry` also covers the
+    relay refusing or not answering the unlock's registration, and then carries the
     relay's `retry_after`, which is not a PIN delay (vettid-vault#383).
     §10.4: `connection.invite.create` answers `ttl_not_allowed` or
     `relay_error`, and which is which (vettid-vault#384). §3.4.2 RK14 and
@@ -18720,9 +18720,8 @@ The **profile object** holds the extras' display name and photo. Sent by
   advertisement (below) marks none owed, though its successful send
   clears a mark. While the shared profile's core is incomplete, nothing
   is sent and the marks wait; a connection that is gone, or suspended
-  by §6.6's fork detection, loses its mark. A connection
-  that is gone, or suspended by §6.6's fork detection, is sent nothing,
-  and a change sent to every connection skips a suspended one. Its
+  by §6.6's fork detection, loses its mark and is sent nothing, and a
+  change sent to every connection skips a suspended one. Its
   `version` is a counter of the shared profile, distinct from the
   profile object's, +1 per change. The shared profile changes when:
   1. the display name, the photo, or an `@profile` item's tag, name,
@@ -32663,7 +32662,8 @@ check. A held vault may still be locked by any trigger of §12.3.
     still has are processed. An outstanding ID counts as handled once
     its `deposited_at` plus the relay's `message_ttl_seconds`
     (RELAY-PROTOCOL §6.1; T = 14 days where the relay reports none, as
-    RK14 does, and (0.100.10) at most 14 days, RK14) plus 90 s (the skew allowance above) has passed, since
+    RK14 does, and (0.100.10) at most 14 days, RK14, not yet built in
+    the vault) plus 90 s (the skew allowance above) has passed, since
     the relay may drop a message at its retention while the mailbox
     stays live. A completed drain stays complete, and a running S9 wait
     keeps its start.
