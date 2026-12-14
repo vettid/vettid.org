@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.9
-date: 2026-12-13
+version: 0.100.10
+date: 2026-12-14
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,14 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.10: erratum, 2026-12-14, for the owner's approval; no new rule
+    beyond what vettid-vault builds. §10.8: a `profile.update` that
+    fails to send leaves that connection owed one, sent at the end of a
+    later batch (vettid-vault#381). §11.4: `retry` also covers the
+    relay refusing the unlock's registration, and then carries the
+    relay's `retry_after`, which is not a PIN delay (vettid-vault#383).
+    §10.4: `connection.invite.create` answers `ttl_not_allowed` or
+    `relay_error`, and which is which (vettid-vault#384).
   - 0.100.9: erratum, 2026-12-13, for the owner's approval; no new rule
     beyond the owner's decision and what vettid-vault builds. §3.4.2 RK7:
     "accepted", for closing a pass, is a message that opened under the
@@ -15992,7 +16000,7 @@ device belongs to the unlock it ends.
 
 | Type | Request body | Response / event body |
 |---|---|---|
-| `connection.invite.create` (app) | `{ttl_seconds: 600 \| 3600 \| 86400 \| 604800}` | `{invite_id, link, exp, remote}` |
+| `connection.invite.create` (app) | `{ttl_seconds: 600 \| 3600 \| 86400 \| 604800}` | `{invite_id, link, exp, remote}`. (0.100.10) `ttl_not_allowed` when `ttl_seconds` is not one of these or is above the relay's limits the vault holds (§6.4); `relay_error` when the relay refuses or does not answer the claim upload, or the invitation cannot be made locally; neither carries a message, and the vault keeps no invitation |
 | `connection.invite.list` | `{}` | `{invites: [{invite_id, exp, remote}]}` |
 | `connection.invite.cancel` | `{invite_id}` | `{}` |
 | `connection.invite.accept` (app) | `{link}` (the bare payload, §6.4) | `{connection_id, state: "waiting", remote, exp, name?, peer_kind?}`: an outgoing request (§6.4); the SAS and the peer's `ik` follow in `connection.request.outgoing` once the handshake has run (0.10.3, 0.83.7; the answer carries no `ik`, since nothing has been checked against it yet); `name` is the bundle's `hint.name`; `peer_kind` (0.69.0) is `"service"` when the bundle declared it, else absent (§6.4 "Service connections"). `exists` with body `{connection_id}` for a vault already connected or requested; `blocked`, `limit`, `claim_unavailable`, `bad_request`, `accept_failed`; `internal` from a vault without the account's names (§10.8, 0.19.0) |
@@ -18686,7 +18694,14 @@ The **profile object** holds the extras' display name and photo. Sent by
 - **When it is sent.** After a change of the profile object,
   `sync.event{kind: "profile.changed"}`. The vault sends `profile.update`
   to the peer when a connection becomes active (§9.3) and, whenever the
-  shared profile changes, to every active connection (§9.3); its
+  shared profile changes, to every active connection (§9.3). (0.100.10)
+  A send that fails leaves that connection owed an update: at the end of
+  each later batch (§12.2) the vault sends every owed connection the
+  shared profile as it is then (reduced for a service), in that
+  connection's current epoch (after an `ik` rotation, only under the
+  order below), and one whose send fails again stays owed. A connection
+  that is gone, or suspended by §6.6's fork detection, is sent nothing,
+  and a change sent to every connection skips a suspended one. Its
   `version` is a counter of the shared profile, distinct from the
   profile object's, +1 per change. The shared profile changes when:
   1. the display name, the photo, or an `@profile` item's tag, name,
@@ -25458,7 +25473,14 @@ than that of the latest successful unlock result it received.
 On `state_rollback`, the app MUST warn the user that the vault's stored state
 is older than state this device has already seen (§13.2). `release_key`
 means the running release's own sealing key failed its check (§11.10.7);
-`retry` covers state write conflicts (§11.9) and KMS or store failures.
+`retry` covers state write conflicts (§11.9) and KMS or store failures,
+and (0.100.10) the relay refusing the unlock's registration: when it
+answered 429 or a 5xx with a `retry_after`, the result's `retry_after`
+is that wait, taken as §12.2 says (at most 3,600 s); with any other
+refusal, no answer, or no positive value, it is 0. That wait is not a
+PIN delay: the vault does not enforce it, it does not count against
+the PIN, and an app paces only its own automatic retries by it, never
+the member's own.
 
 When no unlock key in the header matches `device_ik`, the signature does
 not verify, or the release holds no header for `vault_id`, there is no key
