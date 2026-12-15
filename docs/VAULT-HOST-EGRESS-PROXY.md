@@ -1,7 +1,7 @@
 ---
 title: VAULT-HOST-EGRESS-PROXY
 status: draft (design note for the owner's review; nothing is built)
-version: 0.3.1
+version: 0.3.2
 date: 2026-12-15
 owner: Al Liebl (Mesmer)
 related:
@@ -13,6 +13,7 @@ related:
   - vettid.org lib/vault/egress.ts, lib/stacks/vault-host-stack.ts, lib/stacks/vault-release-stack.ts, lib/stacks/vault-stack.ts, lib/stacks/relay-stack.ts (RELAY_WAF_RATE_LIMIT), lib/config.ts (VAULT_ROLE_NAMES)
   - vettid-vault parent/config.go (DefaultAllow), parent/forwarder.go, parent/aws.go, deploy/host/
 changelog:
+  - 0.3.2: the rechecks of 0.3.1 (GC #28478 and the Opus report)
   - 0.3.1: the rechecks of 0.3.0 (GC #28474, #28475 and the Opus and Fable
     reports)
   - 0.3.0: the rechecks of 0.2.0 (GC #28469, #28470 and the Opus and Fable
@@ -351,29 +352,38 @@ drops it), loaded by a unit that HAProxy `Requires`:
   **`iifname`, a string**, not `iif`, because the ENI attaches after boot.
   HAProxy binds **0.0.0.0:8443** for the same reason.
 - **input:** policy drop; `ct state established,related accept`; accept
-  tcp 8443 on that interface from the host subnets only; loopback.
+  tcp 8443 on that interface from the host subnets only (and, **for the
+  pre-flip canary test only**, from the canary subnet's exact CIDR, removed
+  after cutover, §10); loopback.
 - **output:** policy drop, in exactly this order:
   1. `ct state established,related accept`
-  2. loopback accept
-  3. **the narrow DNS accept**, before the private-range drop: UDP and TCP
-     to 10.45.0.2 (this VPC's resolver) port 53, for `haproxy`, `root` and
-     the agent's user
-  4. `meta skuid haproxy ct state new ip daddr @private drop`, where
+  2. **DNS and time, keyed on the destination for every user**: UDP and
+     TCP to 10.45.0.2 (this VPC's resolver) port 53, and UDP to
+     169.254.169.123 port 123. On Amazon Linux 2023 the daemons run as
+     other users (`systemd-resolved` forwards as `systemd-resolve`,
+     `chronyd` as `chrony`), so a rule keyed on `haproxy`, `root` and the
+     agent would miss them. `haproxy` keeps its own explicit DNS rule as
+     well. The daemon users are **verified on the baked image**.
+  3. `meta skuid haproxy ct state new ip daddr @private drop`, where
      `@private` is 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
-     169.254.0.0/16 (so link-local, IMDS included, stays denied to
+     169.254.0.0/16 (link-local, IMDS included, stays denied to
      `haproxy`), 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15,
-     224.0.0.0/4 and 240.0.0.0/4
+     224.0.0.0/4 and 240.0.0.0/4. **It sits above the loopback accept**, so
+     `haproxy` cannot reach 127/8 either.
+  4. loopback accept (for the other users)
   5. `meta skuid haproxy tcp dport 443 accept`
   6. the agent's user to the `logs` and `monitoring` endpoint addresses
      (the host subnets) on tcp 443
-  7. for `root` and the agent's user: IMDS 169.254.169.254 tcp 80, and
-     Amazon Time Sync 169.254.169.123 udp 123
-  8. DHCP renewal (udp 67/68, on the interfaces' own addresses)
+  7. **IMDS** 169.254.169.254 tcp 80 for `root` and the agent's user only
+  8. DHCP renewal (udp 67/68): likely unneeded, since systemd-networkd
+     uses packet sockets that nftables' output hook does not see; **kept
+     if the baked image shows it is needed, otherwise dropped**
   9. everything else drops.
 
   Root needs IMDS because `ec2-net-utils` reads it to write the policy
   routing of the hot-plugged ENI, and the agent needs instance
   credentials from it. `haproxy` has neither.
+
 - **forward:** policy drop. An `ip6` drop-all.
 
 **Verified on the final rules** (staging): backend DNS resolves, and a
@@ -518,7 +528,15 @@ endpoints' groups admit 443 from the host group, **that
 the `logs` and `monitoring` endpoints' groups also admit the proxy group
 and no other endpoint does**, and that the **proxy subnets' route table
 has no gateway-endpoint routes** (the proxies resolve only their four
-names). A CloudTrail rule (the stack has them) raises an alert on any
+names). **The test is staged, or parameterized by a stage**, so the intermediate
+deploys pass without weakening the final assertion: before §10 step 6 the
+host launch templates and `mapPublicIpOnLaunch` are allowed to keep public
+IPs and the test says so explicitly; from step 6 the assertions above hold
+with no exception, and the test fails if the stage constant is left at
+"intermediate" after the final deploy. The route assertions apply from the
+flip on.
+
+A CloudTrail rule (the stack has them) raises an alert on any
 `CreateRoute`, `ReplaceRoute`, `DeleteRoute`, `AssociateRouteTable` or
 `CreateInternetGateway` in the vault accounts not made by the stack's
 deploy role.
@@ -592,8 +610,15 @@ hosts' path works. So:
 
 | Case | The launch completes when |
 |---|---|
-| The AZ's canary host is healthy (its heartbeat fresh) | the proxy-local checks pass **and** the canary host's expected HTTPS result succeeds on a probe made **after the attachment**; **both signals come from the same probe** (the proxy's record of that probe's connection and the canary's result, matched by the probe's id and the instance id). An accepted connection alone is **not** enough: a connection can be accepted and still fail upstream |
-| The canary host is itself unhealthy (heartbeat stale) | the proxy-local checks pass, and an alarm is raised that the independent check was not available |
+| The AZ's canary host is healthy (its heartbeat fresh) | the proxy-local checks pass **and** the canary host's expected HTTPS result succeeds on a probe made **after the attachment**; **both signals come from the same probe**: the canary logs the probe's **source port** and time, the proxy logs the connection's source address, port and time, and the two are matched on source port within a short time window, with the instance id. An accepted connection alone is **not** enough: a connection can be accepted and still fail upstream |
+| **Crash recovery only:** the canary host is itself unhealthy (heartbeat stale) | the proxy-local checks pass, and an alarm is raised that the independent check was not available |
+| **Crash recovery only:** the canary host is healthy but its target fails **through the other AZ too** (an upstream outage, not this proxy) | treated as upstream: the proxy-local gate, with an alarm |
+
+**The local-only fallback is scoped to crash recovery, and it is a
+trade-off:** after a crash an AZ with no proxy has no relay path at all, so
+a launch completes on the local checks rather than leaving the AZ without
+one, accepting that the client path was not independently proved. **A
+planned handoff never uses it** (§8.4).
 
 - **The replacement gate** (when the proxy is replaced): only on
   - a **proxy-local failure** (the local checks fail, after
@@ -658,19 +683,28 @@ HAProxy starts at boot with **`net.ipv4.ip_nonlocal_bind=1`** (or
 accepted before the address is there. "ENI address present" is a **health
 check** (§8.2), not a start condition.
 
-Procedure, one AZ at a time, in a quiet hour:
+Procedure, one AZ at a time, in a quiet hour. **A planned handoff never
+uses the alarmed local-only fallback of §8.2**: it moves nothing without
+the independent proof, and if the proof is unavailable it restores the old
+holder.
 
-1. Raise the AZ's group to a temporary max and desired of 2; the new
+1. **Require a fresh canary heartbeat** for the AZ before anything moves.
+   If the canary host is not healthy, stop: the handoff does not start.
+2. Raise the AZ's group to a temporary max and desired of 2; the new
    instance boots from the new image.
-2. The **ENI-independent prechecks** run on the new instance first
+3. The **ENI-independent prechecks** run on the new instance first
    (process, listener, ruleset, `ip_forward`, root's IMDS, the telemetry
    path).
-3. The **explicit transfer**: the reconciler detaches the ENI from the old
+4. The **explicit transfer**: the reconciler detaches the ENI from the old
    instance and attaches it to the new one.
-4. The **post-attach checks** of §8.2 (the same-probe gate).
-5. If they fail, **roll back**: move the ENI back to the old holder, which
-   is still running.
-6. If they pass, remove the old instance **by id**
+5. The **post-attach checks** of §8.2 (the same-probe gate: the
+   independent canary probe through the replacement, matched on source
+   port and time).
+6. **If the checks fail, or the proof is unavailable** (the canary
+   heartbeat went stale, the probe times out), **restore the old holder**:
+   move the ENI back to it; it is still running.
+7. Only after a **successful independent probe through the replacement**,
+   remove the old instance **by id**
    (`TerminateInstanceInAutoScalingGroup` with
    `ShouldDecrementDesiredCapacity`) and return the group to 1.
 
@@ -765,14 +799,18 @@ test checks the final state.
 3. **The `logs` and `monitoring` interface endpoints with private DNS**,
    before the receipt check; then the staging proxy image, the persistent
    ENIs (with the EIPs), the proxies, the reconciler, the canary hosts and
-   their **own canary subnet and route table**, the new subnets, the log
+   their **own canary subnet and route table** (whose exact CIDR is added to
+   the proxy's ingress rules, in the security group and the nftables input
+   chain, for this test only), the new subnets, the log
    group and the alarms. **Telemetry receipt is verified** (§6.6), and the
    canary and the gates proved on the canary route (§8.2), before anything
    is armed. The hosts' route is unchanged.
 4. The other interface endpoints and policies (§4), and the gateway
    endpoints' principal condition. Test them with foreign keys and
    resources.
-5. The route flip (i). Verify; **repeat the check on the real host tables**.
+5. The route flip (i). Verify; **repeat the check from the real host
+   subnets on the real host tables**, then remove the canary subnet's
+   ingress rule.
 6. After the per-AZ host-path check passes: the template and subnet
    public-IP changes, and the fresh-launch verification (above).
 7. The role Deny (§5.1). Verify, in pairs.
@@ -870,19 +908,32 @@ SNI filtering limits **names, not tenants.** After b+:
   AWS quota for a queue policy is documented as **8,192 bytes**; the real
   limit is the one AWS enforces, to be confirmed against AWS's current
   documentation when the card is written (this note did not fetch it).
-  Either way it is room for data, so the risk stands. Fixes:
+  Either way it is room for data, so the risk stands. (Separately, and not
+  this note's to fix: a parent that accepts 20,480 bytes likely exceeds the
+  quota, so a long policy fails at SQS; a note for vettid-vault.) Fixes:
   1. **A resource control policy (RCP)** on the vault accounts, denying
-     SQS, S3 and KMS access to principals outside a named boundary with
-     `aws:PrincipalOrgID`, **with the `aws:PrincipalIsAWSService`
-     exemption** (AWS services act on these resources without an org
-     principal). **The boundary must be chosen explicitly**:
-     `aws:PrincipalOrgID` admits every account in the organization,
-     sibling accounts included. The options are the whole organization (the
-     simple key), or this account or the two vault accounts (by
-     `aws:PrincipalAccount`, or `aws:PrincipalOrgPaths`). Recommendation:
-     the vault accounts, since no other account has a reason to touch
-     these resources. An organization change in the management account: an
-     owner question (§14).
+     SQS, S3 and KMS access to principals outside a named boundary, **with
+     the `aws:PrincipalIsAWSService` exemption** (AWS services act on these
+     resources without an org principal). **The boundary is not "the vault
+     accounts alone"**: that would break production. The control-queue
+     policy (`vaultControlQueuePolicy` in `lib/vault/access.ts`) admits
+     `sqs:SendMessage` from `vault.apiAccount`, the member API's account;
+     in prod that is 449757308783, a different account from the vault
+     account 369484479783 (in staging both are 347272280361), and the table
+     and stream resource policies (`VAULT_API_ACCESS` consumers) name the
+     same account. The boundary is therefore **derived from
+     `access.ts` and the configuration**: each channel's vault account,
+     plus its `apiAccount`, plus any principal from another account that a
+     key policy or a bucket policy names. **A test holds the boundary to the
+     generated policies**: it reads every resource policy the stacks
+     produce (queue, tables, stream, key and bucket policies), collects
+     every account id other than the vault account, and fails if one is
+     not in the boundary. The key is `aws:PrincipalAccount` (or
+     `aws:PrincipalOrgPaths` for the right branch); `aws:PrincipalOrgID`
+     alone would also admit sibling accounts and is the wide fallback.
+     Recommendation: the derived list (vault account, its API account, and
+     what the test finds). An organization change in the management
+     account: an owner question (§14).
   2. **Move queue-policy setting off the host role** (*a proposed change*:
      the scaler or the stack creates the queues, and the parent only uses
      them): a vettid-vault and stack change, with its own review.
@@ -931,8 +982,11 @@ endpoints to write into someone else's account.
    (recommended)?
 4. **A resource control policy (§12)** on the vault accounts denying SQS,
    S3 and KMS to principals outside a boundary, with the
-   `aws:PrincipalIsAWSService` exemption? The boundary: the whole
-   organization, or the vault accounts (recommended). It is an
+   `aws:PrincipalIsAWSService` exemption? The boundary is **not** the vault
+   accounts alone (prod's member API account 449757308783 sends to the
+   control queues): it is the list derived from `access.ts`, vault account
+   plus its API account plus whatever the policies name, held by a test
+   (recommended), or the whole organization (wider). It is an
    organization-level change. If not, which of the other two fixes?
 5. **`ssmmessages` and `ec2messages` (§4):** if the foreign-activation test
    shows they do not enforce the account, take them off the hosts (no Run
