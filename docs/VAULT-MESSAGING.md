@@ -10334,9 +10334,12 @@ From the deadline until a successful check, while the hold is on
 (§3.6.7), the vault is **held**. Held
 is not locked (§12.1): the DEK, the relay key and every session stay in
 memory. The vault compares the time with the deadline whenever it
-handles a request, at every collect cycle and, while collects are
-refused, at every housekeeping round (§12.2, about 25 s apart; see §12.2
-for a round that overruns) (0.100.13, as built, vettid/vettid-vault#389), so no owner request is served after the deadline. A locked vault
+handles a request, so no owner request is served after the deadline,
+whatever the timing of collects and rounds. It also compares at every
+collect cycle and, while collects are refused, at every housekeeping
+round (§12.2; (0.100.13, as built, vettid/vettid-vault#389) about 25 s
+apart, longer only after a round or batch that overran); only the held
+state's change, its notices and the expiries follow that timing. A locked vault
 does nothing; one that unlocks past its deadline is held from the unlock
 on.
 
@@ -20093,9 +20096,10 @@ what a device does while both kinds of vault exist.
 itself.
 
 - At the first housekeeping at or after a `ringing` call's `exp`, and no
-  later than 30 s after it (housekeeping runs with every collect, at
+  later than about 25 s after it (housekeeping runs with every collect, at
   least every 25 s, §12.2; (0.100.13, as built, vettid/vettid-vault#389)
-  also in a housekeeping round while collects fail), the vault sets the call `ended` with reason
+  also in a housekeeping round while collects fail; later only after a
+  round or batch that overran, §12.2), the vault sets the call `ended` with reason
   `timeout` and sends its owner devices `call.end{timeout}`.
 - For an **outgoing** call it also sends the peer vault
   `call.end{timeout}` (an S10 peer records its missed call from it; a C2
