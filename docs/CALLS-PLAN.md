@@ -201,9 +201,12 @@ changelog:
     message text" acts as Names for a call, and names kept off the lock
     screen. No decision (D1–D26) changes
   - 0.1.19 (2026-12-15): editorial, from VAULT-MESSAGING 0.100.13
-    (vettid-vault#389). §12.10 step 4: a ringing call ends at the first
-    housekeeping at or after `exp`, about 25 s later in production, with
-    no fixed upper bound, not "within 30 s". No decision changes
+    (vettid-vault#389). §13.4 exit test, step 4: a ringing call ends at
+    the first housekeeping at or after `exp`; the pass is "within 30 s
+    after `exp`" while collects return normally (housekeeping about every
+    25 s), and during a relay outage the first housekeeping after `exp`.
+    V2's "at least every 25 s" is marked as the original assumption. No
+    decision changes
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -500,7 +503,7 @@ $30 a month, with a billing alarm.
 | # | Change | Why (found by reading the code) |
 |---|---|---|
 | V1 | Wire an ICE issuer that fetches credentials from the calling service (§5.1); `calls_url` constant | `release.go:102` passes none; `Coturn` assumes a secret in the vault |
-| V2 | End a ringing call at its `exp` from housekeeping: `timeout`, `call.end` to the devices, a missed call for incoming | No timer exists; housekeeping runs with every collect, at least every 25 s |
+| V2 | End a ringing call at its `exp` from housekeeping: `timeout`, `call.end` to the devices, a missed call for incoming | No timer exists; housekeeping runs with every collect, at least every 25 s (the original assumption; revised in 0.1.19: about every 25 s, with no fixed upper bound, §13.4 step 4, VAULT-MESSAGING §12.2) |
 | V3 | A liveness rule for active calls: the call's device sends a keep-alive (proposal: every 30 s; the call ends after 90 s of silence), and an app that restarts ends its stale call | Today a dead device leaves the vault busy for up to 12 h |
 | V4 | A push wake for `call.offer` to the app, exempt from the 5 s debounce and counted separately from the hourly cap. *0.1.4:* specified in VAULT-MESSAGING 0.38.0 §14.2 (trigger 5, the call wake), wording approved 2026-10-17 | `wakeClass` wakes only for feed items, `vault.held` and the alarm |
 | V5 | Per-connection call permission, a limit on unanswered calls, missed calls merged per connection (§3) | No call-specific limit exists |
@@ -1242,7 +1245,7 @@ are written into this plan.
 | 1 | Call, ring-back, answer, talk for 2 minutes, hang up; in both directions | Both hear each other; both vaults record `call.ended`; each phone's diagnostics say direct or relayed and which address family |
 | 2 | Decline; busy (a third call during a call); no answer | The endings of §2; a missed call where §2 says so |
 | 3 | Time from tap to ring, 20 calls | Recorded (§6.2 reasons that under 2 s is achievable; C1 measures the same on one network) |
-| 4 | **No answer with the caller's app killed** right after the tap | The callee stops ringing at `exp`; its vault records one missed call; both vaults show the call `ended` at the first housekeeping at or after `exp`, about 25 s later in production while collects return or are refused at once (no fixed upper bound; VAULT-MESSAGING 0.100.13 §10.10) |
+| 4 | **No answer with the caller's app killed** right after the tap | The callee stops ringing at `exp`; its vault records one missed call; both vaults show the call `ended` within 30 s after `exp` while collects return normally (housekeeping about every 25 s); during a relay outage the call ends at the first housekeeping after `exp` (VAULT-MESSAGING 0.100.13 §10.10, §12.2) |
 | 5 | **App killed mid-call**, on the caller's side, then on the callee's side | The surviving phone's vault shows the call `ended` **within 2 minutes** of the kill, and that phone can place a new call then. The killed phone's vault shows, when its app is next opened, reason `failed` and an `ended_at` within 2 minutes of the kill and before the restart (so the vault ended it, not the app's sweep) |
 | 6 | **Glare:** both members tap Call within a second, 5 times | Each time exactly one call connects, with audio both ways, and no missed call remains on either phone |
 | 7 | **Forced relay** (the debug switch) on one phone | The call connects through `turn.staging.vettid.org`; audio both ways; the server's `allocations` counter moves; no address or username appears in any log group |

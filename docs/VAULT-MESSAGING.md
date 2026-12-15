@@ -20107,14 +20107,14 @@ what a device does while both kinds of vault exist.
 **Ring timer (C2; CALLS-PLAN V2).** A vault ends an unanswered call
 itself.
 
-- At the first housekeeping at or after a `ringing` call's `exp`, and
-  about 25 s after it in production (housekeeping runs with every
-  collect, about every 25 s, §12.2; (0.100.13, as built,
-  vettid/vettid-vault#389) also in a housekeeping round while collects
-  fail or are refused; later after a round or batch that overran or while
-  a collect is in flight, with no fixed upper bound, §12.2; the timer
-  fires at the first housekeeping at or after `exp`), the vault sets the call `ended` with reason
-  `timeout` and sends its owner devices `call.end{timeout}`.
+- At the first housekeeping at or after a `ringing` call's `exp`
+  (housekeeping runs with every collect, about every 25 s in production,
+  §12.2; (0.100.13, as built, vettid/vettid-vault#389) also in a
+  housekeeping round while collects fail or are refused; the gap is
+  longer after a round or batch that overran or while a collect is in
+  flight, with no fixed upper bound, §12.2), the vault sets the call
+  `ended` with reason `timeout` and sends its owner devices
+  `call.end{timeout}`.
 - For an **outgoing** call it also sends the peer vault
   `call.end{timeout}` (an S10 peer records its missed call from it; a C2
   peer has ended the call itself and ignores it).
@@ -32644,16 +32644,21 @@ check. A held vault may still be locked by any trigger of §12.3.
     only the next poll tells the vault that its mailbox is back or its
     clock right.
 - (0.100.13, as built, vettid/vettid-vault#389) **Housekeeping rounds
-  while collects fail or are refused.** Rounds run only in the wait after
-  a failed Step (a 429 or 5xx with a `retry_after` of up to an hour
-  included), a housekeeping round being a batch with no messages. A round
+  while collects fail or are refused.** Run schedules these additional
+  rounds during the wait after a failed Step (a 429 or 5xx with a
+  `retry_after` of up to an hour included), a housekeeping round being a
+  batch with no messages. (With an empty collect set, the idle
+  collector's own batches still run housekeeping through Step.) A round
   is due one idle round (25 s in production) after the start of the
   latest batch or round; an overdue round runs once. A round that overran
   its interval is followed by half an interval after its end, but that
   pause applies only within one wait: after the wait ends, the next failed
-  collect's wait runs an overdue round at once. No round starts at or
-  after the end of the relay's `retry_after`, but one already running
-  finishes first. The first round is one idle round after the unlock.
+  collect's wait runs an overdue round at once. When the computed retry
+  wait has elapsed (the relay's `retry_after`, capped, plus jitter), the
+  next poll takes priority; a round already running finishes first. The
+  unlock's startup tick sets the first due time, one interval after the
+  unlock; a real batch resets it, and a poll in flight can pass it, so
+  it is not a guarantee that a round runs then.
   - **What a round runs.** What a batch's start and end run: the owner
     check's tick and hold, the held answers' release and notices,
     expiries, the features' clock work (the ring timer, the vote
@@ -32662,8 +32667,8 @@ check. A held vault may still be locked by any trigger of §12.3.
     (`relayKeyStep`), the flush and the outbox; it also finishes a pending
     lock or delete.
   - **Its bound.** A non-deletion round's context is bounded at 60 s; work
-    that uses a background context (`recoveryHousekeeping`, lock
-    acquisition) is outside that bound, and a pending deletion uses its own
+    that uses a background context (`recoveryHousekeeping`, waiting for
+    the manager's mutex) is outside that bound, and a pending deletion uses its own
     budgets.
   - **No fixed upper bound on the gap.** A collect in flight runs no round:
     up to the 75 s request timeout, plus the relay client's own retries and
@@ -32687,7 +32692,9 @@ check. A held vault may still be locked by any trigger of §12.3.
     - the stream switch: the live collector only (a round's idle collector
       is never it);
     - the hand-off: from Step only;
-    - RK14: step 1's `last_msg_id` needs messages; RK14's timed ticks do
+    - RK14: step 1's `last_msg_id` advances only with given messages
+      (`noteCollected`); step 1's timed stop (`stopOldCollects`, with
+      rotation on), the hold's limit (`rk14Ticks`) and steps 2–5's ticks
       run in rounds.
 - **Batches.** Each vault handles one batch at a time (§8.3).
 - **TLS.** The enclave terminates TLS to the relay, to AWS KMS
