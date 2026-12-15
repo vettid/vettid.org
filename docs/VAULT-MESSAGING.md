@@ -32657,7 +32657,7 @@ check. A held vault may still be locked by any trigger of §12.3.
   wait has elapsed (the relay's `retry_after`, capped, plus jitter), the
   next poll takes priority; a round already running finishes first. The
   unlock's startup tick sets the first due time, one interval after the
-  unlock; a real batch resets it, and a poll in flight can pass it, so
+  unlock; any batch or round resets it, and a poll in flight can pass it, so
   it is not a guarantee that a round runs then.
   - **What a round runs.** What a batch's start and end run: the owner
     check's tick and hold, the held answers' release and notices,
@@ -32667,8 +32667,8 @@ check. A held vault may still be locked by any trigger of §12.3.
     (`relayKeyStep`), the flush and the outbox; it also finishes a pending
     lock or delete.
   - **Its bound.** A non-deletion round's context is bounded at 60 s; work
-    that uses a background context (`recoveryHousekeeping`, waiting for
-    the manager's mutex) is outside that bound, and a pending deletion uses its own
+    that uses a background context (`recoveryHousekeeping`) and waiting
+    for the manager's mutex are outside that bound, and a pending deletion uses its own
     budgets.
   - **No fixed upper bound on the gap.** A collect in flight runs no round:
     up to the 75 s request timeout, plus the relay client's own retries and
