@@ -2354,7 +2354,8 @@ out:
    stage's own push gateway) plus the AWS endpoints the parent and
    agents use (SQS, DynamoDB, S3, SSM, SSM messages, EC2 messages,
    CloudWatch Logs and metrics, Auto Scaling); block everything else. It
-   limits **names**, not IP literals: **today the route to any IPv4
+   limits a compromised parent too, including DNS tunnelling, but it limits
+   **names**, not IP literals: **today the route to any IPv4
    address on port 443 is open** (the hosts are in public subnets with
    public IPs), so a compromised parent can send what it holds to an
    address it chooses. *(Planned, 0.1.39: after the rollout of
@@ -2362,11 +2363,10 @@ out:
    egress proxy and the route closes that path; see "Planned: the hosts'
    egress" below.)*
 4. Security group: no inbound; outbound TCP 443 to any IPv4 address (plus
-   DNS to the resolver). **A security group rule matches a packet's
-   destination, not its next hop, so it cannot name what the proxy
-   admits: the group stays at 443 to any address by design, and the route,
-   with no public IP, is what bounds the destination.** VPC Flow Logs for
-   audit (7–30 days).
+   DNS to the resolver). VPC Flow Logs for audit (7–30 days). *(Planned,
+   0.1.39: after the rollout the group stays at 443 to any address by
+   design, because a rule matches a packet's destination, not its next
+   hop; the route, with no public IP, bounds the destination.)*
 
 (0.1.28, release R) The recovery counter bucket's virtual-hosted name
 (`vettid-org-vault-recovery-<account>.s3.us-east-1.amazonaws.com`) is
@@ -2382,7 +2382,8 @@ carries the parent that admits it (C4).
 interface endpoint with private DNS serves the same name and an Amazon
 certificate, so the enclave's pinned roots accept it, and TLS still ends in
 the enclave. It costs about $15/month for the 2 AZs. **With an endpoint
-policy that limits the destination account it does add security**, and it
+policy that limits both the calling and the destination account it does
+add security**, and it
 does so **without touching the key policy**: the key policy may not carry
 `aws:SourceVpce` (check 7 refuses other conditions), and an endpoint
 policy is a different document, so check 7 is unaffected. Without the
@@ -2403,11 +2404,15 @@ path stays.) S3 and DynamoDB use the free gateway endpoints. No NAT.
   API the hosts use goes to an **interface endpoint with private DNS and an
   endpoint policy that limits it to this account**
   (`aws:PrincipalAccount`, and `aws:ResourceAccount` where the service
-  evaluates it); the S3 and DynamoDB gateway endpoints' policies gain the
+  evaluates it); **if the foreign-activation test shows `ssmmessages` and
+  `ec2messages` do not enforce the account, they come off the hosts (no
+  Run Command on hosts; owner decision 5, GC #28483)**; the S3 and
+  DynamoDB gateway endpoints' policies gain the
   same **principal condition** (today they limit `aws:ResourceAccount`
   only). The **host role carries an explicit Deny** unless the request comes
   from the host VPC (`aws:SourceVpc`), so a stolen credential works nowhere
-  else. The Deny is on the role, not the release key policies (check 7).
+  else, **except any action-specific carve-out recorded in the residual**.
+  The Deny is on the role, not the release key policies (check 7).
 - **Control 3 and 4, as above.** The hosts keep public IPs through the
   cutover and lose them after a per-AZ check; the CDK test asserts the host
   route tables are exactly `local`, the two gateway prefix lists and the
@@ -2424,8 +2429,8 @@ path stays.) S3 and DynamoDB use the free gateway endpoints. No NAT.
   policy names, held to the generated policies by a test.
 - **The residual, plainly.** SNI filtering limits **names, not tenants**.
   `android.googleapis.com` is a Google front end and may serve other Google
-  services behind the same name (a VettID mirror of the status list is the
-  fix); the relay and the push gateway accept any VettID account, so a
+  services behind the same name (a VettID mirror of the status list is
+  decided, planned as a card); the relay and the push gateway accept any VettID account, so a
   compromised parent has a full-rate channel to anyone with a VettID
   account; calls is low; HTTP/2 connection coalescing cannot be seen without
   termination, and ECH and shared fronts are accepted by the owner and
@@ -2434,8 +2439,9 @@ path stays.) S3 and DynamoDB use the free gateway endpoints. No NAT.
   credentials or the account's data to a server not on the list, and using
   the shared AWS endpoints to write into another account.
 - **Order.** The relay's and the push gateway's per-address limits change
-  first (they are sized per host and an AZ's hosts will share two
-  addresses; a relay card with its own erratum). The rest follows
+  first (they are sized per host and an AZ's hosts will share one
+  address: two per account, four at the relay, since staging uses the
+  production relay; a relay card with its own erratum). The rest follows
   VAULT-HOST-EGRESS-PROXY §10.
 
 *As built (W6).* The allowlist is `lib/vault/egress.ts` (snapshot-tested):

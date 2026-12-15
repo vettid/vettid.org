@@ -5,7 +5,7 @@ version: 0.4.0
 date: 2026-12-15
 owner: Al Liebl (Mesmer)
 related:
-  - VAULT-RELEASES.md (0.1.38) §8.4 (network and egress; control 3, control 4; KMS paragraph), check 7 (key policy conditions)
+  - VAULT-RELEASES.md (0.1.39) §8.4 (network and egress; control 3, control 4; KMS paragraph), check 7 (key policy conditions)
   - VAULT-HOST-PROTOCOL.md §8 (egress connections), §11 (trust)
   - VAULT-EGRESS-PLAN.md (0.3.2, draft) §5.2 (E6: the egress gateway)
   - RELAY-PROTOCOL.md §7.2 (rate limiting: limits 1, 3, 5, 8, 9, 11, 12); PUSH-GATEWAY.md §8 (per source address)
@@ -961,7 +961,7 @@ endpoints to write into someone else's account.
   group keeps 443 to any address and the route is what bounds it); the KMS
   paragraph rewritten (an endpoint policy limits the destination account
   without a key-policy condition, so check 7 is untouched; about $15 a
-  month for KMS alone); the "As built" paragraph gets the proxy, the
+  month for KMS alone); the "As built" paragraph gets, when built, the proxy, the
   endpoints, the log group and the alarms. The residual (§12) goes in as
   written.
 - **RELAY-PROTOCOL §7.2** (erratum, own card): the configured list of the
@@ -1000,8 +1000,9 @@ with the answer.
 7. **Proxy size (§6.4):** **Decided: t4g.small in standard mode** to start,
    c7g.medium if the byte rate needs it.
 8. **Logs (§6.7):** one new log group, nothing existing changes.
-   **Decided as proposed.** The reporting server's reads are still checked
-   in step 0 before any existing log changes.
+   A factual question, recorded as: **the owner flagged no reports-server
+   reads in the vault accounts (GC #28483); confirm in step 0** before any
+   existing log changes.
 9. **The Google status list (§12):** **Decided: mirror it under a VettID
    name**, whatever the test shows.
 10. **Cutover window (§10):** **Decided: a quiet hour in prod,
