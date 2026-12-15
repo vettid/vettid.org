@@ -15,7 +15,10 @@ changelog:
     §3's hold on scheduled tasks is now ended by `install --upgrade`,
     and only when the service stores the new pair and its own check of
     both top folders passes (the lead's call b1, GC #27976); an upgrade
-    gives both runners a new password every time (a1).
+    gives both runners a new password every time (a1). The Upgrade
+    bullet is edited too ("not on Windows": the service is stopped after
+    the hand-over), and the 0.1.11 note on the installer's hand-over now
+    says plain install and upgrade have shipped.
   - 0.1.13: 2026-12-15, erratum with AGENT-PLAN 0.1.35, from what
     vettid/vettid-agent#113 (the Windows uninstaller) built: the state
     is deleted by the service's forget; uninstall overwrites the state
@@ -2249,7 +2252,7 @@ alone. The open
   denial cannot be checked that way). Their passwords are random, meet
   the local complexity policy (`install` checks it) and never expire.
   (0.1.11, as vettid/vettid-agent#100 built the operation and the
-  service's side; the installer's call comes with A5.5) The installer
+  service's side; plain install and upgrade have shipped, A5.5 parts 4 and 7) The installer
   hands both passwords to the running service by the elevated
   `runners` operation (an administrator only; its answer holds no
   password). The service seals each under its own DPAPI and keeps both
@@ -2458,7 +2461,7 @@ alone. The open
   (root-owned) on Linux, `/Library` on macOS. The installer checks every
   folder up the path, as the `--run-path` rule does.
 - **Upgrade** replaces the program files (administrator-only folders)
-  and restarts the service; the state stays. (0.1.14, Windows, as built,
+  and restarts the service (not on Windows; see A5.5); the state stays. (0.1.14, Windows, as built,
   vettid/vettid-agent#114) The upgrade starts the new program once to
   confirm it runs, then stops the service again; the order, the hold on
   runs while it works and the outcomes are in AGENT-PLAN A5.5. The stub and the service
