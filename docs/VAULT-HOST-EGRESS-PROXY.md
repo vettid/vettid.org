@@ -1,7 +1,7 @@
 ---
 title: VAULT-HOST-EGRESS-PROXY
 status: accepted by the owner 2026-12-15 (GC #28483); nothing is built yet
-version: 0.4.0
+version: 0.4.1
 date: 2026-12-15
 owner: Al Liebl (Mesmer)
 related:
@@ -13,6 +13,10 @@ related:
   - vettid.org lib/vault/egress.ts, lib/stacks/vault-host-stack.ts, lib/stacks/vault-release-stack.ts, lib/stacks/vault-stack.ts, lib/stacks/relay-stack.ts (RELAY_WAF_RATE_LIMIT), lib/config.ts (VAULT_ROLE_NAMES)
   - vettid-vault parent/config.go (DefaultAllow), parent/forwarder.go, parent/aws.go, deploy/host/
 changelog:
+  - 0.4.1: text fixes from the review of vettid/vettid.org#767 (Opus, Fable, codex
+    GC #28509): the endpoint kinds, the interim Google destination, the
+    queue-policy reader, decision 8 as a factual question, the carve-out
+    qualifier; no change to the design
   - 0.4.0: accepted by the owner, 2026-12-15 (GC #28483): all ten decisions
     of §14 as recommended; no other change to the design. The build cards
     are #28485 to #28490; the VAULT-RELEASES §8.4 erratum is 0.1.39
@@ -108,7 +112,7 @@ default). These are link-local or VPC-local and keep working.
    The owner decided (decision 5) that SSM messaging comes off the hosts, with
    no Run Command, if account enforcement cannot be proved.
 3. The **host role has an explicit Deny** unless the request comes from the
-   host VPC (§5). A stolen credential works nowhere else.
+   host VPC (§5). A stolen credential works nowhere else, except any action-specific carve-out recorded in the residual (§5.1).
 4. The route, plus no public IP, is what closes the path (§7). The host
    security group stays open to TCP 443, for good.
 5. **Prerequisite:** the relay and the push gateway limit per source
