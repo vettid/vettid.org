@@ -1,15 +1,24 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.13
+version: 0.1.14
 date: 2026-12-15
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.35) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.36) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.14: 2026-12-15, erratum with AGENT-PLAN 0.1.36, from what
+    vettid/vettid-agent#114 (`install --upgrade`, A5.5 part 7) built:
+    §3's hold on scheduled tasks is now ended by `install --upgrade`,
+    and only when the service stores the new pair and its own check of
+    both top folders passes (the lead's call b1, GC #27976); an upgrade
+    gives both runners a new password every time (a1). The Upgrade
+    bullet is edited too ("not on Windows": the service is stopped after
+    the hand-over), and the 0.1.11 note on the installer's hand-over now
+    says plain install and upgrade have shipped.
   - 0.1.13: 2026-12-15, erratum with AGENT-PLAN 0.1.35, from what
     vettid/vettid-agent#113 (the Windows uninstaller) built: the state
     is deleted by the service's forget; uninstall overwrites the state
@@ -1178,9 +1187,13 @@ in this mode.
     repair restores it. (0.1.12) Only a missing entry is kept; a top
     folder that can't be read refuses that run only. The hold binds the
     running service at once; it lasts across a restart once its file is
-    written. Until
-    `install --upgrade` exists (A5.5 part 7), nothing clears the hold
-    but removing the pairing (`vettid-agent uninstall`, A5.5 part 6, 0.1.13) and
+    written. (0.1.14, as built, vettid/vettid-agent#114) `install --upgrade`
+    (A5.5 part 7) gives both runners a new password and hands the pair to
+    the service with `tasks_restored`; the service stores the pair, then
+    checks both run accounts' entries on both top folders itself, and ends
+    the hold only if that passes (it ends at the service's next start).
+    Without a pair in the request it clears nothing. The other way out is
+    removing the pairing (`vettid-agent uninstall`, A5.5 part 6, 0.1.13) and
     installing it again. Uninstall removes only that pairing's runners'
     entries, one by one (never a saved descriptor put back), before it
     deletes the accounts. (The probe restored a saved descriptor; that
@@ -2239,7 +2252,7 @@ alone. The open
   denial cannot be checked that way). Their passwords are random, meet
   the local complexity policy (`install` checks it) and never expire.
   (0.1.11, as vettid/vettid-agent#100 built the operation and the
-  service's side; the installer's call comes with A5.5) The installer
+  service's side; plain install and upgrade have shipped, A5.5 parts 4 and 7) The installer
   hands both passwords to the running service by the elevated
   `runners` operation (an administrator only; its answer holds no
   password). The service seals each under its own DPAPI and keeps both
@@ -2448,7 +2461,10 @@ alone. The open
   (root-owned) on Linux, `/Library` on macOS. The installer checks every
   folder up the path, as the `--run-path` rule does.
 - **Upgrade** replaces the program files (administrator-only folders)
-  and restarts the service; the state stays. The stub and the service
+  and restarts the service (not on Windows; see A5.5); the state stays. (0.1.14, Windows, as built,
+  vettid/vettid-agent#114) The upgrade starts the new program once to
+  confirm it runs, then stops the service again; the order, the hold on
+  runs while it works and the outcomes are in AGENT-PLAN A5.5. The stub and the service
   exchange their versions on connect; a mismatch is refused with a
   plain text (NEW, §8) rather than half working.
 - **Logs** go to the system log (Windows Event Log, `os_log`, the
