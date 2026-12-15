@@ -1,7 +1,7 @@
 ---
 title: VAULT-EGRESS-PLAN
 status: draft for the owner's review (E6, E7 and E10 decided by the owner 2026-12-15; the rest open, and E3b is new)
-version: 0.3.0
+version: 0.3.1
 date: 2026-12-15
 owner: Al Liebl (Mesmer)
 related:
@@ -12,6 +12,12 @@ related:
   - LEASH-IMPLEMENTATION.md (pattern 2: action execution)
   - vettid-vault enclave/egress, parent/forwarder.go, features/itemspec/ways.go, features/leash
 changelog:
+  - 0.3.1: the rechecks of 0.3.0 (GC #28432, #28433 and the Opus and
+    Fable reports). All three: sound with changes, and all back E3b (b).
+    Adds the helper's mechanism (§5.4), a vault-generated receipt, stricter
+    `each: false` and path rules, one request canonicalization, gateway
+    tickets that are single use and audience-bound, a correction of
+    today's network (§5.2), and a longer at-most-once window
   - 0.3.0: the blind review of 0.2.0 by Opus, Fable and codex, GC
     #28415-#28417. New: the answer contract (§4.1), gateway admission and
     address rules (§5.2), the request builder (§4.2), at-most-once
@@ -50,8 +56,7 @@ hosts the member approves on the phone; TLS ends inside the measured
 enclave (in the vault process or in a short-lived helper, decision E3b),
 against a public-CA bundle pinned in the image; the supervisor and the
 parent carry ciphertext only; member hosts leave through a separate
-egress gateway that admits only enclave-authorized connections, so the
-vault hosts' network stays closed.
+egress gateway that admits only enclave-authorized connections, so the vault hosts need no general route to the internet for member traffic (§5.2 says what today's network allows).
 
 **What does not change:** the infrastructure allowlist, its pinned roots,
 and the shared HTTP/2 connections of §12.2.1. Bitcoin stays as decided in
@@ -87,9 +92,9 @@ position is recorded (O = Opus, F = Fable, C = codex).
 | E3b | **New: which enclave process runs TLS.** (a) the vault process, or (b) a short-lived per-send helper (§5.4). | **(b).** F rated (a) High and wanted (b); O and C did not rate (a) High. The plan recommends (b) for the reasons in §5.4. | open |
 | E4 | **Roots for member hosts.** | One public-CA bundle pinned in the image, Mozilla's store at a pinned commit, server-auth bit only, distrust-after dates applied (§5.3). Changes only with a release (D1). | open |
 | E5 | **Parent allowlist.** | Two classes. Infrastructure hosts: unchanged. Member hosts: reached only through the gateway of E6, **and only with gateway tickets** (§5.2). Without tickets, E5 does not stand (O, C High). | open |
-| E6 | **Host network.** | **Decided: the egress gateway**, in its own account and VPC. The vault hosts' DNS Firewall gains one name (the gateway) and stays closed otherwise. §5.2 adds the admission rules the review required. | decided |
-| E7 | **TLS versions.** | **Decided: TLS 1.3 and 1.2 for member hosts, unless 1.3 alone proves enough.** Phase 1 ships TLS 1.3 only; 1.2 is added only if the survey demands it (§5.1). Infrastructure hosts stay on 1.3 only. | decided |
-| E8 | **Approval.** | Adding a host is a widening and needs the phone. Each send is referred unless the member turns `each` off, and `each: false` is allowed only when the binding sets `paths` or its methods are GET only. Under an `ask` rule every send is referred. | open |
+| E6 | **Host network.** | **Decided: the egress gateway**, in its own account and VPC. The vault hosts' DNS Firewall gains one name (the gateway). §5.2 corrects the claim that the network is closed today, and adds the admission rules the review required. | decided |
+| E7 | **TLS versions.** | **Decided: TLS 1.3 and 1.2 for member hosts, unless 1.3 alone proves enough.** Phase 1 at TLS 1.3 only is proposed and **is to be confirmed with the owner**, not assumed; 1.2 is added only if the survey demands it (§5.1). Infrastructure hosts stay on 1.3 only. | decided |
+| E8 | **Approval.** | Adding a host is a widening and needs the phone. Each send is referred unless the member turns `each` off, and `each: false` needs `paths` other than `/` and an explicit operation scope (§4); GET only is no alternative, since a GET carries the secret too. Under an `ask` rule every send is referred. | open |
 | E9 | **Who may use it.** | Agents only, through LEASH. Critical items never. Connections, service vaults and the WAG bridge are out of scope. | open |
 | E10 | **Which service offers it.** | **Decided: vettid.org's core offers it**, behind the release feature flag `egress`, staging first. | decided |
 | E11 | **Retries and unknown outcomes.** | **No retry at all, at any layer, GET included** (§4.3). A failure before the first request byte reaches TLS is `not_sent`; after that, `unknown`. (The 0.2.0 text retried GETs; all three reviewers rejected that.) | open |
@@ -118,20 +123,24 @@ A fifth entry in §10.11's table, between `use` and `run`:
   no IP literals, no wildcards, none of the infrastructure hosts, none of
   the refused names of §5.2, and none of VettID's own zones (by suffix).
   The app shows internationalized names as punycode, as they are.
-- `paths` (optional): path prefixes the binding allows.
+- `paths` (optional, but required for `each: false`): path prefixes the
+  binding allows. A prefix of `/` does not count. Removing or emptying
+  `paths`, or broadening a prefix, is a widening.
 - `field`: the one secret field sent. An item with several secret fields
   needs the binding to name it.
 - `header` and `prefix`: as for `proxy`.
 - `methods`: a subset of GET, POST, PUT, PATCH, DELETE. Default `["GET"]`.
 - `answer`: false by default (§4.1).
-- `each: false` is allowed only when `paths` is set or `methods` is GET
-  only.
+- `each: false` needs `paths` that are not `/`, with no GET-only
+  alternative. Unattended sends also need an explicit operation, resource
+  or tenant scope and the permitted parameters; otherwise every send is
+  referred.
 - A new host, path, method, field, a changed `header`, `answer` set to
   `true`, a member header name, or `each: false` is a widening and needs
   the phone. Edits and revocation invalidate any held send.
 
 **Request** (`agent.request{op: "item.send"}`): `item_id`, `field`,
-`method`, `host`, `path`, `query`, `headers`, `body` (at most 64 KiB,
+`method`, `host`, `path`, `query`, `headers` (`Accept`, `Content-Type` and `User-Agent` need no widening; any other name is one), `body` (at most 64 KiB,
 proposed; text only in phase 1, binary is a spec gap, §6.1).
 
 **Not covered by E1, said on the settings screen:** secrets in the query
@@ -144,20 +153,30 @@ signatures), streaming, WebSocket and CONNECT.
 a minted token or API key, a session cookie, an OAuth exchange, or private
 account data. A scan for the secret's own value cannot catch these.
 
-- **Default answer: a receipt.** The status code, plus a fixed allowlist
-  of response headers named in the spec (proposed: `Content-Type`,
-  `Content-Length`, `Date`, `ETag`, `Retry-After`, `Location` shown as
-  text and never followed). `Set-Cookie` is never returned.
-- **Body data** comes back only when the binding's `answer` setting is
-  `true`, which is a widening approved on the phone. Plainly: a host the
-  member trusts for that purpose can still return equivalents of the
-  secret, and the member is told so at that approval.
+- **Default answer: a receipt generated by the vault.** A fixed outcome
+  enum and the status code, with no upstream string of any kind. The
+  status code is about one bit per send of oracle on the host's side
+  (what the secret is or is not allowed to do); the app does not hide it.
+- **Returned data comes only under `answer`,** an object in the binding
+  that names what it returns: which response headers (`Location`,
+  `Content-Type`, and so on) and/or which body. It is a widening approved
+  on the phone, and it does not approve the whole body wholesale.
+  `Set-Cookie` is never returned. Plainly: a host the member trusts for
+  that purpose can still return equivalents of the secret, and this holds
+  even for typed or named fields; the member is told so at that approval.
+- **Sensitive answers are sent once or withheld, outbox included.**
+  They are not cached in full. (Today the LEASH cache answers a
+  retransmission before any session, suspension, grant or settings check,
+  `features/leash/cache.go`; the spec for `send` keeps only the
+  withheld copy there.)
 - **The echo check is a tripwire, not a boundary.** It catches the
   careless case only. It:
   - sends `Accept-Encoding: identity` and withholds any answer that
     carries a `Content-Encoding`;
-  - scans the decoded headers, body and trailers for the value, its
-    common encodings (base64, hex, URL, JSON) and prefix plus value;
+  - scans only what is returned (in receipt mode nothing upstream is
+    returned, so there is nothing to scan), decoded headers, body and
+    trailers, for the value, its common encodings (base64, hex, URL,
+    JSON) and prefix plus value;
   - returns fixed error codes, never library error text;
   - counts `secret_echoed` as a refusal with a cooldown, and suspends the
     way for that item after a few (an echo check is a guessing oracle);
@@ -172,25 +191,35 @@ account data. A scan for the secret's own value cannot catch these.
 One typed builder in the vault owns framing, routing and credential
 injection. The agent never supplies a URL or a raw header block.
 
-- **URL.** Built from components. The path starts with `/`, is visible
-  ASCII, has no `#`, `?`, space or control character, and has a length
-  cap. Dot-segments and encoded `%2e` and `%2f` are refused or normalized
-  before they are shown. The host and port are re-checked after building.
-  Origin-form targets only.
+- **One canonicalization rule,** and the displayed target and the
+  transmitted target are identical.
+- **Path.** Built from components. It starts with `/`, is visible ASCII,
+  has no `#`, `?`, space or control character, and has a length cap.
+  **Refused, never normalized:** dot-segments, `%2e`, `%2f`, `%5c`,
+  backslash, empty segments, `;`, and any `%` not followed by two hex
+  digits. `paths` prefixes match element by element on the exact bytes
+  sent.
+- **Query.** Its own rule: visible ASCII, no `#`, space or control
+  character, and a length cap.
+- The host and port are re-checked after building. Origin-form targets
+  only.
 - **`Host` and `:authority`:** always the bound host.
 - **Header deny list** (a member header cannot be any of these):
-  - the bound header, in any case, and duplicates of it;
+  - the bound header, in any case, as an agent header too (only the
+    vault injects it), and duplicates of it;
   - Authorization, Cookie and Proxy-* unless bound;
   - Host, Content-Length, Transfer-Encoding, Connection, Upgrade, TE,
     Trailer, Expect and Accept-Encoding;
   - Forwarded, X-Forwarded-*, X-Original-URL and X-Rewrite-URL;
   - X-HTTP-Method-Override and its variants.
+- **Reserved names stay reserved** even when one is chosen as the injection header (Host, Content-Length and the other routing and framing names cannot be bound).
 - **Header values:** visible ASCII, SP and HT only, with a length cap.
   Adding a member header name is a widening.
 - **Framing:** `Content-Length` set by the vault; no chunked requests,
   trailers or 0-RTT.
 - **One connection per send,** with `Connection: close`. No pooling for
   member hosts.
+- **Finite limits** on decoded body size and header sizes, request and response.
 - **Response bounds:** header bytes, the number of 1xx responses, and 101
   refused. A body with no framing end or no `close_notify` is flagged as
   truncated.
@@ -201,12 +230,20 @@ injection. The agent never supplies a URL or a raw header block.
   transport).
 - **Outcomes.** A failure before the first request byte is handed to TLS
   is `not_sent`. Anything after is `unknown`.
-- **Durability.** The send intent and an operation id are persisted
-  before transmission. `unknown` survives a restart. A retransmission
-  with the same request id within 24 h never sends again.
-- **The cache** (the `leash` answer cache) holds the full answer, or
-  `withheld` with the status only. The spec says which, because it
-  matters for a POST: a lost answer to a POST cannot be asked for again.
+- **Operation id.** Immutable, with an expiry; an expired request is
+  rejected.
+- **Durability.** The send intent and the operation id are persisted
+  before transmission. `unknown` survives a restart. A crash after the
+  intent and before the outcome stays `unknown`.
+- **A consumed marker** is kept for the whole acceptance window, which is
+  up to 16 days at the envelope layer, not 24 h. A retransmission in the
+  window never sends again. The marker and the answer cache have separate
+  lifetimes.
+- **Assumption, stated:** the marker is as durable as the vault's state
+  and is lost if the state is rolled back; a rollback can therefore allow
+  a second send. The spec states this assumption.
+- **The cache** holds `withheld` with the status only for a sensitive
+  answer (§4.1); a lost answer to a POST cannot be asked for again.
 - **An approved held send runs at most once.**
 - **Delayed delivery.** A dishonest parent or gateway can delay delivery,
   so an `unknown` request may still run later. The app says so.
@@ -219,7 +256,7 @@ injection. The agent never supplies a URL or a raw header block.
 the added headers, field, header name, prefix, the TLS 1.2 flag, a bounded
 body text preview, the body size and its SHA-256. Never the value.
 
-**The approval binds all of those** and is judged again at approval, as
+**The approval binds all of those, the output policy (`answer`) and the binding version into the approved digest,** and is judged again at approval, as
 `item.proxy` is (0.91.1). An app that cannot show all of it offers only
 Deny. The default is each send referred.
 
@@ -243,11 +280,12 @@ agent - connector - relay -> vault process --+ (E3b: or a per-send helper)
                           signs ticket)
 ```
 
-1. **TLS process** (E3b). Checks the binding and the approval, asks the
-   supervisor for a stream and a ticket naming the host, runs TLS on it
-   (ServerName and certificate name = the bound host; roots = the pinned
-   bundle), speaks HTTP/1.1 (ALPN `http/1.1`), enforces sizes and a 15 s
-   deadline.
+1. **Vault process** (always): checks the binding and the approval,
+   builds the request, keeps the durable dispatch state, and releases the
+   output. **TLS** (E3b): under (a) the vault process asks the supervisor
+   for a stream and a ticket and runs TLS itself; under (b) the helper of
+   §5.4 does, with ServerName and certificate name = the bound host,
+   roots = the pinned bundle, ALPN `http/1.1`, sizes and a 15 s deadline.
 2. **Supervisor.** A new multiplexed stream kind in the vault IPC (§6.1).
    It checks only what protects other vaults: at most 2 open member-host
    streams per vault (proposed), a durable per-vault dial rate, and that
@@ -269,7 +307,7 @@ agent - connector - relay -> vault process --+ (E3b: or a per-send helper)
   phone, marked on the settings and approval screens); no tickets or
   resumption, no renegotiation, extended master secret, ECDHE with AEAD
   only, no SHA-1, no RSA key exchange. A refused 1.3 shows as
-  `tls_version` and the app offers "Allow older TLS for this host".
+  `tls_version` (named apart from the single code of §5.2 only if 1.2 ships) and the app offers "Allow older TLS for this host".
 - **Downgrade.** Go enforces the RFC 8446 downgrade sentinel, so a
   dishonest parent cannot push a 1.3 host down to 1.2. A forged
   `tls_version` failure is unauthenticated (it can come from the parent),
@@ -288,14 +326,37 @@ Infrastructure hosts are not affected: TLS 1.3 only, as today.
 
 **The risk.** A gateway that connects to any public name on port 443 gives
 a compromised parent a general HTTPS exit, using the instance role's
-credentials and the account snapshots. That defeats VAULT-RELEASES §8.4
-control 3. So the gateway is not an open proxy.
+credentials and the account snapshots. So the gateway is not an open proxy.
+
+**Today's network (corrects 0.3.0).** The vault hosts' security group
+allows outbound TCP 443 to any IPv4 address
+(`lib/stacks/vault-host-stack.ts`, `ec2.Peer.anyIpv4()`), and the hosts sit
+in public subnets with no NAT. A compromised parent therefore already has
+an HTTPS exit by IP literal: the DNS Firewall limits names, not routes. So
+the vault hosts' network is not closed today, and the gateway does not
+make it so by itself. Closing it is its own follow-up card for
+VAULT-RELEASES §8.4 and does not block this plan. Options for that card:
+AWS prefix lists and VPC endpoints for AWS services; PrivateLink or fixed
+addresses for the relay and the push gateway; or a network firewall with
+SNI rules. Until it lands, the tickets limit the gateway only, not the
+parent's existing exit.
 
 **Admission.** The gateway admits only enclave-authorized connections:
 
-- A per-connection **ticket** {host, nonce, expiry}, signed by a
-  supervisor key bound in the attested descriptor; the gateway checks it
-  against the current measurements.
+- A per-connection **ticket** {host, nonce, expiry, audience}, signed by a
+  supervisor key bound in the attested descriptor. The gateway checks it
+  against the measurements of every non-retired release with `egress`
+  (D1).
+  - **Single use,** enforced across all gateway instances. Audience names
+    the stage and the gateway. A ticket is bound to one instance and one
+    connection, with proof of possession tied to the live stream if
+    feasible; if not, the admission claim narrows to what a bearer ticket
+    gives, and the plan says so.
+  - **The gateway resolves the ticket's host itself** and never takes an
+    address from the parent.
+  - Caps per ticket come from §4's sizes and deadline.
+  - The ticket key is a new enclave signing key: it goes in the PQC
+    inventory, and the attested descriptor apps verify carries it.
 - The first bytes must be a TLS ClientHello whose SNI equals the ticket's
   host.
 - **PrivateLink** from the vault hosts, not the public internet.
@@ -303,8 +364,7 @@ control 3. So the gateway is not an open proxy.
 - A gateway VPC with nothing else in it: IMDS off, no peering, no
   endpoints, no role permissions.
 
-**Addresses.** Global unicast per the IANA special-purpose registries, or
-IPv4 only. The check runs on the IP of the connected socket (a dialer
+**Addresses.** The policy is chosen in phase 0: IPv4 only in phase 1 (proposed, the smaller surface), or global unicast per the IANA special-purpose registries. The check runs on the IP of the connected socket (a dialer
 `Control` hook), on every new connection, against rebinding. Explicitly
 excluded:
 
@@ -316,9 +376,7 @@ excluded:
 - (as in 0.2.0) private, loopback, link-local, carrier-grade NAT,
   unique-local, and VettID's own ranges.
 
-**Network-layer enforcement.** The routes and egress controls themselves,
-not only a DNS Firewall name. A DNS Firewall name is not a route
-restriction.
+**Network-layer enforcement.** The gateway VPC uses routes and egress controls themselves, not only a DNS Firewall name; a DNS Firewall name is not a route restriction (see the correction above for the vault hosts).
 
 **Names refused in the vault:** special-use names (.local, .internal,
 .home.arpa, .arpa, .onion, .test, .invalid, .example and .alt) and
@@ -328,11 +386,13 @@ VettID's own zones by suffix.
 connected. It can send a ticketed connection to the wrong address; TLS
 name binding is the real defense, and the send then fails. The vault
 returns one error code for refused, failed and TLS-failed member
-connections, so the gateway cannot signal through the code.
+connections, so the gateway cannot signal through the code (`tls_version` of §5.1 is separate, and exists only if 1.2 ships).
 
 **What a compromised parent can still do** (stated for VAULT-RELEASES
 §8.4): ride a ticket to a name some vault requested, within its expiry and
-caps. It cannot mint tickets.
+caps. It cannot mint tickets. "A name some vault requested" can be the
+attacker's own enrolled vault's host, so the real bound is the caps and
+rates, not the names.
 
 ### 5.3 The root bundle
 
@@ -349,11 +409,12 @@ caps. It cannot mint tickets.
   under a key pinned in the image, fetched over an infrastructure host
   (a new key for the PQC inventory, and new spec); or (2) an accepted
   risk bounded by the release's lifetime.
+- Distrust-after keys on a certificate's notBefore, which a CA can backdate; the dates reduce the risk and do not remove it.
 - **The reverse case.** A bundle frozen for a release's life can break
   hosts whose chains change.
 - **Pin option in the first release.** "The member pins a host's key" moves
   into the first release as an option; at the least, the issuing CA is
-  recorded at approval and the send is referred again when it changes. Go
+  the root or an SPKI pin (not the issuing intermediate, which Let's Encrypt rotates) is recorded at approval and the send is referred again when it changes. Go
   checks neither revocation nor Certificate Transparency.
 
 ### 5.4 Where TLS runs: E3b (open)
@@ -370,14 +431,36 @@ runs in the supervisor (`enclave/vaultproc/deps.go`, `chanTransport`).
 | D4 | changed (§6.1) | holds; the supervisor still sees only ciphertext |
 | Cost | least work | more IPC and process work |
 
-Recommendation: **(b).** Fable rated (a) High; Opus and codex did not. Phase 1 builds the
+**The mechanism under (b).** The vault process cannot start a process or
+receive descriptors (seccomp; D4's one channel), so the supervisor starts
+the helper. The supervisor must never see the request in the clear. The
+plan picks: **the helper makes an ephemeral key and the vault seals the
+request to it, through the supervisor** (not a second pre-opened channel,
+which would add a descriptor to D4's one-channel rule).
+
+- The helper gets exactly one destination-bound stream and one ticket, no
+  general dial interface, no vault state, no inherited descriptors, and no
+  signing keys or DEK.
+- The supervisor binds the helper to its vault and operation.
+- The vault owns approval, request building, durable dispatch state, the
+  echo tripwire, audit and the final release of output, and it parses the
+  helper's answer as hostile input.
+- The helper is destroyed on completion, lock, lease loss or deadline,
+  and runs with its own RLIMIT_AS and seccomp.
+- **Residual:** a compromised helper exposes that request's secret,
+  request and response to whoever exploited it (maybe the parent), and can
+  falsify its result. The added process is recorded in D4.
+
+Recommendation: **(b),** and egress stays disabled until these isolation
+checks pass. Fable rated (a) High; Opus and codex did not. Phase 1 builds the
 chosen shape.
 
 ## 6. What each layer enforces
 
 | Layer | Trusted by the member? | Enforces |
 |---|---|---|
-| TLS process (measured: vault process or helper) | Yes | The member's hosts, paths, methods, approval, TLS, request building, sizes, the echo tripwire, audit |
+| Vault process (measured) | Yes | The member's hosts, paths, methods, approval, request building, durable dispatch state, the echo tripwire, audit, release of output |
+| Helper (measured; under E3b (b) only) | Yes, for one request | TLS to the bound host, sizes and deadline; returns a bounded answer the vault parses as hostile. Under (a) the vault process does this too |
 | Supervisor (measured) | Yes | Per-vault bounds; signs tickets; keeps member traffic off the shared pools |
 | Parent | No | Class routing; metrics |
 | Gateway | No | Ticket check; admitted addresses only; abuse limits |
