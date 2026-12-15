@@ -102,10 +102,11 @@ default). These are link-local or VPC-local and keep working.
 
 1. The hosts' default route points at a **proxy** in their AZ (a
    transparent SNI proxy, §6). Only four names use it.
-2. Every AWS API the hosts use goes to an **interface endpoint** with
-   private DNS and an endpoint policy that limits it to this account (§4).
-   S3 and DynamoDB keep their gateway endpoints, which get a principal
-   condition too.
+2. S3 and DynamoDB use **gateway endpoints** (which get a principal
+   condition); the other AWS services use **interface endpoints** with
+   private DNS and an endpoint policy that limits them to this account (§4).
+   The owner decided (decision 5) that SSM messaging comes off the hosts, with
+   no Run Command, if account enforcement cannot be proved.
 3. The **host role has an explicit Deny** unless the request comes from the
    host VPC (§5). A stolen credential works nowhere else.
 4. The route, plus no public IP, is what closes the path (§7). The host
@@ -889,8 +890,9 @@ SNI filtering limits **names, not tenants.** After b+:
     result **cannot establish tenant confinement**: it says only that this
     request failed today. Only **a controlled origin**, a VettID mirror of
     the status list under our own name, confines it; if the test is
-    positive, the mirror is the fix, and the owner decides on the mirror
-    either way (§14).
+    positive, the mirror is the fix. **The mirror is approved whatever the
+    test shows** (decision 9, §14): the Google destination is **interim**, and
+    after the mirror ships the Google name leaves the proxy list.
   - **`calls`** (CloudFront in front of the calling service, staging only)
     is low.
   - **HTTP/2 connection coalescing** (a client reusing a connection for
@@ -902,11 +904,13 @@ SNI filtering limits **names, not tenants.** After b+:
   `sqs:SetQueueAttributes` (`lib/stacks/vault-stack.ts`), and **today the
   parent creates its queues** (`parent/aws.go`, `CreateQueue` with the
   policy attribute from the published `vault/control-queue-policy`). A
-  compromised parent can write a queue policy that grants the attacker's
-  account `GetQueueAttributes`, with data hidden in the policy text, and
-  read it from the attacker's account **over the public endpoint**, which
+  compromised parent can write a queue policy, from inside the VPC, that
+  grants the attacker's account `GetQueueAttributes`, with data hidden in
+  the policy text; the **outside principal the policy names** then reads the
+  attribute from the attacker's account **over the public endpoint**, which
   neither the endpoint policies nor the role Deny see (they limit what our
-  role does, not who reads our queue). **The size:** the parent's
+  role does, not who reads our queue). That is why the control sits on the
+  resource side. **The size:** the parent's
   `MaxQueuePolicy` is 20,480 bytes (`parent/queuepolicy.go`), and the
   AWS quota for a queue policy is documented as **8,192 bytes**; the real
   limit is the one AWS enforces, to be confirmed against AWS's current
@@ -949,9 +953,12 @@ SNI filtering limits **names, not tenants.** After b+:
 - The proxy itself is a new target (§6.8): a parser bug gives back an open
   443, which is no worse than today.
 
-What this closes: sending the instance role's credentials, or the
-account's data, to any server not on the list, and using the shared AWS
-endpoints to write into someone else's account.
+What the route closes: direct connections to arbitrary public
+destinations. Data can still reach another recipient through the accepted
+relay, push and shared-front channels. What this closes: sending the
+instance role's credentials, or the account's data, to any server not on
+the list, and using the shared AWS endpoints to write into someone else's
+account.
 
 ## 13. Spec changes
 

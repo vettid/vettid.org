@@ -2363,10 +2363,12 @@ out:
    egress proxy and the route closes that path; see "Planned: the hosts'
    egress" below.)*
 4. Security group: no inbound; outbound TCP 443 to any IPv4 address (plus
-   DNS to the resolver). VPC Flow Logs for audit (7–30 days). *(Planned,
-   0.1.39: after the rollout the group stays at 443 to any address by
-   design, because a rule matches a packet's destination, not its next
-   hop; the route, with no public IP, bounds the destination.)*
+   DNS to the resolver). The group declares only IPv4 TCP 443; DNS to the VPC
+   Resolver is a VPC-provided path, not a second rule. VPC Flow Logs for
+   audit (7–30 days). *(Planned, 0.1.39: after the rollout the group stays
+   at 443 to any address by design, because a rule matches a packet's
+   destination, not its next hop; the route, **once the hosts have no public
+   IP**, will bound the destination.)*
 
 (0.1.28, release R) The recovery counter bucket's virtual-hosted name
 (`vettid-org-vault-recovery-<account>.s3.us-east-1.amazonaws.com`) is
@@ -2400,28 +2402,33 @@ path stays.) S3 and DynamoDB use the free gateway endpoints. No NAT.
   four names use it: the relay, the stage's push gateway, the calling
   issuer (staging) and `android.googleapis.com`. It reads the TLS
   ClientHello, allows only exact listed names, resolves the name itself,
-  connects to public addresses only, and does not terminate TLS. Every AWS
-  API the hosts use goes to an **interface endpoint with private DNS and an
-  endpoint policy that limits it to this account**
-  (`aws:PrincipalAccount`, and `aws:ResourceAccount` where the service
-  evaluates it); **if the foreign-activation test shows `ssmmessages` and
-  `ec2messages` do not enforce the account, they come off the hosts (no
-  Run Command on hosts; owner decision 5, GC #28483)**; the S3 and
-  DynamoDB gateway endpoints' policies gain the
+  connects to public addresses only, and does not terminate TLS. **S3 and
+  DynamoDB use gateway endpoints; the other AWS services use interface
+  endpoints with private DNS and an endpoint policy that limits them to
+  this account** (`aws:PrincipalAccount`, and `aws:ResourceAccount` where
+  the service evaluates it). The owner decided (decision 5, GC #28483) that
+  **SSM messaging (`ssmmessages`, `ec2messages`) comes off the hosts, with
+  no Run Command on hosts, if account enforcement cannot be proved** by the
+  foreign-activation test. The gateway endpoints' policies gain the
   same **principal condition** (today they limit `aws:ResourceAccount`
   only). The **host role carries an explicit Deny** unless the request comes
   from the host VPC (`aws:SourceVpc`), so a stolen credential works nowhere
   else, **except any action-specific carve-out recorded in the residual**.
   The Deny is on the role, not the release key policies (check 7).
-- **Control 3 and 4, as above.** The hosts keep public IPs through the
-  cutover and lose them after a per-AZ check; the CDK test asserts the host
+- **Control 3 and 4, as above.** The hosts keep public IP assignment
+  through the cutover. After the per-AZ host-path check, the launch
+  templates stop assigning public IPs to new hosts; existing hosts lose them
+  at turnover. The CDK test asserts the host
   route tables are exactly `local`, the two gateway prefix lists and the
   default route to the same-AZ proxy.
 - **A resource control policy (RCP)** on the vault accounts denies SQS, S3
   and KMS access to principals outside a boundary (with the
   `aws:PrincipalIsAWSService` exemption), because the host role can set a
-  queue policy that names another account and read it back over the public
-  endpoint. **The boundary is derived from `lib/vault/access.ts`**, not
+  queue policy, from inside the VPC, that names another account, and the
+  outside principal the policy names can then read the queue's attribute over
+  the public endpoint (the role Deny does not see that read, since it is not
+  the host role's request). That is why the control sits on the resource
+  side. **The boundary is derived from `lib/vault/access.ts`**, not
   "the vault accounts": the control-queue policy admits
   `sqs:SendMessage` from `vault.apiAccount`, the member API's account (in
   prod a different account from the vault account), so the boundary is each
@@ -2429,15 +2436,20 @@ path stays.) S3 and DynamoDB use the free gateway endpoints. No NAT.
   policy names, held to the generated policies by a test.
 - **The residual, plainly.** SNI filtering limits **names, not tenants**.
   `android.googleapis.com` is a Google front end and may serve other Google
-  services behind the same name (a VettID mirror of the status list is
-  decided, planned as a card); the relay and the push gateway accept any VettID account, so a
+  services behind the same name. **The Google destination is interim**: a
+  VettID mirror of the status list is approved whatever the staging test
+  shows (decision 9, GC #28483) and planned as a card, after which the
+  Google name leaves the proxy list. The relay and the push gateway accept any VettID account, so a
   compromised parent has a full-rate channel to anyone with a VettID
   account; calls is low; HTTP/2 connection coalescing cannot be seen without
   termination, and ECH and shared fronts are accepted by the owner and
   recorded. A parser bug in the proxy gives back an open 443, **which is no
-  worse than today**. What the design closes: sending the instance role's
-  credentials or the account's data to a server not on the list, and using
-  the shared AWS endpoints to write into another account.
+  worse than today**. What the route closes: direct connections to arbitrary
+  public destinations. Data can still reach another recipient through the
+  accepted relay, push and shared-front channels. What the design closes:
+  sending the instance role's credentials or the account's data to a server
+  not on the list, and using the shared AWS endpoints to write into another
+  account.
 - **Order.** The relay's and the push gateway's per-address limits change
   first (they are sized per host and an AZ's hosts will share one
   address: two per account, four at the relay, since staging uses the
