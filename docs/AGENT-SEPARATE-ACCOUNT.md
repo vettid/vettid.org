@@ -1,15 +1,21 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.12
-date: 2026-12-14
+version: 0.1.13
+date: 2026-12-15
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.34) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.35) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.13: 2026-12-15, erratum with AGENT-PLAN 0.1.35, from what
+    vettid/vettid-agent#113 (the Windows uninstaller) built: the state
+    is deleted by the service's forget; uninstall overwrites the state
+    file only when that failed and `--keys-overwrite` is given, and
+    otherwise stops before removing anything (the lead's call, GC
+    #27920).
   - 0.1.12: 2026-12-14, erratum from what vettid/vettid-agent#112
     (A5.5 part 5) built, merged on the owner's go (GC #27864). §3,
     scheduled tasks: the deny on existing task files and folders is a
@@ -2426,7 +2432,11 @@ alone. The open
   the service's LSA grant of `SeAssignPrimaryTokenPrivilege`, removed
   before the service is deleted), the
   shares' ACL entries and the state directory, after overwriting the
-  state file. The virtual account's profile stays "in use" for over a
+  state file. (0.1.13, Windows, as vettid/vettid-agent#113 built) The
+  service's forget deletes the state first; uninstall overwrites the
+  state file only when the forget failed and `--keys-overwrite` was
+  given, and otherwise stops before removing anything (AGENT-PLAN
+  A5.5). The virtual account's profile stays "in use" for over a
   minute after the service is deleted, so the uninstaller retries its
   removal later or says it is left. What is left behind is checked on
   Windows here and listed in the README.
