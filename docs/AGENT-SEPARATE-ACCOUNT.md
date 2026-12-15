@@ -1180,7 +1180,7 @@ in this mode.
     running service at once; it lasts across a restart once its file is
     written. Until
     `install --upgrade` exists (A5.5 part 7), nothing clears the hold
-    but removing the pairing (by hand until uninstall, A5.5 part 6) and
+    but removing the pairing (`vettid-agent uninstall`, A5.5 part 6, 0.1.13) and
     installing it again. Uninstall removes only that pairing's runners'
     entries, one by one (never a saved descriptor put back), before it
     deletes the accounts. (The probe restored a saved descriptor; that
@@ -2434,11 +2434,13 @@ alone. The open
   shares' ACL entries and the state directory, after overwriting the
   state file. (0.1.13, Windows, as vettid/vettid-agent#113 built) The
   service's forget deletes the state first; uninstall overwrites the
-  state file only when the forget failed and `--keys-overwrite` was
+  folder's files only when the forget failed and `--keys-overwrite` was
   given, and otherwise stops before removing anything (AGENT-PLAN
   A5.5). The virtual account's profile stays "in use" for over a
   minute after the service is deleted, so the uninstaller retries its
-  removal later or says it is left. What is left behind is checked on
+  removal later or says it is left (0.1.13: on windows-2025 CI it was
+  still held after more than 10 minutes; uninstall names it as left
+  after 2 minutes, AGENT-PLAN A5.5). What is left behind is checked on
   Windows here and listed in the README.
 - **Program files** go in an administrator-only place: `Program Files`
   on Windows (the service's `ImagePath` quoted), `/usr/local/libexec`
