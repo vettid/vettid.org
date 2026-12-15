@@ -1,8 +1,8 @@
 ---
 title: VAULT-LOCK
 status: approved by the owner 2026-10-12 (L1–L16 as recommended); design note; the normative text is in VAULT-MESSAGING 0.29.0, MEMBER-API 2.5.0 and VAULT-HOST-PROTOCOL 0.1.3, each rule marked "release L" (not released; the member API part built in vettid.org #407, the vault part in progress)
-version: 0.1.4
-date: 2026-10-23
+version: 0.1.5
+date: 2026-12-15
 owner: Al Liebl (Mesmer)
 component: vault (enclave), member API, account site, apps
 related:
@@ -13,6 +13,10 @@ related:
   - VAULT-RELEASES.md (0.1.19) §3.4 (C2, C4)
   - vettid-android #127 (merged as 7a250bcd; read at 78f741a0 for 0.1.0), vettid-vault `main` 079cde7
 changelog:
+  - 0.1.5: editorial (2026-12-15; VAULT-MESSAGING 0.100.13). F4: the
+    deadline is also measured at each housekeeping round while collects
+    fail or are refused, about 25 s apart in production, with no fixed
+    upper bound (a collect in flight runs no round)
   - 0.1.4: editorial (aligns §10.2 with VAULT-LOCK §3.5/§3.7, MEMBER-API
     "Locks" and ANDROID-PLAN part 2; found in the review of
     vettid-android #190). §3.5, the `stale_lock` row: it is not evidence
@@ -93,7 +97,7 @@ Read from the code and the specifications named in the front matter.
 | F1 | **No idle lock.** "There is no idle lock by default; the owner MAY set one." No setting for it is defined, and the vault has no code for it; only the name of a stop reason, `idle`, which nothing produces | VAULT-MESSAGING §12.3, §10.8; vettid-vault `internal/hostproto/frame.go` (`StopExpected`) |
 | F2 | The "5-minute window" is the credential's unlock window, not the vault's | §3.5.3; `credential.unlock_ttl_seconds` |
 | F3 | **The owner check already bounds what an absent member's devices can do.** Past the deadline (24 h at most after the last check) the app is gated to the check, and with the hold on (the default) desktops are suspended and agents paused. The vault itself keeps running: it collects, stores, and serves the standing grants the member gave connections | §3.6.2, §3.6.3 |
-| F4 | The vault measures the deadline with the enclave's own clock, at every request and every collect cycle (at most 30 s apart). The clock comes from the Nitro hypervisor, not from the parent | §3.6.1, §3.6.3; VAULT-PLAN §5.2 |
+| F4 | The vault measures the deadline with the enclave's own clock, at every request, every collect cycle and, while collects fail or are refused, every housekeeping round (about 25 s apart in production; no fixed upper bound, VAULT-MESSAGING 0.100.13 §12.2). The clock comes from the Nitro hypervisor, not from the parent | §3.6.1, §3.6.3; VAULT-PLAN §5.2 |
 | F5 | `vault.lock` (app, desktop) has an empty body; the vault locks after the batch. Nothing ties it to an unlock | §10.2; `vault/core.go` `hLock` |
 | F6 | A message's `exp` is judged by the vault's clock with no allowance (`now.After(exp)`), and a `ts` up to 5 minutes ahead is accepted. A phone whose clock runs ahead keeps a lock alive for that much longer | `vms/envelope/inner.go` `CheckTime` |
 | F7 | **The queue is not ordered.** A `lock` operation can be delivered up to 5 minutes after it was queued (the queue's retention), and after an unlock queued later (the parent has 8 in flight) | §11.5; `parent/consumer.go` |

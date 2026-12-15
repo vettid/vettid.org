@@ -27,19 +27,23 @@ related:
   - RELEASE-UPDATES.md (0.2.0)
   - STAGING-DEVELOPMENT-PLAN.md (0.1.6; D3, D4, D5; §4 the automation CA)
   - VAULT-HOST-PROTOCOL.md (0.1.16; the enclave ↔ parent protocol as built)
-  - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
+  - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
   - 0.100.13: erratum, 2026-12-15, from what vettid/vettid-vault#389 built,
     merged on the owner's go (GC #28100); no new rule. §12.2: while collects
-    fail or are refused, Run runs a housekeeping round (the owner check's
-    tick, expiries, held notices, the features' clock work, the flush and
-    the outbox) every idle round, 25 s in production; what judges a
-    collect's result stays behind a collect that returned. §3.6.3: the
-    hold's check also runs at those rounds. §10.10: the ring timer runs in
-    rounds, and call liveness judges silence only on collected batches (a
-    gap is between two collects that returned). Sections: §3.6.3, §10.10,
-    §12.2.
+    fail or are refused, the wait after each failed collect runs a
+    housekeeping round (the owner check's tick, expiries, held notices, the
+    features' clock work, a due relay-key retry, the flush and the outbox)
+    about every 25 s in production; the gap has no fixed upper bound (a
+    collect in flight runs no round). Which judgments stay behind what is
+    set out per gate (call liveness: a collect that returned; B, the rekey
+    fallback, S9 and S1: a real batch after the drain; the others as
+    listed). §3.6.3: the hold's check also runs at those rounds; as built,
+    a request in a long batch is judged at the batch's start time (a fix
+    is owed). §3.6.8: the idle lock's check too. §10.10: the ring timer
+    runs in rounds; liveness judges silence only after a collect that
+    returned. Sections: §3.6.3, §3.6.8, §10.10, §12.2.
   - 0.100.12: erratum, 2026-12-14, for the owner's approval, from what
     vettid/vettid-vault#386 builds. §8.6: every relay call a vault makes
     under its lock is one attempt, every deposit included (a volatile
@@ -175,7 +179,7 @@ changelog:
     vault is locked; a non-token message from Q processed in the drain
     does not rescue the record, only S2 does. In every batch the order
     is: the batch's messages (S2 included), S9's judgment, then S1's end
-    and RK9; an empty collect is a batch. One visible warning: when both
+    and RK9; an empty collect is a batch (a housekeeping round is not). One visible warning: when both
     causes fire in one batch there is one S9 feed item and
     `connection.fork_suspected` is audited once per cause; RK9 gives the
     counts per case. (4) Waits "until RK13's cap" (RK6, RK9, RK10,
@@ -7335,7 +7339,7 @@ each recipient Q).
      short keeps it waiting, and no warning is given meanwhile.
   4. The wait starts at the batch-end decision at which 2 and 3 first
      hold, after that batch's messages are processed (an empty collect
-     is a batch), not at the batch's start.
+     is a batch; a housekeeping round is not), not at the batch's start.
   5. P gives the warning, judged at the end of a batch after its
      messages, if Q's token for P's current key has not arrived 24
      hours after the wait started. A token accepted in the judging
@@ -10334,12 +10338,18 @@ From the deadline until a successful check, while the hold is on
 (§3.6.7), the vault is **held**. Held
 is not locked (§12.1): the DEK, the relay key and every session stay in
 memory. The vault compares the time with the deadline whenever it
-handles a request, so no owner request is served after the deadline,
-whatever the timing of collects and rounds. It also compares at every
-collect cycle and, while collects are refused, at every housekeeping
-round (§12.2; (0.100.13, as built, vettid/vettid-vault#389) about 25 s
-apart, longer only after a round or batch that overran); only the held
-state's change, its notices and the expiries follow that timing. A locked vault
+handles a request, so no restricted owner request is served after the
+deadline, whatever the timing of collects and rounds. It also compares at
+every collect cycle and, while collects fail or are refused, at every
+housekeeping round (§12.2; (0.100.13, as built, vettid/vettid-vault#389)
+about 25 s apart in production while collects return or are refused at
+once, longer after a round or batch that overran or while a collect is in
+flight, with no fixed upper bound); the held state's change, its notices
+and the expiries follow that timing. (0.100.13, as built) A request that
+comes by the relay is judged at the time its batch started, so a request
+late in a long batch is judged at that earlier time (vettid-vault
+`inbound.go`, the batch's `now`); **a fix is owed (a vault card): the gate
+reads the current vault clock.** A locked vault
 does nothing; one that unlocks past its deadline is held from the unlock
 on.
 
@@ -10756,9 +10766,11 @@ it. The idle lock ends that.
 - **The rule.** A vault locks itself (§12.3, as for an owner request)
   when the time is at or after `owner_check.deadline` +
   `idle_lock.after_seconds` (0.56.1: "at or after", as built; 0.29.0
-  said "later than"). It compares at every request and every
-  collect cycle, as for the hold (§3.6.3), with the enclave's own
-  clock (§3.6.1).
+  said "later than"). It compares at every request, every
+  collect cycle and (0.100.13, as built, vettid/vettid-vault#389) every
+  housekeeping round while collects fail or are refused, as for the hold
+  (§3.6.3), with the enclave's own clock (§3.6.1). The idle lock also has
+  its own timer (`idleWatch`), which does not wait for the collect loop.
 - **The setting** `idle_lock.after_seconds` (§10.8) is 3,600–2,592,000
   seconds (1 hour to 30 days), default **604,800 (7 days)**. Any other
   value is `bad_request`. There is no value for "never".
@@ -20095,11 +20107,13 @@ what a device does while both kinds of vault exist.
 **Ring timer (C2; CALLS-PLAN V2).** A vault ends an unanswered call
 itself.
 
-- At the first housekeeping at or after a `ringing` call's `exp`, and no
-  later than about 25 s after it (housekeeping runs with every collect, at
-  least every 25 s, §12.2; (0.100.13, as built, vettid/vettid-vault#389)
-  also in a housekeeping round while collects fail; later only after a
-  round or batch that overran, §12.2), the vault sets the call `ended` with reason
+- At the first housekeeping at or after a `ringing` call's `exp`, and
+  about 25 s after it in production (housekeeping runs with every
+  collect, about every 25 s, §12.2; (0.100.13, as built,
+  vettid/vettid-vault#389) also in a housekeeping round while collects
+  fail or are refused; later after a round or batch that overran or while
+  a collect is in flight, with no fixed upper bound, §12.2; the timer
+  fires at the first housekeeping at or after `exp`), the vault sets the call `ended` with reason
   `timeout` and sends its owner devices `call.end{timeout}`.
 - For an **outgoing** call it also sends the peer vault
   `call.end{timeout}` (an S10 peer records its missed call from it; a C2
@@ -20141,8 +20155,9 @@ device of an active call is gone.
   releases") MUST send it, in either form.
 - A watched, `active` call whose last keep-alive is more than **90 s**
   old is ended at the end of a batch, after the batch's messages (0.88.13:
-  so a keep-alive in that batch counts first), so within about 120 s of
-  the last keep-alive: `ended` with reason `failed`, `call.end{failed}` to
+  so a keep-alive in that batch counts first), so, while collection is uninterrupted, within about 120 s of
+  the last keep-alive (a gap of more than 30 s between returned collects
+  restarts the silence clock, below): `ended` with reason `failed`, `call.end{failed}` to
   the peer vault and to the owner devices, audited `call.ended`. The 90 s
   count from the answer until the first keep-alive, and from the unlock
   for a call that was active when the vault was unlocked (the times are
@@ -32629,29 +32644,51 @@ check. A held vault may still be locked by any trigger of §12.3.
     only the next poll tells the vault that its mailbox is back or its
     clock right.
 - (0.100.13, as built, vettid/vettid-vault#389) **Housekeeping rounds
-  while collects are refused.** While collects fail or are refused (a 429
-  or 5xx with a `retry_after` of up to an hour), the wait after each failed
-  collect runs a housekeeping round (a batch with no messages) one idle
-  round (25 s in production) after the start of the latest batch or round.
-  A round that overran its interval is followed by half an interval after
-  its end; a round never delays past the relay's `retry_after`, which
-  comes first. The first round is one idle round after the unlock. A round
-  runs what a batch's start runs: the owner check's tick and hold, the
-  held answers' release and notices, expiries, the features' clock work
-  (the ring timer, the vote schedule, expiries, owed updates), the flush
-  and the outbox, and it finishes a pending lock or delete. A round is
-  bounded at 60 s, except while a deletion is pending. Because a round can
-  overrun, the gap between housekeepings is about 25 s but not strictly
-  30 s (§3.6.3, §10.10 Ring timer).
-  **A round is not a collect** (`Session.Collected()` is true only after a
-  poll that returned; not for a round, for messages a collector held from
-  an earlier poll, or for a hand-off). What judges what the relay gave
-  stays behind a real batch once the unlock's drain is complete: call
-  liveness (§10.10), B, the rekey fallback, S9's boundary, S1's end, the
-  unlock drain's completion, the stream switch, the hand-off and RK14's
-  collect step. Reason: a round receives nothing, so a late message still
-  waiting at the relay must reach the vault before any of these gives up
-  on it; judging silence in rounds would end live calls during a refusal.
+  while collects fail or are refused.** Rounds run only in the wait after
+  a failed Step (a 429 or 5xx with a `retry_after` of up to an hour
+  included), a housekeeping round being a batch with no messages. A round
+  is due one idle round (25 s in production) after the start of the
+  latest batch or round; an overdue round runs once. A round that overran
+  its interval is followed by half an interval after its end, but that
+  pause applies only within one wait: after the wait ends, the next failed
+  collect's wait runs an overdue round at once. No round starts at or
+  after the end of the relay's `retry_after`, but one already running
+  finishes first. The first round is one idle round after the unlock.
+  - **What a round runs.** What a batch's start and end run: the owner
+    check's tick and hold, the held answers' release and notices,
+    expiries, the features' clock work (the ring timer, the vote
+    schedule, expiries, owed updates) and their `BatchEnd` (call liveness
+    skips it, below), `reconfirmAll`, a due relay-key retry
+    (`relayKeyStep`), the flush and the outbox; it also finishes a pending
+    lock or delete.
+  - **Its bound.** A non-deletion round's context is bounded at 60 s; work
+    that uses a background context (`recoveryHousekeeping`, lock
+    acquisition) is outside that bound, and a pending deletion uses its own
+    budgets.
+  - **No fixed upper bound on the gap.** A collect in flight runs no round:
+    up to the 75 s request timeout, plus the relay client's own retries and
+    short `retry_after` waits. A long batch, or a round that overran,
+    delays the next housekeeping as well. So about 25 s is the production
+    target while collects return or are refused at once; the gap is
+    longer otherwise and has no fixed upper bound (§3.6.3, §10.10 Ring
+    timer).
+  - **A round is not a collect.** `Session.Collected()` is true only after
+    a poll that returned (an empty poll, or a stream's quiet 25 s, counts);
+    not for a round, for messages a collector held from an earlier poll,
+    or for a hand-off. A round receives nothing, so a late message still
+    waiting at the relay must reach the vault before anything that judges
+    silence or absence gives up on it. The gates are separate:
+    - call liveness (§10.10): `Session.Collected`, a collect that
+      returned, independent of the unlock's drain;
+    - B, the rekey fallback, S9's boundary and S1's end: `judging()`, a
+      real batch (which can be held messages without a new poll) once the
+      unlock's drain is complete;
+    - the drain's completion: a real batch;
+    - the stream switch: the live collector only (a round's idle collector
+      is never it);
+    - the hand-off: from Step only;
+    - RK14: step 1's `last_msg_id` needs messages; RK14's timed ticks do
+      run in rounds.
 - **Batches.** Each vault handles one batch at a time (§8.3).
 - **TLS.** The enclave terminates TLS to the relay, to AWS KMS
   (`kms.<region>.amazonaws.com`, §11.10.7), and (0.24.0) to the push
@@ -32795,7 +32832,7 @@ check. A held vault may still be locked by any trigger of §12.3.
     case outside A3. S1's end follows RK13's rule: while no drain
     completes, S1 does not end and the old key is kept, which is
     outside A3. With a set already empty (the refused state, §3.4.2
-    RK14) there are no collects and no batches, so `B`, the rekey
+    RK14) there are no returned collects or real batches (rounds still run), so `B`, the rekey
     fallback, S1's end and S9 are not judged until a mailbox is back in
     the set, which is the safe side. A peer can still keep a mailbox
     from returning a short collect by filling it, even with the cap,
@@ -32831,7 +32868,7 @@ check. A held vault may still be locked by any trigger of §12.3.
     judged at the end of the batch in which it completes, after that
     batch's messages, and from then on as its own section says, in every
     later batch while the vault stays unlocked. An empty collect is a
-    batch for these judgments.
+    batch for these judgments (a housekeeping round is not).
   - **The order in every batch** (0.100.7). The batch's messages are
     applied (S2 included); then S9's standing-token judgment (§3.4.1);
     then S1's end and RK9 (§3.4.2), which give the results RK9 defines,
