@@ -1,8 +1,8 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.38
-date: 2026-12-07
+version: 0.1.39
+date: 2026-12-15
 owner: Al Liebl (Mesmer)
 changelog:
   - 0.1.0: V5 plan. Release pipeline, keys, infrastructure, release
@@ -398,6 +398,18 @@ changelog:
     the minimum lengths; the canonicalized root compare; and the scan's
     limits, with the positive pins as the control. Each rule serves only
     that exclusion.
+  - 0.1.39: erratum, 2026-12-15 (owner decisions GC #28456, #28483).
+    §8.4: the vault hosts' egress, as designed in VAULT-HOST-EGRESS-PROXY
+    0.4.0. Planned, not built; the rollout is cards #28485 to #28490.
+    Control 3 restated (today the route to any IPv4 address on 443 is open
+    and the DNS Firewall limits names, not IP literals; after the rollout
+    the route closes the path); a new control (the SNI-filtering proxy,
+    interface endpoints with account-restricted policies, the gateway
+    endpoints' principal condition, the host role's `aws:SourceVpc`
+    Deny); control 4 corrected to the security group as it is; the KMS
+    paragraph rewritten (an endpoint policy adds security without touching
+    the key policy, check 7); the resource control policy and its
+    boundary; the residual, plainly. No "as built" text changes.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -2341,10 +2353,20 @@ out:
    enclave's hosts (the relay, KMS, `android.googleapis.com` and the
    stage's own push gateway) plus the AWS endpoints the parent and
    agents use (SQS, DynamoDB, S3, SSM, SSM messages, EC2 messages,
-   CloudWatch Logs and metrics, Auto Scaling); block everything else. It limits a
-   compromised parent too, including DNS tunnelling.
-4. Security group: no inbound; outbound TCP 443 only (plus DNS to the
-   resolver). VPC Flow Logs for audit (7–30 days).
+   CloudWatch Logs and metrics, Auto Scaling); block everything else. It
+   limits **names**, not IP literals: **today the route to any IPv4
+   address on port 443 is open** (the hosts are in public subnets with
+   public IPs), so a compromised parent can send what it holds to an
+   address it chooses. *(Planned, 0.1.39: after the rollout of
+   VAULT-HOST-EGRESS-PROXY the hosts' default route goes to the same-AZ
+   egress proxy and the route closes that path; see "Planned: the hosts'
+   egress" below.)*
+4. Security group: no inbound; outbound TCP 443 to any IPv4 address (plus
+   DNS to the resolver). **A security group rule matches a packet's
+   destination, not its next hop, so it cannot name what the proxy
+   admits: the group stays at 443 to any address by design, and the route,
+   with no public IP, is what bounds the destination.** VPC Flow Logs for
+   audit (7–30 days).
 
 (0.1.28, release R) The recovery counter bucket's virtual-hosted name
 (`vettid-org-vault-recovery-<account>.s3.us-east-1.amazonaws.com`) is
@@ -2356,13 +2378,65 @@ vault account (`aws:ResourceAccount`, below), and the counter bucket is
 one. TLS still ends in the enclave. A release that carries the name also
 carries the parent that admits it (C4).
 
-**KMS: public endpoint, no interface endpoint.** An interface endpoint
-with private DNS would serve the same name and an Amazon certificate, so
-the enclave's pinned roots would accept it, but it adds about $15/month
-(2 AZs) and no security: the key policy may not carry
-`aws:SourceVpce` (check 7 refuses other conditions), and the public path
-is TLS terminated in the enclave anyway. S3 and DynamoDB use the free
-gateway endpoints. No NAT.
+**KMS: public endpoint today; an interface endpoint is planned.** An
+interface endpoint with private DNS serves the same name and an Amazon
+certificate, so the enclave's pinned roots accept it, and TLS still ends in
+the enclave. It costs about $15/month for the 2 AZs. **With an endpoint
+policy that limits the destination account it does add security**, and it
+does so **without touching the key policy**: the key policy may not carry
+`aws:SourceVpce` (check 7 refuses other conditions), and an endpoint
+policy is a different document, so check 7 is unaffected. Without the
+endpoint, a parent holding another account's keys could call the shared
+public KMS endpoint by its honest name. (Until the rollout, the public
+path stays.) S3 and DynamoDB use the free gateway endpoints. No NAT.
+
+**Planned: the hosts' egress (0.1.39; owner decisions GC #28456 and
+#28483; VAULT-HOST-EGRESS-PROXY 0.4.0; the rollout is cards #28485 to
+#28490; nothing in this block is built yet).**
+
+- **A new control: the egress proxy and the endpoints.** An
+  SNI-filtering proxy, one per AZ, is the hosts' only route out, and only
+  four names use it: the relay, the stage's push gateway, the calling
+  issuer (staging) and `android.googleapis.com`. It reads the TLS
+  ClientHello, allows only exact listed names, resolves the name itself,
+  connects to public addresses only, and does not terminate TLS. Every AWS
+  API the hosts use goes to an **interface endpoint with private DNS and an
+  endpoint policy that limits it to this account**
+  (`aws:PrincipalAccount`, and `aws:ResourceAccount` where the service
+  evaluates it); the S3 and DynamoDB gateway endpoints' policies gain the
+  same **principal condition** (today they limit `aws:ResourceAccount`
+  only). The **host role carries an explicit Deny** unless the request comes
+  from the host VPC (`aws:SourceVpc`), so a stolen credential works nowhere
+  else. The Deny is on the role, not the release key policies (check 7).
+- **Control 3 and 4, as above.** The hosts keep public IPs through the
+  cutover and lose them after a per-AZ check; the CDK test asserts the host
+  route tables are exactly `local`, the two gateway prefix lists and the
+  default route to the same-AZ proxy.
+- **A resource control policy (RCP)** on the vault accounts denies SQS, S3
+  and KMS access to principals outside a boundary (with the
+  `aws:PrincipalIsAWSService` exemption), because the host role can set a
+  queue policy that names another account and read it back over the public
+  endpoint. **The boundary is derived from `lib/vault/access.ts`**, not
+  "the vault accounts": the control-queue policy admits
+  `sqs:SendMessage` from `vault.apiAccount`, the member API's account (in
+  prod a different account from the vault account), so the boundary is each
+  vault account, its `apiAccount`, and any other account a key or bucket
+  policy names, held to the generated policies by a test.
+- **The residual, plainly.** SNI filtering limits **names, not tenants**.
+  `android.googleapis.com` is a Google front end and may serve other Google
+  services behind the same name (a VettID mirror of the status list is the
+  fix); the relay and the push gateway accept any VettID account, so a
+  compromised parent has a full-rate channel to anyone with a VettID
+  account; calls is low; HTTP/2 connection coalescing cannot be seen without
+  termination, and ECH and shared fronts are accepted by the owner and
+  recorded. A parser bug in the proxy gives back an open 443, **which is no
+  worse than today**. What the design closes: sending the instance role's
+  credentials or the account's data to a server not on the list, and using
+  the shared AWS endpoints to write into another account.
+- **Order.** The relay's and the push gateway's per-address limits change
+  first (they are sized per host and an AZ's hosts will share two
+  addresses; a relay card with its own erratum). The rest follows
+  VAULT-HOST-EGRESS-PROXY §10.
 
 *As built (W6).* The allowlist is `lib/vault/egress.ts` (snapshot-tested):
 the relay, `kms`, `android.googleapis.com`, the stage's push gateway

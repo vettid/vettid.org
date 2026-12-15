@@ -1,7 +1,7 @@
 ---
 title: VAULT-HOST-EGRESS-PROXY
-status: draft (design note for the owner's review; nothing is built)
-version: 0.3.2
+status: accepted by the owner 2026-12-15 (GC #28483); nothing is built yet
+version: 0.4.0
 date: 2026-12-15
 owner: Al Liebl (Mesmer)
 related:
@@ -13,6 +13,9 @@ related:
   - vettid.org lib/vault/egress.ts, lib/stacks/vault-host-stack.ts, lib/stacks/vault-release-stack.ts, lib/stacks/vault-stack.ts, lib/stacks/relay-stack.ts (RELAY_WAF_RATE_LIMIT), lib/config.ts (VAULT_ROLE_NAMES)
   - vettid-vault parent/config.go (DefaultAllow), parent/forwarder.go, parent/aws.go, deploy/host/
 changelog:
+  - 0.4.0: accepted by the owner, 2026-12-15 (GC #28483): all ten decisions
+    of §14 as recommended; no other change to the design. The build cards
+    are #28485 to #28490; the VAULT-RELEASES §8.4 erratum is 0.1.39
   - 0.3.2: the rechecks of 0.3.1 (GC #28478 and the Opus report)
   - 0.3.1: the rechecks of 0.3.0 (GC #28474, #28475 and the Opus and Fable
     reports)
@@ -969,36 +972,37 @@ endpoints to write into someone else's account.
 - **RUNBOOK**: the alarm rows, "relay unreachable from one AZ", the
   patching procedure (§8.4), and the emergency reopening rule.
 
-## 14. Open questions for the owner
+## 14. Decisions (owner, 2026-12-15, GC #28483)
 
-1. **Migration (§10):** (i) the route flip (recommended) or (ii) new
-   private subnets with a new ref?
+The owner accepted all ten, **each as recommended**. The questions are kept
+with the answer.
+
+1. **Migration (§10):** (i) the route flip or (ii) new private subnets with
+   a new ref? **Decided: (i), the route flip.**
 2. **The relay's per-address limits (§5.4):** Option 1, a configured list
-   of the proxies' addresses with separately sized budgets (recommended),
-   or Option 2, per-key limits? Either is a relay change with its own card,
-   erratum and review, ordered before the first flip. Agree?
+   of the proxies' addresses with separately sized budgets, or Option 2,
+   per-key limits? **Decided: Option 1.** A relay change with its own card,
+   erratum and review, ordered before the first flip.
 3. **ECH and shared fronts (§6.3):** (A) an ECH refusal proved as a release
-   criterion, or (B) your recorded acceptance of the shared-front residual
-   (recommended)?
-4. **A resource control policy (§12)** on the vault accounts denying SQS,
-   S3 and KMS to principals outside a boundary, with the
-   `aws:PrincipalIsAWSService` exemption? The boundary is **not** the vault
-   accounts alone (prod's member API account 449757308783 sends to the
-   control queues): it is the list derived from `access.ts`, vault account
-   plus its API account plus whatever the policies name, held by a test
-   (recommended), or the whole organization (wider). It is an
-   organization-level change. If not, which of the other two fixes?
+   criterion, or (B) the owner's recorded acceptance of the shared-front
+   residual? **Decided: (B), accepted and recorded.**
+4. **A resource control policy (§12)** denying SQS, S3 and KMS to
+   principals outside a boundary, with the `aws:PrincipalIsAWSService`
+   exemption? **Decided: yes, with the boundary derived from `access.ts`**
+   (each vault account, its `apiAccount`, and what the policies name, held
+   by a test), not the vault accounts alone and not the whole
+   organization. An organization-level change.
 5. **`ssmmessages` and `ec2messages` (§4):** if the foreign-activation test
-   shows they do not enforce the account, take them off the hosts (no Run
-   Command on hosts)? Agree in advance?
-6. **Run Command on the proxies (§6.8):** none (recommended), or the
-   narrow inline policy?
-7. **Proxy size (§6.4):** t4g.small in standard mode to start, c7g.medium
-   if the byte rate needs it?
-8. **Logs (§6.7):** one new log group, nothing existing changes. Does the
-   reporting server read anything in the vault accounts that the new flows
-   in the VPC flow logs could affect?
-9. **The Google status list (§12):** mirror it under a VettID name,
-   whatever the test shows? (A negative test cannot prove confinement.)
-10. **Cutover window (§10):** the route flip hangs established flows until
-    they time out. A quiet hour in prod, announced?
+   shows they do not enforce the account, take them off the hosts?
+   **Decided: yes, in advance** (no Run Command on hosts then).
+6. **Run Command on the proxies (§6.8):** **Decided: none.** Repair is
+   replacement.
+7. **Proxy size (§6.4):** **Decided: t4g.small in standard mode** to start,
+   c7g.medium if the byte rate needs it.
+8. **Logs (§6.7):** one new log group, nothing existing changes.
+   **Decided as proposed.** The reporting server's reads are still checked
+   in step 0 before any existing log changes.
+9. **The Google status list (§12):** **Decided: mirror it under a VettID
+   name**, whatever the test shows.
+10. **Cutover window (§10):** **Decided: a quiet hour in prod,
+    announced.**
