@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.12
-date: 2026-12-14
+version: 0.100.13
+date: 2026-12-15
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,16 @@ related:
   - VAULT-LOCK.md (0.1.4, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.13: erratum, 2026-12-15, from what vettid/vettid-vault#389 built,
+    merged on the owner's go (GC #28100); no new rule. §12.2: while collects
+    fail or are refused, Run runs a housekeeping round (the owner check's
+    tick, expiries, held notices, the features' clock work, the flush and
+    the outbox) every idle round, 25 s in production; what judges a
+    collect's result stays behind a collect that returned. §3.6.3: the
+    hold's check also runs at those rounds. §10.10: the ring timer runs in
+    rounds, and call liveness judges silence only on collected batches (a
+    gap is between two collects that returned). Sections: §3.6.3, §10.10,
+    §12.2.
   - 0.100.12: erratum, 2026-12-14, for the owner's approval, from what
     vettid/vettid-vault#386 builds. §8.6: every relay call a vault makes
     under its lock is one attempt, every deposit included (a volatile
@@ -10324,8 +10334,9 @@ From the deadline until a successful check, while the hold is on
 (§3.6.7), the vault is **held**. Held
 is not locked (§12.1): the DEK, the relay key and every session stay in
 memory. The vault compares the time with the deadline whenever it
-handles a request and at every collect cycle (§12.2, at most 30 s
-apart), so no owner request is served after the deadline. A locked vault
+handles a request, at every collect cycle and, while collects are
+refused, at every housekeeping round (§12.2, about 25 s apart; see §12.2
+for a round that overruns) (0.100.13, as built, vettid/vettid-vault#389), so no owner request is served after the deadline. A locked vault
 does nothing; one that unlocks past its deadline is held from the unlock
 on.
 
@@ -20083,7 +20094,8 @@ itself.
 
 - At the first housekeeping at or after a `ringing` call's `exp`, and no
   later than 30 s after it (housekeeping runs with every collect, at
-  least every 25 s, §12.2), the vault sets the call `ended` with reason
+  least every 25 s, §12.2; (0.100.13, as built, vettid/vettid-vault#389)
+  also in a housekeeping round while collects fail), the vault sets the call `ended` with reason
   `timeout` and sends its owner devices `call.end{timeout}`.
 - For an **outgoing** call it also sends the peer vault
   `call.end{timeout}` (an S10 peer records its missed call from it; a C2
@@ -20131,8 +20143,11 @@ device of an active call is gone.
   count from the answer until the first keep-alive, and from the unlock
   for a call that was active when the vault was unlocked (the times are
   not in the state). (0.88.13) A gap of more than 30 s between two
-  housekeepings is time the vault was not collecting (a relay blip, a
-  task swap), when the device's keep-alives may not have reached it: the
+  collects that returned is time the vault was not collecting (a relay
+  blip, a task swap; (0.100.13, as built, vettid/vettid-vault#389) a
+  housekeeping round, messages a collector held from an earlier poll and
+  a hand-off are not collects, so the gap runs through them, and silence
+  is judged only in a batch that followed a collect that returned), when the device's keep-alives may not have reached it: the
   count starts again at the gap's end, as at the unlock.
 - A call that is not watched (its device is an app from before C2)
   keeps S10's rule: live for 12 h. That is what lets an S10-era app use
@@ -32609,6 +32624,30 @@ check. A held vault may still be locked by any trigger of §12.3.
     The cap is low on purpose: the loop does not register again, so
     only the next poll tells the vault that its mailbox is back or its
     clock right.
+- (0.100.13, as built, vettid/vettid-vault#389) **Housekeeping rounds
+  while collects are refused.** While collects fail or are refused (a 429
+  or 5xx with a `retry_after` of up to an hour), the wait after each failed
+  collect runs a housekeeping round (a batch with no messages) one idle
+  round (25 s in production) after the start of the latest batch or round.
+  A round that overran its interval is followed by half an interval after
+  its end; a round never delays past the relay's `retry_after`, which
+  comes first. The first round is one idle round after the unlock. A round
+  runs what a batch's start runs: the owner check's tick and hold, the
+  held answers' release and notices, expiries, the features' clock work
+  (the ring timer, the vote schedule, expiries, owed updates), the flush
+  and the outbox, and it finishes a pending lock or delete. A round is
+  bounded at 60 s, except while a deletion is pending. Because a round can
+  overrun, the gap between housekeepings is about 25 s but not strictly
+  30 s (§3.6.3, §10.10 Ring timer).
+  **A round is not a collect** (`Session.Collected()` is true only after a
+  poll that returned; not for a round, for messages a collector held from
+  an earlier poll, or for a hand-off). What judges what the relay gave
+  stays behind a real batch once the unlock's drain is complete: call
+  liveness (§10.10), B, the rekey fallback, S9's boundary, S1's end, the
+  unlock drain's completion, the stream switch, the hand-off and RK14's
+  collect step. Reason: a round receives nothing, so a late message still
+  waiting at the relay must reach the vault before any of these gives up
+  on it; judging silence in rounds would end live calls during a refusal.
 - **Batches.** Each vault handles one batch at a time (§8.3).
 - **TLS.** The enclave terminates TLS to the relay, to AWS KMS
   (`kms.<region>.amazonaws.com`, §11.10.7), and (0.24.0) to the push
