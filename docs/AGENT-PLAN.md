@@ -1,9 +1,16 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.34
-date: 2026-12-14
+version: 0.1.35
+date: 2026-12-15
 changelog:
+  - 0.1.35: 2026-12-15, erratum from what vettid/vettid-agent#113 (A5.5
+    part 6, the uninstaller) built, merged on the owner's go (GC
+    #27968). A5.5: the uninstall order as built; the keys are deleted
+    by the service's forget, and if it can't, uninstall stops and
+    removes nothing, unless `--keys-overwrite` (the lead's call c, GC
+    #27920); a rerun resumes; the profile measurement. §11: the
+    uninstall texts approved by the owner (GC #27968).
   - 0.1.34: 2026-12-14, erratum with AGENT-SEPARATE-ACCOUNT 0.1.12, from
     what vettid/vettid-agent#112 built. §11: the two #111 texts (the run
     accounts line, a service left running) approved by the owner (GC
