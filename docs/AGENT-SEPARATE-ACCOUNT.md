@@ -13,7 +13,7 @@ changelog:
   - 0.1.13: 2026-12-15, erratum with AGENT-PLAN 0.1.35, from what
     vettid/vettid-agent#113 (the Windows uninstaller) built: the state
     is deleted by the service's forget; uninstall overwrites the state
-    file only when that failed and `--keys-overwrite` is given, and
+    folder's files only when that failed and `--keys-overwrite` is given, and
     otherwise stops before removing anything (the lead's call, GC
     #27920).
   - 0.1.12: 2026-12-14, erratum from what vettid/vettid-agent#112
