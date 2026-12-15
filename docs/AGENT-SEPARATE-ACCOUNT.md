@@ -2433,7 +2433,8 @@ alone. The open
   before the service is deleted), the
   shares' ACL entries and the state directory, after overwriting the
   state file. (0.1.13, Windows, as vettid/vettid-agent#113 built) The
-  service's forget deletes the state first; uninstall overwrites the
+  service's forget zeroes and removes the state first; as a fallback
+  for an administrator, uninstall overwrites the
   folder's files only when the forget failed and `--keys-overwrite` was
   given, and otherwise stops before removing anything (AGENT-PLAN
   A5.5). The virtual account's profile stays "in use" for over a
