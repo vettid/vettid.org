@@ -37,7 +37,8 @@ changelog:
     rotate's successor is otherwise never ended), with at most 5 s of
     the shared 10 s; the old mailboxes stay gated on the current
     mailbox's deletion and share what is left, so one slow old mailbox
-    can leave a later one unasked (its entries stay queued).
+    can leave a later one unasked (its entries stay queued, except
+    those routed only to an old mailbox past its grace).
   - 0.100.14: erratum, 2026-12-16, from what vettid/vettid-vault#394
     built, merged on the owner's go (GC #28566); no new rule. §3.4.2 RK14
     and §8.3 case 6: the 14-day bound on a relay's `message_ttl_seconds`
@@ -33123,7 +33124,7 @@ converges to "deleted", never to a vault that runs again:
    10 s (vettid-vault#396); then, only once the current mailbox is
    deleted, each old mailbox whose key it still holds (one attempt
    each, sharing what is left of the 10 s, so a slow old mailbox can
-   leave a later one unasked; its entries stay queued), each signed
+   leave a later one unasked; its entries stay queued, as below), each signed
    with its own key. For the old mailboxes
    this is defense in depth: a relay following RELAY-PROTOCOL §6.10
    already deletes the predecessors still in their grace with the
@@ -33131,7 +33132,7 @@ converges to "deleted", never to a vault that runs again:
    once every mailbox it would be sent to is deleted (an old mailbox's
    `mailbox_unknown` counts as deleted, and so does the pending
    mailbox's: a rotate that never landed left none); an old mailbox whose deletion
-   fails keeps its entries queued for the drain, except entries routed
+   fails or is not reached keeps its entries queued for the drain, except entries routed
    only to an old mailbox past its grace, which route nowhere and are
    dropped. Then the outbox is delivered once, best effort:
    the notices go to the connections' and devices' own mailboxes.
