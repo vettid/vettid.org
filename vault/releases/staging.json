@@ -1,6 +1,6 @@
 {
   "channel": "staging",
-  "signed_serial": 39,
+  "signed_serial": 40,
   "releases": [
     {
       "release": 1,
@@ -1143,7 +1143,7 @@
     },
     {
       "release": 35,
-      "status": "deprecated",
+      "status": "removed",
       "pcr0": "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
       "pcr2": "655df6bd0d26c1b37237ca9cec8b72c1424e0c64a0368af092ad7be8963d79ed447a3c399ef32e23fb412d72cceeba35",
@@ -1155,17 +1155,6 @@
         "7d9c299db485f6addb44087b30d7c50195d27749278fbc2b65241c1532c0ee7392780db0b11d5ba81c09a59247b19168"
       ],
       "notes": "https://staging.vettid.org/security/releases/35/",
-      "host": {
-        "tag": "release/staging/35",
-        "source_commit": "a533ed587f70ffe0d20b3a16039d134faaad050e",
-        "measurements_sha256": "20909da89d1c8e9a6c406ee56a4ee5c44d7b1f669f2332345747d7d113853c4d",
-        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
-        "nitro_cli_version": "1.5.0",
-        "base_ami": "ami-04048e843b318bc37",
-        "ami_revision": 0,
-        "min_instances": 0,
-        "max_instances": 2
-      },
       "log": {
         "summary": "Release 35 fixes a crash after unlock, readies short pairing codes, sends agents' secret answers from memory only, clears more memory, opens release 33 vaults.",
         "changes": [
@@ -1196,7 +1185,8 @@
           33
         ]
       },
-      "published_at": "2026-11-28T23:40:03Z"
+      "published_at": "2026-11-28T23:40:03Z",
+      "ends_at": "2026-12-16T21:47:39Z"
     },
     {
       "release": 36,
@@ -1237,7 +1227,7 @@
     },
     {
       "release": 37,
-      "status": "active",
+      "status": "deprecated",
       "published_at": "2026-12-04T22:22:10Z",
       "pcr0": "f1eb26898e00ce9ee0980405845d20893028fbe4cc0625aea7b27dabc3aeeaedbe68d0195f434ce1e3cf205f712f3e54",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
@@ -1276,7 +1266,8 @@
     },
     {
       "release": 38,
-      "status": "candidate",
+      "status": "active",
+      "published_at": "2026-12-16T21:47:39Z",
       "pcr0": "02b5dea4ac0cf1e028152c04f5290285160909b56feeebfd64e63b7d0409bc2d2f7364ad2a61671d2726b5e03aa43374",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
       "pcr2": "069ca28a5cdd1b44cd5e08f3dc3cab43f9d1e8457d162c6307fc2d1df4ac78d1942a06118e60a450fdfc890db3cfd073",
