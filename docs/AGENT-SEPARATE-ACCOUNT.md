@@ -1,15 +1,21 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.14
-date: 2026-12-15
+version: 0.1.15
+date: 2026-12-16
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.36) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.37) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.15: 2026-12-16, erratum with AGENT-PLAN 0.1.37, from what
+    vettid/vettid-agent#117 (A5.5 part 9) measured and built: a missing
+    `SeAssignPrimaryTokenPrivilege` grant makes `StartService` fail with
+    1297 (ERROR_INCOMPATIBLE_SERVICE_PRIVILEGE), not 1314, and the
+    service control manager logs no event 7000; the stub names it from
+    its own start, and `install --repair` gives the grant back (§3).
   - 0.1.14: 2026-12-15, erratum with AGENT-PLAN 0.1.36, from what
     vettid/vettid-agent#114 (`install --upgrade`, A5.5 part 7) built:
     §3's hold on scheduled tasks is now ended by `install --upgrade`,
@@ -1382,12 +1388,20 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   still to be read: step 3 of vettid/vettid-agent#60 did not read them;
   the self-check compares with that list) (the lead's call, 0.1.3 fix
   round). **A missing grant:** the privilege is in the
-  required-privileges list, so the service control manager is
-  documented to refuse the service's start (error 1314, Event Log
-  event 7000) when the account lacks it (to be measured in #77).
-  When the service did not start, the stub answers `status`: it reads
-  the service's state and the Event Log entry, and names the missing
-  grant (a status text is owed to the owner). Uninstall removes the
+  required-privileges list, so the service control manager
+  refuses the service's start when the account lacks it.
+  (0.1.15, measured on windows-2025 CI by vettid/vettid-agent#117) The
+  refusal is `StartService` failing at once with error 1297
+  (ERROR_INCOMPATIBLE_SERVICE_PRIVILEGE), not 1314, and no Event Log
+  event 7000 is written, so nothing is read from the Event Log: the
+  stub's own start gets the 1297 and names the missing grant (a text
+  owed to the owner; 1297 is any unmet required privilege, so when the
+  grant is held the text names `SeChangeNotifyPrivilege` as the next
+  to check). `install --repair` gives the grant back: it reads the
+  account's rights, grants only that right to this pairing's service
+  SID when it holds none, reads it back, and takes off only that right
+  again if the repair then fails (keeping the hold when that undo
+  fails). Uninstall removes the
   LSA grant before it deletes the service. **Said
   plainly:** 0.1.3 rejected this grant ("route A") because that
   privilege alone is widely treated as enough to reach SYSTEM (the
