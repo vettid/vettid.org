@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.15
+version: 0.100.16
 date: 2026-12-16
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,15 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.16: erratum, 2026-12-16, from what vettid/vettid-vault#399
+    built, merged on the owner's go (GC #28712); no new rule. §12.2: an
+    overrun round's half-interval pause carries across later failed or
+    refused collects' waits, until any batch the vault processes; `Session.Collected` needs a returned poll of the current
+    mailbox (a batch that polled only an old mailbox during a relay-key
+    rotation is not a collect); a lone collector's poll is not checked
+    for its mailbox, which as built cannot span a rotation's second
+    write (a card is proposed). §10.10: call
+    liveness follows the same rule.
   - 0.100.15: erratum, 2026-12-16, from what vettid/vettid-vault#396
     built, merged on the owner's go (GC #28708); no new rule. §12.5 step
     2: the pending key's mailbox is asked after the current mailbox's
@@ -20183,7 +20192,9 @@ device of an active call is gone.
   blip, a task swap; (0.100.13, as built, vettid/vettid-vault#389) a
   housekeeping round, messages a collector held from an earlier poll and
   a hand-off are not collects, so the gap runs through them, and silence
-  is judged only in a batch that followed a collect that returned), when the device's keep-alives may not have reached it: the
+  is judged only in a batch that followed a collect that returned;
+  (0.100.16, vettid/vettid-vault#399) a collect of the current mailbox,
+  §12.2 "A round is not a collect"), when the device's keep-alives may not have reached it: the
   count starts again at the gap's end, as at the unlock.
 - A call that is not watched (its device is an app from before C2)
   keeps S10's rule: live for 12 h. That is what lets an S10-era app use
@@ -32668,9 +32679,12 @@ check. A held vault may still be locked by any trigger of §12.3.
   collector's own batches still run housekeeping through Step.) A round
   is due one idle round (25 s in production) after the start of the
   latest batch or round; an overdue round runs once. A round that overran
-  its interval is followed by half an interval after its end, but that
-  pause applies only within one wait: after the wait ends, the next failed
-  collect's wait runs an overdue round at once. When the computed retry
+  its interval is followed by half an interval after its end, and
+  (0.100.16, as built, vettid/vettid-vault#399) that pause carries across
+  the waits of later failed or refused collects, until a batch: any
+  batch the vault processes (a collect that returned, an empty one
+  included; held messages released; a hand-off; the idle collector's
+  batch) moves the due time past the round. When the computed retry
   wait has elapsed (the relay's `retry_after`, capped, plus jitter), the
   next poll takes priority; a round already running finishes first. The
   unlock's startup tick sets the first due time, one interval after the
@@ -32695,13 +32709,21 @@ check. A held vault may still be locked by any trigger of §12.3.
     longer otherwise and has no fixed upper bound (§3.6.3, §10.10 Ring
     timer).
   - **A round is not a collect.** `Session.Collected()` is true only after
-    a poll that returned (an empty poll, or a stream's quiet 25 s, counts);
-    not for a round, for messages a collector held from an earlier poll,
+    a poll of the current mailbox that returned (an empty poll, or a
+    stream's quiet 25 s, counts); (0.100.16, vettid/vettid-vault#399)
+    during a relay-key rotation, a batch that polled only an old mailbox
+    is not a collect, since keep-alives arrive in the current one. A lone collector's poll
+    counts without a check of which mailbox it polled. As built, no
+    such poll is in flight across a rotation's second write: the second
+    write runs between collects and drops the collector. A card is
+    proposed to check the mailbox anyway. Were a predecessor poll to
+    return after the second write, it could miss at most one reset of
+    the silence count; by itself it cannot end a call early. Not for a round, for messages a collector held from an earlier poll,
     or for a hand-off. A round receives nothing, so a late message still
     waiting at the relay must reach the vault before anything that judges
     silence or absence gives up on it. The gates are separate:
-    - call liveness (§10.10): `Session.Collected`, a collect that
-      returned, independent of the unlock's drain;
+    - call liveness (§10.10): `Session.Collected`, a collect of the current
+      mailbox that returned, independent of the unlock's drain;
     - B, the rekey fallback, S9's boundary and S1's end: `judging()`, a
       real batch (which can be held messages without a new poll) once the
       unlock's drain is complete;
