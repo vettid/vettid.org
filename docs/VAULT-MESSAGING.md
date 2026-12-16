@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.14
+version: 0.100.15
 date: 2026-12-16
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,14 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.15: erratum, 2026-12-16, from what vettid/vettid-vault#396
+    built, merged on the owner's go (GC #28708); no new rule. §12.5 step
+    2: the pending key's mailbox is asked after the current mailbox's
+    deletion whatever its answer (the code's deliberate order: a landed
+    rotate's successor is otherwise never ended), with at most 5 s of
+    the shared 10 s; the old mailboxes stay gated on the current
+    mailbox's deletion and share what is left, so one slow old mailbox
+    can leave a later one unasked (its entries stay queued).
   - 0.100.14: erratum, 2026-12-16, from what vettid/vettid-vault#394
     built, merged on the owner's go (GC #28566); no new rule. §3.4.2 RK14
     and §8.3 case 6: the 14-day bound on a relay's `message_ttl_seconds`
@@ -33106,13 +33114,17 @@ converges to "deleted", never to a vault that runs again:
    (after a rotation, see below).
    If the request fails (a relay before 0.5.0 answers `not_found`, or
    the relay is unreachable after the client's retries), they stay
-   queued as the fallback. (0.97.0) Once the current mailbox is
-   deleted, after a relay-key rotation the vault also deletes, within
-   10 s together, the pending key's mailbox first (with the client's
-   retries, for at most 5 s so that each old mailbox still gets its
-   attempt within the 10 s: if its rotate landed it is the live
-   successor, which no cascade reaches), then each old mailbox whose key it still holds (one
-   attempt each), each signed with its own key. For the old mailboxes
+   queued as the fallback. (0.97.0) After a relay-key rotation the
+   vault also deletes, within 10 s together, the pending key's mailbox
+   first, (0.100.15) after the current mailbox's deletion whatever its
+   answer (if its rotate landed it is the live successor, which no
+   cascade reaches, so it is asked even when the current mailbox's
+   deletion failed), with the client's retries for at most 5 s of the
+   10 s (vettid-vault#396); then, only once the current mailbox is
+   deleted, each old mailbox whose key it still holds (one attempt
+   each, sharing what is left of the 10 s, so a slow old mailbox can
+   leave a later one unasked; its entries stay queued), each signed
+   with its own key. For the old mailboxes
    this is defense in depth: a relay following RELAY-PROTOCOL §6.10
    already deletes the predecessors still in their grace with the
    current mailbox. A revocation or claim deletion counts as dropped only
