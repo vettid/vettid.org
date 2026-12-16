@@ -1299,16 +1299,16 @@
         "max_instances": 2
       },
       "log": {
-        "summary": "Release 38 lets you change a call while it runs: turn video on or off, switch camera, and keep the call going when your network changes.",
+        "summary": "Release 38 lets a call change while it runs: video added or dropped, and the call kept going when a network changes.",
         "changes": [
-          "During a call, either side can now turn video on or off, switch between cameras, and reconnect after a network change, without ending the call.",
-          "Updates the Go language to 1.26.12, which fixes flaws in its web code that your vault uses to reach the relay.",
+          "During a call, your vault now carries changes to it: adding or dropping video, and reconnecting after a network change, without ending the call. The VettID apps use this as they add video calling.",
+          "Updates the Go language to 1.26.12, which fixes three flaws in its web code (GO-2026-7049, -7051, -7052).",
           "Nothing else changes from release 37.",
           "Time scale: 1 day = 1 hour (staging)",
           "Built from vettid-vault commit a23bb3c (tag release/staging/38) and independently rebuilt on 2026-12-16 with a matching PCR0."
         ],
         "security": "recommended",
-        "security_text": "Release 38 updates the Go language, which your vault is built with, to 1.26.12. It fixes flaws in Go's web code (net/http and mime/multipart) that a malicious server could use against a program that talks to it; your vault uses that code to talk to the relay. We know of no use of these against any vault. Your PIN and credential password were not exposed.",
+        "security_text": "Release 38 updates the Go language, which your vault is built with, to 1.26.12. It fixes three flaws in Go's web code (GO-2026-7049, -7051 and -7052) in parts your vault's code can reach. Your vault uses no web proxy, connects only to a fixed list of servers it checks, and forwards no web requests, so we found no way to use them against a vault. We know of no use of these against any vault. Your PIN and credential password were not exposed. Vaults on releases 35 to 37 are affected.",
         "affects": [
           35,
           36,
