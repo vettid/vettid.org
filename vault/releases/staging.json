@@ -1273,6 +1273,48 @@
         ],
         "security": "none"
       }
+    },
+    {
+      "release": 38,
+      "status": "candidate",
+      "pcr0": "02b5dea4ac0cf1e028152c04f5290285160909b56feeebfd64e63b7d0409bc2d2f7364ad2a61671d2726b5e03aa43374",
+      "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
+      "pcr2": "069ca28a5cdd1b44cd5e08f3dc3cab43f9d1e8457d162c6307fc2d1df4ac78d1942a06118e60a450fdfc890db3cfd073",
+      "seal_key": "",
+      "admitted_pcr0s": [
+        "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b",
+        "9f25afa20758ebd3668020b4e028c2990379d77a489158faabbba139fdb8460868d78852d6c0798f845df790ceeeece8",
+        "f1eb26898e00ce9ee0980405845d20893028fbe4cc0625aea7b27dabc3aeeaedbe68d0195f434ce1e3cf205f712f3e54"
+      ],
+      "notes": "https://staging.vettid.org/security/releases/38/",
+      "host": {
+        "tag": "release/staging/38",
+        "source_commit": "a23bb3c2bd27b35053b55b5ca15b0d6d1ca9ed37",
+        "measurements_sha256": "278827f9aaab9246968f286e798f3577e9d0db54073654119b1fc4f328a57c41",
+        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
+        "nitro_cli_version": "1.5.0",
+        "base_ami": "ami-04048e843b318bc37",
+        "ami_revision": 0,
+        "min_instances": 0,
+        "max_instances": 2
+      },
+      "log": {
+        "summary": "Release 38 lets a call change while it runs: video added or dropped, and the call kept going when a network changes.",
+        "changes": [
+          "During a call, your vault now carries changes to it: adding or dropping video, and reconnecting after a network change, without ending the call. The VettID apps use this as they add video calling.",
+          "Updates the Go language to 1.26.12, which fixes three flaws in its web code (GO-2026-7049, -7051, -7052).",
+          "Nothing else changes from release 37.",
+          "Time scale: 1 day = 1 hour (staging)",
+          "Built from vettid-vault commit a23bb3c (tag release/staging/38) and independently rebuilt on 2026-12-16 with a matching PCR0."
+        ],
+        "security": "recommended",
+        "security_text": "Release 38 updates the Go language, which your vault is built with, to 1.26.12. It fixes three flaws in Go's web code (GO-2026-7049, -7051 and -7052) in parts your vault's code can reach. Your vault uses no web proxy, connects only to a fixed list of servers it checks, and forwards no web requests, so we found no way to use them against a vault. We know of no use of these against any vault. We found no evidence that these flaws exposed your PIN or credential password. Vaults on releases 35 to 37 are affected.",
+        "affects": [
+          35,
+          36,
+          37
+        ]
+      }
     }
   ]
 }
