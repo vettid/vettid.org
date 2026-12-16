@@ -1399,7 +1399,9 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   grant is held the text names `SeChangeNotifyPrivilege` as the next
   to check). `install --repair` gives the grant back: it reads the
   account's rights, grants only that right to this pairing's service
-  SID when it holds none, reads it back, and takes off only that right
+  SID when the account holds no right at all (an account holding any
+  other right is refused, and nothing is granted), stops unless the
+  read-back is exactly that one right, and takes off only that right
   again if the repair then fails (keeping the hold when that undo
   fails). Uninstall removes the
   LSA grant before it deletes the service. **Said
