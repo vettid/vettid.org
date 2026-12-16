@@ -14,7 +14,7 @@ changelog:
     vettid/vettid-agent#117 (A5.5 part 9) measured and built: a missing
     `SeAssignPrimaryTokenPrivilege` grant makes `StartService` fail with
     1297 (ERROR_INCOMPATIBLE_SERVICE_PRIVILEGE), not 1314, and the
-    service control manager logs no event 7000; the stub names it from
+    CI test observed no event 7000; the stub names it from
     its own start, and `install --repair` gives the grant back (§3).
   - 0.1.14: 2026-12-15, erratum with AGENT-PLAN 0.1.36, from what
     vettid/vettid-agent#114 (`install --upgrade`, A5.5 part 7) built:
@@ -1392,12 +1392,15 @@ elevated or as SYSTEM (AGENT-PLAN §4.7).
   refuses the service's start when the account lacks it.
   (0.1.15, measured on windows-2025 CI by vettid/vettid-agent#117) The
   refusal is `StartService` failing at once with error 1297
-  (ERROR_INCOMPATIBLE_SERVICE_PRIVILEGE), not 1314, and no Event Log
-  event 7000 is written, so nothing is read from the Event Log: the
-  stub's own start gets the 1297 and names the missing grant (a text
-  owed to the owner; 1297 is any unmet required privilege, so when the
+  (ERROR_INCOMPATIBLE_SERVICE_PRIVILEGE), not 1314, and the Windows
+  Server 2025 test observed no Event Log event 7000 for that start, so
+  nothing is read from the Event Log: the stub's own start gets the
+  1297 and names the missing grant (a text owed to the owner). 1297 is
+  any unmet required privilege: when the account's rights can't be
+  read (a member's call) the text names that right as the likely
+  cause; an elevated read that finds it missing says so; and when the
   grant is held the text names `SeChangeNotifyPrivilege` as the next
-  to check). `install --repair` gives the grant back: it reads the
+  to check. `install --repair` gives the grant back: it reads the
   account's rights, grants only that right to this pairing's service
   SID when the account holds no right at all (an account holding any
   other right is refused, and nothing is granted), stops unless the
