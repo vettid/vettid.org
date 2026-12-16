@@ -251,7 +251,8 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
         // could refuse it. AWS documents ssm:NodeAccountId for endpoint
         // policies, for EC2 and hybrid registration. Nothing is added for
         // RequestManagedInstanceRoleToken or UpdateManagedInstancePublicKey:
-        // those are for hybrid nodes, which we do not use.
+        // these hosts use instance-profile credentials (no hybrid nodes, no
+        // Default Host Management Configuration), so the agent needs neither.
         { sid: 'ThisAccountNodeRegistration', actions: ['ssm:RegisterManagedInstance'], conditions: { StringEquals: { 'ssm:NodeAccountId': account } } },
       ]],
       // ssmmessages and ec2messages: principal only; they have no resource of
