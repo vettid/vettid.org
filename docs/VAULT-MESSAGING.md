@@ -33,8 +33,7 @@ changelog:
   - 0.100.16: erratum, 2026-12-16, from what vettid/vettid-vault#399
     built, merged on the owner's go (GC #28712); no new rule. §12.2: an
     overrun round's half-interval pause carries across later failed or
-    refused collects' waits, ended only by a batch that delivers
-    messages; `Session.Collected` needs a returned poll of the current
+    refused collects' waits, until any batch the vault processes; `Session.Collected` needs a returned poll of the current
     mailbox (a batch that polled only an old mailbox during a relay-key
     rotation is not a collect), with the in-flight predecessor poll after
     a rotation's second write stated as a known gap. §10.10: call
@@ -32681,8 +32680,10 @@ check. A held vault may still be locked by any trigger of §12.3.
   latest batch or round; an overdue round runs once. A round that overran
   its interval is followed by half an interval after its end, and
   (0.100.16, as built, vettid/vettid-vault#399) that pause carries across
-  the waits of later failed or refused collects; only a batch that
-  delivers messages ends it. When the computed retry
+  the waits of later failed or refused collects, until a batch: any
+  batch the vault processes (a collect that returned, an empty one
+  included; held messages released; a hand-off; the idle collector's
+  batch) moves the due time past the round. When the computed retry
   wait has elapsed (the relay's `retry_after`, capped, plus jitter), the
   next poll takes priority; a round already running finishes first. The
   unlock's startup tick sets the first due time, one interval after the
