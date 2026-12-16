@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.13
-date: 2026-12-15
+version: 0.100.14
+date: 2026-12-16
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,13 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.14: erratum, 2026-12-16, from what vettid/vettid-vault#394
+    built, merged on the owner's go (GC #28566); no new rule. §3.4.2 RK14
+    and §8.3 case 6: the 14-day bound on a relay's `message_ttl_seconds`
+    is built. §12.2: residual stated: a relay that holds messages longer,
+    against RELAY-PROTOCOL §6.1, can deliver an obligation after it
+    counts as handled; it is processed, but a drain or S9 wait may have
+    completed without it.
   - 0.100.13: erratum, 2026-12-15, from what vettid/vettid-vault#389 built,
     merged on the owner's go (GC #28100); no new rule. §12.2: while collects
     fail or are refused, the wait after each failed collect runs a
@@ -14855,8 +14862,8 @@ The same applies when the connection ends while the entry waits:
    not. Once the latest `exp` among them is more than T (14 days, the
    relay's hold; (0.90.2) a relay that serves vaults keeps
    `message_ttl_seconds` at 14 days or less, RELAY-PROTOCOL §6.1, and
-   (0.100.10) the vault takes a longer one as 14 days, RK14, not yet
-   built in the vault) plus 5
+   (0.100.10) the vault takes a longer one as 14 days, RK14; built,
+   vettid-vault#394) plus 5
    minutes (§8.4's future skew) past, nothing the
    peer deposited can still arrive, so no rekey or reconnect of its can
    make the connection active again (a new invitation replaces the
@@ -32785,11 +32792,15 @@ check. A held vault may still be locked by any trigger of §12.3.
     still has are processed. An outstanding ID counts as handled once
     its `deposited_at` plus the relay's `message_ttl_seconds`
     (RELAY-PROTOCOL §6.1; T = 14 days where the relay reports none, as
-    RK14 does, and (0.100.10) at most 14 days, RK14, not yet built in
-    the vault) plus 90 s (the skew allowance above) has passed, since
+    RK14 does, and (0.100.10) at most 14 days, RK14; built,
+    vettid-vault#394) plus 90 s (the skew allowance above) has passed, since
     the relay may drop a message at its retention while the mailbox
     stays live. A completed drain stays complete, and a running S9 wait
-    keeps its start.
+    keeps its start. (0.100.14) Residual: a relay that holds messages
+    longer, against RELAY-PROTOCOL §6.1, can still deliver an obligation
+    after it counts as handled. Its bytes are then processed as any
+    collected message, but the drain or the S9 wait may already have
+    completed without it.
   - **A mailbox that leaves the set.** Messages already returned to the
     vault are processed in the normal order before the batch-end
     decisions, whatever happens to their mailbox. Only an obligation
