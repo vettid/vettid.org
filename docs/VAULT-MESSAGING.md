@@ -33,10 +33,11 @@ changelog:
   - 0.100.14: erratum, 2026-12-16, from what vettid/vettid-vault#394
     built, merged on the owner's go (GC #28566); no new rule. §3.4.2 RK14
     and §8.3 case 6: the 14-day bound on a relay's `message_ttl_seconds`
-    is built. §12.2: residual stated: a relay that holds messages longer,
-    against RELAY-PROTOCOL §6.1, can deliver an obligation after it
-    counts as handled; it is processed, but a drain or S9 wait may have
-    completed without it.
+    is built (§3.4.2, §8.3 case 6 and §12.2 marked). §12.2: residual
+    stated: a relay that holds a message longer than its reported
+    retention, against RELAY-PROTOCOL §6.1, can deliver an obligation
+    after it counts as handled; it is handled under the normal rules,
+    but a drain may have completed, or an S9 wait started, without it.
   - 0.100.13: erratum, 2026-12-15, from what vettid/vettid-vault#389 built,
     merged on the owner's go (GC #28100); no new rule. §12.2: while collects
     fail or are refused, the wait after each failed collect runs a
@@ -8774,8 +8775,8 @@ that P does not collect, which reach P only through the telling. Such a
 relay also keeps `message_ttl_seconds` at 14 days or less
 (RELAY-PROTOCOL §6.1), which step 2's bound assumes. (0.100.10) The
 vault does not rely on more: it takes a reported `message_ttl_seconds`
-above 14 days as 14 days (owner decision a, Ground Control #27485; not
-yet built in the vault, a card in plan GC #23805). Every other limit in
+above 14 days as 14 days (owner decision a, Ground Control #27485;
+built, vettid-vault#394). Every other limit in
 seconds a relay reports is taken as at most 100 years, and a negative
 one as 0 (vettid-vault#382).
 
@@ -32796,11 +32797,12 @@ check. A held vault may still be locked by any trigger of §12.3.
     vettid-vault#394) plus 90 s (the skew allowance above) has passed, since
     the relay may drop a message at its retention while the mailbox
     stays live. A completed drain stays complete, and a running S9 wait
-    keeps its start. (0.100.14) Residual: a relay that holds messages
-    longer, against RELAY-PROTOCOL §6.1, can still deliver an obligation
-    after it counts as handled. Its bytes are then processed as any
-    collected message, but the drain or the S9 wait may already have
-    completed without it.
+    keeps its start. (0.100.14) Residual: a relay that holds a message
+    longer than the retention used here (its reported
+    `message_ttl_seconds`, at most 14 days), against RELAY-PROTOCOL
+    §6.1, can still deliver an obligation after it counts as handled.
+    It is then handled under the normal rules, but the drain may
+    already have completed, or the S9 wait started, without it.
   - **A mailbox that leaves the set.** Messages already returned to the
     vault are processed in the normal order before the batch-end
     decisions, whatever happens to their mailbox. Only an obligation
