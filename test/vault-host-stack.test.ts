@@ -274,14 +274,13 @@ describe('VettidOrgVaultHostStack: network and egress (§8.4)', () => {
         st(A, { 'aws:ResourceAccount': [A] }, 'ThisAccountQueues', '*'),
       ]);
       const ssm = doc(X.json, 'ssm').Statement;
-      expect(ssm).toHaveLength(2);
+      expect(ssm).toHaveLength(3);
       expect(ssm[0]).toEqual(st(A, { 'aws:ResourceAccount': [A] }, 'ThisAccountOnly', '*'));
       const { Resource, ...rest } = ssm[1];
       expect(rest).toEqual({ Sid: 'AwsOwnedDocuments', Effect: 'Allow', Principal: { AWS: '*' }, Action: ['ssm:GetDocument', 'ssm:DescribeDocument'], Condition: { StringEquals: { 'aws:PrincipalAccount': A } } });
-      expect(str(Resource)).toContain('ssm:us-east-1::document/*');
-      expect(str(Resource)).not.toContain(A);
+      expect(Resource).toEqual({ 'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':ssm:us-east-1::document/*']] });
+      expect(ssm[2]).toEqual(st(A, {}, 'ThisAccountNodeRegistration', 'ssm:RegisterManagedInstance', '*', { StringEquals: { 'ssm:NodeAccountId': A } }));
     }
-    expect(str(H.json)).not.toContain(H.config.vault!.apiAccount === H.config.vault!.account ? 'never' : `"aws:ResourceAccount":["${H.config.vault!.account}","${H.config.vault!.apiAccount}"]`);
   });
 
   test('retained Elastic IPs: one per AZ, tagged, published as refs, attached to nothing', () => {

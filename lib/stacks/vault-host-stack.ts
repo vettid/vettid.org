@@ -246,6 +246,13 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
       ['SsmEndpoint', ec2.InterfaceVpcEndpointAwsService.SSM, [
         { sid: 'ThisAccountOnly', actions: ['*'], conditions: principalAndResource([account]) },
         { sid: 'AwsOwnedDocuments', actions: ['ssm:GetDocument', 'ssm:DescribeDocument'], resources: [`arn:${this.partition}:ssm:${region}::document/*`], conditions: principalOnly },
+        // A fresh EC2 host's agent calls ssm:RegisterManagedInstance, which has
+        // no resource type, so ThisAccountOnly's ResourceAccount condition
+        // could refuse it. AWS documents ssm:NodeAccountId for endpoint
+        // policies, for EC2 and hybrid registration. Nothing is added for
+        // RequestManagedInstanceRoleToken or UpdateManagedInstancePublicKey:
+        // those are for hybrid nodes, which we do not use.
+        { sid: 'ThisAccountNodeRegistration', actions: ['ssm:RegisterManagedInstance'], conditions: { StringEquals: { 'ssm:NodeAccountId': account } } },
       ]],
       // ssmmessages and ec2messages: principal only; they have no resource of
       // ours to compare. §4 requires the foreign-activation test in staging
