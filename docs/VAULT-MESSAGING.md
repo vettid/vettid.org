@@ -35,8 +35,9 @@ changelog:
     overrun round's half-interval pause carries across later failed or
     refused collects' waits, until any batch the vault processes; `Session.Collected` needs a returned poll of the current
     mailbox (a batch that polled only an old mailbox during a relay-key
-    rotation is not a collect), with the in-flight predecessor poll after
-    a rotation's second write stated as a known gap. §10.10: call
+    rotation is not a collect); a lone collector's poll is not checked
+    for its mailbox, which as built cannot span a rotation's second
+    write (a card is proposed). §10.10: call
     liveness follows the same rule.
   - 0.100.15: erratum, 2026-12-16, from what vettid/vettid-vault#396
     built, merged on the owner's go (GC #28708); no new rule. §12.5 step
@@ -32711,10 +32712,13 @@ check. A held vault may still be locked by any trigger of §12.3.
     a poll of the current mailbox that returned (an empty poll, or a
     stream's quiet 25 s, counts); (0.100.16, vettid/vettid-vault#399)
     during a relay-key rotation, a batch that polled only an old mailbox
-    is not a collect, since keep-alives arrive in the current one. A poll
-    of the predecessor that returns after a rotation's second write still
-    counts once, a known gap (a card is proposed); it can only miss one
-    reset of the silence count, never end a call early. Not for a round, for messages a collector held from an earlier poll,
+    is not a collect, since keep-alives arrive in the current one. A lone collector's poll
+    counts without a check of which mailbox it polled. As built, no
+    such poll is in flight across a rotation's second write: the second
+    write runs between collects and drops the collector. A card is
+    proposed to check the mailbox anyway. Were a predecessor poll to
+    return after the second write, it could miss at most one reset of
+    the silence count; by itself it cannot end a call early. Not for a round, for messages a collector held from an earlier poll,
     or for a hand-off. A round receives nothing, so a late message still
     waiting at the relay must reach the vault before anything that judges
     silence or absence gives up on it. The gates are separate:
