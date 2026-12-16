@@ -16,7 +16,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
 import { AppConfig, VAULT_ROLE_NAMES, resourceName, vaultRoleArn } from '../config';
 import { ApiFunction } from '../constructs/api-function';
-import { publishRef, readRef, ssmParamName } from '../constructs/ssm-refs';
+import { SsmRefKey, publishRef, readRef, ssmParamName } from '../constructs/ssm-refs';
 import { STREAM_READ_ACTIONS, vaultControlQueuePrefix, vaultDlqName, vaultTableArn, vaultTableName } from '../vault/access';
 import { vaultHostDnsAllowlist } from '../vault/egress';
 import { SCALER_TAGS, VAULT_SCALER_LIMITS, VaultReleaseSpec, releaseGroupThing } from '../vault/releases';
@@ -85,7 +85,12 @@ export const VAULT_HOST_AZS = ['a', 'b'];
  * W6). Everything the per-release stacks share:
  *
  *  - the HOST VPC: two AZs, public subnets only, no NAT; S3 and DynamoDB
- *    gateway endpoints limited to this account's resources; flow logs;
+ *    gateway endpoints limited to this account's principals and resources;
+ *    eight interface endpoints (kms, sqs, ssm, ssmmessages, ec2messages,
+ *    logs, monitoring, autoscaling) with private DNS and account-limited
+ *    policies, behind their own group (443 from the host group only); two
+ *    retained Elastic IPs, one per AZ, for the future egress proxies
+ *    (VAULT-HOST-EGRESS-PROXY; attached to nothing yet); flow logs;
  *    Route 53 Resolver DNS Firewall (allowlist, NXDOMAIN for the rest,
  *    fail closed, query logs); the host security group (no inbound,
  *    outbound TCP 443 only);
@@ -183,7 +188,11 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
           principals: [new iam.AnyPrincipal()],
           actions: ['*'],
           resources: ['*'],
-          conditions: { StringEquals: { 'aws:ResourceAccount': account } },
+          // A request must be this account's principal on this account's
+          // resource (VAULT-HOST-EGRESS-PROXY §4, "The gateway endpoints").
+          // No other bucket is reached through these endpoints: see the
+          // hosts' S3 users in §2 (the data bucket and the counter buckets).
+          conditions: { StringEquals: { 'aws:ResourceAccount': account, 'aws:PrincipalAccount': account } },
         }),
       );
     }
@@ -195,6 +204,107 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
       allowAllOutbound: false,
     });
     this.hostSecurityGroup.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), 'HTTPS (AWS APIs, relay, KMS, Google attestation)');
+
+    // ---- interface endpoints (VAULT-HOST-EGRESS-PROXY §4, §10 step 4) -----------------
+    // Private DNS puts the AWS service names the SDK and the agents already
+    // use on addresses inside the VPC, so this traffic never needs the
+    // internet. The host group's 443-to-anywhere rule above and the public
+    // subnets stay as they are (§7); only the route will close the path,
+    // in a later change. Each endpoint policy allows its actions only for
+    // this account's principals (stops a request signed with another
+    // account's keys) and, where the service evaluates it, only on this
+    // account's resources (stops our role being used on a foreign queue,
+    // log group or key that admits it).
+    const endpointSg = new ec2.SecurityGroup(this, 'EndpointSg', {
+      vpc: this.vpc,
+      securityGroupName: resourceName(config, 'vault-endpoints'),
+      description: 'Interface endpoints of the host VPC: TCP 443 from the vault hosts only',
+      allowAllOutbound: false,
+    });
+    endpointSg.addIngressRule(this.hostSecurityGroup, ec2.Port.tcp(443), 'HTTPS from the vault hosts');
+    const principalOnly = { StringEquals: { 'aws:PrincipalAccount': account } };
+    const principalAndResource = (accounts: string[]) => ({ StringEquals: { 'aws:PrincipalAccount': account, 'aws:ResourceAccount': accounts } });
+    type EndpointStatement = { sid: string; actions: string[]; resources?: string[]; conditions: Record<string, unknown> };
+    const interfaceEndpoints: Array<[string, ec2.InterfaceVpcEndpointAwsService, EndpointStatement[]]> = [
+      ['KmsEndpoint', ec2.InterfaceVpcEndpointAwsService.KMS, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalAndResource([account]) }]],
+      ['SqsEndpoint', ec2.InterfaceVpcEndpointAwsService.SQS, [
+        // No queue of ours to compare for these two: principal only (§4).
+        { sid: 'ThisAccountsPrincipalsNoResource', actions: ['sqs:ListQueues', 'sqs:CreateQueue'], conditions: principalOnly },
+        // The vault account's queues only (§4). The member API's account
+        // is not named here: it reaches the queues from its own VPC or
+        // the internet, not through this endpoint; it belongs to the
+        // resource control policy's inbound boundary (§12), not to this one.
+        { sid: 'ThisAccountQueues', actions: ['*'], conditions: principalAndResource([account]) },
+      ]],
+      // ssm: this account's parameters and documents, plus the AWS-owned
+      // documents. The managed policy AmazonSSMManagedInstanceCore grants
+      // ssm:GetParameter(s) and GetDocument on "*", so principal-only would
+      // let the host role read a parameter or document another account
+      // shared with it. AWS-owned documents (arn:aws:ssm:<region>::document/*,
+      // empty account field) carry no account of ours, so they get their own
+      // statement limited to the two read actions the agent needs.
+      ['SsmEndpoint', ec2.InterfaceVpcEndpointAwsService.SSM, [
+        { sid: 'ThisAccountOnly', actions: ['*'], conditions: principalAndResource([account]) },
+        { sid: 'AwsOwnedDocuments', actions: ['ssm:GetDocument', 'ssm:DescribeDocument'], resources: [`arn:${this.partition}:ssm:${region}::document/*`], conditions: principalOnly },
+        // A fresh EC2 host's agent calls ssm:RegisterManagedInstance, which has
+        // no resource type, so ThisAccountOnly's ResourceAccount condition
+        // could refuse it. AWS documents ssm:NodeAccountId for endpoint
+        // policies, for EC2 and hybrid registration. Nothing is added for
+        // RequestManagedInstanceRoleToken or UpdateManagedInstancePublicKey:
+        // these hosts use instance-profile credentials (no hybrid nodes, no
+        // Default Host Management Configuration), so the agent needs neither.
+        { sid: 'ThisAccountNodeRegistration', actions: ['ssm:RegisterManagedInstance'], conditions: { StringEquals: { 'ssm:NodeAccountId': account } } },
+      ]],
+      // ssmmessages and ec2messages: principal only; they have no resource of
+      // ours to compare. §4 requires the foreign-activation test in staging
+      // before they stay (decision 5). Step 0's DNS log shows the agent still
+      // resolves ec2messages (17 lookups a week, GC #28521), so that endpoint
+      // stays, pending the same test.
+      ['SsmMessagesEndpoint', ec2.InterfaceVpcEndpointAwsService.SSM_MESSAGES, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalOnly }]],
+      ['Ec2MessagesEndpoint', ec2.InterfaceVpcEndpointAwsService.EC2_MESSAGES, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalOnly }]],
+      ['LogsEndpoint', ec2.InterfaceVpcEndpointAwsService.CLOUDWATCH_LOGS, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalAndResource([account]) }]],
+      // PutMetricData has no resource of ours to compare: principal only (§4).
+      ['MonitoringEndpoint', ec2.InterfaceVpcEndpointAwsService.CLOUDWATCH_MONITORING, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalOnly }]],
+      ['AutoScalingEndpoint', ec2.InterfaceVpcEndpointAwsService.AUTOSCALING, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalOnly }]],
+    ];
+    for (const [cid, service, stmts] of interfaceEndpoints) {
+      const ep = this.vpc.addInterfaceEndpoint(cid, {
+        service,
+        privateDnsEnabled: true,
+        securityGroups: [endpointSg],
+        open: false, // CDK would add a VPC-wide 443 rule; only the host group is admitted
+        subnets: { subnetType: ec2.SubnetType.PUBLIC },
+      });
+      for (const st of stmts) {
+        ep.addToPolicy(new iam.PolicyStatement({
+          sid: st.sid,
+          principals: [new iam.AnyPrincipal()],
+          actions: st.actions,
+          resources: st.resources ?? ['*'],
+          conditions: st.conditions,
+        }));
+      }
+    }
+
+    // ---- the proxies' Elastic IPs (VAULT-HOST-EGRESS-PROXY §5.2, §10 step 1) ------------
+    // One per AZ, retained when the stack goes, so the addresses the relay
+    // and the push gateway will list stay stable. Nothing attaches them yet.
+    // TODO(egress-proxy): after the first deploy, commit the four addresses
+    // (two per account) in lib/config.ts for the relay change (§5.4); the
+    // relay lives in another account and cannot read these parameters.
+    for (const az of VAULT_HOST_AZS) {
+      const eip = new ec2.CfnEIP(this, `ProxyEip${az.toUpperCase()}`, {
+        domain: 'vpc',
+        tags: [
+          { key: 'Name', value: resourceName(config, `vault-proxy-eip-${az}`) },
+          { key: 'vettid:role', value: 'vault-egress-proxy' },
+          { key: 'vettid:az', value: `${region}${az}` },
+        ],
+      });
+      eip.applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
+      publishRef(this, config, `vault/proxy-eip-${az}-allocation-id` as SsmRefKey, eip.attrAllocationId);
+      publishRef(this, config, `vault/proxy-eip-${az}-address` as SsmRefKey, eip.ref);
+    }
 
     // ---- DNS Firewall (§8.4 control 3) ---------------------------------------------
     const allow = new route53resolver.CfnFirewallDomainList(this, 'DnsAllowList', {

@@ -97,6 +97,11 @@ export type SsmRefKey =
   | 'vault/image-builder-infra-arn'
   | 'vault/alerts-topic-arn'
   | 'vault/smoke-key-arn'
+  // The egress proxies' retained Elastic IPs, one per AZ (VAULT-HOST-EGRESS-PROXY §5.2).
+  | 'vault/proxy-eip-a-allocation-id'
+  | 'vault/proxy-eip-a-address'
+  | 'vault/proxy-eip-b-allocation-id'
+  | 'vault/proxy-eip-b-address'
   // Per release stack: its group exists (the manifest sync's `available`).
   | `vault/releases/${number}/group-name`;
 

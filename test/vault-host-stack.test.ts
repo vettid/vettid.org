@@ -79,21 +79,22 @@ describe('VettidOrgVaultHostStack: placement and guardrails', () => {
 });
 
 describe('VettidOrgVaultHostStack: network and egress (§8.4)', () => {
-  test('host VPC: two AZs, public subnets only, no NAT, no interface endpoints', () => {
+  test('host VPC: two AZs, public subnets only, no NAT, gateway endpoints for S3 and DynamoDB', () => {
     expect(resources(H.json, 'AWS::EC2::NatGateway')).toHaveLength(0);
     const hostVpc = resources(H.json, 'AWS::EC2::VPC').find((v) => v.Properties.CidrBlock === '10.45.0.0/24')!;
     const subnets = resources(H.json, 'AWS::EC2::Subnet').filter((s) => str(s.Properties.VpcId).includes(hostVpc.id));
     expect(subnets.map((s) => s.Properties.AvailabilityZone).sort()).toEqual(['us-east-1a', 'us-east-1b']);
     expect(subnets.every((s) => s.Properties.MapPublicIpOnLaunch === true)).toBe(true);
-    const eps = resources(H.json, 'AWS::EC2::VPCEndpoint');
-    expect(eps.every((e) => (e.Properties.VpcEndpointType ?? 'Gateway') === 'Gateway')).toBe(true);
+    const eps = resources(H.json, 'AWS::EC2::VPCEndpoint').filter((e) => (e.Properties.VpcEndpointType ?? 'Gateway') === 'Gateway');
     expect(eps.map((e) => str(e.Properties.ServiceName)).sort()).toEqual([expect.stringContaining('dynamodb'), expect.stringContaining('s3')]);
   });
 
   test('gateway endpoints admit only this account’s buckets and tables', () => {
-    for (const e of resources(H.json, 'AWS::EC2::VPCEndpoint')) {
+    const gateways = resources(H.json, 'AWS::EC2::VPCEndpoint').filter((e) => (e.Properties.VpcEndpointType ?? 'Gateway') === 'Gateway');
+    expect(gateways).toHaveLength(2);
+    for (const e of gateways) {
       expect(e.Properties.PolicyDocument.Statement).toEqual([
-        expect.objectContaining({ Effect: 'Allow', Condition: { StringEquals: { 'aws:ResourceAccount': '369484479783' } } }),
+        expect.objectContaining({ Effect: 'Allow', Condition: { StringEquals: { 'aws:ResourceAccount': '369484479783', 'aws:PrincipalAccount': '369484479783' } } }),
       ]);
     }
   });
@@ -104,7 +105,8 @@ describe('VettidOrgVaultHostStack: network and egress (§8.4)', () => {
     expect(sg.Properties.SecurityGroupEgress).toEqual([
       expect.objectContaining({ CidrIp: '0.0.0.0/0', IpProtocol: 'tcp', FromPort: 443, ToPort: 443 }),
     ]);
-    expect(resources(H.json, 'AWS::EC2::SecurityGroupIngress')).toHaveLength(0);
+    // The only standalone ingress rule is the endpoint group's, from the host group.
+    expect(resources(H.json, 'AWS::EC2::SecurityGroupIngress').filter((r) => str(r.Properties.GroupId).includes('HostSg'))).toHaveLength(0);
   });
 
   test('flow logs on the host VPC, logs retained one month', () => {
@@ -216,8 +218,99 @@ describe('VettidOrgVaultHostStack: network and egress (§8.4)', () => {
     expect(resources(H.json, 'AWS::Route53Resolver::ResolverQueryLoggingConfigAssociation')).toHaveLength(1);
   });
 
-  test('no interface endpoint for KMS (public endpoint, TLS ends in the enclave)', () => {
-    expect(str(H.json)).not.toMatch(/com\.amazonaws\.us-east-1\.kms/);
+  const IFACE = ['autoscaling', 'ec2messages', 'kms', 'logs', 'monitoring', 'sqs', 'ssm', 'ssmmessages'];
+  const svcName = (e: any): string => {
+    const sn = e.Properties.ServiceName;
+    const parts = typeof sn === 'string' ? [sn] : (sn['Fn::Join'][1] as unknown[]).filter((x) => typeof x === 'string');
+    return parts.join('');
+  };
+  const ifaceEndpoints = (json: any) => resources(json, 'AWS::EC2::VPCEndpoint').filter((e) => e.Properties.VpcEndpointType === 'Interface');
+
+  test('interface endpoints (§4): the eight services, private DNS, in the host VPC and its two public subnets, own group', () => {
+    const eps = ifaceEndpoints(H.json);
+    expect(eps).toHaveLength(8);
+    expect(eps.map((e) => IFACE.filter((n) => svcName(e).endsWith(`.${n}`))).sort()).toEqual(IFACE.map((n) => [n]).sort());
+    const hostVpc = resources(H.json, 'AWS::EC2::VPC').find((v) => v.Properties.CidrBlock === '10.45.0.0/24')!;
+    const hostSubnets = resources(H.json, 'AWS::EC2::Subnet').filter((x) => x.Properties.VpcId?.Ref === hostVpc.id);
+    expect(hostSubnets.map((x) => x.Properties.AvailabilityZone).sort()).toEqual(['us-east-1a', 'us-east-1b']);
+    const endpointSg = resources(H.json, 'AWS::EC2::SecurityGroup').find((g) => g.Properties.GroupName === 'vettid-org-vault-endpoints')!;
+    for (const e of eps) {
+      expect(e.Properties.VpcId).toEqual({ Ref: hostVpc.id });
+      expect(e.Properties.PrivateDnsEnabled).toBe(true);
+      expect(e.Properties.SubnetIds.map((x: any) => x.Ref).sort()).toEqual(hostSubnets.map((x) => x.id).sort());
+      expect(e.Properties.SecurityGroupIds).toEqual([{ 'Fn::GetAtt': [endpointSg.id, 'GroupId'] }]);
+    }
+  });
+
+  test('endpoint group: TCP 443 from the host group only, no egress', () => {
+    const hostSg = resources(H.json, 'AWS::EC2::SecurityGroup').find((g) => g.Properties.GroupName === 'vettid-org-vault-host')!;
+    const sg = resources(H.json, 'AWS::EC2::SecurityGroup').find((g) => g.Properties.GroupName === 'vettid-org-vault-endpoints')!;
+    const rules = [
+      ...(sg.Properties.SecurityGroupIngress ?? []),
+      ...resources(H.json, 'AWS::EC2::SecurityGroupIngress').filter((r) => str(r.Properties.GroupId).includes(sg.id)).map((r) => r.Properties),
+    ];
+    expect(rules).toHaveLength(1);
+    expect(rules[0]).toEqual(expect.objectContaining({ IpProtocol: 'tcp', FromPort: 443, ToPort: 443 }));
+    expect(rules[0].CidrIp).toBeUndefined();
+    expect(str(rules[0].SourceSecurityGroupId)).toContain(hostSg.id);
+    expect(sg.Properties.SecurityGroupEgress).toEqual([expect.objectContaining({ CidrIp: '255.255.255.255/32', Description: 'Disallow all traffic' })]);
+  });
+
+  test('endpoint policies: this account’s principals; this account’s resources where evaluated; SQS the vault account only', () => {
+    const doc = (json: any, n: string) => ifaceEndpoints(json).find((e) => svcName(e) .endsWith(`.${n}`))!.Properties.PolicyDocument;
+    const st = (acct: string, extra: object, sid: string, action: unknown, resource: unknown = '*', cond?: object) => ({
+      Sid: sid, Effect: 'Allow', Principal: { AWS: '*' }, Action: action, Resource: resource,
+      Condition: cond ?? { StringEquals: { 'aws:PrincipalAccount': acct, ...extra } },
+    });
+    // Prod: the API account differs from the vault account and must not appear.
+    for (const [stage, A] of [['prod', '369484479783'], ['staging', '347272280361']] as const) {
+      const X = stage === 'prod' ? H : host('staging');
+      expect(X.config.vault!.account).toBe(A);
+      if (stage === 'prod') expect(X.config.vault!.apiAccount).not.toBe(A);
+      for (const n of ['kms', 'logs']) expect(doc(X.json, n).Statement).toEqual([st(A, { 'aws:ResourceAccount': [A] }, 'ThisAccountOnly', '*')]);
+      for (const n of ['ssmmessages', 'ec2messages', 'monitoring', 'autoscaling']) expect(doc(X.json, n).Statement).toEqual([st(A, {}, 'ThisAccountOnly', '*')]);
+      expect(doc(X.json, 'sqs').Statement).toEqual([
+        st(A, {}, 'ThisAccountsPrincipalsNoResource', ['sqs:ListQueues', 'sqs:CreateQueue']),
+        st(A, { 'aws:ResourceAccount': [A] }, 'ThisAccountQueues', '*'),
+      ]);
+      const ssm = doc(X.json, 'ssm').Statement;
+      expect(ssm).toHaveLength(3);
+      expect(ssm[0]).toEqual(st(A, { 'aws:ResourceAccount': [A] }, 'ThisAccountOnly', '*'));
+      const { Resource, ...rest } = ssm[1];
+      expect(rest).toEqual({ Sid: 'AwsOwnedDocuments', Effect: 'Allow', Principal: { AWS: '*' }, Action: ['ssm:GetDocument', 'ssm:DescribeDocument'], Condition: { StringEquals: { 'aws:PrincipalAccount': A } } });
+      expect(Resource).toEqual({ 'Fn::Join': ['', ['arn:', { Ref: 'AWS::Partition' }, ':ssm:us-east-1::document/*']] });
+      expect(ssm[2]).toEqual(st(A, {}, 'ThisAccountNodeRegistration', 'ssm:RegisterManagedInstance', '*', { StringEquals: { 'ssm:NodeAccountId': A } }));
+    }
+  });
+
+  test('retained Elastic IPs: one per AZ, tagged, published as refs, attached to nothing', () => {
+    const eips = resources(H.json, 'AWS::EC2::EIP');
+    expect(eips).toHaveLength(2);
+    for (const e of eips) {
+      expect(e.DeletionPolicy).toBe('Retain');
+      expect(e.UpdateReplacePolicy).toBe('Retain');
+      expect(e.Properties.Domain).toBe('vpc');
+      expect(e.Properties.InstanceId).toBeUndefined();
+    }
+    expect(eips.flatMap((e) => e.Properties.Tags.filter((t: any) => t.Key === 'vettid:az').map((t: any) => t.Value)).sort()).toEqual(['us-east-1a', 'us-east-1b']);
+    expect(resources(H.json, 'AWS::EC2::EIPAssociation')).toHaveLength(0);
+    const params = resources(H.json, 'AWS::SSM::Parameter');
+    for (const az of ['a', 'b']) {
+      const eip = eips.find((e) => e.Properties.Tags.some((t: any) => t.Key === 'vettid:az' && t.Value === `us-east-1${az}`))!;
+      const val = (k: string) => params.find((p) => p.Properties.Name === `/vettid-org/prod/vault/proxy-eip-${az}-${k}`)!.Properties.Value;
+      expect(val('allocation-id')).toEqual({ 'Fn::GetAtt': [eip.id, 'AllocationId'] });
+      expect(val('address')).toEqual({ Ref: eip.id });
+    }
+  });
+
+  test('unchanged by the endpoints: 443-to-any egress, public subnets with the internet route', () => {
+    const sg = resources(H.json, 'AWS::EC2::SecurityGroup').find((g) => g.Properties.GroupName === 'vettid-org-vault-host')!;
+    expect(sg.Properties.SecurityGroupEgress).toHaveLength(1);
+    expect(resources(H.json, 'AWS::EC2::InternetGateway').filter((g) => g.id.startsWith('HostVpc'))).toHaveLength(1);
+    const defaults = resources(H.json, 'AWS::EC2::Route').filter((r) => r.Properties.DestinationCidrBlock === '0.0.0.0/0' && r.id.startsWith('HostVpc'));
+    expect(defaults).toHaveLength(2);
+    const igw = resources(H.json, 'AWS::EC2::InternetGateway').find((g) => g.id.startsWith('HostVpc'))!;
+    for (const r of defaults) expect(r.Properties.GatewayId).toEqual({ Ref: igw.id });
   });
 });
 
@@ -439,7 +532,8 @@ describe('VettidOrgVaultHostStack: queue, logs, alarms, refs (§8.5, §8.7)', ()
     const names = resources(H.json, 'AWS::SSM::Parameter').map((p) => p.Properties.Name).sort();
     expect(names).toEqual(
       [
-        'alerts-topic-arn', 'dlq-arn', 'host-log-group', 'host-security-group-id', 'host-subnet-ids', 'image-builder-infra-arn', 'relay-host', 'smoke-key-arn',
+        'alerts-topic-arn', 'dlq-arn', 'host-log-group', 'host-security-group-id', 'host-subnet-ids', 'image-builder-infra-arn', 'proxy-eip-a-address', 'proxy-eip-a-allocation-id',
+        'proxy-eip-b-address', 'proxy-eip-b-allocation-id', 'relay-host', 'smoke-key-arn',
       ].map((k) => `/vettid-org/prod/vault/${k}`),
     );
   });
