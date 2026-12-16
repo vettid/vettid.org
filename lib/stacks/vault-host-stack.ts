@@ -85,7 +85,12 @@ export const VAULT_HOST_AZS = ['a', 'b'];
  * W6). Everything the per-release stacks share:
  *
  *  - the HOST VPC: two AZs, public subnets only, no NAT; S3 and DynamoDB
- *    gateway endpoints limited to this account's resources; flow logs;
+ *    gateway endpoints limited to this account's principals and resources;
+ *    eight interface endpoints (kms, sqs, ssm, ssmmessages, ec2messages,
+ *    logs, monitoring, autoscaling) with private DNS and account-limited
+ *    policies, behind their own group (443 from the host group only); two
+ *    retained Elastic IPs, one per AZ, for the future egress proxies
+ *    (VAULT-HOST-EGRESS-PROXY; attached to nothing yet); flow logs;
  *    Route 53 Resolver DNS Firewall (allowlist, NXDOMAIN for the rest,
  *    fail closed, query logs); the host security group (no inbound,
  *    outbound TCP 443 only);
@@ -217,24 +222,36 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
       allowAllOutbound: false,
     });
     endpointSg.addIngressRule(this.hostSecurityGroup, ec2.Port.tcp(443), 'HTTPS from the vault hosts');
-    // The member API's account is in the SQS boundary: it sends to the
-    // control queues (access.ts vaultControlQueuePolicy). Same account in staging.
-    const sqsAccounts = [...new Set([account, vault.apiAccount])];
     const principalOnly = { StringEquals: { 'aws:PrincipalAccount': account } };
     const principalAndResource = (accounts: string[]) => ({ StringEquals: { 'aws:PrincipalAccount': account, 'aws:ResourceAccount': accounts } });
-    type EndpointStatement = { sid: string; actions: string[]; conditions: Record<string, unknown> };
+    type EndpointStatement = { sid: string; actions: string[]; resources?: string[]; conditions: Record<string, unknown> };
     const interfaceEndpoints: Array<[string, ec2.InterfaceVpcEndpointAwsService, EndpointStatement[]]> = [
       ['KmsEndpoint', ec2.InterfaceVpcEndpointAwsService.KMS, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalAndResource([account]) }]],
       ['SqsEndpoint', ec2.InterfaceVpcEndpointAwsService.SQS, [
         // No queue of ours to compare for these two: principal only (§4).
         { sid: 'ThisAccountsPrincipalsNoResource', actions: ['sqs:ListQueues', 'sqs:CreateQueue'], conditions: principalOnly },
-        { sid: 'ThisAccountAndApiAccountQueues', actions: ['*'], conditions: principalAndResource(sqsAccounts) },
+        // The vault account's queues only (§4). The member API's account
+        // is not named here: it reaches the queues from its own VPC or
+        // the internet, not through this endpoint; it belongs to the
+        // resource control policy's inbound boundary (§12), not to this one.
+        { sid: 'ThisAccountQueues', actions: ['*'], conditions: principalAndResource([account]) },
       ]],
-      // ssm, ssmmessages and ec2messages: principal only. The agents also
-      // call actions with no resource of this account (AWS-owned documents,
-      // channel setup); §4 requires the foreign-activation test in staging
-      // before these three stay (decision 5).
-      ['SsmEndpoint', ec2.InterfaceVpcEndpointAwsService.SSM, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalOnly }]],
+      // ssm: this account's parameters and documents, plus the AWS-owned
+      // documents. The managed policy AmazonSSMManagedInstanceCore grants
+      // ssm:GetParameter(s) and GetDocument on "*", so principal-only would
+      // let the host role read a parameter or document another account
+      // shared with it. AWS-owned documents (arn:aws:ssm:<region>::document/*,
+      // empty account field) carry no account of ours, so they get their own
+      // statement limited to the two read actions the agent needs.
+      ['SsmEndpoint', ec2.InterfaceVpcEndpointAwsService.SSM, [
+        { sid: 'ThisAccountOnly', actions: ['*'], conditions: principalAndResource([account]) },
+        { sid: 'AwsOwnedDocuments', actions: ['ssm:GetDocument', 'ssm:DescribeDocument'], resources: [`arn:${this.partition}:ssm:${region}::document/*`], conditions: principalOnly },
+      ]],
+      // ssmmessages and ec2messages: principal only; they have no resource of
+      // ours to compare. §4 requires the foreign-activation test in staging
+      // before they stay (decision 5). Step 0's DNS log shows the agent still
+      // resolves ec2messages (17 lookups a week, GC #28521), so that endpoint
+      // stays, pending the same test.
       ['SsmMessagesEndpoint', ec2.InterfaceVpcEndpointAwsService.SSM_MESSAGES, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalOnly }]],
       ['Ec2MessagesEndpoint', ec2.InterfaceVpcEndpointAwsService.EC2_MESSAGES, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalOnly }]],
       ['LogsEndpoint', ec2.InterfaceVpcEndpointAwsService.CLOUDWATCH_LOGS, [{ sid: 'ThisAccountOnly', actions: ['*'], conditions: principalAndResource([account]) }]],
@@ -255,7 +272,7 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
           sid: st.sid,
           principals: [new iam.AnyPrincipal()],
           actions: st.actions,
-          resources: ['*'],
+          resources: st.resources ?? ['*'],
           conditions: st.conditions,
         }));
       }
