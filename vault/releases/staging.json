@@ -1308,7 +1308,7 @@
           "Built from vettid-vault commit a23bb3c (tag release/staging/38) and independently rebuilt on 2026-12-16 with a matching PCR0."
         ],
         "security": "recommended",
-        "security_text": "Release 38 updates the Go language, which your vault is built with, to 1.26.12. It fixes three flaws in Go's web code (GO-2026-7049, -7051 and -7052) in parts your vault's code can reach. Your vault uses no web proxy, connects only to a fixed list of servers it checks, and forwards no web requests, so we found no way to use them against a vault. We know of no use of these against any vault. Your PIN and credential password were not exposed. Vaults on releases 35 to 37 are affected.",
+        "security_text": "Release 38 updates the Go language, which your vault is built with, to 1.26.12. It fixes three flaws in Go's web code (GO-2026-7049, -7051 and -7052) in parts your vault's code can reach. Your vault uses no web proxy, connects only to a fixed list of servers it checks, and forwards no web requests, so we found no way to use them against a vault. We know of no use of these against any vault. We found no evidence that these flaws exposed your PIN or credential password. Vaults on releases 35 to 37 are affected.",
         "affects": [
           35,
           36,
