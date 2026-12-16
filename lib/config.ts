@@ -137,6 +137,10 @@ export interface VaultConfig {
   readonly account: string;
   /** The account whose member API reaches into the vault account (tables, control queues). */
   readonly apiAccount: string;
+  // TODO(egress-proxy, VAULT-HOST-EGRESS-PROXY §10 step 1): after the first
+  // deploy of the host stack's retained Elastic IPs, commit their addresses
+  // here (two per channel: SSM `vault/proxy-eip-a-address` and `-b-address`).
+  // None are known yet; none are invented. The relay change (§5.4) reads them.
   /** Pinned `retirement_window_days`: 30 in production, 7 in staging (§11.10.7). */
   readonly retirementWindowDays: 30 | 7;
   /**
