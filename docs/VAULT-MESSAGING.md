@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.16
+version: 0.100.17
 date: 2026-12-16
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,13 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.17: erratum, 2026-12-17, from what vettid/vettid-vault#408
+    built, merged on the owner's go (GC #29759); no new rule. §12.2:
+    `Session.Collected` counts a poll only if the mailbox it polled is
+    still current when it returns, a lone collector's included; the
+    0.100.16 text's "as built no such poll is in flight across a
+    rotation's second write" was wrong (the collect runs without the
+    vault's lock), and its proposed card is this change.
   - 0.100.16: erratum, 2026-12-16, from what vettid/vettid-vault#399
     built, merged on the owner's go (GC #28712); no new rule. §12.2: an
     overrun round's half-interval pause carries across later failed or
@@ -32712,13 +32719,14 @@ check. A held vault may still be locked by any trigger of §12.3.
     a poll of the current mailbox that returned (an empty poll, or a
     stream's quiet 25 s, counts); (0.100.16, vettid/vettid-vault#399)
     during a relay-key rotation, a batch that polled only an old mailbox
-    is not a collect, since keep-alives arrive in the current one. A lone collector's poll
-    counts without a check of which mailbox it polled. As built, no
-    such poll is in flight across a rotation's second write: the second
-    write runs between collects and drops the collector. A card is
-    proposed to check the mailbox anyway. Were a predecessor poll to
-    return after the second write, it could miss at most one reset of
-    the silence count; by itself it cannot end a call early. Not for a round, for messages a collector held from an earlier poll,
+    is not a collect, since keep-alives arrive in the current one. A poll counts
+    only if the mailbox it polled is still the current one when it
+    returns: a poll of a mailbox that a rotation's second write made old
+    while the poll ran (a lone collector's, or the main part's) is not a
+    collect (0.100.17, vettid/vettid-vault#408). The second write can
+    land during a poll, since the collect runs without the vault's lock.
+    Such a mismatch lasts one batch; a silent call may end at most one
+    count later per rotation. Not for a round, for messages a collector held from an earlier poll,
     or for a hand-off. A round receives nothing, so a late message still
     waiting at the relay must reach the vault before anything that judges
     silence or absence gives up on it. The gates are separate:
