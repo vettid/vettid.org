@@ -5,7 +5,7 @@ version: 0.4.1
 date: 2026-12-15
 owner: Al Liebl (Mesmer)
 related:
-  - VAULT-RELEASES.md (0.1.39) §8.4 (network and egress; control 3, control 4; KMS paragraph), check 7 (key policy conditions)
+  - VAULT-RELEASES.md (0.1.40) §8.4 (network and egress; control 3, control 4; KMS paragraph), check 7 (key policy conditions)
   - VAULT-HOST-PROTOCOL.md §8 (egress connections), §11 (trust)
   - VAULT-EGRESS-PLAN.md (0.3.2, draft) §5.2 (E6: the egress gateway)
   - RELAY-PROTOCOL.md §7.2 (rate limiting: limits 1, 3, 5, 8, 9, 11, 12); PUSH-GATEWAY.md §8 (per source address)
