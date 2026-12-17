@@ -1,15 +1,53 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55)
-version: 0.1.5
-date: 2026-11-23
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125); the administrator check (§11.1 to §11.3, §11.5; part 3b, #126) is not merged, and polkit and logind come in a later part (§11.5)
+version: 0.1.6
+date: 2026-12-17
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
   - AGENT-SEPARATE-ACCOUNT.md (0.1.5) §2, §3, §4, §5, §6, §8
-  - AGENT-PLAN.md (0.1.21) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
+  - AGENT-PLAN.md (0.1.38) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.93.2) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.6: 2026-12-17, erratum (what was decided and built in the A5.6
+    parts since 0.1.5, vettid/vettid-agent#121, #123 and #125, and the
+    open #126; cards GC #15760). §6: the helper's unit has
+    `StartLimitIntervalSec=60` and `StartLimitBurst=30` and its socket
+    `TriggerLimitIntervalSec=60` and `TriggerLimitBurst=30`, and a start
+    limit hit is a plain refusal with `status` naming it (GC #29357,
+    #29427); `ReadOnlyPaths=-/run/lock` (GC #29357);
+    `InaccessiblePaths=-/run/dbus -/run/systemd/private` (GC #29427),
+    and the system D-Bus is no longer shared with runs. §1 and §7: the
+    helper's file walk is per element with `openat`, not `openat2`,
+    which `RestrictSUIDSGID=yes` blocks, with the guarantees listed
+    (GC #29356, #29357). §9 step 5: the premise "a member can't linger"
+    was false: systemd's polkit action
+    `org.freedesktop.login1.set-self-linger` is `allow_any=yes` (checked
+    on systemd 262.2); what keeps a runner from lingering is the hidden
+    bus (GC #29427). §9 steps 2 and 3: a `/proc` scan with pidfd kills
+    by the helper instead of `kill(-1)`, and the key sweeper only when
+    no process is left (GC #29427). §11.4 and §11.5: the run helper
+    never uses the bus; polkitd and logind are asked by a separate
+    checker oneshot, started by a timer or a path unit and not by
+    `StartUnit`, which writes a root-only result file with its time and
+    a generation; a missing, stale or unreadable file fails closed (the
+    lead's option c, GC #29458); §2 lists the unit. §11.1: an empty
+    password counts from `/etc/passwd` whenever that field is empty,
+    since `pam_unix` reads `shadow` only when the field is `x` or
+    `##<name>` (a finding on #126, written as the rule, not as built).
+    §11.5: the ticket drop removes the uid's file always (sudo since
+    1.9.15, sudo-rs), also when the name lookup fails, and the name's
+    file only when the name isn't all digits (sudo's NEWS 1.9.15; #126
+    round 2, written as the rule, not as built). Earlier calls: §2, the
+    connector's group `vettid-c-<h>` has no listed member and is no
+    other user's primary group (GC #29264), and the one configuration
+    file has no second `<n>.run.json` (the Windows mode's, GC #29120);
+    §7, a timed-out run's output files are dropped (GC #1002, call c);
+    §13, uninstall as on Windows: the service's forget removes the state,
+    and uninstall overwrites the state file only when that failed and
+    `--keys-overwrite` was given, else it stops (GC #29197).
+    The front matter's `status:` lists what is built.
   - 0.1.5: 2026-11-23 (the owner's decision, GC #16894: "we can't
     block updates", replacing the cancel half of GC #16724). §11.4:
     systemd's four `sysupdate1.cancel-*` actions are no longer recorded
@@ -149,7 +187,7 @@ silent it chooses, marks the choice "(chosen)", and lists it in §12.
 
 **Minimum platform (chosen).**
 - **Linux 5.14 or later:** `cgroup.kill` (5.14), `clone3` with
-  `CLONE_INTO_CGROUP` (5.7), `openat2` (5.6), `faccessat2` (5.8),
+  `CLONE_INTO_CGROUP` (5.7), `faccessat2` (5.8),
   `close_range` with `CLOSE_RANGE_CLOEXEC` (5.11), `SO_PEERGROUPS`
   (4.13). `vm.memfd_noexec` must be below 2, or no run can start
   (AGENT-PLAN §4.9); `install` checks it.
@@ -205,6 +243,7 @@ group.
 | Units | `vettid-agent-<n>.socket`, `vettid-agent-<n>.service`, `vettid-runhelper-<n>.socket`, `vettid-runhelper-<n>.service` | in `/etc/systemd/system/` |
 | The rules file (chosen; shared by the pairings, written only on request) | `/etc/polkit-1/rules.d/40-vettid-agent.rules`, written by the elevated `vettid-agent rules-file --write` (§11.4): one list of VettID members, one entry per pairing, and the rule, which applies to the listed members only (the owner's a, GC #16962) | root, 0644; `forget` removes its pairing's entry, and the file once no entry is left |
 | The policy check (chosen; shared by every pairing) | `vettid-agent-polkitcheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on the resolved targets of linked `.policy` files, and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4) and `vettid-agent-polkitcheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and `WantedBy=multi-user.target` so it also runs at boot), which writes every installed pairing's `admin.json` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
+| The checker oneshot (chosen; 0.1.6, GC #29458) | a `Type=oneshot` unit with the system bus and the narrowest sandbox that still lets it ask polkitd and logind (§11.4, "Who asks"), named `vettid-<n>-admincheck.service` "or similar" in the decision (the name is the code PR's), started by a timer or by a path unit on a request file the helper touches, at most once a minute | its result file is root-only, written with its time and a generation, and read by the helper with `O_NOFOLLOW` |
 
 - **Separate prefixes.** The run root is outside `/var/lib/vettid-agent/`,
   so a pairing named `run` can't meet it. The helper's units have their
@@ -215,7 +254,11 @@ group.
   `--no-tpm` was given. It is readable by the connector's account and
   not by the member, since a `--run-env` value may be private. The stub
   needs nothing from it: the socket's path comes from `<n>`, and the
-  connector's account from `<h>` (§3).
+  connector's account from `<h>` (§3). It is one file: the Windows
+  mode keeps `--run-path` and `--run-env` in a second, administrator-only
+  `<n>.run.json` because its main configuration is readable by the
+  member (GC #29119, #29120), and here `service.json` is already closed
+  to the member, so no second file is made (0.1.6).
 - **The accounts kept apart.** `install` refuses, and the service and
   the helper check at each start, that:
   - no runner is in `vettid-c-<h>` or `vettid-m-<h>`;
@@ -223,6 +266,10 @@ group.
   - the member isn't in `vettid-c-<h>`;
   - each runner's own group has no members and is no other user's
     primary group (a run's inputs are readable through it, §7);
+  - the connector's own group `vettid-c-<h>` is held to the same rule: no
+    listed member, and no other user's primary group, since
+    `service.json` (0640, holding `--run-env` values) and the helper's
+    socket are readable through it (chosen; 0.1.6, GC #29264);
   - the member isn't uid 0.
 
 ## 3. The channel's Unix-socket end
@@ -589,6 +636,8 @@ else.
   DirectoryMode=0755
   Accept=no
   RemoveOnStop=yes
+  TriggerLimitIntervalSec=60
+  TriggerLimitBurst=30
 
   [Install]
   WantedBy=sockets.target
@@ -598,6 +647,8 @@ else.
   Description=VettID agent run helper (<n>)
   Requires=vettid-runhelper-<n>.socket
   After=vettid-runhelper-<n>.socket
+  StartLimitIntervalSec=60
+  StartLimitBurst=30
 
   [Service]
   Type=simple
@@ -627,6 +678,8 @@ else.
   TemporaryFileSystem=/var/lib/vettid-agent-run/<n>:mode=0711,size=1G,noswap
   ProtectSystem=strict
   ProtectHome=yes
+  ReadOnlyPaths=-/run/lock
+  InaccessiblePaths=-/run/dbus -/run/systemd/private
   CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL
   SyslogIdentifier=vettid-runhelper-<n>
   ```
@@ -634,9 +687,40 @@ else.
   It starts when the connector first connects, and exits 0 once that
   connection has closed and both slots are clean, so the next
   connection finds a fresh one (chosen). `Restart=on-failure` brings it
-  back after a crash, with the start limit as for the service (§4).
+  back after a crash.
+
+  **The start limits** (chosen; 0.1.6, GC #29357 and #29427). Because
+  the helper exits after each connection, every run is a start, and
+  systemd's default (five in ten seconds) would stop the units after a
+  few runs. The helper's unit allows thirty starts in sixty seconds
+  (`StartLimitIntervalSec=60`, `StartLimitBurst=30`), where the
+  service's is three in sixty (§4), and its socket the same thirty in
+  sixty (`TriggerLimitIntervalSec=60`, `TriggerLimitBurst=30`), since
+  every connection triggers the helper and the socket's own default (a
+  few seconds, a small burst) would stop it sooner. The helper is not
+  kept running instead: a root helper that lives only for its
+  connection is the smaller target. Past either limit systemd stops
+  the units. The connector then refuses the run with a plain notice (a
+  start-limit failure is a refusal, never a hang), and `status` says
+  the helper was started too often and that `systemctl reset-failed`
+  on the helper's units lets runs work again.
 
   What each option gives:
+  - **`ReadOnlyPaths=-/run/lock`** (chosen; 0.1.6, GC #29357). With
+    `ProtectKernelTunables=yes`, `ProtectSystem=strict` leaves
+    `/run/lock` (1777) writable (measured on systemd 255), which this
+    section says is read only to runs; the line makes it so. The `-`
+    keeps a computer without the folder from stopping the helper.
+  - **`InaccessiblePaths=-/run/dbus -/run/systemd/private`** (chosen;
+    0.1.6, GC #29427). The system bus and systemd's private socket are
+    out of reach of the helper and of every run. systemd's polkit
+    action `org.freedesktop.login1.set-self-linger` is `allow_any=yes`
+    (checked on systemd 262.2), so any account, a runner included, can
+    call `SetUserLinger` for itself over the bus; a lingering account
+    gets a user manager outside the run's cgroup and sandbox that can
+    keep the secret past the run. With the bus out of reach a run can't
+    ask. The helper needs neither (§11.5). The `-` keeps a computer
+    without them from stopping the helper.
   - **The capabilities** are the ones the helper uses: setting the uid
     and groups, owning and removing a run's files, and signalling a
     run's processes. A change to a non-zero uid clears them for the
@@ -713,7 +797,8 @@ else.
   - **`ProtectSystem=strict`** leaves runs only these writable places:
     the helper's `/tmp` and `/var/tmp`, `/dev/shm`, `/dev/mqueue`, and
     their own run folder. Everything else is read-only to them,
-    `/var/crash`, `/run/lock` and the cron and `at` spools included.
+    `/var/crash`, `/run/lock` (made read only by its own line, below) and the
+    cron and `at` spools included.
   - **`ProtectHome=yes`** means a run can't read `/home`, `/root` or
     `/run/user` at all. That agrees with A5.6 until `share` exists
     ("until then runs use `work/` only"). A member whose home is
@@ -749,8 +834,10 @@ else.
   sandboxing tools of their own (bubblewrap, rootless podman) don't run
   in a run.
 - **What a run shares with the member's processes, said plainly.** The
-  network namespace, so loopback ports and abstract Unix sockets, and
-  the system D-Bus. The two slots can reach each other the same ways,
+  network namespace, so loopback ports and abstract Unix sockets. The
+  system bus is not shared: the helper's unit hides it (§6,
+  `InaccessiblePaths=`), so a run can't ask polkitd, logind or systemd
+  for anything. The two slots can reach each other the same ways,
   and pass descriptors over a Unix socket.
 - **Per-run limits** (chosen): each run's cgroup gets `pids.max` 512 and
   `memory.max` 2 GiB. Past `pids.max`, `fork` fails with `EAGAIN`; past
@@ -873,8 +960,8 @@ is refused if it repeats one the connection used. Descriptors travel with
   the `env` way (note §3).
 - **How the helper reaches files** (chosen). It holds a descriptor of
   the run root. To reach anything below it, it opens the parent folder
-  with `openat2(O_PATH|O_DIRECTORY, RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|
-  RESOLVE_NO_MAGICLINKS)`, then:
+  with a walk of its own, one element at a time with `openat` (below),
+  then:
   - makes a file with `openat` (`O_CREAT|O_EXCL|O_NOFOLLOW`) on that
     descriptor, and a folder with `mkdirat` (which fails with `EEXIST`
     by itself);
@@ -884,6 +971,24 @@ is refused if it repeats one the connection used. Descriptors travel with
   sets owners and modes with `fchown` and `fchmod` on a descriptor it
   opened that way, never by name. Nothing is reached by a path a run
   could change, and no name can climb out.
+
+  **The walk is per element, not `openat2`** (chosen; 0.1.6, GC #29356
+  and #29357). `RestrictSUIDSGID=yes` (§6) makes systemd's system-call
+  filter answer `ENOSYS` to `openat2` (measured on systemd 255), and
+  the unit keeps the option. A walk with `openat` has the guarantees of
+  `openat2` with `RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS` only if:
+  - every component is opened with `O_NOFOLLOW`, so a link at any depth
+    is refused (`O_DIRECTORY` for a folder; `O_PATH` where it only
+    walks through), and each step holds the descriptor of the one
+    before, never a name, so a component swapped for a link between
+    two steps is refused at its own step;
+  - `.`, `..` and empty components, and an absolute component after the
+    root, are refused;
+  - a component on another device than the one before it is refused (the
+    `RESOLVE_NO_XDEV` check of the earlier text).
+
+  The code PR tests a link at each depth, a `..` escape, and a
+  component swapped for a link between two steps.
 - **What the helper makes**, as AGENT-PLAN §4.9 and note §3 have it,
   on the run root's tmpfs (§6): the run's folder `<run root>/<slot>-<run>/`
   (chosen name), owned by the slot's runner, 0700, holding:
@@ -928,8 +1033,8 @@ is refused if it repeats one the connection used. Descriptors travel with
        there, and that run may still be running; then every output is
        dropped (`owner`), and the slot is used again only once the whole
        folder is removed (step 7);
-     - it opens each name relative to `work/out/`, with `openat2` as
-       above and `O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_NOCTTY`, so a FIFO or
+     - it opens each name relative to `work/out/`, with the per-element
+       walk above and `O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_NOCTTY`, so a FIFO or
        a device can't block it, and `fstat`s it. It keeps only regular
        files owned by the slot's runner with a link count of 1. A FIFO,
        a socket or a device is dropped with a new reason, `type`, which
@@ -942,7 +1047,10 @@ is refused if it repeats one the connection used. Descriptors travel with
        descriptor the run passed elsewhere could still change.
 
      With no `output`, `files` is empty. If step 2 of §9 failed, every
-     output is dropped.
+     output is dropped. So is every output of a run the time limit
+     ended (`terminate`, below): its files are not copied back and the
+     answer says so, since a partial file could look complete (fail
+     closed; GC #1002, the lead's call c on A3.8b, as on Windows).
   6. The connector reads and redacts them, then sends `collected`.
   7. The helper runs the rest of the cleanup, and sends `ended`.
 - **`terminate`** (the connector's time limit, AGENT-PLAN §4.9): the
@@ -1070,19 +1178,23 @@ the root-owned program folder, as the slot's runner:
 - **Slot cleanup** comes before `ended`, and the slot is used again only
   when every step succeeds (Q6 a):
   1. The run's cgroup is empty and removed.
-  2. **No process of the runner is left anywhere.** The sweeper calls
-     `kill(-1, SIGKILL)`, which reaches every process of its uid but
-     itself in one walk of the kernel's, so no process can fork past it.
-     It repeats, at most 5 times (chosen), until a scan finds none: the
-     helper reads the `Uid:` line of every `/proc/<pid>/status` for the
-     runner as real, effective, saved or file-system uid. `kill(-1)`
-     reaches a process whose real or saved uid is the runner's, not one
-     that has it only as its effective or file-system uid. A run can't
-     make such a process (`no_new_privs` keeps setuid programs from
-     gaining their uid), so one found there is another program's doing: the
+  2. **No process of the runner is left anywhere.** The helper scans
+     `/proc` (0.1.6, GC #29427; not `kill(-1)`): it reads the `Uid:`
+     line of every `/proc/<pid>/status` for the runner as real,
+     effective, saved or file-system uid. It sends `SIGKILL` to each
+     process whose real or saved uid is the runner's, through a pidfd
+     it opened first, after reading the uid again from that process
+     (never by a bare pid, which could name another process by then),
+     and scans again. It repeats, at most 5 rounds (chosen), until a
+     scan finds none; a process that vanishes during a scan is skipped,
+     and a `/proc` that can't be read keeps the slot out of use. The
+     helper, not the sweeper, makes this step (an earlier text had the
+     sweeper call `kill(-1, SIGKILL)`). A process that has the runner's
+     uid only as its effective or file-system uid is not killed: a run
+     can't make one (`no_new_privs` keeps setuid programs from gaining
+     their uid), so one found there is another program's doing, the
      helper doesn't kill it as root, and the slot stays out of use,
-     with `status` naming it. Any targeted kill uses a pidfd, never a
-     bare pid.
+     with `status` naming it.
   3. **What the run's uid owns in the kernel goes.** The sweeper:
      - removes every SysV shared memory segment, semaphore set and
        message queue whose owner **or creator** is the runner
@@ -1097,7 +1209,10 @@ the root-owned program folder, as the slot's runner:
        the next run of the slot, another item's run steered by the
        agent.
 
-     Then the sweeper exits, and step 2's scan runs again.
+     The helper starts the sweeper only when step 2 found no process
+     (one still there could add keys behind it, and the slot is out of
+     use already). Then the sweeper exits, and step 2's scan runs
+     again.
   4. **Files.** The run's folder is removed from the run root's tmpfs
      (§6). Every file the
      runner owns in the helper's `/tmp`, `/var/tmp` and `/dev/shm` (§6)
@@ -1116,7 +1231,20 @@ the root-owned program folder, as the slot's runner:
      uid, and `cron.deny` and `at.deny` list the runner as well
      (`install`; a `cron.allow` that exists overrides them). It can't
      make a systemd user timer either, since a runner never has a user
-     manager: no login, and no linger.
+     manager: it has no login, and it can't turn linger on, because the
+     helper's unit hides the system bus and systemd's private socket
+     from every run (§6, `InaccessiblePaths=`). **0.1.6 corrects the
+     reason.** Before, this step rested on "a member can't linger"; that
+     was false. systemd's polkit action
+     `org.freedesktop.login1.set-self-linger` is `allow_any=yes`
+     (checked on systemd 262.2), so any account may call
+     `SetUserLinger` for itself over the bus, and a lingering account
+     gets a `user@<uid>.service` outside the run's cgroup and sandbox
+     that can keep a secret past the run (GC #29427, Fable's finding
+     on vettid/vettid-agent#125). What keeps a runner from lingering is
+     the hidden bus, not polkit; the code PR's root tests attempt
+     `SetUserLinger` and expect refusal, and show the helper itself
+     can't reach `/run/dbus`.
 
      The helper confirms there is no crontab, no `at` job, no linger file
      and no active `user@<uid>.service` for the runner. If any is found,
@@ -1206,9 +1334,22 @@ Any of these:
     `/usr/local/sbin` (Debian before 12: early in root's `PATH`). Root
     code decides it from those folders' group and mode; the service's
     own group check doesn't list it (§11.3);
-- **an empty password:** a password field that is empty in the
-  account's `/etc/shadow` line (not `!`, `*`, `!!` or a `!` before a
-  hash, which lock it), or, with no `shadow` line, in `/etc/passwd`.
+- **an empty password**, judged as `pam_unix` reads the fields (0.1.6;
+  the earlier text read `/etc/passwd` only "with no `shadow` line", and
+  missed `alice::1000:…` with a `shadow` line, where `nullok` and a
+  sudo rule give root without a password; a finding on
+  vettid/vettid-agent#126). `pam_unix` reads the `shadow` line only when
+  the account's `/etc/passwd` password field is `x` or `##<name>`. So
+  the password is empty when:
+  - the `/etc/passwd` field is empty, whenever it is empty, with or
+    without a `shadow` line (`shadow` is then not read); or
+  - the `/etc/passwd` field is `x` or `##<name>`, and the password field
+    of the account's `/etc/shadow` line is empty (not `!`, `*`, `!!` or
+    a `!` before a hash, which lock it).
+
+  A `/etc/passwd` field that is anything else is that field's own
+  password, which isn't empty.
+
   The member's, root's and that of any account whose password `sudo`
   asks for (`targetpw`, `runaspw`) count; so does, while a stack of
   `su` or `sudo` takes an empty password (`pam_unix`'s `nullok`,
@@ -1455,7 +1596,10 @@ file's text.
   `status` says when it was made.
 
 **The cost.** The checks take the `sudo` calls of §11.2 and one
-`CheckAuthorization` per action and subject asked. Their time at a run
+`CheckAuthorization` per action and subject asked. The `CheckAuthorization`
+calls are the checker oneshot's (§11.4, "Who asks"), made off the run's
+path; the helper's own part at a run start is the `sudo` calls and the
+read of the oneshot's result. Their time at a run
 start and at a proxy's opening is measured in the helper PR and bounded
 there (10 s in all, each `sudo` call's 4 s inside it; over that, the
 result is not checked); it is not part of the run's own time limit
@@ -1488,6 +1632,35 @@ version is read from the Authority's `BackendVersion` property; polkit
 "could not check polkit". (A
 computer with only the old `.pkla` authority, polkit 0.105 as on Debian
 11, also has a systemd below §1's floor.)
+
+**Who asks** (0.1.6; the lead's call, option c, GC #29458, replacing the
+text of 0.1.5 and earlier that had the run helper ask). **The run helper
+never uses the system bus.** Its unit hides the bus (§6), so a run, and
+a flaw in the helper, can't reach polkitd, logind or systemd through it;
+and the helper holds the member's secret, so it is not given the bus or
+the `CAP_SYS_ADMIN` that a per-run mount namespace would need to keep
+the bus for itself alone. Every question to polkitd and logind below is
+asked by **the checker oneshot**, a unit of its own (§2) that has the
+bus and the narrowest sandbox that still lets it ask both. Its shape:
+- it writes its result to a **root-only file**, with the time it was
+  made and a **generation**; the helper reads the file with
+  `O_NOFOLLOW`, and asks polkit nothing;
+- **a result that is missing, stale or unreadable is "not checked"**: the
+  run is refused (fail closed, §11.3). How old a result may be, and what
+  the generation numbers, are fixed in the code PR and confirmed by its
+  review;
+- the helper does not start the oneshot (no `StartUnit`, no bus). A
+  timer, or a path unit watching a request file that the helper touches,
+  starts it, at most once a minute;
+- where §11.4 or §11.5 says the helper asks polkitd, scans for the held
+  groups, forks the no-session subject or starts the oneshot, the oneshot
+  does that and the helper reads the result (the scan goes with the
+  answers it qualifies).
+
+Until the oneshot exists (the code PR for part 3b leaves it to a later
+part), a helper reports "not checked" for polkit and every run is
+refused (§11.5); the release gate (§11.3) already holds every release
+until it does.
 
 **The subjects** (chosen), so that whichever way the member signs in is
 covered. Each is a process (`unix-process`), never a `unix-session`
@@ -1556,20 +1729,21 @@ calls, GC #16589 and #16598):
   without a drop-in). When a policy change is seen while this subject
   can't be asked, its stored result is cleared, so it reads "not
   checked" until it is asked again; so that nothing waits on an elevated
-  `status`, the helper starts the oneshot (the same `StartUnit` call,
-  at most once a minute) when this subject reads "not checked" and
+  `status`, the helper asks for a new check, by touching the request
+  file that starts the oneshot (not by `StartUnit`; at most once a
+  minute), when this subject reads "not checked" and
   `user@<uid>.service` is active, judged at a run start, a proxy's
-  opening or a `check` (no timer of its own). Five minutes after the
-  first such start in this state, if the subject still reads "not
-  checked", it stops starting it, and the text says to run the elevated
+  opening or a `check`. Five minutes after the first such request in
+  this state, if the subject still reads "not checked", it stops
+  asking, and the text says to run the elevated
   `status`, as for a digest mismatch; the stop ends with any new result
   for that subject (an elevated `status`, a later `.policy` change's
   check).
-  The helper doesn't ask it, by §11.5's short list (chosen), so at a
-  run start this subject's last result stands;
+  The helper asks polkitd nothing, so at a run start this subject's
+  last result in the file stands;
 - a process of the member's in no session: the checker's own program
   started as the member in a mode that only waits (§11.5). Forked by
-  the helper, a system service, it is in no session, and polkitd
+  the checker oneshot, a system service, it is in no session, and polkitd
   judges it with `allow_any`, not by the display session (measured on
   polkit 122, 124, 126, 127 and 128: the six desktops of §13).
   Forked by `install` under `sudo` in a terminal, it sits in that
@@ -1745,9 +1919,9 @@ of the update that wrote it. It rewrites only the policy part of each
 Kubernetes items, the sudo, PAM and group findings): it never writes
 "clear" for what it didn't check. It and the elevated `status` take the
 pairing's lock (§2) before writing `admin.json`, so neither overwrites
-the other. A digest mismatch the helper sees that persists starts it
-again (a `StartUnit` call on the system bus, no `systemctl` program, at
-most once a minute); if it still hasn't settled after a few minutes, the result's
+the other. A digest mismatch the helper sees that persists asks for it
+again (by touching the request file, not `StartUnit`, §11.4 "Who asks";
+at most once a minute); if it still hasn't settled after a few minutes, the result's
 text says to run the elevated `status`. Each check
 records the files' digests in `admin.json`; at a run start or a proxy's
 opening the helper only compares digests and runs no package manager,
@@ -2100,7 +2274,11 @@ some details only can't be seen (§11.6).
 ### 11.5 The checker inside the run helper
 
 The run helper runs no program as root for a run (§6). For these checks
-it does exactly this, and nothing the connector names:
+it does exactly this, and nothing the connector names. **Since 0.1.6
+(GC #29458) the helper never uses the system bus**: polkitd and logind
+are asked by the checker oneshot, which writes a root-only result file
+the helper reads (§11.4, "Who asks"); the items below that name polkitd,
+logind, the held-groups scan or the oneshot's start are that oneshot's:
 - it runs each `sudo` of §11.2 and `cvtsudoers`, after §6's folder
   checks on their paths (`install` and the elevated `status` also run
   `dpkg --verify`, `rpm -V`, or `pacman -Qqo` and the `mtree` read, for
@@ -2117,16 +2295,17 @@ it does exactly this, and nothing the connector names:
   also run `getent group` for the subgid scan, by its fixed path
   `/usr/bin/getent` after §6's folder checks on that path, as for
   `sudo`; the helper doesn't);
-- it scans `/proc` for §11.4's groups, which must show the host's PID
-  namespace: the helper's and the oneshot's units have no
+- the checker oneshot scans `/proc` for §11.4's groups, which must show
+  the host's PID namespace: the helper's and the oneshot's units have no
   `PrivatePIDs=` and no private PID namespace (§13 checks the units),
   and the scan never runs on the probe thread below;
-- it asks polkitd and logind over the system bus, and starts §11.4's
-  no-session subject, its own waiting child (the subject in the
-  member's service manager is asked only by `install`, the elevated
-  `status` and the oneshot, §11.4);
-- it starts the policy check's oneshot (§11.4) with `StartUnit` on the
-  system bus, at most once a minute;
+- the checker oneshot asks polkitd and logind over the system bus, and
+  starts §11.4's no-session subject, its own waiting child (the subject
+  in the member's service manager is asked, as before, by `install`, the
+  elevated `status` and the oneshot, §11.4). **The helper does neither**;
+- the helper reads the oneshot's result file (§11.4, "Who asks"), and
+  asks for a new check by touching the request file, at most once a
+  minute. It does not start the oneshot over the bus (no `StartUnit`);
 - **the access probes** for §11.1's root services run on a locked
   operating-system thread of the helper that sets its supplementary
   groups, file-system gid and file-system uid to the member's by raw
@@ -2156,19 +2335,40 @@ A probe or subject that dies, stalls past its share of the bound or
 answers otherwise is "not checked".
 
 What this needs from the helper's unit (the capabilities `sudo -l` uses
-as root, the system bus under its sandbox) is measured in the helper PR
-and added there by exactly what is needed, said in that PR (§13).
+as root; **not the system bus, which the unit hides**, §6) is measured in
+the helper PR and added there by exactly what is needed, said in that PR
+(§13). What the checker oneshot's unit needs (the bus, and the narrowest
+sandbox that lets it ask polkitd and logind) is measured and said in the
+PR that builds it. Until that PR, the helper returns "not checked" for
+polkit and refuses every run; the root tests use a stand-in result that
+no release build carries (as vettid-agent#126 is written; not merged).
 
 **The elevated commands drop the member's sudo ticket.** `pair`,
 `forget`, `rules-file --write` and the elevated `status` make the member
 type the `sudo`
 password, which opens sudo's caching window for that terminal. They
 remove the invoking member's time stamp when they start and again before
-they exit, as a best effort (chosen): the name comes from
-`getpwuid(SUDO_UID)`, never from `$SUDO_USER`, and one holding a `/` is
-refused; the file is removed with `unlinkat` in an opened
-`/run/sudo/ts`, without following links. (A `timestampdir` other than
-the default is already counted, §11.1.) The README says to run them in a
+they exit, as a best effort (chosen). Which file is removed depends on
+the `sudo` (0.1.6; sudo's NEWS for 1.9.15; a finding on
+vettid/vettid-agent#126). Since sudo 1.9.15 its time stamp file is named
+by the user's uid, `/run/sudo/ts/<uid>`; an older `sudo` named it by the
+user name, `/run/sudo/ts/<name>`; sudo-rs names it by the uid in
+`/run/sudo-rs/ts/<uid>`. The earlier text removed the name's file only,
+which removes nothing where `sudo` is 1.9.15 or later (Ubuntu 24.04 and
+26.04, Fedora). So:
+- the uid's file is removed always, in both folders, whatever the name
+  lookup says: the uid is `SUDO_UID`, and the file goes even when the
+  name can't be looked up;
+- the name's file (older `sudo`, `/run/sudo/ts` only) is removed only when
+  the name comes from `getpwuid(SUDO_UID)`, never from `$SUDO_USER`, is
+  one a file can have (no `/`, not `.` or `..`) and isn't all digits (a
+  name made of digits could be another account's uid, whose file this
+  would remove).
+
+Each file is removed with `unlinkat` in an opened folder
+(`O_NOFOLLOW`; the folder must be root's), without following links; a
+folder that isn't there means no time stamps. (A `timestampdir` other
+than the default is already counted, §11.1.) The README says to run them in a
 terminal where no agent runs.
 
 ### 11.6 What it doesn't protect against, said plainly
@@ -2367,8 +2567,8 @@ owner's go:
      `/tmp`, `/var/tmp` or `/dev/shm`;
    - the 64 KiB cap on a secret file;
    - the run folder's name; `in/` and its files owned by root;
-   - all file work from parents opened with `openat2` beneath a held
-     descriptor, owners and modes set through descriptors, and names of
+   - all file work from parents opened beneath a held descriptor by the
+     per-element `openat` walk of §7 (0.1.6), owners and modes set through descriptors, and names of
      one element of at most 255 bytes;
    - outputs opened without blocking and copied into sealed memory
      files, after a check that the run's folders weren't opened up.
@@ -2376,8 +2576,8 @@ owner's go:
    walk with the `X_OK` check, `faccessat2` without fallback, the
    cgroup placement check, the home check, and the descriptor numbers
    (§8).
-9. The 10 s wait for an empty cgroup; the sweeper, its 30 s and its
-   5 rounds; the retry of a slot out of use (§9).
+9. The 10 s wait for an empty cgroup; the `/proc` scan and its 5 rounds;
+   the sweeper and its 30 s; the retry of a slot out of use (§9).
 10. No configuration read by the stub on Linux; the "log in again" step
     after `install` (§10).
 11. In §11: the refusing groups beyond the owner's (`mock`, `kmem`,
@@ -2718,8 +2918,8 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     also checks that a `status` read failing other than for a process's
     end is "could not check";
   - a `.policy` file changed while the member is signed out clears the
-    manager subject's result, and the helper starts the oneshot again
-    once the manager runs, with no elevated `status`;
+    manager subject's result, and the helper asks for the oneshot again
+    (the request file) once the manager runs, with no elevated `status`;
   - a member taken out of `wheel` or `sudo` while signed in is "could
     not check: sign out and in again" (measured on one desktop with a
     caller on the bus, to show polkitd judges the held groups there);
@@ -2765,8 +2965,8 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     refuses nothing;
   - the stock user is not refused when `install` runs in a desktop
     terminal, nor when a run starts with the member signed in at the
-    desktop (the no-session subject, under the helper, compared with
-    `allow_any`, §11.4);
+    desktop (the no-session subject, under the checker oneshot, compared
+    with `allow_any`, §11.4);
   - `org.freedesktop.systemd1.manage-units` or `pkexec` edited to `yes`
     in its `.policy` file refuses; another action's `.policy` file
     changed to `yes` refuses through the package check;
@@ -2816,9 +3016,21 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     (`check`), and refused once a `NOPASSWD` rule is added;
   - the elevated `pair`, `forget` and `status` leave no sudo time stamp
     for the member, at their start and their end, with the original
-    `sudo` and `sudo-rs` (which names its files by uid);
+    `sudo` and `sudo-rs` (which names its files by uid): with a `sudo` of
+    1.9.15 or later (the uid's file) and an older one (the name's file),
+    and with a name lookup that fails (the uid's file still goes; 0.1.6);
   - a check that can't be completed (polkitd stopped) refuses that run
     only, and the next run after a minute, with polkitd back, starts;
+  - the checker oneshot's result file missing, stale, unreadable or
+    replaced by a link refuses the run (fail closed), and the helper
+    never calls `StartUnit` (0.1.6);
+  - a run can't call `SetUserLinger` (a root test attempts it as the
+    runner and expects refusal), and the helper itself can't reach
+    `/run/dbus` (0.1.6; vettid-agent's `TestRootRunHelperCannotSetLinger`
+    and `TestRootRunHelperCannotReachTheBus`);
+  - past thirty starts in sixty seconds the connector refuses the run with
+    the plain notice and `status` says so, with the unit's real start
+    limit and no test override (0.1.6);
   - the member's account can't read the state, the run root or a run's
     secret, and the run root isn't on any disk;
   - a connector or runner account made the member's, or put in
@@ -2839,8 +3051,13 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     users, the groups, the `.deny` entries, the run root,
     `/etc/vettid-agent/<n>/`, the credential and the pairing's four
     units, and the last pairing's uninstall the two shared policy-check
-    units. It
-    overwrites the state file before deleting it and removes the state
+    units. As on Windows (the lead's call "like Windows" for Linux,
+    GC #29197; AGENT-SEPARATE-ACCOUNT 0.1.13 and AGENT-PLAN 0.1.35 for
+    the Windows uninstaller), the service's `forget` zeroes and removes
+    the state first; as a fallback for an administrator, uninstall
+    overwrites the state file only when the forget failed and
+    `--keys-overwrite` was given, and otherwise stops before removing
+    anything. It removes the state
     folder as the connector's account (`state-wipe`, never root
     following its contents), runs the sweeper for both slots first,
     and takes the lock. The run root needs no removal: it is a tmpfs

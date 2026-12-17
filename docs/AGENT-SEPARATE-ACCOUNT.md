@@ -6,8 +6,8 @@ date: 2026-12-16
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.5, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.37) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-LINUX-RUNTIME.md (0.1.6, draft) §11 — who counts as an administrator on Linux
+  - AGENT-PLAN.md (0.1.38) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
   - 0.1.15: 2026-12-16, erratum with AGENT-PLAN 0.1.37, from what
