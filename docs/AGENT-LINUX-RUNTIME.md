@@ -18,13 +18,19 @@ changelog:
     `StartLimitBurst=30` and its socket `TriggerLimitIntervalSec=60`
     and `TriggerLimitBurst=30` (the limits count activations, not runs;
     the socket's own default is looser; recovery is `reset-failed` on
-    both the socket and the service, then a restart of the socket), and a limit hit is a
+    both the socket and the service, then a restart of the socket, and
+    if a connection still fails, waiting out the 60 seconds and trying
+    again), and a limit hit is a
     plain refusal with `status` naming it (GC #29357, #29427);
     `ReadOnlyPaths=-/run/lock` (GC #29357);
     `InaccessiblePaths=-/run/dbus -/run/systemd/private` (GC #29427),
     which hides D-Bus and systemd's private socket only; the code PR
-    also hides every Varlink socket under `/run/systemd` a runner can
-    reach except `userdb` and the resolver, each tested, and covers a socket that appears after the helper starts (chosen). §1 and §7: the helper's file walk
+    also hides, by interface, every Varlink socket under `/run/systemd` a
+    runner can reach that serves anything beyond `io.systemd.UserDatabase`
+    or `io.systemd.Resolve` (so `userdb`'s `DynamicUser` and the
+    resolver's `Monitor` are hidden), tests a transient unit through each
+    socket left, and covers a socket that appears after the helper
+    starts (chosen). §1 and §7: the helper's file walk
     is per element with `openat`, not `openat2`, which
     `RestrictSUIDSGID=yes` blocks, with the guarantees listed and the
     `st_dev` limit said (GC #29356, #29357). §9 step 5: the premise "a
@@ -38,19 +44,20 @@ changelog:
     helper never uses the bus; polkitd and logind are asked by a
     checker oneshot, apart from the shared policy-check oneshot and
     started without `StartUnit` (the lead's option c, GC #29458); the
-    held-groups scan stays in the helper; the helper uses a checker
-    result only when it is known to be current (this boot, the polkit
-    policy now in force, the member's sessions as they are now, a
-    maximum age on a boot-relative clock), else "not checked" and a new
-    check is requested; a member with no logind session, and the first
-    run after a boot, `install` or sign-in, are refused until a check
-    completes; the checker's files, unit names, request mechanism and
-    age bound are owed to its own design note, reviewed before its code
-    (all chosen); the result must be for this pairing's member, made
-    under a policy polkitd has loaded, and compare the session ids, the
-    active sessions and the display session; a missing logind user file
-    is "not checked", never "no sessions"; §11.6 says rules that decide
-    on unwatched inputs are judged as of the last check. §11.1: an empty password counts from `/etc/passwd`
+    held-groups scan stays in the helper; **the run waits for the
+    check (the owner's decision, GC #29775: the run waits a few seconds
+    for the check, then refuses as "not checked")**: at each run start
+    and each proxy opening the helper requests a check and waits for
+    the result made for that request, and uses it only if it was made
+    for that request, this pairing's member and this boot, under a
+    policy polkitd has loaded; on a timeout it refuses as "not checked"
+    (try again); no run is refused for being first, and a cached result
+    is never used (the per-run check, the bound of the wait, the request
+    and its id, and the load signal are the lead's choices, owed to the
+    checker's design note, reviewed before its code; chosen); the
+    checker's files, unit names and request mechanism are owed to the
+    same note (all chosen); a missing logind user file is "not checked", never "no
+    sessions". §11.1: an empty password counts from `/etc/passwd`
     whenever that field is empty, since `pam_unix` reads `shadow` only
     when the field is `x` or `##<own name>` (a finding on #126, written
     as the rule, not as built). §11.5: the ticket drop removes the
@@ -66,9 +73,13 @@ changelog:
     end the runners' processes, the sweeper, then `forget`'s steps), the
     overwrite and removal of `data-key.cred` on any failed seal, the
     actual key outcome in its message, and leaving a folder it can't
-    remove are the lead's choices; **only the stop before removing
-    anything else on a failed `state-wipe` is the owner's a (GC #29750,
-    replacing the lead's "like Windows", GC #29197)**; Linux has no
+    remove are the lead's choices (a folder left non-empty after a good
+    wipe also keeps the connector's account and group, named for removal
+    by hand); **only the stop before removing
+    anything else on a failed `state-wipe` is the owner's a (GC #29750:
+    "stop, remove nothing, say why (the key is already replaced)"), with
+    the lead's exceptions before that stop: the sweeper, and removing
+    `data-key.cred` when the seal failed**; Linux has no
     `--keys-overwrite`; not built yet (A5.6 part 5). §5: `forget` starts
     the socket only after a good wipe and a durable seal, as merged.
     §12 lists 0.1.6's chosen items. `related:` cites VAULT-MESSAGING
@@ -747,9 +758,13 @@ else.
   counter** (measured on systemd 262.2: the first connection inside the
   minute failed the socket again). So recovery is `systemctl
   reset-failed` on **both** the helper's socket and its service, then a
-  restart of the socket (`systemctl restart vettid-runhelper-<n>.socket`),
-  and the next connection must then succeed; the code PR tests it for
-  each failure. `status` names both steps. The merged text carries the
+  restart of the socket (`systemctl restart vettid-runhelper-<n>.socket`);
+  `reset-failed` has been measured clearing the counter on unloaded
+  units, but it may not while the socket unit stays loaded, so if a
+  connection still fails the administrator waits out the trigger
+  interval (60 seconds) and tries again, and the next connection must
+  then succeed; the code PR tests it for each failure. `status` names
+  the steps. The merged text carries the
   older reason and advice (vettid-agent `internal/install/units.go`
   lines 127-130, and the notice in `runs_linux.go` near line 158, which
   gives `reset-failed` alone and no socket restart, so it is wrong too),
@@ -775,39 +790,38 @@ else.
     neither (§11.5). The `-` keeps a computer without them from stopping
     the helper.
   - **systemd's Varlink sockets stay reachable, said plainly, and the code
-    PR hides every one a runner can reach except `userdb` and the
-    resolver** (chosen; not in the spec; 0.1.6).
-    On systemd 262.2 several Varlink sockets are mode 0666 and are not
-    under the two hidden paths: `/run/systemd/io.systemd.Manager`
-    (`io.systemd.Unit.StartTransient` and others),
-    `/run/systemd/io.systemd.Login` and
-    `/run/systemd/machine/io.systemd.Machine`, and also Hostname,
-    Import, `sysext`, SysUpdate and Credentials (measured by the PR's
-    reviewers). Each service asks polkitd itself about the caller, so
+    PR hides them by what they serve, not by folder** (chosen; not in the
+    spec; 0.1.6). On systemd 262.2 many Varlink sockets are mode 0666
+    and are not under the two hidden paths: for example
+    `/run/systemd/io.systemd.Manager` (`io.systemd.Unit.StartTransient`
+    and others), `io.systemd.Login`, `machine/io.systemd.Machine`,
+    Credentials, Hostname, Import, `sysext`, SysUpdate, and
+    `journal/io.systemd.journal` (measured by the PR's reviewers). A
+    socket's name does not say what it serves: `userdb/io.systemd.
+    DynamicUser` is 0666 and serves `io.systemd.Manager`, `Unit`, `Job`
+    and `ManagedOOM` as well as `io.systemd.UserDatabase`, and
+    `resolve/io.systemd.Resolve` has a `Monitor` interface (a reviewer's
+    measurement). Each service asks polkitd itself about the caller, so
     the caller needs no bus. On 262.2 `io.systemd.Login` has no linger
     method, and starting a transient unit or registering a machine asks
     an administrator by polkit's defaults, so no way to linger or to
     escape the run's cgroup through them is known; but that rests on
-    polkit's defaults and on logind's Varlink interface, which is
-    growing. So the code PR adds `-/run/systemd/io.systemd.Manager
-    -/run/systemd/io.systemd.Login -/run/systemd/machine/io.systemd.Machine`
-    to the unit's `InaccessiblePaths=`, and, as measured, many more are
-    open (examples: `io.systemd.Credentials`, `Hostname`, `Import`,
-    `sysext`, `SysUpdate`, `report/io.systemd.Manager`,
-    `journal/io.systemd.journal`, `resolve.hook/io.systemd.Machine`,
-    and `io.systemd.AskPassword`, `FactoryReset`, `SysInstall`,
-    `ManagedOOM` and `io.systemd.StorageProvider/`). So the code PR hides
-    **every Varlink socket under `/run/systemd` that a runner can reach,
-    except `userdb` and the resolver (`resolve/io.systemd.Resolve`)**,
-    which NSS lookups use (`nss-resolve` for host names). `InaccessiblePaths=`
-    hides only a socket that exists when the helper starts, so the code PR
-    also covers one that appears later. A root test for each socket shows
-    a runner can't use it (for the three first named: start a transient
-    unit, turn on linger, register a machine; for the others, that a call
-    is refused or the socket can't be reached). §9 step 5's check (no linger file,
-    no active `user@<uid>.service`) is the backstop for the rest. The unit
-    text above shows the merged lines; any further line the checker needs
-    in the helper's unit is in the checker's design note (§11.4).
+    polkit's defaults and on interfaces that are growing. So **the rule
+    is by interface**: the code PR asks each socket under `/run/systemd`
+    that a runner can reach what it serves (`org.varlink.service`'s
+    `GetInfo`) and hides, in the unit's `InaccessiblePaths=`, **every
+    socket that serves anything beyond `io.systemd.UserDatabase` or
+    `io.systemd.Resolve`** (plus `org.varlink.service` itself). The two
+    allowed ones are what NSS lookups use (`nss-resolve` for host
+    names). `InaccessiblePaths=` hides only a socket that exists when the
+    helper starts, so the code PR also covers one that appears later.
+    The root tests try to start a transient unit through every socket
+    left reachable, and to turn on linger and register a machine through
+    the ones that offer those; each must be refused or unreachable. §9
+    step 5's check (no linger file, no active `user@<uid>.service`) is
+    the backstop for the rest. The unit text above shows the merged
+    lines; any further line the checker needs in the helper's unit is in
+    the checker's design note (§11.4).
   - **The capabilities** are the ones the helper uses: setting the uid
     and groups, owning and removing a run's files, and signalling a
     run's processes. A change to a non-zero uid clears them for the
@@ -1666,23 +1680,23 @@ file's text.
   update actions is owed by an AGENT-PLAN text card. It also refuses a member who isn't a local account
   (§1), and a member who is uid 0 or uid 65534. For polkit's session
   kinds (§11.4) it asks about the member's sessions that exist then; a
-  session it couldn't see, or one that appears later, makes the
-  checker oneshot's result not current at the next run start (§11.4,
-  "Who asks"), so the run is refused as "not checked" until a new check
-  has completed.
+  session it couldn't see, or one that appears later, is seen by the
+  next run start's own check (§11.4, "Who asks").
 - **The run helper, at every run start** (the `admin` message), makes
-  the checks of §11.1 before it makes anything for the run, reading
-  the checker oneshot's result for what polkit and logind say (the
-  helper asks them nothing, §11.4 "Who asks") and asking only
-  what refuses (the reported settings are read by `install` and the
-  elevated `status`). **Admin** ends the run with `member_is_admin`,
+  the checks of §11.1 before it makes anything for the run. For what
+  polkit and logind say it requests a check from the checker oneshot and
+  **waits for the result made for that request** (§11.4, "Who asks"; the
+  owner's decision, GC #29775: the run waits a few seconds, then
+  refuses as "not checked"); it asks them nothing itself, and asks
+  only what refuses (the reported settings are read by `install` and
+  the elevated `status`). **Admin** ends the run with `member_is_admin`,
   and the connector applies it to every tool, proxies included, until a
-  later check is clear. **Not checked** (a timeout, polkitd restarting)
-  refuses that run only: the next run start or proxy opening checks
-  again, at most once a minute (chosen; until then, runs and proxies are
-  refused without a check, and the text says to try again in a minute),
-  so a passing failure doesn't send the member to the elevated
-  `status`.
+  later check is clear. **Not checked** (the wait timing out, polkitd
+  restarting) refuses that run only, with the text saying to try again:
+  the next run start or proxy opening makes a new request, so a passing
+  failure doesn't send the member to the elevated `status`. No run is
+  refused for being the first after a boot, `install` or sign-in; it
+  waits for its check.
 - **When a proxy opens**, the connector sends `check` (§7), and the
   helper answers with `admin` as at a run start; a proxy opens only on
   a clear result. So a member who only uses proxies is checked too, in
@@ -1712,12 +1726,14 @@ file's text.
 
 **The cost.** The checks take the `sudo` calls of §11.2 and one
 `CheckAuthorization` per action and subject asked. The `CheckAuthorization`
-calls are the checker oneshot's (§11.4, "Who asks"), made off the run's
-path; the helper's own part at a run start is the `sudo` calls and the
-read of the oneshot's result. Their time at a run
+calls are the checker oneshot's (§11.4, "Who asks"), made for each
+request, and the run waits for them; the helper's own part at a run
+start is the `sudo` calls and the held-groups scan. Their time at a run
 start and at a proxy's opening is measured in the helper PR and bounded
 there (10 s in all, each `sudo` call's 4 s inside it; over that, the
-result is not checked); it is not part of the run's own time limit
+result is not checked); the wait for the checker has its own bound, a
+few seconds (chosen; the figure is owed to the checker's design note).
+Neither is part of the run's own time limit
 (§13).
 
 **The service's own accounts are held to more.** The connector's and the
@@ -1767,46 +1783,50 @@ its own: it asks polkitd and logind the live questions for the subjects
 of a session and of no session, and has the bus. "The oneshot" alone, in
 older sentences, means the policy-check oneshot.
 
-**What the checker's design must meet** (chosen; not in the spec; stated
-as rules, because the checker is not built and its details are not
-fixed here):
+**What the checker's design must meet** (chosen, except the wait, which is
+the owner's decision, GC #29775; stated as rules, because the checker is
+not built and its details are not fixed here):
 - **The helper never uses the bus**; polkit and logind answers come from
   the checker oneshot, which is started without `StartUnit` (the lead's
   option c, GC #29458: a timer, or a path unit on a request the
-  helper writes, at most once a minute).
+  helper writes; how, and how often requests are served, is owed to the
+  design note).
 - **The held-groups scan stays in the helper** (option c moved the bus
   queries only; the scan needs no bus): at each run start and proxy
   opening the helper scans `/proc` for the groups the member's processes
   hold and compares them with the group database, exactly as §11.4 says
   below, and a difference is "not checked". The checker oneshot may scan
   too, for its own answers.
-- **The helper uses a checker result only when it is known to be
-  current:**
-  - it is from this boot;
-  - it is for this pairing's member uid;
-  - it was made under the polkit policy now in force, meaning polkitd
-    has loaded it (the checker reads the policy before and after asking):
-    any change to the rules, the actions, `polkitd.conf` or the
-    conditions of the allowlist (§11.4) makes it stale;
-  - it is for the member's sessions as they are now: the session ids,
-    the active ones and the display session. The checker reads them
-    (logind's runtime file `/run/systemd/users/<uid>`, which the helper
-    also reads without the bus) before and after asking, and a change
-    during asking discards the result. A missing or unparseable file is
-    "not checked", never "no sessions". Logind omits `DISPLAY=` when
-    there is none; that is a normal case, not an error;
-  - it is within a maximum age measured on a boot-relative clock
-    (`CLOCK_BOOTTIME`, which the member can't set), and a result dated
-    in the future is refused.
-- **Anything else is "not checked"**, and a new check is requested: a
-  result that is missing, unreadable, not provably current, or whose own
-  content is "not checked" (polkitd was down when it ran). The helper
-  refuses at once and does not wait; the next run after the new check
-  completes, with the result clear, starts.
-- **Said plainly: a member with no logind session is refused, and so is
-  the first run after each boot, `install` or sign-in,** until a check
-  completes (the text says to try again in a minute). Refused is
-  fail-closed, not broken.
+- **A fresh check per run, and the run waits** (the owner's decision,
+  GC #29775: "the run waits a few seconds for the check, then refuses as
+  not checked"; the per-run request is chosen). At each run start and
+  each proxy opening the helper requests a check and waits for the
+  result made for that request, a few seconds at most (the bound is
+  chosen; its figure is owed to the checker's design note). On a timeout
+  it refuses as "not checked", with the text to try again. No cached
+  result is used, so there is no maximum age, no clock to read, and no
+  comparison of the member's sessions between runs.
+- **The helper uses a result only if it was made for that request**:
+  - the request's id (a nonce) is echoed in the result (the mechanism is
+    owed), so an old result, or one made for another request, is
+    rejected;
+  - it is for this pairing's member uid, and from this boot;
+  - it was made under the polkit policy polkitd has loaded, shown by a
+    real load signal from polkitd (owed: reading the policy files twice
+    does not prove polkitd loaded them), so a change to the rules, the
+    actions, `polkitd.conf` or the conditions of the allowlist (§11.4)
+    is seen by the next run;
+  - a missing or unparseable logind user file
+    (`/run/systemd/users/<uid>`, which the checker reads for the
+    member's sessions) is "not checked", never "no sessions". Logind
+    omits `DISPLAY=` when there is none; that is a normal case, not an
+    error.
+- **Anything else is "not checked"**: a result that is missing,
+  unreadable, not for this request, or whose own content is "not
+  checked" (polkitd was down when it ran), and a wait that times out.
+- **Said plainly: no run is refused for being the first** after a boot,
+  `install` or sign-in; it waits for its check, within the bound above.
+  Refused on a timeout is fail-closed, not broken.
 - **The result is root-only**, and the helper reads it like its other
   inputs (§11.5): the folder chain up to `/` checked as for `admin.json`
   (§2), opened with `O_NOFOLLOW` and `fstat`ed (a regular file, root's,
@@ -1814,13 +1834,11 @@ fixed here):
 
 **Owed, not built.** The checker's files, unit names (which keep §2's
 separate prefixes, so no pairing's name can make one), the request
-mechanism (for the policy-check oneshot's requests too, and that no
-runner can write or pre-create one), the folder it uses and its
-creation after a boot, the age bound, how a result is tied to the
-policy in force and to the sessions asked, and any freshness marker
-the helper must keep across its own starts (it exits after each
-connection) are specified in **the checker's own design note,
-reviewed before its code** (AGENT-PLAN §9 rule 6). Until then nothing
+mechanism and its id (for the policy-check oneshot's requests too, and
+that no runner can write or pre-create one), the folder it uses and its
+creation after a boot, the figure of the wait, and the polkitd load
+signal are specified in **the checker's own design note, reviewed before
+its code** (AGENT-PLAN §9 rule 6). Until then nothing
 here fixes them. Where §11.4 and §11.5 once said the helper asks polkitd,
 the checker oneshot asks; its no-session subject is forked by it
 (§11.5).
@@ -1898,8 +1916,7 @@ calls, GC #16589 and #16598):
   can't be asked, its stored result is cleared, so it reads "not
   checked" until it is asked again; so that nothing waits on an elevated
   `status`, the helper requests a new check (not by `StartUnit`; how it
-  is requested is the checker's design note's, §11.4 "Who asks"; at
-  most once a minute), when this subject reads "not
+  is requested is the checker's design note's, §11.4 "Who asks"), when this subject reads "not
   checked" and `user@<uid>.service` is active, judged at a run start, a
   proxy's opening or a `check`. The helper reads "active" without the
   bus, from the cgroup folder of `user@<uid>.service`, as §9 does.
@@ -2018,9 +2035,8 @@ database never lists (`pam_group`) it names the group and its source
 With the member signed in nowhere (an `install` over SSH as another
 user, say), only the no-session subject is asked (and the manager's
 unit, if the manager lingers). When the member then signs in, the
-session set no longer matches the result's (§11.4, "Who asks"), so
-the first run start after it is "not checked" and a new check is
-requested; the case waits for that run, whose stub runs in the member's
+next run start's own check (§11.4, "Who asks") asks about the sessions
+then, and the case waits for that run, whose stub runs in the member's
 session.
 
 **Which actions refuse: every action meant for an administrator**
@@ -2451,7 +2467,8 @@ The run helper runs no program as root for a run (§6). For these checks
 it does exactly this, and nothing the connector names. **Since 0.1.6
 (GC #29458) the helper never uses the system bus**: polkitd and logind
 are asked by the checker oneshot, which writes a root-only result the
-helper reads only when it is known to be current (§11.4, "Who asks");
+helper reads only if it was made for that run's own request and waits
+for it, a few seconds (§11.4, "Who asks");
 the items below that name polkitd,
 logind or the oneshot's start are the checker oneshot's (the held-groups
 scan stays the helper's too):
@@ -2483,10 +2500,10 @@ scan stays the helper's too):
   in the member's service manager is asked, as before, by `install`, the
   elevated `status` and the policy-check oneshot, §11.4). **The helper
   does neither**;
-- it reads the checker oneshot's result under §11.4's currency rules
-  ("Who asks"), and requests a new check, at most once a minute. It does
-  not start either oneshot over the bus (no `StartUnit`) and does not
-  wait for the result;
+- it requests a check at each run start and proxy opening, and waits a
+  few seconds for the result made for that request (§11.4, "Who asks";
+  the owner's decision, GC #29775). It does not start either oneshot over
+  the bus (no `StartUnit`);
 - **the access probes** for §11.1's root services run on a locked
   operating-system thread of the helper that sets its supplementary
   groups, file-system gid and file-system uid to the member's by raw
@@ -2575,13 +2592,9 @@ terminal where no agent runs.
   (typing the password once to do it) is not seen until the next run
   start, proxy opening or elevated `status`; until then the service
   applies the last result. A grant in polkit's rules or actions is
-  different: it makes the checker oneshot's result not current (§11.4,
-  "Who asks"), so the next run start is refused as "not checked" until
-  a new check has completed. **A limit, said plainly:** a polkit rule
-  that decides on an input outside the watched files (a netgroup,
-  the output of `polkit.spawn`, the time) is judged as of the last
-  check, until the result's maximum age; before 0.1.6 polkit was asked at
-  each run start.
+  different: the next run start's own check asks polkitd, under the
+  policy it has then loaded (§11.4, "Who asks"), so the grant is seen
+  at that run, as when polkit was asked at each run start before 0.1.6.
 - **A rule that grants on a group's absence** (`!subject.isInGroup(...)`)
   can't be covered by a scan of held groups: a process that holds fewer
   groups than the database gives would get it from its real calls on
@@ -2724,26 +2737,34 @@ owner's go:
 
    **Added in 0.1.6 (all chosen; not in the spec):**
    - the helper's start and trigger limits of thirty in sixty, and the
-     recovery (`reset-failed` on the socket and the service, then a socket
-     restart, §6);
+     recovery (`reset-failed` on the socket and the service, a socket
+     restart, and a wait of the 60 seconds if a connection still fails,
+     §6);
    - `ReadOnlyPaths=-/run/lock` and `InaccessiblePaths=-/run/dbus
-     -/run/systemd/private`, and the code PR hiding every Varlink socket a
-     runner can reach under `/run/systemd` except `userdb` and the resolver
-     (§6);
+     -/run/systemd/private`, and the code PR hiding, by interface, every Varlink socket a
+     runner can reach under `/run/systemd` that serves more than
+     `io.systemd.UserDatabase` or `io.systemd.Resolve` (§6);
    - the per-element `openat` walk with its `st_dev` limit (§7);
    - the `/proc` scan with pidfd kills in place of `kill(-1)` (§9 step 2);
-   - the checker oneshot's principles: no bus in the helper, a result
-     used only when known to be current, refusing a member with no logind
-     session and the first run after a boot, `install` or sign-in, with
-     its design owed in a note of its own (§11.4);
+   - the checker oneshot's principles: no bus in the helper, a fresh
+     check requested at each run start and proxy opening, the run
+     waiting a few seconds for the result made for that request (the
+     wait is the owner's, GC #29775; the per-run request is chosen), the
+     result used only if made for that request, this member and this
+     boot, under a policy polkitd has loaded, and refused as "not
+     checked" on a timeout; no run refused for being first; its design
+     owed in a note of its own (§11.4);
    - the held-groups scan staying in the helper (§11.4);
    - the connector's group rule (§2) and the single configuration file
      with no `<n>.run.json` (§2);
    - the timed-out run's outputs not copied back (§7);
    - uninstall's order, its overwrite of the credential on any failed
      seal, its reporting of the actual key outcome, and its leaving a
-     folder it can't remove (§13). Only the stop on a failed
-     `state-wipe` is the owner's a (GC #29750).
+     state folder it can't remove, with the connector's account and
+     group (§13). Only the stop on a failed `state-wipe` is the owner's
+     a (GC #29750: "stop, remove nothing, say why (the key is already
+     replaced)"); the sweeper before it, and removing `data-key.cred` on
+     a failed seal, are the lead's exceptions.
 5. For the key (§5):
    - the protector name `systemd-cred`, with no `wrapped_key`;
    - `host+tpm2` rather than `tpm2` alone; no PCRs and no signed-PCR
@@ -3237,33 +3258,35 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     1.9.15 or later (the uid's file) and an older one (the name's file),
     and with a name lookup that fails (the uid's file still goes; 0.1.6);
   - a check that can't be completed (polkitd stopped) refuses that run
-    only, and the next run after a minute, with polkitd back and a new
-    check completed clear, starts;
-  - the checker oneshot's result (§11.4, "Who asks") refuses the run
-    (fail closed, at once, with a new check requested) when it is missing,
-    from another boot, made under another polkit policy, for another set
-    of sessions, older than its bound or dated in the future, unreadable,
-    a link, or in a folder chain a runner could change, and when its own
-    content is "not checked"; and the helper never calls `StartUnit`
-    (0.1.6). Tests cover: a rule granting the member added after a clear
-    result, with the sessions unchanged; a session opened during asking;
-    the clock set back; two checkers finishing in either order; a member
-    with no logind session; the first run after a boot; a session file
-    without `DISPLAY=`. The `/run/systemd/users/<uid>` format
-    (`SESSIONS=`, `ACTIVE_SESSIONS=`, `DISPLAY=`) is read on each
-    measured system;
+    only, after the wait, and the next run, with polkitd back, asks
+    afresh and starts on a clear;
+  - the check per run (§11.4, "Who asks"; the owner's wait, GC #29775):
+    a run waits and starts on a clear result; a timeout refuses it as
+    "not checked" with the text to try again; a result that is old, or
+    was made for another request, is rejected; a result for another
+    member or from another boot, one that is unreadable, a link, or in a
+    folder chain a runner could change, and one whose own content is
+    "not checked", refuse the run; a policy change between runs (a rule
+    granting the member added, the actions or `polkitd.conf` changed) is
+    seen by the next run, and one made while polkitd hasn't loaded it
+    isn't used; a member with no logind session file, and a session
+    file without `DISPLAY=`, are handled as §11.4 says; no run is
+    refused for being first; and the helper never calls `StartUnit`
+    (0.1.6). The `/run/systemd/users/<uid>` format (`SESSIONS=`,
+    `ACTIVE_SESSIONS=`, `DISPLAY=`) is read on each measured system;
   - the held-groups scan runs in the helper at each run start and proxy
     opening, and a process holding a group the database doesn't give
-    refuses the run while the checker oneshot's result is still current
-    (0.1.6);
+    refuses the run (0.1.6);
   - a run can't call `SetUserLinger` (a root test attempts it as the
     runner and expects refusal; vettid-agent's
     `TestRootRunHelperCannotSetLinger`, merged), the helper itself can't
     reach `/run/dbus` (`TestRootRunHelperCannotReachTheBus`, added by
     vettid-agent#126, not merged), and a runner can't start a transient
     unit or turn on linger through systemd's Varlink sockets (the code
-    PR hides every Varlink socket under `/run/systemd` a runner can reach
-    except `userdb` and the resolver, §6; 0.1.6);
+    PR hides, by interface, every Varlink socket under `/run/systemd` a
+    runner can reach that serves more than `io.systemd.UserDatabase` or
+    `io.systemd.Resolve`, and a root test tries a transient unit through
+    every socket left, §6; 0.1.6);
   - past thirty starts in sixty seconds the connector refuses the run with
     the plain notice and `status` says so, with the unit's real start
     limit and no test override (0.1.6);
@@ -3281,7 +3304,8 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     on a name that isn't a class, fail or ask for the password;
     `ClassAddPrinter` with a new class name creates nothing that reads a
     file;
-  - `install` and uninstall leave nothing behind; the rules file loses
+  - `install` and uninstall leave nothing behind, except as said below
+    for a state folder that can't be removed; the rules file loses
     the pairing's entry at `forget`, and goes once no entry is left
     (§2, §11.4). Uninstall removes the
     users, the groups, the `.deny` entries, the empty run-root mount
@@ -3292,41 +3316,62 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     the last pairing's uninstall the two shared policy-check units.
     **Uninstall and the state** (not built yet, A5.6 part 5). **One
     thing is the owner's a, GC #29750 (question #29748), replacing the
-    lead's earlier "like Windows" call, GC #29197: a failed `state-wipe`
-    stops uninstall before anything else is removed.** The rest of this
-    step is the lead's choice (chosen; not in the spec):
-    - **The order:** uninstall takes the pairing's lock, stops the socket
-      and the service, ends the runners' processes and meets §9's
-      preconditions (the cgroup empty, no runner process), then runs the
-      sweeper for both slots, then `forget`'s steps (§5, `pair` step 4,
-      as merged in vettid-agent#123): `state-wipe` as the connector's
-      account, then the placeholder sealed whatever the wipe said.
+    lead's earlier "like Windows" call, GC #29197: "stop, remove nothing,
+    say why (the key is already replaced)", when `state-wipe` fails.**
+    The lead's choices (chosen; not in the spec) come before that stop
+    and after it:
+    - **The order, and two exceptions to "remove nothing":** uninstall
+      takes the pairing's lock, stops the socket and the service, ends
+      the runners' processes and meets §9's preconditions (the cgroup
+      empty, no runner process), then runs the sweeper for both slots,
+      then `forget`'s steps (§5, `pair` step 4, as merged in
+      vettid-agent#123): `state-wipe` as the connector's account, then
+      the placeholder sealed whatever the wipe said. So the stop, the
+      sweeper and the credential removal below happen before or as part
+      of what a failed wipe leaves undone; the units stay stopped.
     - **Any failed seal of the placeholder** (a missing TPM, §5, whose
-      way out is uninstall, or any other failure) makes uninstall
-      overwrite (best effort) and remove `data-key.cred` itself, root's
-      own file in root's folder `/etc/vettid-agent/<n>/`, outside the
-      state folder, before it decides the next step.
-    - **If `state-wipe` failed**, uninstall stops before removing
-      anything else (the owner's a) and says that the state folder
-      couldn't be wiped, and why. Its message reports the actual key
-      outcome as `keyOps.forget` gives it (vettid-agent
-      `keyops_unix.go`): the key replaced, or the case where a copy of
-      the old key may remain, or the seal not durable, or stopped. It
-      never promises that what is left can't be decrypted unless the key
-      is known to be replaced; it reports only steps that were confirmed;
-      the units stay stopped on any failure. The administrator fixes the
-      cause and runs uninstall again.
+      way out is uninstall, or any other failure; a seal that isn't
+      durable counts as failed) makes uninstall overwrite (best effort)
+      and remove `data-key.cred` itself, root's own file in root's folder
+      `/etc/vettid-agent/<n>/`, outside the state folder, before it
+      decides the next step. That keeps the owner's premise ("the key is
+      already replaced") true when the stop is reached.
+    - **If `state-wipe` failed**, uninstall stops (the owner's a) and
+      says that the state folder couldn't be wiped, and why. Its message
+      reports the actual key outcome as `keyOps.forget` gives it
+      (vettid-agent `keyops_unix.go`): the key replaced, or the case
+      where a copy of the old key may remain, or the seal not durable, or
+      stopped. It never promises that what is left can't be decrypted
+      unless the key is known to be replaced; it reports only steps that
+      were confirmed. The administrator fixes the cause and runs
+      uninstall again.
     - **After a good wipe**, the merged `wipeStateFolder` removes only
       `vettid-agent.state` and its temporary files, so the folder may not
       be empty. Root then tries `unlinkat(…, AT_REMOVEDIR)` from the
       root-owned parent `/var/lib/vettid-agent/` (the connector's account
       can't remove its own entry there). If that fails because entries
-      remain, uninstall leaves the folder, names it in its message, and
-      finishes; root never follows into it (§5, `pair` step 4).
+      remain, uninstall **keeps the connector's account and group**, so
+      that their uid isn't freed while files are still owned by it,
+      removes the rest, names the folder and the account in its message,
+      says to remove them by hand, and finishes; root never follows into
+      the folder (§5, `pair` step 4). A rerun resumes: "not found" counts
+      as done.
 
     Windows is the same in effect for a failed wipe: without
     `--keys-overwrite` it also stops (AGENT-PLAN 0.1.35,
     AGENT-SEPARATE-ACCOUNT 0.1.13). Linux has no `--keys-overwrite`, and
     root never overwrites or follows the state folder's contents.
+  - Uninstall's tests (part 5): an empty state folder is removed with
+    the account and group; a non-empty one is kept and reported with its
+    account and group, which stay; a failed wipe stops it after the
+    sweeper and the credential removal and reports the actual key
+    outcome; a failed or not-durable seal removes `data-key.cred`; a
+    rerun after each stop resumes and finishes.
+  - **For part 5's design (a list, not a specification):** the forget
+    outcome as a structured value, not text; uninstall calls `forget`'s
+    steps, not `forget`, which retakes the lock, and leaves out its final
+    socket start; a not-durable seal counts as failed; the removal order
+    puts the accounts last, so a rerun can resume; "not found" counts as
+    done.
   - `install --upgrade` keeps the state, regenerates the units and
     restarts the helper (ending its runs).
