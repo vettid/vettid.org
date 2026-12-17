@@ -413,10 +413,12 @@ changelog:
   - 0.1.40: erratum, 2026-12-17 (card GC #28485; vettid.org #768,
     deployed to staging on the owner's go GC #28856). §8.4 as built on
     **staging**: the interface endpoints and the gateway endpoints'
-    principal condition, with the foreign-account test (decision 5
-    answered: account enforcement is proved, so SSM messaging stays on the
-    hosts). Production, the proxy, the route, the role Deny and the RCP are
-    unchanged (planned).
+    principal condition, with the foreign-account test (two runs). Decision
+    5's messaging condition holds: a real foreign node's credentials are
+    refused at `ec2messages`, `ssmmessages` and `ssm`. A finding: the `ssm`
+    endpoint admitted a foreign hybrid **registration** (the fix is card
+    GC #29188). Production, the proxy, the route, the role Deny and
+    the RCP are unchanged as deployed (planned).
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -2417,12 +2419,13 @@ else in this block is built yet).**
   DynamoDB use gateway endpoints; the other AWS services use interface
   endpoints with private DNS and an endpoint policy that limits them to
   this account** (`aws:PrincipalAccount`, and `aws:ResourceAccount` where
-  the service evaluates it). The owner decided (decision 5, GC #28483) that
+  the service evaluates it). (Decision 5 below: answered on staging in
+  0.1.40, messaging enforcement holds.) The owner decided (decision 5, GC #28483) that
   **SSM messaging (`ssmmessages`, `ec2messages`) comes off the hosts, with
   no Run Command on hosts, if account enforcement cannot be proved** by the
   foreign-activation test. The gateway endpoints' policies gain the
-  same **principal condition** (today they limit `aws:ResourceAccount`
-  only). The **host role carries an explicit Deny** unless the request comes
+  same **principal condition** (built on staging, 0.1.40; production's
+  still limit `aws:ResourceAccount` only). The **host role carries an explicit Deny** unless the request comes
   from the host VPC (`aws:SourceVpc`), so a stolen credential works nowhere
   else, **except any action-specific carve-out recorded in the residual**.
   The Deny is on the role, not the release key policies (check 7).
@@ -2479,7 +2482,8 @@ everything else is NXDOMAIN; the association is mutation-protected and the
 resolver fails closed (the default). Query logs go to
 `/vettid-org/<stage>/vault-dns` (metric `DnsQueriesBlocked`, no alarm until
 W9 shows the baseline noise). The gateway endpoints' policies admit only
-resources of the vault account (`aws:ResourceAccount`). Flow logs (all
+resources of the vault account (`aws:ResourceAccount`; on staging also
+`aws:PrincipalAccount` since 0.1.40). Flow logs (all
 traffic) to `/vettid-org/<stage>/vault-flow-logs`, one month.
 
 *As built on staging (0.1.40; card GC #28485; `lib/stacks/vault-host-stack.ts`,
@@ -2489,35 +2493,71 @@ subnets for `kms`, `sqs`, `ssm`, `ssmmessages`, `ec2messages`, `logs`,
 group on 443. Each endpoint policy admits only principals of the vault
 account (`aws:PrincipalAccount`), and, where the service evaluates it, only
 resources of the vault account (`aws:ResourceAccount`: `kms`, `sqs`, `ssm`,
-`logs`); `sqs` also admits `CreateQueue`/`ListQueues` (no resource) for the
-account's principals; `ssm` also admits `GetDocument`/`DescribeDocument` on
-AWS-owned documents and `RegisterManagedInstance` only for this account's
-nodes (`ssm:NodeAccountId`). The S3 and DynamoDB gateway endpoints' policies
-now limit `aws:PrincipalAccount` as well as `aws:ResourceAccount`. Two
-retained Elastic IPs per account are allocated for the proxies (not yet
-used). Production is unchanged.
+`logs`). The exceptions: `sqs` also admits `CreateQueue`/`ListQueues` (no
+resource) for the account's principals; `ssm` also admits
+`GetDocument`/`DescribeDocument` on AWS-owned documents, and
+`RegisterManagedInstance` with no principal condition, only
+`ssm:NodeAccountId` (which did **not** stop a foreign registration; see the
+test). The S3 and DynamoDB gateway endpoints' policies limit
+`aws:PrincipalAccount` as well as `aws:ResourceAccount`. Two retained
+Elastic IPs are allocated on staging for the proxies (not yet used).
 
-*The foreign-account test (2026-12-17, staging).* From a temporary
-instance in a host subnet with the hosts' security group and no public
+**What this does not close yet.** The staging hosts keep public addresses
+and the route to any IPv4 address on 443 until the cutover (#28488), so a
+compromised parent can still reach the public AWS endpoints by address and
+pass around these policies. The endpoints bound only traffic that resolves
+through private DNS. **Production:** the code has no stage condition, so
+the next deploy of `VettidOrgVaultHostStack` to production builds the same
+endpoints; until then production is unchanged. The production rollout is
+card #28490.
+
+*The foreign-account test (2026-12-17, staging, two runs).* From temporary
+instances in a host subnet with the hosts' security group and no public
 address, against a dedicated empty member account kept for this test
-(owner GC #29164; resources made and removed in the same session):
+(owner GC #29164; every test resource made and removed in the same
+session; its KMS key pending deletion until 2026-12-24). A refusal is
+attributed by its message ("no VPC endpoint policy allows"). The second
+run also checked each of its refusals against the same identity's call
+from **outside** the VPC, which succeeds.
 
-- **Control:** the vault account's principal succeeds through every
-  endpoint (and the instance's SSM agent came online through them alone).
-- **Foreign principal** (that account's role, its own resources or none):
-  refused at `kms`, `sqs`, `ssm`, `logs`, `monitoring`, `autoscaling`,
-  `ec2messages` (GetMessages), `ssmmessages` (CreateControlChannel), S3 and
-  DynamoDB, each with "no VPC endpoint policy allows".
-- **Foreign resource** (the vault account's principal, a key, queue,
-  shared document, bucket and table whose policies grant it): refused at
-  `kms`, `sqs`, `ssm`, DynamoDB ("no VPC endpoint policy allows") and S3
-  (Access Denied; the same call from outside the VPC succeeded, and no RCP
-  applies). The foreign bucket's virtual-host name and the foreign account
-  endpoint `<account>.ddb` are also NXDOMAIN at the DNS Firewall.
-- **Decision 5 (GC #28483): proved.** Registering the instance with the
-  foreign account's hybrid activation was refused (`RegisterManagedInstance`,
-  AccessDenied); no node appeared in that account, the instance's own
-  registration was untouched. **SSM messaging stays on the hosts.**
+- **Control:** the vault account's principal succeeds at `kms`, `sqs`,
+  `ssm`, `logs`, `monitoring`, `autoscaling`, S3 and DynamoDB. The test
+  instances' SSM agents came online through the endpoints alone.
+- **A real foreign managed node** (an EC2 instance of the foreign account,
+  its own instance-role credentials) is refused at `ec2messages`
+  (GetMessages), `ssmmessages` (CreateControlChannel) and `ssm`
+  (ListInstanceAssociations), each with "no VPC endpoint policy allows";
+  the same calls outside the VPC return 200, 201 and 200.
+- **Foreign principal on our resource:** a vault-account queue whose policy
+  admits the foreign role is refused in the VPC and readable outside it.
+  The foreign principal is also refused at `kms`, `sqs`, `ssm`, `logs`,
+  `monitoring`, `autoscaling`, S3 and DynamoDB with no resource of ours.
+- **Foreign resource** (the vault account's principal; a key, queue, shared
+  document, bucket and table whose policies grant it): refused at `kms`,
+  `sqs`, `ssm` and DynamoDB, each naming the endpoint policy. **S3** returns
+  a bare Access Denied: the attribution is inferred. The same role,
+  outside the VPC, lists the bucket; no other policy applies, and the
+  organization has no RCPs. The foreign bucket's virtual-host name and the
+  foreign `<account>.ddb` name are NXDOMAIN, BLOCK in the DNS Firewall's
+  query log.
+- **Decision 5 (GC #28483).** The messaging condition holds: a foreign
+  node's credentials are refused at both messaging endpoints and at `ssm`.
+  A node registered by the foreign account on the test instance never came
+  online in that account. **SSM messaging stays on the hosts.**
+- **A finding: the `ssm` endpoint admitted a foreign hybrid registration.**
+  In the first run the registration was refused (AccessDenied, anonymous
+  caller). In the second it succeeded: the foreign account's CloudTrail
+  shows `RegisterManagedInstance` through our `ssm` endpoint, and a node
+  `mi-…` appeared there (deregistered after). So a host can write a
+  registration, with fields it chooses, into another account through our
+  endpoint. The fix (`aws:PrincipalAccount` on that statement; our hosts
+  register as `aws:ec2-instance` sessions of the vault account) is card
+  GC #29188, with this test repeated after the deploy.
+- **Not shown:** foreign resources at `logs`, `monitoring` and
+  `autoscaling` (the last two have no resource condition); why the two
+  registration attempts differed; the WebSocket channel opens
+  (`OpenControlChannel`), which need the refused `CreateControlChannel`
+  token first.
 
 *Planned (0.1.19; approved by the owner 2026-10-12; CALLING-SERVICE
 0.2.0 §5.5, CALLS-PLAN §13).* The calling service's credential issuer
