@@ -34,11 +34,12 @@ changelog:
     built, merged on the owner's go (GC #29759); no new rule. §12.2:
     `Session.Collected` counts a poll only if the mailbox it polled is
     still current when its batch starts under the vault's lock, a lone
-    collector's included; each rotation can disqualify at most one
-    in-flight poll, which can restart a silent call's 90 s count once; the
-    0.100.16 text's "as built no such poll is in flight across a
-    rotation's second write" was wrong (the collect runs without the
-    vault's lock), and its proposed card is this change.
+    collector's included. As built it is a guard: 0.100.16's "no such
+    poll is in flight across a rotation's second write" stands (the
+    second write runs only on the vault's own loop, and
+    `Manager.RotateIdentity` has no caller outside tests); this is the
+    card 0.100.16 proposed. Were a poll ever disqualified, a silent
+    call's 90 s count could restart once per rotation, never end early.
   - 0.100.16: erratum, 2026-12-16, from what vettid/vettid-vault#399
     built, merged on the owner's go (GC #28712); no new rule. §12.2: an
     overrun round's half-interval pause carries across later failed or
@@ -32726,13 +32727,16 @@ check. A held vault may still be locked by any trigger of §12.3.
     batch starts under the vault's lock: a poll of a mailbox that a
     rotation's second write made old while the poll ran or before its
     batch started (a lone collector's included) is not a collect
-    (0.100.17, vettid/vettid-vault#408). The second write can land then,
-    since the collect runs without the vault's lock. The batch's
-    messages are still processed. Each rotation can disqualify at most
-    one in-flight poll this way; if that leaves more than 30 s between
-    collects that count, the next one starts the 90 s silence count of
-    a call (§10.10) again, so a silent call can end later, never
-    earlier. Not for a round, for messages a collector held from an earlier poll,
+    (0.100.17, vettid/vettid-vault#408). As built this is a guard: the
+    second write runs only on the vault's own loop (between collects, at
+    the end of a batch, or at unlock), and the entry that would run it
+    from elsewhere (`Manager.RotateIdentity`) has no caller outside
+    tests, so no poll is in flight across it. Were one to be, the
+    batch's messages are still processed; each rotation could
+    disqualify at most one in-flight poll, and if that left more than
+    30 s between collects that count, the next one would start the 90 s
+    silence count of a call (§10.10) again, so a silent call could end
+    later, never earlier. Not for a round, for messages a collector held from an earlier poll,
     or for a hand-off. A round receives nothing, so a late message still
     waiting at the relay must reach the vault before anything that judges
     silence or absence gives up on it. The gates are separate:
