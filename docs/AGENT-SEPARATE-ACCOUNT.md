@@ -1,8 +1,8 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.15
-date: 2026-12-16
+version: 0.1.16
+date: 2026-12-17
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
@@ -10,6 +10,9 @@ related:
   - AGENT-PLAN.md (0.1.38) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.16: 2026-12-17, version cites only, with AGENT-LINUX-RUNTIME 0.1.6
+    and AGENT-PLAN 0.1.38: the related list names them; nothing else
+    changes.
   - 0.1.15: 2026-12-16, erratum with AGENT-PLAN 0.1.37, from what
     vettid/vettid-agent#117 (A5.5 part 9) measured and built: a missing
     `SeAssignPrimaryTokenPrivilege` grant makes `StartService` fail with
