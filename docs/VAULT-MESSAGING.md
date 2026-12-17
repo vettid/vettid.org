@@ -32728,8 +32728,9 @@ check. A held vault may still be locked by any trigger of §12.3.
     rotation's second write made old while the poll ran or before its
     batch started (a lone collector's included) is not a collect
     (0.100.17, vettid/vettid-vault#408). As built this is a guard: the
-    second write runs only on the vault's own loop (between collects, at
-    the end of a batch, or at unlock), and the entry that would run it
+    second write runs only on the vault's own loop (between collects or
+    at the end of a batch) or at an unlock or recovery open before the
+    loop starts, and the entry that would run it
     from elsewhere (`Manager.RotateIdentity`) has no caller outside
     tests, so no poll is in flight across it. Were one to be, the
     batch's messages are still processed; each rotation could
