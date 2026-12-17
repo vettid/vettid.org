@@ -761,11 +761,10 @@ else.
   `Accept=no` socket (`service-start-limit-hit`, as §4 says of the
   connector's). **A restart of the socket does not clear the trigger
   counter** (measured on systemd 262.2: the first connection inside the
-  minute failed the socket again), and **neither did `reset-failed` on
-  both units followed by a restart, with the socket unit loaded as the
-  installed helper's is**; after 60 seconds only repeating them worked
-  (the PR's reviewer's measurement; `reset-failed` clears the counter on
-  units that aren't loaded). So the recovery depends on the limit hit.
+  minute failed the socket again). Whether `reset-failed` on both units
+  clears it inside the minute varied between the reviewers' measurements
+  (it did on units that aren't loaded, and in one of two runs on a
+  loaded one), so the recovery below does not rely on it. So the recovery depends on the limit hit.
   **For a trigger-limit hit** (the socket's): wait out the trigger
   interval (60 seconds), then `systemctl reset-failed` on **both** the
   helper's socket and its service, then restart the socket
@@ -807,31 +806,36 @@ else.
     `journal/io.systemd.journal` (measured by the PR's reviewers). A
     socket's name does not say what it serves: `userdb/io.systemd.
     DynamicUser` is 0666 and serves `io.systemd.Manager`, `Unit`, `Job`
-    and `ManagedOOM` as well as `io.systemd.UserDatabase`, and
-    `resolve/io.systemd.Resolve` has a `Monitor` interface (a reviewer's
-    measurement). Each service asks polkitd itself about the caller, so
+    and `ManagedOOM` as well as `io.systemd.UserDatabase`, , and the
+    resolver's monitor is a separate socket,
+    `resolve/io.systemd.Resolve.Monitor` (reviewers' measurements). Each service asks polkitd itself about the caller, so
     the caller needs no bus. On 262.2 `io.systemd.Login` has no linger
     method, and starting a transient unit or registering a machine asks
     an administrator by polkit's defaults, so no way to linger or to
     escape the run's cgroup through them is known; but that rests on
     polkit's defaults and on interfaces that are growing. So **the rule
-    is by interface**: the code PR asks each socket under `/run/systemd`
-    that a runner can reach what it serves (`org.varlink.service`'s
+    is by interface**: the code PR asks each Varlink socket under
+    `/run/systemd` that a runner can reach what it serves (`org.varlink.service`'s
     `GetInfo`) and hides, in the unit's `InaccessiblePaths=`, **every
     socket that serves any interface outside exactly this set:
     `io.systemd`, `io.systemd.service`, `org.varlink.service`,
     `io.systemd.UserDatabase` and `io.systemd.Resolve`**. Names are
-    matched exactly, not by prefix, and a socket that can't answer
-    `GetInfo` is hidden. As measured,
+    matched exactly, not by prefix, and a Varlink socket that can't answer
+    `GetInfo` is hidden. The rule is for Varlink sockets only: the
+    journal's `dev-log`, `socket` and `stdout` and `notify` are not
+    Varlink and are not judged by it. As measured,
     `resolve/io.systemd.Resolve` serves `io.systemd`,
     `io.systemd.Resolve`, `io.systemd.service` and `org.varlink.service`,
     and `userdb/io.systemd.Multiplexer` serves `io.systemd`,
     `io.systemd.UserDatabase` and `org.varlink.service`; both stay, for
     NSS lookups (`nss-resolve` for host names), while the
     `resolve/io.systemd.Resolve.Monitor` socket, a separate one, and
-    `userdb/io.systemd.DynamicUser` are hidden. `io.systemd.service`'s
-    methods (`SetLogLevel` and the like) are root-only, and a root test
-    checks that a runner is refused them. `InaccessiblePaths=` hides
+    `userdb/io.systemd.DynamicUser` are hidden. Of `io.systemd.service`'s
+    methods, `Ping` and `GetLogLevel` answer any caller (harmless reads,
+    measured); `SetLogLevel`, `GetEnvironment` and `Reload` change state
+    or reveal it, and a root test checks that a runner is refused each
+    of them (if `Reload` is not refused, the resolver socket is hidden
+    too and the code PR says so). `InaccessiblePaths=` hides
     only a socket that exists when the helper starts, so the code PR
     also covers one that appears later; **a socket that later changes
     what it serves is Info for the code PR** (it is judged when the
@@ -1842,11 +1846,13 @@ not built and its details are not fixed here):
     has the bus; the call, such as `GetUser` or `ListSessions`, is owed to
     the design note), not read from `/run/systemd/users/<uid>`, which
     logind marks "private data, do not parse" and which a member with no
-    session lacks. **If logind answers that the member has none**, the
+    session may lack. **If logind answers that the member has none**, the
     checker asks polkit about the no-session subject only, as the merged
-    spec does, and a clear answer is a clear result. **Only when logind
-    can't answer** (it is down, or the call fails) is the result "not
-    checked".
+    spec does, and a clear answer is a clear result. logind's answer that the member is
+    not logged in (`GetUser`'s `NoSuchUser`, "not logged in or
+    lingering", or no session of the uid in `ListSessions`) **is** the
+    answer "none". **Only when logind can't answer** (it is down, the
+    bus fails, or any other error) is the result "not checked".
   - **A change of the member's sessions during the check** is not
     accepted: the checker reads them from logind before and after
     asking polkit, and if they differ it discards that answer and asks
@@ -3308,7 +3314,9 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     granting the member added, the actions or `polkitd.conf` changed) is
     seen by the next run, and one made while polkitd hasn't loaded it
     isn't used; a member with no session is checked (the no-session
-    subject only) and runs on a clear; logind down gives "not checked";
+    subject only) and runs on a clear, logind's "not logged in or
+    lingering" counting as no sessions; logind down or any other logind
+    error gives "not checked";
     a session opened or closed during the check discards that answer
     and the check asks again or gives "not checked"; no run is refused
     for being first; and the helper never calls `StartUnit` (0.1.6);
@@ -3326,7 +3334,7 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     `io.systemd.service`, `org.varlink.service`, `io.systemd.UserDatabase`
     and `io.systemd.Resolve`; a root test tries a transient unit through
     every socket left, a runner is refused `io.systemd.service`'s
-    methods, and a runner resolves a host name, §6; 0.1.6);
+    `SetLogLevel`, `GetEnvironment` and `Reload`, and a runner resolves a host name, §6; 0.1.6);
   - past thirty starts in sixty seconds the connector refuses the run with
     the plain notice and `status` says so, with the unit's real start
     limit and no test override (0.1.6);
@@ -3406,12 +3414,13 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     root never overwrites or follows the state folder's contents.
   - Uninstall's tests (part 5): an empty state folder is removed with
     the account and group; a non-empty one is kept and reported with its
-    account and group, which stay; a failed wipe stops it after the
-    sweeper and the credential removal and reports the actual key
-    outcome; with a durable seal the placeholder stays; a failed or
-    not-durable seal removes `data-key.cred`, and the message reports the
-    confirmed outcome (placeholder installed, key file removed, or removal
-    failed, which stops it and reports); a
+    account and group, which stay; a failed wipe with a durable seal
+    leaves the placeholder sealed, stops, and reports that the key was
+    replaced; a failed wipe with a failed or not-durable seal attempts to
+    remove `data-key.cred`, stops, and reports whether the removal
+    succeeded (key file removed, a copy of the old key may remain; or
+    removal failed); a good wipe with a failed seal removes
+    `data-key.cred` the same way and reports it; a
     rerun after each stop resumes and finishes.
   - **For part 5's design (a list, not a specification):** the forget
     outcome as a structured value, not text; uninstall calls `forget`'s
