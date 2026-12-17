@@ -415,10 +415,11 @@ changelog:
     **staging**: the interface endpoints and the gateway endpoints'
     principal condition, with the foreign-account test (two runs). Decision
     5's messaging condition holds: a real foreign node's credentials are
-    refused at `ec2messages`, `ssmmessages` and `ssm`; the hybrid node's
-    own refusals are not shown. A finding: the `ssm` endpoint admitted a
-    foreign hybrid node's **registration and its role-credential request**
-    (key-signed calls the endpoint policy did not stop; card GC #29188).
+    refused at `ec2messages`, `ssmmessages` and `ssm`, and SSM messaging
+    stays deployed; the hybrid-node condition is open until card GC #29188's
+    retest. A finding: the `ssm` endpoint admitted a foreign hybrid node's
+    **registration**, and (inferred) its **role-credential request**, which
+    the endpoint policy did not stop (card GC #29188).
     Production, the proxy, the route, the role Deny and the RCP are
     unchanged as deployed (planned).
 related:
@@ -2465,8 +2466,9 @@ else in this block is built yet).**
   accepted relay, push and shared-front channels. What the design closes:
   sending the instance role's credentials or the account's data to a server
   not on the list, and using the shared AWS endpoints to write into another
-  account (**not yet, on staging**: the `ssm` endpoint admitted another
-  account's node registration and its credential request, 0.1.40; card
+  account (**not yet, on staging**, and whether an endpoint policy can
+  close it is open: the `ssm` endpoint admitted another account's node
+  registration and, inferred, its credential request, 0.1.40; card
   GC #29188).
 - **Order.** The relay's and the push gateway's per-address limits change
   first (they are sized per host and an AZ's hosts will share one
@@ -2542,8 +2544,10 @@ the same identity.
 - **Foreign resource** (the vault account's principal; a key, queue, shared
   document, bucket and table whose policies grant it): refused at `kms`,
   `sqs`, `ssm` and DynamoDB, each naming the endpoint policy. **S3**
-  (run 1, path-style, bucket `…-28485-…`) returned a bare Access Denied;
-  the cause is inferred, not shown. In run 2 a runner role with the same
+  (run 1, path-style, bucket `…-28485-…`): the call exited non-zero and
+  the operator reported Access Denied, with no reason text; the cause is
+  inferred, not shown (that run's runner role also allowed `s3:ListBucket`
+  on `*`). In run 2 a runner role with the same
   name and `s3:ListBucket` listed a second bucket (`…-28485b-…`) from
   outside the VPC; the organization has no RCPs. Run 2's in-VPC S3 call
   stopped at DNS. The foreign bucket's virtual-host name and the
@@ -2562,13 +2566,18 @@ the same identity.
   account's CloudTrail shows `RegisterManagedInstance` through our `ssm`
   endpoint (00:35:27Z) and a node `mi-…` there. After the agent restarted
   as that node, the foreign trail shows `ssm.amazonaws.com` assuming the
-  node's role for it (00:36:19Z): the node's key-signed credential request
-  (`RequestManagedInstanceRoleToken`) went through our `ssm` endpoint too,
-  although no statement of its policy admits it. So a host can send
-  key-signed node calls, with fields it chooses, into another account
-  through our endpoint, and receive that account's role credentials
-  (which our endpoints then refuse). Whether an endpoint policy can govern
-  these key-signed calls at all is open: card GC #29188, retested with a
+  node's role for it (00:36:19Z; observed). **Inferred**, from the
+  instance's only route (no public address, no NAT) and the node's key
+  existing only there: the node's credential request
+  (`RequestManagedInstanceRoleToken`, signed with the node's key; not
+  logged by CloudTrail) went through our `ssm` endpoint, although no
+  statement of its policy admits it, and the node received the
+  credentials. So a host can register a node of another account (the
+  registration is authenticated by the activation code, an anonymous
+  caller) and send that node's key-signed calls, with fields it chooses,
+  through our endpoint. The credentials are a foreign principal's; this
+  node's own use of them was not captured. Whether an endpoint policy can
+  govern these calls at all is open: card GC #29188, retested with a
   node registered **outside** the VPC and its registration copied to the
   test instance.
 - **Not shown:** foreign resources at `logs`, `monitoring` and
@@ -2577,7 +2586,7 @@ the same identity.
   once it had credentials; `UpdateManagedInstancePublicKey`; the WebSocket
   channel opens (`OpenControlChannel`), which need the refused
   `CreateControlChannel` token first. The messaging proof used a foreign
-  EC2 node, not the hybrid activation §4 names (the same
+  EC2 node, not the hybrid activation VAULT-HOST-EGRESS-PROXY §4 names (the same
   `aws:PrincipalAccount` case).
 
 *Planned (0.1.19; approved by the owner 2026-10-12; CALLING-SERVICE
