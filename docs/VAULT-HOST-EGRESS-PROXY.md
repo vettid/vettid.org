@@ -1,6 +1,6 @@
 ---
 title: VAULT-HOST-EGRESS-PROXY
-status: accepted by the owner 2026-12-15 (GC #28483); staging has the endpoints and the gateway principal condition (VAULT-RELEASES 0.1.40), nothing else is built yet
+status: accepted by the owner 2026-12-15 (GC #28483); staging has the endpoints, the gateway principal condition and the two proxy Elastic IPs (VAULT-RELEASES 0.1.40); nothing else is built yet
 version: 0.4.1
 date: 2026-12-15
 owner: Al Liebl (Mesmer)
