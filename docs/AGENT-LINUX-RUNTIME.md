@@ -29,8 +29,9 @@ changelog:
     runner can reach that serves any interface outside exactly `io.systemd`,
     `io.systemd.service`, `org.varlink.service`, `io.systemd.UserDatabase`
     and `io.systemd.Resolve` (so `userdb`'s `DynamicUser` and
-    `resolve/io.systemd.Resolve.Monitor` are hidden; a socket that can't
-    answer is hidden), tests a transient unit through each
+    `resolve/io.systemd.Resolve.Monitor` are hidden; any other reachable
+    socket that can't answer is hidden, the journal's and `notify`
+    excepted by path), tests a transient unit through each
     socket left, and covers a socket that appears after the helper
     starts (chosen). §1 and §7: the helper's file walk
     is per element with `openat`, not `openat2`, which
@@ -806,7 +807,7 @@ else.
     `journal/io.systemd.journal` (measured by the PR's reviewers). A
     socket's name does not say what it serves: `userdb/io.systemd.
     DynamicUser` is 0666 and serves `io.systemd.Manager`, `Unit`, `Job`
-    and `ManagedOOM` as well as `io.systemd.UserDatabase`, , and the
+    and `ManagedOOM` as well as `io.systemd.UserDatabase`, and the
     resolver's monitor is a separate socket,
     `resolve/io.systemd.Resolve.Monitor` (reviewers' measurements). Each service asks polkitd itself about the caller, so
     the caller needs no bus. On 262.2 `io.systemd.Login` has no linger
@@ -820,10 +821,12 @@ else.
     socket that serves any interface outside exactly this set:
     `io.systemd`, `io.systemd.service`, `org.varlink.service`,
     `io.systemd.UserDatabase` and `io.systemd.Resolve`**. Names are
-    matched exactly, not by prefix, and a Varlink socket that can't answer
-    `GetInfo` is hidden. The rule is for Varlink sockets only: the
-    journal's `dev-log`, `socket` and `stdout` and `notify` are not
-    Varlink and are not judged by it. As measured,
+    matched exactly, not by prefix, and a socket that can't answer
+    `GetInfo` is hidden. Exactly four paths are exempt, by path, because
+    they are not Varlink: `/run/systemd/journal/dev-log`,
+    `journal/socket`, `journal/stdout` and `/run/systemd/notify`; every
+    other socket under `/run/systemd` a runner can reach is judged, and
+    hidden unless it answers with interfaces inside the set. As measured,
     `resolve/io.systemd.Resolve` serves `io.systemd`,
     `io.systemd.Resolve`, `io.systemd.service` and `org.varlink.service`,
     and `userdb/io.systemd.Multiplexer` serves `io.systemd`,
@@ -3415,12 +3418,15 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
   - Uninstall's tests (part 5): an empty state folder is removed with
     the account and group; a non-empty one is kept and reported with its
     account and group, which stay; a failed wipe with a durable seal
-    leaves the placeholder sealed, stops, and reports that the key was
-    replaced; a failed wipe with a failed or not-durable seal attempts to
-    remove `data-key.cred`, stops, and reports whether the removal
-    succeeded (key file removed, a copy of the old key may remain; or
-    removal failed); a good wipe with a failed seal removes
-    `data-key.cred` the same way and reports it; a
+    leaves the placeholder sealed, stops, and reports the key outcome as
+    `forget` gives it (replaced; or replaced with a copy of the old key
+    possibly left); a failed wipe with a failed or not-durable seal
+    overwrites (best effort) and removes `data-key.cred`, stops, and
+    reports whether the removal succeeded (key file removed, a copy of
+    the old key may remain; or removal failed); a good wipe with a failed
+    or not-durable seal overwrites and removes `data-key.cred` the same
+    way, carries on if the removal succeeded, and stops and reports if it
+    failed; a
     rerun after each stop resumes and finishes.
   - **For part 5's design (a list, not a specification):** the forget
     outcome as a structured value, not text; uninstall calls `forget`'s
