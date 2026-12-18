@@ -1,16 +1,42 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126) is not merged, and polkit and logind come in a later part (§11.5)
-version: 0.1.7
+version: 0.1.8
 date: 2026-12-18
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.0), the checker oneshot's design note (§11.4)
+  - AGENT-LINUX-CHECKER.md (0.1.1), the checker oneshot's design note (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.16) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.38) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.16) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.8: 2026-12-18, erratum (as vettid/vettid-agent#139 built it,
+    merged as 80ff9dd), beside AGENT-LINUX-CHECKER 0.1.1, which has the
+    figures and the details. §11.5: the no-session subject is **not**
+    out of a member's reach. 0.1.7 said it is in no session and that a
+    member "that controls it can change nothing polkit answers about
+    that pid". A member can move its own process into its user
+    manager's cgroup (`StartTransientUnit` or `AttachProcessesToUnit`
+    with the pid), and polkitd then judges the pid as that session's.
+    As built, the child's cgroup must equal the checker's own when it
+    says it is ready and again after the questions, or its answers are
+    discarded and the pass is not checked (`checker:nosession`;
+    `busask/host_linux.go:342-355, 381`, `ask.go:607`). These are two
+    checks at the ends, not continuous confinement (CHECKER §6 says
+    what they don't see). §11.4, "Who asks": the wait for the checker is
+    22 seconds and the pass's budget 20, the owner's choice (GC #30363,
+    after the measurements of CHECKER §4; 0.1.7 left the figure to
+    that note and said "a few seconds"); the places that
+    described the wait as "a few seconds" now point to the note (the
+    owner's own words, GC #29775, are quoted as they were). **The checker never answers clear
+    yet**: the pass holds any clear as not checked
+    (`checker:groups_unchecked`) until the held-groups scan of §11.5
+    lands in it, and the helper holds a clear as `external:policycheck`
+    until the `admin.json` half lands; lifting either is a change that
+    needs its own review (CHECKER §3.2). Rule (a)'s identity of polkitd
+    that can't be read, before or after the questions, is not checked
+    (`checker:polkit_identity`), never equal (CHECKER §5.2).
   - 0.1.7: 2026-12-18, erratum (card GC #15760, the lead's call a, GC
     #29873), beside AGENT-LINUX-CHECKER 0.1.0, which is the checker's
     design note owed by §11.4. §6: a path hidden by
@@ -1809,8 +1835,8 @@ request, and the run waits for them; the helper's own part at a run
 start is the `sudo` calls and the held-groups scan. Their time at a run
 start and at a proxy's opening is measured in the helper PR and bounded
 there (10 s in all, each `sudo` call's 4 s inside it; over that, the
-result is not checked); the wait for the checker has its own bound, a
-few seconds (chosen; the figure is owed to the checker's design note).
+result is not checked); the wait for the checker has its own bound
+(chosen; its figure is in the checker's design note, §4).
 Neither is part of the run's own time limit
 (§13).
 
@@ -1879,8 +1905,8 @@ not built and its details are not fixed here):
   GC #29775: "the run waits a few seconds for the check, then refuses as
   not checked"; the per-run request is chosen). At each run start and
   each proxy opening the helper requests a check and waits for the
-  result made for that request, a few seconds at most (the bound is
-  chosen; its figure is owed to the checker's design note). On a timeout
+  result made for that request, within a bound (chosen; its figure is
+  in the checker's design note, §4). On a timeout
   it refuses as "not checked", with the text to try again. No cached
   result is used, so there is no maximum age, no clock to read, and no
   comparison of the member's sessions between runs.
@@ -2021,8 +2047,8 @@ calls, GC #16589 and #16598):
   last result in `admin.json` stands;
 - a process of the member's in no session: the checker's own program
   started as the member in a mode that only waits (§11.5). Forked by
-  the checker oneshot, a system service, it is in no session, and polkitd
-  judges it with `allow_any`, not by the display session (measured on
+  the checker oneshot, a system service, it is in no session and is kept
+  in the checker's own cgroup (§11.5), and polkitd judges it with `allow_any`, not by the display session (measured on
   polkit 122, 124, 126, 127 and 128: the six desktops of §13).
   Forked by `install` under `sudo` in a terminal, it sits in that
   terminal's session scope. Its answer is compared as the paragraph on
@@ -2559,7 +2585,7 @@ it does exactly this, and nothing the connector names. **Since 0.1.6
 (GC #29458) the helper never uses the system bus**: polkitd and logind
 are asked by the checker oneshot, which writes a root-only result the
 helper reads only if it was made for that run's own request and waits
-for it, a few seconds (§11.4, "Who asks");
+for it (§11.4, "Who asks"; its time is in the checker's design note, §4);
 the items below that name polkitd,
 logind or the oneshot's start are the checker oneshot's (the held-groups
 scan stays the helper's too):
@@ -2591,9 +2617,9 @@ scan stays the helper's too):
   in the member's service manager is asked, as before, by `install`, the
   elevated `status` and the policy-check oneshot, §11.4). **The helper
   does neither**;
-- it requests a check at each run start and proxy opening, and waits a
-  few seconds for the result made for that request (§11.4, "Who asks";
-  the owner's decision, GC #29775). It does not start either oneshot over
+- it requests a check at each run start and proxy opening, and waits for
+  the result made for that request (§11.4, "Who asks"; the owner's
+  decision, GC #29775; the time is in the checker's design note, §4). It does not start either oneshot over
   the bus (no `StartUnit`);
 - **the access probes** for §11.1's root services run on a locked
   operating-system thread of the helper that sets its supplementary
@@ -2618,8 +2644,16 @@ scan stays the helper's too):
   judges it with `allow_any`, §11.4, as the member (all its ids, no capabilities, `no_new_privs`, every
   inherited descriptor closed) in a mode that only waits, and exits when
   told or after the bound; its pid and start time are the subject. A
-  member that kills it gives "not checked"; one that controls it can
-  change nothing polkit answers about that pid.
+  member that kills it gives "not checked". **A member that controls it
+  can change what polkit answers about that pid** (0.1.7 said it
+  cannot, which was wrong): it can ask its own service manager to move
+  the process into a cgroup of the member's user manager, and polkitd
+  then judges the pid as that session's. So the checker confirms, when
+  the child says it is ready and again after the questions, that the
+  child's cgroup is the checker's own, and discards its answers as "not
+  checked" (`checker:nosession`) if it is not (the details, and what
+  two checks at the ends don't see, are in the checker's design note,
+  §6).
 
 A probe or subject that dies, stalls past its share of the bound or
 answers otherwise is "not checked".
@@ -2845,8 +2879,9 @@ owner's go:
    - the `/proc` scan with pidfd kills in place of `kill(-1)` (§9 step 2);
    - the checker oneshot's principles: no bus in the helper, a fresh
      check requested at each run start and proxy opening, the run
-     waiting a few seconds for the result made for that request (the
-     wait is the owner's, GC #29775; the per-run request is chosen), the
+     waiting for the result made for that request (the wait is the
+     owner's, GC #29775, its time in the checker's design note §4; the
+     per-run request is chosen), the
      result used only if made for that request, this member and this
      boot, under a policy polkitd has loaded, and refused as "not
      checked" on a timeout; no run refused for being first; its design
