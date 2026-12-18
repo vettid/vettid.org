@@ -2191,7 +2191,8 @@ allowed ways, so the agent can choose again.
   copy-on-write file system, or with snapshots, backups or the file
   system's log, earlier copies may remain; the file's access list and the
   delete at every end are what protect the value) and the whole of
-  `run/<id>/` removed.
+  `run/<id>/` removed (on Windows these are attempts: see "The secret"
+  below, 0.1.39).
   (0.1.16, AG14) In the separate-account mode it is unreadable by the
   member: on POSIX outside the state folder, owned by the slot's
   runner, made by the run helper (under its own run root, 0711,
@@ -2200,8 +2201,9 @@ allowed ways, so the agent can choose again.
   (that run's logon SID, never the runner's SID; `work/in/` and
   `secret/` read only).
   Whoever made it empties `run/` at each start, so a crash leaves
-  nothing past the next start (the helper's or the service's wording is
-  settled in A3.10c and A5.6).
+  nothing past the next start that succeeds (the helper's or the
+  service's wording is settled in A3.10c and A5.6; on Windows a failed
+  cleanup keeps the slot out of use, "The secret" below, 0.1.39).
 - **The environment.** The process never inherits the connector's
   environment. It gets only this minimal set, each copied from the
   connector's environment when present: on POSIX `HOME`, `USER`,
@@ -2251,10 +2253,12 @@ allowed ways, so the agent can choose again.
   The file is the run's `secret/` (above). The file is overwritten (best
   effort, as above) and deleted when the process ends, and `run/` is
   emptied at every start, so a crash leaves nothing past the next one
-  that succeeds. (0.1.39, on Windows, as vettid-agent#137 builds.) Both
-  are attempts: a failed overwrite still deletes the file and is
-  reported, and a slot whose cleanup fails stays out of use until a
-  later cleanup succeeds (AGENT-SEPARATE-ACCOUNT §2).
+  that succeeds. (0.1.39, on Windows, as vettid-agent#137 builds.) At
+  each run's end and at the service's start, cleanup is attempted: if
+  the overwrite fails, the delete is still attempted and the failure
+  reported; a slot whose cleanup fails (the overwrite or the delete)
+  stays out of use until a cleanup succeeds, and its file may remain
+  until then (AGENT-SEPARATE-ACCOUNT §2).
 - **The process.** Its own process group (POSIX `setsid`) or a Windows
   job object that kills its processes when closed; no terminal.
   `timeout_seconds` 1–600, default 60 (0.1.39, on Windows: counted from
