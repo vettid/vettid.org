@@ -1,15 +1,19 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.16
-date: 2026-12-17
+version: 0.1.17
+date: 2026-12-18
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.38) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.39) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.17: 2026-12-18, erratum (the owner's a, GC #30126): §2, the
+    WayKey key file is deleted at a run's end, not overwritten (the
+    service has no write on it, and OpenSSH refuses a key whose list
+    grants the service); the overwrite waits on the binding field.
   - 0.1.16: 2026-12-17, version cites only, with AGENT-LINUX-RUNTIME 0.1.6
     and AGENT-PLAN 0.1.38: the related list names them; nothing else
     changes.
@@ -293,7 +297,11 @@ changelog:
     closed to the program right after the launcher-gone check; at
     every end the job is terminated, confirmed empty and closed, then
     `key/` is emptied without following a link and the delete
-    confirmed; the start pass and the elevated repair remove leftovers
+    confirmed (0.1.17: the key file is deleted, not overwritten, unlike
+    the secret file: the service holds no write on it, and an entry for
+    the service in its list would make OpenSSH refuse the key; how to
+    overwrite it is decided when the binding field below exists, the
+    owner's a, GC #30126); the start pass and the elevated repair remove leftovers
     the same way. `ssh -i` works with such a key (measured with a
     probe program writing it; the launcher's write is design). An
     earlier logon of the runner can read it from the launcher's

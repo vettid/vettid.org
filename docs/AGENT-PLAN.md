@@ -1,9 +1,16 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.38
-date: 2026-12-17
+version: 0.1.39
+date: 2026-12-18
 changelog:
+  - 0.1.39: 2026-12-18, erratum (the lead's, as vettid-agent#135 and
+    #137 built). §4.9, on Windows: a run's limit counts from the program's
+    resume, not from the run's setup, and a `stdin` write still blocked
+    at the limit is cut and the run answered `run_failed`, not
+    `timed_out`; on every platform: the secret file's overwrite is best
+    effort (SSDs, copy-on-write file systems, snapshots and backups may
+    keep earlier copies), as AGENT-LINUX-RUNTIME already says.
   - 0.1.38: 2026-12-17, erratum with AGENT-LINUX-RUNTIME 0.1.6. A5.6:
     the uninstaller on Linux takes the lock, stops the service, ends the
     runners' processes, sweeps, then runs the elevated `forget`'s steps,
@@ -924,7 +931,7 @@ virtual account's profile stays "in use" for over a minute after the
     AG1a. Nothing in this plan changes a protocol
 owner: Al Liebl (Mesmer)
 related:
-  - AGENT-SEPARATE-ACCOUNT.md (0.1.16) — the connector in its own account
+  - AGENT-SEPARATE-ACCOUNT.md (0.1.17) — the connector in its own account
     (AG14, A3.10, A5.5, A5.6; the macOS side is A5.4)
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) — the separate-account mode on
     Linux: units, the key as a systemd credential, the run helper (A5.6)
@@ -2175,7 +2182,11 @@ allowed ways, so the agent can choose again.
   Windows the owner-only DACL of A1.1), holding `tmp/` (for `TMPDIR`,
   or `TEMP` and `TMP`), `work/` (the default `cwd`) and `secret/` (for
   the `file` secret), and on macOS `bin/` (above). When the run ends,
-  the secret file is overwritten and the whole of `run/<id>/` removed.
+  the secret file is overwritten (best effort, 0.1.39: on an SSD, a
+  copy-on-write file system, or with snapshots, backups or the page
+  file, earlier copies may remain; the file's access list and the
+  delete at every end are what protect the value) and the whole of
+  `run/<id>/` removed.
   (0.1.16, AG14) In the separate-account mode it is unreadable by the
   member: on POSIX outside the state folder, owned by the slot's
   runner, made by the run helper (under its own run root, 0711,
@@ -2222,16 +2233,21 @@ allowed ways, so the agent can choose again.
   2026-11-05).
 - **The secret** reaches the process one way, as `how` says: `env`, in
   the variable `name`; `stdin`, written to its standard input, which is
-  then closed (otherwise standard input is the null device); `file`, in
+  then closed (otherwise standard input is the null device; 0.1.39, on
+  Windows, as vettid-agent#135 built: the write ends at the run's limit,
+  and a program that has not read the whole value by then is ended and
+  answered `run_failed`, not `timed_out`, since it never received its
+  input); `file`, in
   a file in a new directory under `run/` (directory 0700, file 0600; on
   Windows the owner-only DACL of A1.1), whose path is in the variable
   `name` and replaces each argument that is exactly `{secret_file}`.
-  The file is the run's `secret/` (above). The file is overwritten and
-  deleted when the process ends; `run/` is emptied at every start, so a
+  The file is the run's `secret/` (above). The file is overwritten (best
+  effort, as above) and deleted when the process ends; `run/` is emptied at every start, so a
   crash leaves nothing past the next one.
 - **The process.** Its own process group (POSIX `setsid`) or a Windows
   job object that kills its processes when closed; no terminal.
-  `timeout_seconds` 1–600, default 60; at the limit the whole group gets
+  `timeout_seconds` 1–600, default 60 (0.1.39, on Windows: counted from
+  the program's resume, so the run's setup does not count); at the limit the whole group gets
   SIGTERM, then SIGKILL after 5 s (Windows: the job is ended), and
   `timed_out` is true. At most 2 runs at once per connector: a third
   is answered `rate_limited_local` with the "Two programs running"
