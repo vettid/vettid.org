@@ -210,8 +210,8 @@ changelog:
   - 0.1.20 (2026-12-18): erratum with ANDROID-PLAN 0.1.155. §12.5: on
     Android the ringing notification shows no name while the app lock
     would show on opening VettID (the owner's rule of 2026-11-02 for
-    every notification; the ongoing call notice keeps the name). No
-    decision changes
+    every notification; the ongoing call notice keeps the name); to be
+    built in vettid/vettid-android#519. No decision changes
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -883,7 +883,8 @@ went from 31.3 to 51.0 MB and the `foss` release from 30.7 to 50.3 MB.
   would show on opening the app (ANDROID-PLAN 0.1.155, D6 and
   Notification modes 8: the owner's rule of 2026-11-02 that no
   notification shows a name under the app lock's cover; the ongoing
-  call notice is that rule's one exception).
+  call notice is that rule's one exception; to be built in
+  vettid/vettid-android#519).
   Names are bidi-isolated wherever they are shown.
 - **The app cannot read a feature list, because there is none.**
   VAULT-MESSAGING §11.10.8 ("No list in the protocol"): no message
