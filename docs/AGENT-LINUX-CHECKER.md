@@ -1,0 +1,722 @@
+---
+title: AGENT-LINUX-CHECKER
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Owed, not built") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Not built.
+version: 0.1.0
+date: 2026-12-18
+owner: Al Liebl (Mesmer)
+component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
+related:
+  - AGENT-LINUX-RUNTIME.md (0.1.7) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-PLAN.md (0.1.38) A5.6, §9
+changelog:
+  - 0.1.0: 2026-12-18, first draft (card GC #15760; the lead's yes for
+    this note, GC #29873; §5.2's 2-second fallback is the owner's a, GC
+    #29889). Measured on Ubuntu 24.04 (polkit 124, systemd
+    255) and 26.04 (polkit 127, systemd 259).
+---
+
+# The checker oneshot on Linux (design note)
+
+## 1. What this note is for
+
+AGENT-LINUX-RUNTIME (since 0.1.6) moves every question to polkitd and logind out
+of the run helper and into a **checker oneshot**, a unit of its own with
+the system bus (§11.4, "Who asks", the lead's option c, GC #29458). At
+each run start and each proxy opening the helper requests a check and
+**waits a few seconds for the result made for that request**, then
+refuses as "not checked" (the owner's decision, GC #29775). The runtime
+note fixes those principles and leaves the rest to this note:
+
+| Owed (§11.4 "Owed, not built", §11.5) | Here |
+|---|---|
+| the checker's unit names and files | §2 |
+| its folder, and its creation after a boot | §2 |
+| the request mechanism and its id, for the policy-check oneshot's requests too, and that no runner can write or pre-create one | §3 |
+| how often requests are served | §3.5, §3.6 |
+| the figure of the wait | §4 |
+| polkitd's load signal, or a fail-closed fallback that doesn't refuse every run | §5 |
+| logind's call, and "none" | §6 |
+| what the checker's unit needs (the bus, the narrowest sandbox, the host's whole `/proc`) | §7 |
+| what the helper's unit needs for the request | §7 |
+
+§8 is the helper unit's Varlink rule, measured, since the same code PR
+changes that unit. §9 lists the tests. Everything here is chosen (not in
+the spec) unless it cites the runtime note.
+
+The measurements cited are from two machines: Ubuntu 24.04 (polkit 124,
+systemd 255) and Ubuntu 26.04 (polkit 127, systemd 259). The code PR
+repeats them on the six desktops of the runtime note's §13. Every
+measured behavior that this design relies on has a test there (§9), so
+a polkit or systemd release that changes it fails a test rather than a
+member.
+
+**Clocks.** Every duration here is measured on `CLOCK_BOOTTIME`
+(the helper's own wait too, so a suspend counts), never on the wall clock,
+so a clock step changes no decision (runtime note §11.4: "no clock to
+read"). The one exception is §3.2 step 6's cleanup of `tmp/`, which
+goes by a file's `ctime`: a forward step of a minute or more can remove
+a request a helper is still writing, which costs that run one "not
+checked", and is safe.
+
+## 2. Names, files and the folders
+
+All per pairing, except the shared policy-check folder, since the
+runtime note's §2 table says the checker's units and files go with that
+pairing's uninstall. They use a prefix of their own, so no pairing's
+name can make one (`vettid-agent-x-checker` is pairing `x-checker`'s):
+
+| What | Name or path | Owner, mode |
+|---|---|---|
+| Folders, made at boot | `/etc/tmpfiles.d/vettid-checker-<n>.conf`: `d` lines for `/run/vettid-checker/<n>` and its `tmp`, `req`, `res`, `state`, `state/quarantine` | root, 0700, every level |
+| Request watch | `vettid-checker-<n>.path`: `DirectoryNotEmpty=/run/vettid-checker/<n>/req`, no `MakeDirectory=` | in `/etc/systemd/system/`; `WantedBy=paths.target`, `After=systemd-tmpfiles-setup.service` |
+| The checker | `vettid-checker-<n>.service` (`Type=oneshot`, no `RemainAfterExit=`) | in `/etc/systemd/system/` |
+| A request | `/run/vettid-checker/<n>/req/<id>` | root, 0600 |
+| A result | `/run/vettid-checker/<n>/res/<id>` | root, 0600 |
+| The checker's own records | `/run/vettid-checker/<n>/state/` (§5) | root, 0600 |
+| Policy-check requests (shared by the pairings) | `/etc/tmpfiles.d/vettid-policycheck.conf` (`/run/vettid-policycheck/{tmp,req,quarantine}`), and `vettid-policycheck-req.path` (`DirectoryNotEmpty=` on `req`, `Unit=vettid-agent-polkitcheck.service`) | root, 0700 folders, 0600 files; the first `install` adds them, the last uninstall removes them |
+
+**Creation after a boot.** `/run` is a fresh tmpfs at each boot, and
+`systemd-tmpfiles-setup.service` makes the folders from those `d` lines
+before the path units start; `install` runs `systemd-tmpfiles --create`
+on its own file once. The parent `/run/vettid-checker` is in a shared
+`/etc/tmpfiles.d/vettid-checker.conf`, added by the first `install` and
+removed by the last uninstall, so the pairings' files don't repeat it. `/run` is root's and 0755, so no runner or member
+can make a folder there first. A `d` line fixes an existing folder's
+owner and mode, and the helper and the checker check the folder chain
+before every use (§3.3).
+
+**No `MakeDirectory=` anywhere.** On a path unit, `MakeDirectory=` makes
+every watched path that is missing, not only the one meant. The shared
+policy-check path unit watches polkit's own folders and files with
+`PathChanged=`, so `MakeDirectory=` there would make missing ones (a
+`/run/polkit-1/rules.d`, a folder named `polkitd.conf`), root's and
+0700, changing what polkitd reads. That is why the policy-check requests
+have a path unit of their own rather than an entry in
+`vettid-agent-polkitcheck.path`.
+
+## 3. The request and its result
+
+### 3.1 The request
+
+At a run start, or at a `check` (a proxy opening, runtime note §7), the
+helper:
+
+1. makes the id: 16 bytes from `getrandom`, as 32 lowercase hexadecimal
+   digits;
+2. writes `tmp/req-<id>`, created with `O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC`,
+   0600, holding one JSON object `{"v":1,"id":"<id>"}`, then `rename`s it
+   to `req/<id>`. A pass never sees a request half written;
+3. waits for `res/<id>` (§3.3), at most the bound of §4.
+
+The path unit starts the service. The helper never calls `StartUnit`,
+and never uses the bus (runtime note §11.4).
+
+**The member and the boot are the checker's, not the request's.** The
+request carries only its id. The checker reads the member's uid from
+`/etc/vettid-agent/<n>/service.json`, with the runtime note's §2 folder
+checks, and the boot id from `/proc/sys/kernel/random/boot_id`, and
+writes both in the result. The helper compares them with its own.
+
+**No runner can write or pre-create a request.** Every folder is root's
+and 0700, and a runner has no capabilities after its `setuid` (runtime
+note §6). Runs share the helper's mount namespace (§6), so it is these
+permissions, not a hidden path, that keep a run out; §9 tests it. The
+helper's descriptors for the folders and for its `inotify` watch are
+`O_CLOEXEC`, so none reaches a run.
+
+**What the checker accepts in `req/`.**
+- An entry whose name matches `^[0-9a-f]{32}$`.
+- It is opened with `openat(req, name, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)`,
+  so a FIFO or a device can't block the pass.
+- `fstat` shows a regular file, root's, one link, mode 0600, at most
+  4 KiB.
+- It holds exactly `{"v":1,"id":"<the same name>"}`.
+
+Anything else is removed unanswered: a folder recursively, without
+following links. If an entry can't be removed, it is renamed into
+`state/quarantine/`. Either way `req/` is left empty of it, so a bad
+entry can't keep the path unit triggering (§3.5).
+
+### 3.2 One pass
+
+One run of the service is one **pass**. Its budget is 4 seconds from
+its start, on `CLOCK_BOOTTIME`:
+
+1. **The load check** (§5), which may wait within the budget.
+2. **List `req/`.** Every request listed was written before this point,
+   so the answers that follow are made after it ("made for that
+   request", runtime note §11.4). A request written later is left for
+   the next pass. Listing after the load check, not at the start, means
+   a request that arrives while the pass waits on §5 is still answered
+   by it.
+3. **Ask logind and polkitd once** (§6 and the runtime note's subjects,
+   groups and comparisons). The answers are the same for every request
+   of the pass, since all are for the same member. The checker also
+   evaluates the runtime note's allowlist (§11.4) and reads its
+   conditions again in each pass: fwupd's `OnlyTrusted`, the
+   `nsswitch.conf` `sudoers` line, and the rest. Nothing of them is kept
+   between passes.
+4. **Repeat §5's check.** If polkitd or its policy changed during step
+   3, the answers are discarded: the pass goes back to step 1 if its
+   budget allows, and otherwise answers "not checked".
+5. **Answer.** For each listed request the checker writes the result as
+   `tmp/res-<id>`, then `rename`s it to `res/<id>`, and removes `req/<id>`.
+6. **Clean up.** It removes any `res/` entry whose `made` (below) is
+   more than 60 seconds old on `CLOCK_BOOTTIME` (the result of a helper
+   that gave up or died), and any `tmp/` entry whose `ctime` is more
+   than 60 seconds old (left by a helper that died while writing; a
+   helper writing now is never that old). The policy-check oneshot
+   cleans its own `tmp/` the same way.
+
+The service always exits 0, whatever the answers. When it stops, the
+path unit checks `req/` again and starts another pass if a request is
+waiting: systemd re-checks a path unit's condition when the unit it
+triggers deactivates, and §9 tests it.
+
+**The result** is one JSON object:
+`{"v":1,"id":"<id>","uid":<uid>,"boot":"<boot id>","made":<CLOCK_BOOTTIME ns>,"result":"clear"|"admin"|"not_checked","reasons":[...],"not_checked":[...],"polkit":"<BackendVersion>"}`.
+The codes are those of the runtime note's §7 `admin` message; no
+rule's or file's text is written.
+
+### 3.3 The helper reads it
+
+The helper uses a result only if all of these hold, and otherwise
+treats it as "not checked" (runtime note §11.4, "Anything else"):
+- **The folder chain** from `/` to `res` is walked with
+  `openat(…, O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)`, one element at a time.
+  Each level, checked with `fstat`, is root's and has no group or other
+  write. The file is opened relative to the last verified descriptor, so
+  nothing can be swapped between the check and the open. The same walk
+  is used for `tmp` and `req` before writing a request.
+- **The file:** `res/<id>` opens with `O_NOFOLLOW|O_NONBLOCK`, so a FIFO
+  can't block the helper. `fstat` shows a
+  regular file, root's, one link, mode 0600, at most 64 KiB.
+- **The content:** it parses as the object above, with `id` equal to
+  the request's, `uid` equal to this pairing's member, and `boot` equal
+  to this boot's.
+- **`result`** is one of the three values.
+
+The helper also checks the chain to `req` and `res` once at its start,
+and says plainly in `status` if either is wrong. The helper then removes
+the result. It waits by `inotify` on `res/`
+(`IN_MOVED_TO`, `O_CLOEXEC`), rechecking every 100 ms in case an event is
+lost. On a timeout it removes its request if it is still there, and a
+late result is removed by a later pass's step 6.
+
+**The folders missing or wrong.** A missing folder stops the helper's
+own start (§3.4: `ReadWritePaths=` without `-`); the connector reports
+the start failure as it does any other (runtime note §6), and `status`
+names the missing folder. If the folder is there but wrong (owner, mode,
+a link), the run is refused at once as "not checked", and the text
+names the cause. The helper has no bus, so it can't see a failed path
+unit (§3.5): it sees only timeouts. After three timeouts in a row
+(counted in `state/timeouts.json` with the boot id, read and written as
+§3.6's rate file is, so the count holds across connections) the text
+says to run the elevated `status`, which reads the units' states
+with `systemctl` and names the recovery.
+
+### 3.4 How the helper's unit sees the folders
+
+`ReadWritePaths=/run/vettid-checker/<n> /run/vettid-policycheck` on the
+helper's unit, without `-`, with `After=systemd-tmpfiles-setup.service`.
+The folders exist from early boot, so the helper starts after them.
+`ProtectSystem=strict` keeps the rest of `/run` read-only to it, as
+now.
+
+### 3.5 How often requests are served
+
+- **The helper** has at most **2 + 4 requests outstanding** per pairing:
+  one per run slot, and up to four `check`s at once. A seventh is
+  refused at once as "not checked" ("try again"), without a request
+  (chosen; not in the spec: the runtime note's §7 accepts `check` while
+  both slots are busy, and places no limit on how many).
+- **The checker** runs one pass at a time: a start job for a
+  `Type=oneshot` unit that is already starting merges with it. A pass
+  serves every request waiting at its step 2, so the number of passes is
+  bounded by the pass's own length, not by the number of runs.
+- **systemd's limits are set explicitly,** since a limit hit would stop
+  every check until `reset-failed`. That would refuse every run, which
+  goes beyond fail-closed.
+  - The service has `StartLimitIntervalSec=0`. It never fails: it always
+    exits 0, and a pass that can't run (no bus, its folders wrong) still
+    answers "not checked" where it can, and empties `req/`.
+  - The path unit sets `TriggerLimitIntervalSec=2s` and
+    `TriggerLimitBurst=200` (written out, not left to the default, which
+    the code PR reads on systemd 255 and 259). With `req/` always emptied
+    by each pass and each pass at least a process start long, that rate
+    is not reached; §9 drives a pass that fails at once, in a loop, to
+    show it.
+- **The elevated `status`** detects a failed `vettid-checker-<n>.path` or
+  `vettid-policycheck-req.path`, and names the recovery:
+  `systemctl reset-failed` on that unit, then `systemctl start` on it.
+  The helper can't see it (no bus); after three timeouts in a row its
+  refusal text points at that `status` (§3.3).
+- No timer: a check is made only when a request asks for one.
+
+### 3.6 The policy-check oneshot's requests
+
+The runtime note asks the helper to request a new run of the shared
+policy-check oneshot (§11.4) in two cases:
+- **a digest mismatch that persists** at a run start, compared with
+  `admin.json`: "at most once a minute", and after a few minutes the
+  text says to run the elevated `status`;
+- **the subject in the member's service manager reads "not checked"**
+  while `user@<uid>.service` is active: the five-minute stop.
+
+Both use the same request, with no result waited for:
+- the helper writes `/run/vettid-policycheck/tmp/req-<id>` and renames it
+  into `req/`, as in §3.1;
+- `vettid-policycheck-req.path` starts `vettid-agent-polkitcheck.service`;
+- the policy-check oneshot empties `req/` at its start, with §3.1's
+  open checks, removal and quarantine, and writes `admin.json` as now.
+  **This adds to the runtime note's §2 unit**:
+  `ReadWritePaths=/run/vettid-policycheck` next to `/etc/vettid-agent`,
+  and `After=systemd-tmpfiles-setup.service`. Without it the oneshot
+  couldn't empty `req/`, and its path unit would start it again and
+  again. It always exits 0, and its `StartLimitIntervalSec=` is written
+  out (0, as for the checker, since it now has a second trigger).
+
+**The rate** is at most one request a minute per pairing, for either
+case. The helper keeps the time of its last request, and the time of
+the first request for the five-minute stop and the "few minutes", in
+`/run/vettid-checker/<n>/state/policycheck.json` (root, 0600) as
+`CLOCK_BOOTTIME` values with the boot id. So the limits hold across
+connections: a new helper starts no sooner than one a minute either.
+It reads the file with §3.3's chain walk and checks, and writes it
+through a `tmp/` file and `rename`. A record that is unreadable, or from
+another boot, counts as no request yet: safe, since a request is cheap
+and still rate-limited from then on. This matters because a
+policy-check pass runs `dpkg --verify`, `rpm -V` or pacman's checks.
+
+## 4. The wait
+
+**The helper waits 5 seconds** from the request's rename to the
+result's read, on `CLOCK_BOOTTIME` (chosen), and checked again when a
+result is accepted, so a suspend during the wait counts against it. That is separate from its
+own 10 s bound on the `sudo` calls (runtime note §11.3), and neither
+counts against the run's time limit. **The pass's budget is 4 seconds**
+(§3.2), so a pass started when the request arrived answers in time, with
+a second's margin for systemd starting it.
+
+The pass's work is:
+- systemd starting the service;
+- connecting to the bus;
+- §5's digest of polkit's inputs;
+- two `ListSessions` calls, and the `Class` of each session;
+- for each subject, finding its process and opening a pidfd;
+- forking the no-session subject;
+- one `CheckAuthorization` per action and subject.
+
+The code PR measures the pass on the six desktops of §13, with the
+largest stock action list and the member in two sessions. If the 99th
+percentile is over 2 seconds, these figures are revisited before merge,
+not raised quietly.
+
+The first pass after a boot, or after a change to polkit's inputs, can
+spend up to 2 seconds of its budget waiting (§5.2). A request that
+arrives during a pass's step 3 waits for that pass to end, then for a
+new one. In the worst case that is a whole pass plus
+another, so the bound holds only while a pass is well under half of it.
+The measurement checks this.
+
+## 5. polkitd's load signal
+
+The runtime note's §11.4 asks that a result be made "under the polkit
+policy polkitd has loaded, shown by a real load signal". It notes that
+reading the policy files twice does not prove it, and allows "a
+fail-closed fallback that does not refuse every run".
+
+### 5.1 What polkitd gives (measured)
+
+- **The journal.** polkit 124 logs "Finished loading, compiling and
+  executing N rules" after each reload of its rules. polkit 127 (Ubuntu
+  26.04) logs nothing on a reload, only "Started polkitd version 127". So
+  the journal is not a signal.
+- **The bus.** The Authority's D-Bus signal `Changed` is sent after an
+  in-place edit of a rules file (once), a `rename` over one (twice), a
+  link retarget (two or three times), and an action file added or
+  removed. On both machines it came 8 to 30 ms after the change, `sudo`'s
+  own start included; an action file added, 9 to 14 ms. Opening and
+  closing a session sent none. **But a
+  `Changed` can't be tied to one change:** the counts differ by kind,
+  and one received now may be for an earlier change still being
+  handled. So it is not used as proof here.
+- **Changes polkitd doesn't reload, measured on both machines:**
+  - editing the target of a linked rules file;
+  - a `touch`;
+  - adding or removing `polkitd.conf`.
+
+  - a rules folder that didn't exist when polkitd started
+    (`/run/polkit-1/rules.d`, made with a rules file in it): no
+    `Changed` and no reload within 8 seconds, three times on each
+    machine.
+
+  These send no `Changed`, because polkitd watches only folders that
+  existed at its start, not link targets, and reads `polkitd.conf` at
+  its start. Until polkitd
+  restarts, the policy it enforces is the one it loaded, so its answers
+  are already the policy in force.
+
+### 5.2 The rule
+
+The checker keeps one record in `state/` for the pairing:
+`{"boot":"<boot id>","digest":"<D>","meta":"<M>","first_seen":<CLOCK_BOOTTIME ns>}`,
+where `M` is the digest of the times below.
+
+1. **Wake polkitd.** Read the Authority's `BackendVersion` (this
+   activates polkitd if it is bus-activated), then the pid of the name's
+   owner (`GetConnectionUnixProcessID`) and that process's start time
+   from `/proc/<pid>/stat`. Since Linux 5.5 that is in ticks since boot,
+   the same clock as `CLOCK_BOOTTIME` (both measured machines are well
+   past it; an older kernel is below the runtime note's §1 floor). A
+   tick is 10 ms, and rounding down only makes "started after" stricter. If polkitd can't be reached, the
+   pass is "not checked", or "no polkit route" under §11.4's rule for a
+   computer with no polkitd.
+2. **The digest `D`** is SHA-256 over a sorted list of entries, one per
+   input, each the path, its type, and for a file its content's SHA-256.
+   For a link, the entry is the target string, and the target follows
+   as its own entry, at every hop of a chain, up to 40 hops (a loop or a
+   longer chain is a fixed marker). Each file is opened with
+   `O_NOFOLLOW|O_NONBLOCK`, and only a regular file is hashed, in full.
+   Any other type (a FIFO, a device, a socket) is recorded by its type
+   alone, so nothing can block the digest. The whole digest has a bound
+   of 1 second; a digest that takes longer makes the pass "not checked",
+   and `status` names the slowest input. The inputs are:
+   - the `actions` and `rules.d` folders and `polkitd.conf` under
+     `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and
+     `/usr/share/polkit-1`, as the runtime note's §2 lists them;
+   - every entry in those folders, and the targets of every link in
+     them.
+
+   The allowed helper programs (runtime note §11.4) are not in `D`:
+   polkitd doesn't load them, and their own check is the package digest
+   the policy-check oneshot records and the helper compares.
+
+   **Content and times.** Beside `D` the checker keeps `M`: each input's
+   path, inode and `ctime`, and each watched folder's `ctime`. A change
+   to the content changes `D` whatever its times say. A change that
+   leaves the content as it was (A to B and back to A between two
+   passes, or a `touch`) still changes `M`. A check is therefore never
+   answered inside a reload that the content alone wouldn't show. On
+   Ubuntu 24.04 and 26.04
+   `/etc/polkit-1/rules.d` is root's and 0750; where a distribution makes
+   it polkitd's, the checker reads it with `CAP_DAC_READ_SEARCH` (§7).
+3. **Update the record.** If `D`, `M` or the boot differs from the
+   record, the record becomes `{boot, D, M, now}`. So `first_seen` is the
+   time of the last change of any kind.
+4. **Loaded** if either holds:
+   - **(a) polkitd started after `first_seen`.** It read all of `D` at
+     its start. This is a real signal.
+   - **(b) `D` and `M` have stood unchanged for 2 seconds:** now −
+     `first_seen` ≥ 2 s, both on `CLOCK_BOOTTIME`. This is the fallback the
+     owner chose (GC #29889, a).
+     polkitd reloads a change it watches within 30 ms (measured), so 2 s
+     is more than 60 times that. After it, polkitd's answers are those
+     of the policy it enforces: either it reloaded `D`, or `D`'s change is
+     one it doesn't reload (§5.1), which isn't in force until it
+     restarts, and its restart gives (a).
+
+   Otherwise the pass waits until (b) holds, within its budget, and
+   then repeats steps 1 to 4. Past its budget it answers "not checked".
+5. **After the questions** (§3.2 step 4), read the pid, the start time
+   and `D` and `M` again. Any change discards the answers.
+
+**What this delays or refuses:** only a check that begins within 2
+seconds of a change to polkit's inputs, of content or of times (a
+`touch` included). It waits for the 2 seconds within its budget and is
+then answered; one whose budget runs out first is refused as "not
+checked". A changed `D` is accepted 2 s later
+whether or not polkitd ever reloads it, so after a change
+polkitd doesn't reload (§5.1), runs go on. Two cases could still refuse
+run after run, and both need root: an input that something rewrites at
+least every 2 seconds, and polkitd restarting at least that often.
+`status` names an input whose digest changed in each of the last five
+passes.
+
+**The first pass after a boot**, and the first after any change, waits
+up to 2 seconds here, since `first_seen` is set by that pass. §4 counts
+it, and so does the measurement.
+
+**What it doesn't cover, said plainly: (b) is time-based, and fails
+open if a reload runs late.** A polkitd whose main loop handles a
+watched change more than 2 seconds after it was made, without its
+process restarting, is asked under its old policy until it does. The
+measured reloads took 8 to 30 ms on idle machines; the code PR also
+times them during a package upgrade and with a rule that calls
+`polkit.spawn`. Changing the policy takes root. The runtime note asks for
+a fail-closed fallback; this one is fail-closed for the 2 seconds and
+time-based after them; the owner chose it (GC #29889, a) (chosen; not
+in the spec).
+
+**Options set aside:**
+- **`Changed` as proof:** it can't be tied to a change (§5.1).
+- **A long-lived listener:** a resident root process with the bus,
+  which the oneshot design avoids.
+- **A canary rule:** that means writing to `rules.d` at install, which
+  the runtime note keeps to `rules-file --write`.
+- **Comparing `EnumerateActions` with the `.policy` files:** it covers
+  actions only, and a parsing difference would refuse every run.
+
+**Recommendation:** this rule, with (b)'s nature said plainly as above.
+(a) is the real signal. A fully fail-closed (b) would have to refuse
+until polkitd restarts after a change it never reloads, which refuses
+every run; a long-lived listener is the only route to a real signal
+for every change, and it brings back a resident root process with the
+bus.
+
+## 6. logind
+
+The checker asks `org.freedesktop.login1.Manager.ListSessions` (present
+on systemd 255 and 259), then reads each session's `Class` property on
+`org.freedesktop.login1.Session`:
+- **The member's sessions** are the entries with its uid whose `Class`
+  isn't `manager` (runtime note §11.4).
+- **"None"** is no entry with that uid other than `manager`-class ones:
+  a lingering member's user manager is listed as a `manager`-class
+  session (measured on systemd 262). This is the runtime note's "not
+  logged in". Measured on both machines: `GetUser` for a uid with no
+  session and no linger fails with "User ID … is not logged in or
+  lingering", the same answer, so no second call is needed. **With
+  none, the checker asks polkit about the no-session subject only, and
+  a clear answer is a clear result** (runtime note §11.4).
+- **A session that ends** between `ListSessions` and its `Class` read
+  (`NoSuchSession`) makes the checker read the sessions again, within
+  the budget.
+- **"Not checked"** is any other error from `ListSessions`, from a
+  session's `Class` read, or from the bus, including no `org.freedesktop.login1`
+  on the bus. An error is never read as "none".
+- **Before and after.** The sessions are read before polkit's questions
+  and again after them (§3.2 steps 3 and 4). If the set of session ids,
+  or the process asked for any session, differs, the answers are
+  discarded: the pass asks again within its budget or answers "not
+  checked". A pass that saw "none" before and a session after is
+  discarded the same way. Nothing is compared between passes.
+
+## 7. The units' sandboxes
+
+**`vettid-checker-<n>.service`** runs as root, with:
+- the system bus reachable: no `InaccessiblePaths=` on `/run/dbus`;
+- the host's whole `/proc`: no `PrivatePIDs=`, `ProtectProc=`,
+  `ProcSubset=` or `PrivateUsers=` (runtime note §11.5);
+- `ProtectSystem=strict` and `ReadWritePaths=/run/vettid-checker/<n>`;
+- `ProtectHome=read-only`, `PrivateTmp=yes`, `PrivateNetwork=yes`,
+  `RestrictAddressFamilies=AF_UNIX`;
+- `NoNewPrivileges=yes` and
+  `CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_KILL CAP_DAC_READ_SEARCH`.
+  These are, in order: to start the no-session subject as the member,
+  to stop it, and to read polkit's folders where a distribution makes
+  them polkitd's (§5.2).
+
+The code PR measures that set and removes anything not needed. Its
+§9 test runs a pass under the real unit, not as plain root. The
+checker's Varlink sockets are not hidden: it is not a run.
+
+**The helper's unit** gets §3.4's two paths and its ordering, and
+nothing for the bus.
+
+## 8. Varlink in the helper's unit (measured)
+
+The rule is the runtime note's §6 rule, with one stricter choice:
+- **The rule:** every socket under `/run/systemd` is judged, except the
+  four that aren't Varlink (`journal/dev-log`, `journal/socket`,
+  `journal/stdout`, `notify`). A socket that serves an interface outside
+  the five allowed, or can't answer `GetInfo` within 1 second, is hidden
+  in the unit's `InaccessiblePaths=`.
+- **The stricter choice:** every socket is judged, not only those a
+  runner can reach (chosen; stricter than §6). Hiding a socket a runner
+  can't reach changes nothing, and judging all of them needs no access
+  check.
+
+Measured with `varlinkctl info`:
+
+| Socket (mode) | 24.04, systemd 255 | 26.04, systemd 259 |
+|---|---|---|
+| `resolve/io.systemd.Resolve` (0666) | kept | kept |
+| `resolve/io.systemd.Resolve.Monitor` | hidden (0600) | hidden (0666) |
+| `userdb/io.systemd.DynamicUser` (0666) | hidden (ManagedOOM) | hidden (Manager, Unit) |
+| `io.systemd.ManagedOOM` (0666) | hidden | hidden |
+| `io.systemd.Manager`, `Login`, `Hostname`, `Credentials`, `AskPassword`, `FactoryReset` (0666) | absent | hidden |
+| `netif/io.systemd.Network`, `resolve.hook/io.systemd.Network` (0666) | absent | hidden |
+| `journal/io.systemd.journal` | hidden (0600) | hidden (0666) |
+| `io.systemd.sysext`, `io.systemd.MuteConsole`, `fsck.progress` (0600) | hidden | hidden |
+| `journal/dev-log`, `journal/socket`, `journal/stdout`, `notify` | exempt | exempt |
+| `journal/syslog` (0666, not Varlink) | hidden | hidden |
+
+Three things follow, which the code PR states:
+- **`journal/syslog`** is a fifth socket that isn't Varlink. It is not
+  one of the four exempt paths, so it can't answer and is hidden. That
+  is harmless: it is journald's forward to a syslog daemon, and
+  `journal/dev-log` stays for logging.
+- **Neither machine runs `userdb/io.systemd.Multiplexer`.** With
+  `DynamicUser` hidden, a run's lookups through `nss-systemd` lose only
+  systemd's dynamic users. Lookups in `/etc/passwd` and `/etc/group` are
+  not affected.
+- **The hidden list is fixed when `install` writes the unit**, as the
+  runtime note's §6 says. The helper can't change it: it can't write a
+  drop-in, and it has no bus to reload with.
+
+**`install` writes the lists.** It writes the judged sockets, the kept
+and the hidden, with each one's answer, to
+`/etc/vettid-agent/<n>/varlink.json` (root, 0644, the same folder checks
+as `service.json`), at the same time as the unit's
+`InaccessiblePaths=`.
+
+**A hidden socket that is made again shows through (measured).** On
+24.04, with `/run/systemd/resolve/io.systemd.Resolve` hidden in a
+unit's `InaccessiblePaths=`, restarting `systemd-resolved` made the
+real socket (0666) visible in that unit's namespace. The daemon unlinks
+the socket file and binds a new one, and the empty node that hid it went
+with the old file. On 26.04 the same restart left it hidden. The same
+happens to `/run/systemd/private` after `systemctl daemon-reexec`, on
+both machines: the unit then sees a 0700 socket of root's. Runners
+can't connect to that one (its mode), but the helper, being root,
+could. The runtime note's §6 hides that socket already; AGENT-LINUX-RUNTIME
+0.1.7, bumped beside this note, adds the identity check below to its §6
+for `/run/dbus` and `/run/systemd/private` too (GC #29873). Hiding
+`/run/systemd/private` through its folder instead isn't possible:
+`/run/systemd` holds what the helper and runs need (`journal/dev-log`,
+`notify`, the resolver's socket), so the folder can't be hidden whole.
+
+**So the helper checks each hidden path by its identity.**
+- **What it records.** At its start it reads the device and inode of the
+  empty nodes in its own namespace (`/run/systemd/inaccessible/sock` for a
+  socket, `/run/systemd/inaccessible/dir` for a folder). It then checks
+  that every hidden path that exists in its view is one of them:
+  `/run/dbus`, `/run/systemd/private` and each path on the Varlink
+  hidden list. A path already wrong at start counts as changed. A path
+  that is absent (with the `-` prefix nothing is mounted over it), or
+  that goes away later, is not a refusal: nothing is there to reach.
+  Several on the list come and go on their own (`fsck.progress`,
+  `io.systemd.sysext`, `io.systemd.AskPassword` while their job runs;
+  `/run/dbus` on a computer without D-Bus), and on 24.04 a hidden socket
+  whose daemon stops is unlinked.
+- **When it checks.** Before each run start and each proxy opening, it
+  reads them again, and lists `/run/systemd` for sockets on neither list.
+  Between those, it watches with `inotify` (`O_CLOEXEC`): each folder
+  that holds a hidden path, `/run/systemd` and its subfolders, and, for
+  a holding folder that doesn't exist, its nearest existing ancestor.
+  On any event (`IN_CREATE`, `IN_MOVED_TO`, `IN_DELETE_SELF`,
+  `IN_MOVE_SELF`, `IN_IGNORED`, `IN_Q_OVERFLOW`) it re-arms its watches
+  where folders came or went, and checks everything again.
+- **Coverage it can't be sure of fails closed.** A watch that can't be
+  added (the `inotify` limits), or a queue overflow it can't recover
+  from by checking everything, refuses runs as "not checked" until the
+  watches are whole again.
+- **A path that exists in the helper's view and is not one of the empty
+  nodes** is a hidden socket showing through; its later creation is seen
+  by the watches above (AGENT-LINUX-RUNTIME §6, as bumped beside this
+  note).
+- **A path on neither list** is judged when it is seen, at a run start
+  or on an event, with a 1-second `GetInfo` on a socket it opens itself
+  (at a run start, counted in the helper's 10 s bound). If it would be
+  hidden, the helper acts as below. The paths on the lists are never asked again: inside the
+  helper's namespace the hidden ones can't answer.
+
+**What the helper does then.** The run that is starting is refused as
+"not checked", and so is every later run start and proxy opening. A
+running run is ended at once: its cgroup is frozen and `cgroup.kill`
+written, with no grace period (unlike `terminate`'s 5 seconds, runtime
+note §7). The helper sends that run an `error` with the code
+`hidden_path` (chosen; the codes are the code PR's to name, §7), then
+cleans its slot as for any end and sends `ended`, whose `clean` says, as
+everywhere, whether the slot was cleaned (runtime note §9): `true`
+normally, and `false` with §9's reason, the slot then out of use, only
+if the cleanup itself failed. Once
+both slots are clean, **the helper closes its connection and exits 0**.
+The connector takes that close as an ordinary one, not a crash, so
+`status` reports no failure, and it reconnects for its next run, and the new helper starts with the
+list mounted over the new files. That is one helper start per event,
+well inside its start limit. The helper never restarts itself in place,
+since a restart re-applies the same list.
+
+For a new socket that would be hidden, the text names the elevated
+`vettid-agent install --upgrade`, which rewrites the list. For a hidden
+path that showed through, it says to try again.
+
+**What stays exposed, said plainly:** between the daemon making its
+socket and the helper's `inotify` event (or, for a socket on neither
+list, its `GetInfo`), plus the time to end the running runs. A run can reach a 0666 socket in that window. So can a flaw
+in the helper, which as root can also reach `/run/systemd/private`.
+
+## 9. Tests (for the code PR)
+
+- **Request and result:**
+  - an echoed id is accepted;
+  - a result with another id, uid or boot is refused;
+  - a result that is a link, has two links, isn't root's, or is too big
+    is refused;
+  - a half-written request is never seen by a pass;
+  - a malformed request, a folder, a FIFO or a device in `req/` is
+    removed or quarantined without blocking the pass;
+  - a request written during a pass is answered by the next pass;
+  - a seventh outstanding request is refused without being written.
+- **The wait:** a checker stopped by the test gives "not checked" at
+  5 s. The helper's request is gone, and the late result is removed by
+  a later pass.
+- **Load signal**, on both polkit versions:
+  - each kind of change (in-place edit, `rename` over, link retarget,
+    link-target edit, `touch`, `polkitd.conf` added and removed, an
+    action file added) gives (a) or (b) as §5 says;
+  - a check begun within 2 s of a change, a `touch` included, waits and
+    is answered once the 2 s have passed, within its budget, or is
+    refused past it; one begun after is answered at once;
+  - a file changed A to B and back to A between two passes resets
+    `first_seen`;
+  - polkitd restarted during a pass discards that pass;
+  - polkitd stopped gives "not checked";
+  - a session opened and closed sends no `Changed` (§5.1);
+  - the wall clock stepped back and forward changes no decision;
+  - a large rules file changed without changing its size changes `D`.
+- **logind:**
+  - a member with no session gets a clear result from the no-session
+    subject;
+  - logind stopped gives "not checked";
+  - a session opened during a pass discards that pass, and so does "none"
+    before with a session after.
+- **systemd:**
+  - a pass that fails at once, run in a loop, leaves both path units
+    active;
+  - a failed path unit gives timeouts, then after three the text
+    pointing at the elevated `status`, which names the unit and whose
+    recovery works;
+  - the path unit re-triggers for a request left by a pass;
+  - no unit makes anything under polkit's folders.
+- **Sandbox:**
+  - the pass runs under the real unit's capability set;
+  - a run can't list, create in or rename into any of the folders;
+  - no folder or `inotify` descriptor is open in a run;
+  - the helper starts at boot after the folders exist; with one
+    missing, its start fails and `status` names the folder.
+- **Varlink and the hidden paths:**
+  - a run can't reach a hidden socket;
+  - a running run is ended and the helper closes its connection when a
+    hidden path shows through; the next run start then succeeds with a
+    fresh helper;
+  - `/run/dbus` re-made (or a dbus restart) is caught the same way;
+  - a socket made after `install` is judged at the next run start and
+    refused with the `install --upgrade` text;
+  - the listed paths are not asked again;
+  - a transient socket on the list (start and stop `systemd-sysext`)
+    refuses nothing while absent, and refuses once it is made while the
+    helper runs;
+  - a run ended for `hidden_path` is ended at once, not after 5 s, gets
+    the `hidden_path` error, and its `ended` is clean unless its cleanup
+    failed;
+  - a holding folder that is absent at start, or removed and made again,
+    is watched through its ancestor, and a socket made in it ends the
+    running runs;
+  - a socket on neither list made while a run runs is judged on the
+    event;
+  - a watch that can't be added refuses runs;
+  - restarting `systemd-resolved` and running `systemctl daemon-reexec`
+    while the helper runs makes the next run start refuse, and the next
+    connection's helper hides them again.
+- **The policy-check oneshot** empties `req/` under its real unit, and
+  its path unit stays active.
+- **The digest:** a FIFO, `/dev/zero`, a large file and a link loop
+  among polkit's inputs neither block nor stall a pass.
+- **The rate:** the once-a-minute policy-check request holds across
+  helper restarts.
+- **Uninstall:** the units, the `tmpfiles.d` file and
+  `/run/vettid-checker/<n>` go with the pairing; the shared policy-check
+  files go with the last pairing.

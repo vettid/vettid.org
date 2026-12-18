@@ -1,15 +1,34 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126) is not merged, and polkit and logind come in a later part (§11.5)
-version: 0.1.6
-date: 2026-12-17
+version: 0.1.7
+date: 2026-12-18
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
+  - AGENT-LINUX-CHECKER.md (0.1.0), the checker oneshot's design note (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.16) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.38) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.16) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.7: 2026-12-18, erratum (card GC #15760, the lead's call a, GC
+    #29873), beside AGENT-LINUX-CHECKER 0.1.0, which is the checker's
+    design note owed by §11.4. §6: a path hidden by
+    `InaccessiblePaths=` shows through once its daemon makes it again
+    (measured on Ubuntu 24.04 and 26.04: `/run/systemd/private` after
+    `systemctl daemon-reexec`, root's and 0700; on 24.04 the resolver's
+    Varlink socket after a restart of `systemd-resolved`). So the helper
+    checks each hidden path's identity (its device and inode, those of
+    the empty node) before each run start and each proxy opening and on
+    an `inotify` event; a path that exists and is not an empty node
+    refuses as "not checked", ends the running runs at once, and the
+    helper closes its
+    connection once both slots are clean, so the next connection's helper
+    hides it again. Hiding `/run/systemd/private` through its folder
+    instead isn't possible, since `/run/systemd` holds what runs need.
+    §2: the policy-check unit gets what AGENT-LINUX-CHECKER §3.6 adds,
+    and the checker's row names that note. §11.4: "Owed, not built"
+    points at it.
   - 0.1.6: 2026-12-17, erratum (what was decided and built in the A5.6
     parts since 0.1.5, vettid/vettid-agent#121, #123 and #125, and the
     open #126; cards GC #15760), with AGENT-PLAN 0.1.38 and
@@ -284,8 +303,8 @@ group.
 | The helper's socket (chosen) | `/run/vettid-runhelper/<n>.sock` | root:`vettid-c-<h>`, 0660, in `/run/vettid-runhelper/` (root, 0755) |
 | Units | `vettid-agent-<n>.socket`, `vettid-agent-<n>.service`, `vettid-runhelper-<n>.socket`, `vettid-runhelper-<n>.service` | in `/etc/systemd/system/` |
 | The rules file (chosen; shared by the pairings, written only on request) | `/etc/polkit-1/rules.d/40-vettid-agent.rules`, written by the elevated `vettid-agent rules-file --write` (§11.4): one list of VettID members, one entry per pairing, and the rule, which applies to the listed members only (the owner's a, GC #16962) | root, 0644; `forget` removes its pairing's entry, and the file once no entry is left |
-| The policy check (chosen; shared by every pairing) | `vettid-agent-polkitcheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on the resolved targets of linked `.policy` files, and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4) and `vettid-agent-polkitcheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and `WantedBy=multi-user.target` so it also runs at boot), which writes every installed pairing's `admin.json` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
-| The checker oneshot (chosen principles; 0.1.6, GC #29458) | a `Type=oneshot` unit apart from the policy check above, with the system bus, which asks polkitd and logind the live questions and writes a root-only result for the helper to read (§11.4, "Who asks"). Its unit names, files, request mechanism, folder and the wait's bound are specified in the checker's own design note, owed and reviewed before its code (AGENT-PLAN §9 rule 6); its unit names keep this section's separate prefixes below | its result is root-only; its units and files are removed by that pairing's uninstall |
+| The policy check (chosen; shared by every pairing) | `vettid-agent-polkitcheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on the resolved targets of linked `.policy` files, and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4) and `vettid-agent-polkitcheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and `WantedBy=multi-user.target` so it also runs at boot), which writes every installed pairing's `admin.json`. AGENT-LINUX-CHECKER §2 and §3.6 add (0.1.7): `ReadWritePaths=/run/vettid-policycheck` and `After=systemd-tmpfiles-setup.service` on the service, which always exits 0 and has `StartLimitIntervalSec=0`; `vettid-policycheck-req.path` for the helper's requests; and `/etc/tmpfiles.d/vettid-policycheck.conf` and `/etc/tmpfiles.d/vettid-checker.conf` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
+| The checker oneshot (chosen principles; 0.1.6, GC #29458) | a `Type=oneshot` unit apart from the policy check above, with the system bus, which asks polkitd and logind the live questions and writes a root-only result for the helper to read (§11.4, "Who asks"). Its unit names, files, request mechanism, folder and the wait's bound are specified in the checker's own design note, AGENT-LINUX-CHECKER (0.1.0), reviewed before its code (AGENT-PLAN §9 rule 6); its unit names keep this section's separate prefixes below | its result is root-only; its units and files are removed by that pairing's uninstall |
 
 - **Separate prefixes.** The run root is outside `/var/lib/vettid-agent/`,
   so a pairing named `run` can't meet it. The helper's units have their
@@ -797,6 +816,36 @@ else.
     out of reach a run can't make that call over D-Bus. The helper needs
     neither (§11.5). The `-` keeps a computer without them from stopping
     the helper.
+  - **A hidden path that is made again shows through, so the helper
+    checks it** (chosen; 0.1.7, GC #29873). `InaccessiblePaths=` mounts an
+    empty node over each path in the helper's namespace; a daemon that
+    unlinks its socket and binds a new one leaves the new file visible
+    there (measured: `/run/systemd/private` after `systemctl
+    daemon-reexec`, which a systemd upgrade does, on Ubuntu 24.04 and
+    26.04, root's and 0700, which the helper, being root, could reach; on
+    24.04 the resolver's Varlink socket after a restart of
+    `systemd-resolved`, 0666). So at its start the helper records the
+    device and inode of the empty nodes and checks that every hidden
+    path that exists (`/run/dbus`, `/run/systemd/private` and the Varlink
+    list below) is one of them, and checks them again before each run
+    start and each proxy opening and on an `inotify` event (the folders
+    that hold them, or a missing folder's nearest existing ancestor,
+    re-armed as folders come and go; a watch it can't keep refuses runs). A path that is absent or goes away is no refusal,
+    since nothing is there to reach (the `-` above, and sockets that come
+    and go with their job). A path that exists and is not an empty node
+    refuses as "not checked" and ends the running runs at once (frozen,
+    then `cgroup.kill`, with no grace period, and an `error` with the code
+    `hidden_path`; its `ended` says, as everywhere, whether the slot was
+    cleaned, §9); once
+    both slots are clean the helper closes its connection and exits, the
+    connector takes that as an ordinary close and reconnects, and the next
+    connection's helper mounts over the new file. Hiding
+    `/run/systemd/private` through its folder isn't possible:
+    `/run/systemd` holds what runs need (`journal/dev-log`, `notify`, the
+    resolver's socket). Between the daemon making the file again and the
+    helper's event, a run can reach a 0666 socket, and a flaw in the
+    helper can reach any of them, said plainly. The details are
+    AGENT-LINUX-CHECKER §8's.
   - **systemd's Varlink sockets stay reachable, said plainly, and the code
     PR hides them by what they serve, not by folder** (chosen; not in the
     spec; 0.1.6). On systemd 262.2 many Varlink sockets are mode 0666
@@ -1882,7 +1931,8 @@ on how often requests are served are specified in **the checker's own design not
 its code** (AGENT-PLAN §9 rule 6). Until then nothing
 here fixes them. Where §11.4 and §11.5 once said the helper asks polkitd,
 the checker oneshot asks; its no-session subject is forked by it
-(§11.5).
+(§11.5). Since 0.1.7 that note is AGENT-LINUX-CHECKER (0.1.0, a draft; not
+built), and the checker's code still waits for its review.
 
 Until the checker oneshot exists (the code PR for part 3b leaves it to a
 later part), a helper reports "not checked" for polkit and every run is
