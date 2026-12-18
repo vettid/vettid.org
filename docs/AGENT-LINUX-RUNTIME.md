@@ -1,16 +1,32 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126) is not merged, and polkit and logind come in a later part (§11.5)
-version: 0.1.7
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd). Not built: the checker's hidden-path identity check (C3), the held-groups scan, the policy-check oneshot's `admin.json` half and the checker's units. The checker never answers clear yet, so every production run is refused for now (§11.4)
+version: 0.1.8
 date: 2026-12-18
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.0), the checker oneshot's design note (§11.4)
-  - AGENT-SEPARATE-ACCOUNT.md (0.1.16) §2, §3, §4, §5, §6, §8
-  - AGENT-PLAN.md (0.1.38) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
-  - VAULT-MESSAGING.md (0.100.16) §10.11 "Files handed in and out"
+  - AGENT-LINUX-CHECKER.md (0.1.1), the checker oneshot's design note (§11.4)
+  - AGENT-SEPARATE-ACCOUNT.md (0.1.17) §2, §3, §4, §5, §6, §8
+  - AGENT-PLAN.md (0.1.39) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
+  - VAULT-MESSAGING.md (0.100.18) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.8: 2026-12-18, erratum (as vettid/vettid-agent#139 built it, merged
+    as 80ff9dd), beside AGENT-LINUX-CHECKER 0.1.1, which has the figures
+    and the details. §11.5: 0.1.7 said a member "that controls" the
+    no-session subject "can change nothing polkit answers about that
+    pid". That was wrong: the member can move it into its user manager's
+    cgroup. As built, the child's cgroup path must equal the checker's own
+    when it is ready and after the questions, else that child's answers
+    are discarded (`checker:nosession`; an admin answer from another
+    subject still decides); two checks at the ends, not confinement.
+    §11.4: the wait is 22 seconds and the pass's budget 20, the owner's
+    choice (GC #30363); the places that said "a few seconds" point to the
+    note's §4 (the owner's own words, GC #29775, are quoted as they
+    were). **The checker never answers clear yet** (the pass's
+    `checker:groups_unchecked`, the helper's `external:policycheck`), so
+    no production run can start for now; the status lines now say what
+    is built (C1 #136, C2 #139; part 3b #126 merged as 7dbf346).
   - 0.1.7: 2026-12-18, erratum (card GC #15760, the lead's call a, GC
     #29873), beside AGENT-LINUX-CHECKER 0.1.0, which is the checker's
     design note owed by §11.4. §6: a path hidden by
@@ -27,7 +43,7 @@ changelog:
     hides it again. Hiding `/run/systemd/private` through its folder
     instead isn't possible, since `/run/systemd` holds what runs need.
     §2: the policy-check unit gets what AGENT-LINUX-CHECKER §3.6 adds,
-    and the checker's row names that note. §11.4: "Owed, not built"
+    and the checker's row names that note. §11.4: "Owed, not built" (since 0.1.8 "Set in the checker's design note")
     points at it.
   - 0.1.6: 2026-12-17, erratum (what was decided and built in the A5.6
     parts since 0.1.5, vettid/vettid-agent#121, #123 and #125, and the
@@ -304,7 +320,7 @@ group.
 | Units | `vettid-agent-<n>.socket`, `vettid-agent-<n>.service`, `vettid-runhelper-<n>.socket`, `vettid-runhelper-<n>.service` | in `/etc/systemd/system/` |
 | The rules file (chosen; shared by the pairings, written only on request) | `/etc/polkit-1/rules.d/40-vettid-agent.rules`, written by the elevated `vettid-agent rules-file --write` (§11.4): one list of VettID members, one entry per pairing, and the rule, which applies to the listed members only (the owner's a, GC #16962) | root, 0644; `forget` removes its pairing's entry, and the file once no entry is left |
 | The policy check (chosen; shared by every pairing) | `vettid-agent-polkitcheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on the resolved targets of linked `.policy` files, and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4) and `vettid-agent-polkitcheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and `WantedBy=multi-user.target` so it also runs at boot), which writes every installed pairing's `admin.json`. AGENT-LINUX-CHECKER §2 and §3.6 add (0.1.7): `ReadWritePaths=/run/vettid-policycheck` and `After=systemd-tmpfiles-setup.service` on the service, which always exits 0 and has `StartLimitIntervalSec=0`; `vettid-policycheck-req.path` for the helper's requests; and `/etc/tmpfiles.d/vettid-policycheck.conf` and `/etc/tmpfiles.d/vettid-checker.conf` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
-| The checker oneshot (chosen principles; 0.1.6, GC #29458) | a `Type=oneshot` unit apart from the policy check above, with the system bus, which asks polkitd and logind the live questions and writes a root-only result for the helper to read (§11.4, "Who asks"). Its unit names, files, request mechanism, folder and the wait's bound are specified in the checker's own design note, AGENT-LINUX-CHECKER (0.1.0), reviewed before its code (AGENT-PLAN §9 rule 6); its unit names keep this section's separate prefixes below | its result is root-only; its units and files are removed by that pairing's uninstall |
+| The checker oneshot (chosen principles; 0.1.6, GC #29458) | a `Type=oneshot` unit apart from the policy check above, with the system bus, which asks polkitd and logind the live questions and writes a root-only result for the helper to read (§11.4, "Who asks"). Its unit names, files, request mechanism, folder and the wait's bound are specified in the checker's own design note, AGENT-LINUX-CHECKER (0.1.1), reviewed before its code (AGENT-PLAN §9 rule 6); its unit names keep this section's separate prefixes below | its result is root-only; its units and files are removed by that pairing's uninstall |
 
 - **Separate prefixes.** The run root is outside `/var/lib/vettid-agent/`,
   so a pairing named `run` can't meet it. The helper's units have their
@@ -1764,8 +1780,8 @@ file's text.
   the checks of §11.1 before it makes anything for the run. For what
   polkit and logind say it requests a check from the checker oneshot and
   **waits for the result made for that request** (§11.4, "Who asks"; the
-  owner's decision, GC #29775: the run waits a few seconds, then
-  refuses as "not checked"); it asks them nothing itself, and asks
+  owner's decision, GC #29775: the run waits, then refuses as "not
+  checked"; the time is in the checker's design note, §4); it asks them nothing itself, and asks
   only what refuses (the reported settings are read by `install` and
   the elevated `status`). **Admin** ends the run with `member_is_admin`,
   and the connector applies it to every tool, proxies included, until a
@@ -1809,8 +1825,8 @@ request, and the run waits for them; the helper's own part at a run
 start is the `sudo` calls and the held-groups scan. Their time at a run
 start and at a proxy's opening is measured in the helper PR and bounded
 there (10 s in all, each `sudo` call's 4 s inside it; over that, the
-result is not checked); the wait for the checker has its own bound, a
-few seconds (chosen; the figure is owed to the checker's design note).
+result is not checked); the wait for the checker has its own bound
+(chosen; its figure is in the checker's design note, §4).
 Neither is part of the run's own time limit
 (§13).
 
@@ -1862,8 +1878,8 @@ of a session and of no session, and has the bus. "The oneshot" alone, in
 older sentences, means the policy-check oneshot.
 
 **What the checker's design must meet** (chosen, except the wait, which is
-the owner's decision, GC #29775; stated as rules, because the checker is
-not built and its details are not fixed here):
+the owner's decision, GC #29775; stated as rules, and the details are
+in the checker's design note):
 - **The helper never uses the bus**; polkit and logind answers come from
   the checker oneshot, which is started without `StartUnit` (the lead's
   option c, GC #29458: a timer, or a path unit on a request the
@@ -1879,8 +1895,8 @@ not built and its details are not fixed here):
   GC #29775: "the run waits a few seconds for the check, then refuses as
   not checked"; the per-run request is chosen). At each run start and
   each proxy opening the helper requests a check and waits for the
-  result made for that request, a few seconds at most (the bound is
-  chosen; its figure is owed to the checker's design note). On a timeout
+  result made for that request, within a bound (chosen; its figure is
+  in the checker's design note, §4). On a timeout
   it refuses as "not checked", with the text to try again. No cached
   result is used, so there is no maximum age, no clock to read, and no
   comparison of the member's sessions between runs.
@@ -1900,7 +1916,9 @@ not built and its details are not fixed here):
     logind marks "private data, do not parse" and which a member with no
     session may lack. **If logind answers that the member has none**, the
     checker asks polkit about the no-session subject only, as the merged
-    spec does, and a clear answer is a clear result. logind's answer that the member is
+    spec does, and a clear answer from polkit is the asker's clear answer
+    (a clear result once the holds below lift; this build holds it).
+    logind's answer that the member is
     not logged in (`GetUser`'s `NoSuchUser`, "not logged in or
     lingering", or no session of the uid in `ListSessions`) **is** the
     answer "none". **Only when logind can't answer** (it is down, the
@@ -1921,23 +1939,38 @@ not built and its details are not fixed here):
   (§2), opened with `O_NOFOLLOW` and `fstat`ed (a regular file, root's,
   one link).
 
-**Owed, not built.** The checker's files, unit names (which keep §2's
+**Set in the checker's design note.** The checker's files, unit names (which keep §2's
 separate prefixes, so no pairing's name can make one), the request
 mechanism and its id (for the policy-check oneshot's requests too, and
 that no runner can write or pre-create one), the folder it uses and its
 creation after a boot, the figure of the wait, polkitd's load signal (or
 a fail-closed fallback that does not refuse every run) and the limits
 on how often requests are served are specified in **the checker's own design note, reviewed before
-its code** (AGENT-PLAN §9 rule 6). Until then nothing
-here fixes them. Where §11.4 and §11.5 once said the helper asks polkitd,
+its code** (AGENT-PLAN §9 rule 6); this section fixes only the
+principles. Where §11.4 and §11.5 once said the helper asks polkitd,
 the checker oneshot asks; its no-session subject is forked by it
-(§11.5). Since 0.1.7 that note is AGENT-LINUX-CHECKER (0.1.0, a draft; not
-built), and the checker's code still waits for its review.
+(§11.5). Since 0.1.7 that note is AGENT-LINUX-CHECKER (0.1.1, a draft). Built: the
+pass and its files (C1, vettid/vettid-agent#136) and its questions to
+logind and polkitd (C2, #139, merged as 80ff9dd). Not built: the hidden-path
+identity check (C3), the held-groups scan, the `admin.json` half (the
+policy-check oneshot) and the checker's units.
 
-Until the checker oneshot exists (the code PR for part 3b leaves it to a
-later part), a helper reports "not checked" for polkit and every run is
-refused (§11.5); the release gate (§11.3) already holds every release
-until it does.
+**This build never answers clear.** The checker's pass turns any clear
+into not checked with `checker:groups_unchecked` until the held-groups
+scan (§11.5) lands in it, and the helper turns a clear into
+`external:policycheck` until the `admin.json` half lands (AGENT-LINUX-
+CHECKER §3.2; an admin answer stays admin). So no production run
+on Linux can start for now, and the release gate (§11.3) holds every
+release. Lifting either hold is a change that needs its own review. The
+texts differ: the connector's "not available in this build" is given
+only for a build hold (`checker:groups_unchecked`,
+`external:policycheck`, `external:polkit`, `checker:no_bus`); other not-checked codes
+(`checker:timeout`, `checker:folders`, `checker:budget`, and so on) get
+the connector's other texts (some share its default retry text), and an admin answer is `member_is_admin`. Since the
+checker's units are not built, a production helper's request meets no
+checker today and sees `checker:timeout` (`checker:timeouts` after
+three in a row), or `checker:folders` if its folders are missing, before
+it can see the hold.
 
 **The subjects** (chosen), so that whichever way the member signs in is
 covered. Each is a process (`unix-process`), never a `unix-session`
@@ -2021,8 +2054,9 @@ calls, GC #16589 and #16598):
   last result in `admin.json` stands;
 - a process of the member's in no session: the checker's own program
   started as the member in a mode that only waits (§11.5). Forked by
-  the checker oneshot, a system service, it is in no session, and polkitd
-  judges it with `allow_any`, not by the display session (measured on
+  the checker oneshot, a system service, it is in no session, and is checked to be in the
+  checker's own cgroup when it is ready and after the questions
+  (§11.5), and polkitd judges it with `allow_any`, not by the display session (measured on
   polkit 122, 124, 126, 127 and 128: the six desktops of §13).
   Forked by `install` under `sudo` in a terminal, it sits in that
   terminal's session scope. Its answer is compared as the paragraph on
@@ -2559,7 +2593,7 @@ it does exactly this, and nothing the connector names. **Since 0.1.6
 (GC #29458) the helper never uses the system bus**: polkitd and logind
 are asked by the checker oneshot, which writes a root-only result the
 helper reads only if it was made for that run's own request and waits
-for it, a few seconds (§11.4, "Who asks");
+for it (§11.4, "Who asks"; its time is in the checker's design note, §4);
 the items below that name polkitd,
 logind or the oneshot's start are the checker oneshot's (the held-groups
 scan stays the helper's too):
@@ -2591,9 +2625,9 @@ scan stays the helper's too):
   in the member's service manager is asked, as before, by `install`, the
   elevated `status` and the policy-check oneshot, §11.4). **The helper
   does neither**;
-- it requests a check at each run start and proxy opening, and waits a
-  few seconds for the result made for that request (§11.4, "Who asks";
-  the owner's decision, GC #29775). It does not start either oneshot over
+- it requests a check at each run start and proxy opening, and waits for
+  the result made for that request (§11.4, "Who asks"; the owner's
+  decision, GC #29775; the time is in the checker's design note, §4). It does not start either oneshot over
   the bus (no `StartUnit`);
 - **the access probes** for §11.1's root services run on a locked
   operating-system thread of the helper that sets its supplementary
@@ -2618,8 +2652,19 @@ scan stays the helper's too):
   judges it with `allow_any`, §11.4, as the member (all its ids, no capabilities, `no_new_privs`, every
   inherited descriptor closed) in a mode that only waits, and exits when
   told or after the bound; its pid and start time are the subject. A
-  member that kills it gives "not checked"; one that controls it can
-  change nothing polkit answers about that pid.
+  member that kills it gives "not checked". **A member that controls it
+  can change what polkit answers about that pid** (0.1.7 said it
+  cannot, which was wrong): it can ask its own service manager to move
+  the process into a cgroup of the member's user manager, and polkitd
+  then no longer finds the pid in no session: if the member has a
+  session, it judges the pid by that display session (§11.4). So the
+  checker confirms, when the child says it is ready and again after the
+  questions, that the child's cgroup path is the checker's own, and
+  discards that child's answers (`checker:nosession`) if it is not; an
+  admin answer from another subject still decides the pass. That
+  compares the path only and doesn't prove which session polkit sees;
+  it is two checks at the ends, not confinement (the details are in the
+  checker's design note, §6).
 
 A probe or subject that dies, stalls past its share of the bound or
 answers otherwise is "not checked".
@@ -2630,9 +2675,9 @@ the helper PR and added there by exactly what is needed, said in that PR
 (§13), and by the checker's design note for anything the request needs
 (§11.4, "Who asks"). What the checker oneshot's unit needs (the bus, and
 the narrowest sandbox that lets it ask polkitd and logind, which still
-leaves the host's `/proc` whole) is said in that note. Until the checker is built, the helper returns
-"not checked" for polkit and refuses every run; the root tests use a stand-in result that
-no release build carries (as vettid-agent#126 is written; not merged).
+leaves the host's `/proc` whole) is said in that note. Until the holds lift (§11.4, "Who asks"), the
+helper refuses every run; the root tests use a stand-in result that no
+release build carries (vettid-agent#126, merged as 7dbf346).
 
 **The elevated commands drop the member's sudo ticket.** `pair`,
 `forget`, `rules-file --write` and the elevated `status` make the member
@@ -2845,8 +2890,9 @@ owner's go:
    - the `/proc` scan with pidfd kills in place of `kill(-1)` (§9 step 2);
    - the checker oneshot's principles: no bus in the helper, a fresh
      check requested at each run start and proxy opening, the run
-     waiting a few seconds for the result made for that request (the
-     wait is the owner's, GC #29775; the per-run request is chosen), the
+     waiting for the result made for that request (the wait is the
+     owner's, GC #29775, its time in the checker's design note §4; the
+     per-run request is chosen), the
      result used only if made for that request, this member and this
      boot, under a policy polkitd has loaded, and refused as "not
      checked" on a timeout; no run refused for being first; its design
