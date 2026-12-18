@@ -10836,7 +10836,9 @@ it. The idle lock ends that.
     kept until the next successful check (fail secure). The idle time is
     read at the opening's start, before each batch's housekeeping and
     each housekeeping round, after a settings change, and from
-    `idleWatch` at most 30 s apart. A request's own gate reads the wall
+    `idleWatch`, whose timer ticks every 30 s and reads when the vault's
+    lock is free (a long batch can delay a reading). A step forward that
+    is undone between two readings is not seen. A request's own gate reads the wall
     clock, not the idle time.
   - *Wall times only.* The kept and compared times are wall times: the
     monotonic part enters only as the difference between two readings.
@@ -10857,16 +10859,18 @@ it. The idle lock ends that.
       enclaves (Nitro Enclaves User Guide, "Considerations").
     - The enclave kernel is built with `HIBERNATION=n` (vettid-vault
       docs/KERNEL.md §4) and without `CONFIG_SUSPEND`.
-    - A parent that pauses stops pinging, and every vault locks within
-      about two minutes (§12.3).
+    - A parent silent for 120 s or more, with no `Ping`, makes every
+      vault lock within the window §12.3 gives.
   - *What the member is shown.* `idle_lock_at` stays
     `owner_check.deadline` + `idle_lock.after_seconds` (or the hour
     after an unlock). It is the threshold, not the exact moment. Until
     the next check, after a forward step the vault has kept, the vault
     may reach it earlier than a correct clock does, by up to the step.
-    After a step back, the vault locks on time by a correct clock, while
-    the enclave's own wall clock still reads before `idle_lock_at` (an
-    app with a correct clock sees the time reached). After a forward
+    After a step back, the vault's retained time keeps running on the
+    monotonic clock, so a step back alone doesn't move when it reaches
+    the threshold. The enclave's own wall clock may then still read
+    before `idle_lock_at` at the lock. When it actually locks still
+    depends on the rest of this section, such as a call in progress. After a forward
     step, an app may see the time still ahead at the lock. After a step
     back of more than `idle_lock.after_seconds`, `owner_check.state` may
     still say "ok" at the lock, with no due or held state first. Both
