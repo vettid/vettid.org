@@ -10813,7 +10813,9 @@ it. The idle lock ends that.
 - **The rule.** A vault locks itself (§12.3, as for an owner request)
   when the time is at or after `owner_check.deadline` +
   `idle_lock.after_seconds` (0.56.1: "at or after", as built; 0.29.0
-  said "later than"). It compares at every request, every
+  said "later than"). It compares at every request (0.100.18, as built: once per
+  batch, in its housekeeping before its messages, not per request; see
+  "The idle lock's time never goes back between checks" below), every
   collect cycle and (0.100.13, as built, vettid/vettid-vault#389) every
   housekeeping round while collects fail or are refused, as for the hold
   (§3.6.3), with the enclave's own clock (§3.6.1). The idle lock also has
@@ -10834,8 +10836,8 @@ it. The idle lock ends that.
   - *A step forward* that a reading sees brings the lock closer, by as
     much as the step takes the wall clock above that time, and that is
     kept until the next successful check (fail secure). The idle time is
-    read at the opening's start, before each batch's housekeeping and
-    each housekeeping round, after a settings change, and from
+    read at the opening's start, in each batch's housekeeping before its
+    messages, in each housekeeping round, after a settings change, and from
     `idleWatch`, whose timer ticks every 30 s and reads when the vault's
     lock is free (a long batch can delay a reading). A step forward that
     is undone between two readings is not seen. A request's own gate reads the wall
@@ -10858,7 +10860,9 @@ it. The idle lock ends that.
       enabled, and stopping or terminating the parent terminates its
       enclaves (Nitro Enclaves User Guide, "Considerations").
     - The enclave kernel is built with `HIBERNATION=n` (vettid-vault
-      docs/KERNEL.md §4) and without `CONFIG_SUSPEND`.
+      docs/KERNEL.md §4) and without `CONFIG_SUSPEND` (AWS's base
+      config, release/kernel/aws/kernel/microvm-kernel-config-aarch64,
+      which the hardening fragment leaves as it is).
     - A parent silent for 120 s or more, with no `Ping`, makes every
       vault lock within the window §12.3 gives.
   - *What the member is shown.* `idle_lock_at` stays
