@@ -65,7 +65,8 @@ The measurements cited are from two machines: Ubuntu 24.04 (polkit 124,
 systemd 255) and Ubuntu 26.04 (polkit 127, systemd 259). The code PR
 (vettid-agent#139) measured the pass's timing on five of the six
 desktops of the runtime note's §13 (§4, as built); its root tests ran on
-Ubuntu 24.04 and 26.04 (and in CI on 26.04), and Debian 12's pid-subject
+Ubuntu 24.04 and 26.04 (and in CI on 26.04, where the seat-session
+test is skipped), and Debian 12's pid-subject
 path passed. Nothing was run on Arch. Every
 measured behavior that this design relies on has a test there (§9), so
 a polkit or systemd release that changes it fails a test rather than a
@@ -353,20 +354,20 @@ against the run's time limit. **The pass's budget is 20 seconds**
 starting the service. Both are limits, not waits: a result is read when
 it arrives.
 
-**The wait is not a guarantee.** The two deadlines are not the same
-clock. The pass's 20 seconds run from the pass's start; the helper's 22
+**The wait is not a guarantee.** The two deadlines start at different
+times (both on `CLOCK_BOOTTIME`). The pass's 20 seconds run from the pass's start; the helper's 22
 run from its own start, taken before it writes the request. A pass that
 ends in 21 seconds can still answer in time, and the helper times out
 only when its own deadline passes
 (`external_checker_linux.go:169-208`). The pass checks its deadline
-once, just before it writes the results (a pass past it publishes only
+for the last time just before it writes the results (a pass past it publishes only
 not checked, `pass_linux.go:251-259`); the loop that then writes each
 result takes its `made` time and writes without comparing to the
-deadline again (`pass_linux.go:456-469`). The setup before the questions
-is not under the budget at all: the bus connection is dialed with no
-bound from it (`busask/bus_linux.go:53-58`; a known follow-up), so a
-pass can overrun its 20 seconds. Then the helper times out and refuses
-as not checked, and the waiting child (25 s) may not outlive the pass.
+deadline again (`pass_linux.go:456-469`). The socket connect to the bus
+has no bound at all (`busask/bus_linux.go:53-58`; a known follow-up),
+so a pass can overrun its 20 seconds. If no valid result arrives by the
+helper's own deadline, the helper times out and refuses as not checked;
+and a pass that overruns may outlast the waiting child (25 s).
 
 The pass's work is:
 - systemd starting the service;
@@ -573,16 +574,18 @@ where `M` is the digest of the times below.
      `checker:polkit_identity`, not `checker:changed`: what failed is
      not an input that changed. If the questions themselves ran out of
      time it says `checker:budget` (§3.2). With matching unreadable
-     readings an existing refusal keeps its code even when time has run
-     out (`pass_linux.go:215-259`).
+     readings a not-checked answer keeps its code even when time has
+     run out; an admin answer past the deadline becomes `checker:late`,
+     as any answer does (`pass_linux.go:215-259`).
 
    Each read of the version in the identity read is bounded to 1 s
    (§4; chosen; not in the spec). A cold activation of polkitd slower
    than that makes that reading unreadable. If the other reading is
    known, the two differ and the pass repeats the questions while time
    remains (and ends as above when it doesn't); if both are unreadable
-   the pass stops with no repeat, and a clear becomes
-   `checker:polkit_identity`. Either way the answer is not a wrong one.
+   and the rest of the two readings match, the pass stops with no
+   repeat, and a clear becomes `checker:polkit_identity` (if a digest
+   differs, it repeats while time remains, as for any difference). Either way the answer is not a wrong one.
 
 **What this delays or refuses:** only a check that begins within 2
 seconds of a change to polkit's inputs, of content or of times (a
@@ -681,8 +684,11 @@ on systemd 255 and 259), then reads each session's `Class` property on
     (`checker:nosession`);
   - it must be equal again after the questions, and the child alive,
     else only that child's answers are discarded and the asker records
-    `checker:nosession`. The other subjects' answers stand. If one of
-    them establishes admin, the result is admin with the grant reasons
+    `checker:nosession`. The other subjects' answers stand. The asker then reads the
+    sessions again: if that fails, its code is the answer, and if they
+    changed, the pass repeats (`ask.go:615-627`). If that recheck
+    succeeds and one of the other subjects establishes admin, the
+    result is admin with the grant reasons
     only, and `nosession` is not in it (`ask.go:605-614, 725-755`);
     otherwise the result is not checked with `checker:nosession`.
   The check compares the cgroup path only, on where the child is and not

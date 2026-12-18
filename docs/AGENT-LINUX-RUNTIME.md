@@ -1964,9 +1964,9 @@ on Linux can start for now, and the release gate (§11.3) holds every
 release. Lifting either hold is a change that needs its own review. The
 texts differ: the connector's "not available in this build" is given
 only for a build hold (`checker:groups_unchecked`,
-`external:policycheck`, `checker:no_bus`); other not-checked codes
-(`checker:timeout`, `checker:folders`, `checker:budget`, and so on) have
-their own texts, and an admin answer is `member_is_admin`. Since the
+`external:policycheck`, `external:polkit`, `checker:no_bus`); other not-checked codes
+(`checker:timeout`, `checker:folders`, `checker:budget`, and so on) get
+the connector's other texts (some share its default retry text), and an admin answer is `member_is_admin`. Since the
 checker's units are not built, a production helper's request meets no
 checker today and sees `checker:timeout` (`checker:timeouts` after
 three in a row), or `checker:folders` if its folders are missing, before
