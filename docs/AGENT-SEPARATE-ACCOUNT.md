@@ -11,9 +11,10 @@ related:
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
   - 0.1.17: 2026-12-18, erratum (the owner's a, GC #30126): §2, the
-    WayKey key file is deleted at a run's end, not overwritten (the
+    ssh key file stays deleted, not overwritten, at a run's end (the
     service has no write on it, and OpenSSH refuses a key whose list
-    grants the service); the overwrite waits on the binding field.
+    grants the service); how to overwrite it is decided once the
+    binding field owed to VAULT-MESSAGING exists.
   - 0.1.16: 2026-12-17, version cites only, with AGENT-LINUX-RUNTIME 0.1.6
     and AGENT-PLAN 0.1.38: the related list names them; nothing else
     changes.
@@ -297,11 +298,7 @@ changelog:
     closed to the program right after the launcher-gone check; at
     every end the job is terminated, confirmed empty and closed, then
     `key/` is emptied without following a link and the delete
-    confirmed (0.1.17: the key file is deleted, not overwritten, unlike
-    the secret file: the service holds no write on it, and an entry for
-    the service in its list would make OpenSSH refuse the key; how to
-    overwrite it is decided when the binding field below exists, the
-    owner's a, GC #30126); the start pass and the elevated repair remove leftovers
+    confirmed; the start pass and the elevated repair remove leftovers
     the same way. `ssh -i` works with such a key (measured with a
     probe program writing it; the launcher's write is design). An
     earlier logon of the runner can read it from the launcher's
@@ -1084,7 +1081,11 @@ in this mode.
       the same way: it runs elevated, so following a link there would
       reach anything on the machine, and it never does. The
       key is **deleted, not overwritten**: its bytes may stay on the
-      disk's free space (said plainly). **A blocked delete:** a handle
+      disk's free space (said plainly). (0.1.17, the owner's a, GC
+      #30126.) This stays so for now: the service holds no write on the
+      key file, and an entry for the service in its list would make
+      OpenSSH refuse the key (measured, above). How to overwrite it is
+      decided once the binding field owed to VAULT-MESSAGING exists. **A blocked delete:** a handle
       held by a process outside the job (an earlier logon's process, a
       scanner) can keep the file; the slot then stays out of use until
       the delete succeeds or the elevated repair removes it, and the

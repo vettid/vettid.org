@@ -5,12 +5,17 @@ version: 0.1.39
 date: 2026-12-18
 changelog:
   - 0.1.39: 2026-12-18, erratum (the lead's, as vettid-agent#135 and
-    #137 built). §4.9, on Windows: a run's limit counts from the program's
-    resume, not from the run's setup, and a `stdin` write still blocked
-    at the limit is cut and the run answered `run_failed`, not
-    `timed_out`; on every platform: the secret file's overwrite is best
-    effort (SSDs, copy-on-write file systems, snapshots and backups may
-    keep earlier copies), as AGENT-LINUX-RUNTIME already says.
+    #137 built; the `run_failed` answer is the lead's ruling, GC
+    #30131). §4.9, on Windows: a run's limit counts from the program's
+    resume, not from the run's setup; a `stdin` write still blocked at
+    the limit, or at a service stop, is cut and the run answered
+    `run_failed`, not `timed_out` (delivery of the value is never
+    confirmed); the secret file's overwrite and the run folders'
+    cleanup are attempts, and a slot whose cleanup fails stays out of
+    use. On every platform: the secret file's overwrite is best effort
+    (SSDs, copy-on-write file systems, snapshots, backups and the file
+    system's log may keep earlier copies), as this plan already says of
+    the TPM state file (§4.2).
   - 0.1.38: 2026-12-17, erratum with AGENT-LINUX-RUNTIME 0.1.6. A5.6:
     the uninstaller on Linux takes the lock, stops the service, ends the
     runners' processes, sweeps, then runs the elevated `forget`'s steps,
@@ -2183,8 +2188,8 @@ allowed ways, so the agent can choose again.
   or `TEMP` and `TMP`), `work/` (the default `cwd`) and `secret/` (for
   the `file` secret), and on macOS `bin/` (above). When the run ends,
   the secret file is overwritten (best effort, 0.1.39: on an SSD, a
-  copy-on-write file system, or with snapshots, backups or the page
-  file, earlier copies may remain; the file's access list and the
+  copy-on-write file system, or with snapshots, backups or the file
+  system's log, earlier copies may remain; the file's access list and the
   delete at every end are what protect the value) and the whole of
   `run/<id>/` removed.
   (0.1.16, AG14) In the separate-account mode it is unreadable by the
@@ -2234,22 +2239,29 @@ allowed ways, so the agent can choose again.
 - **The secret** reaches the process one way, as `how` says: `env`, in
   the variable `name`; `stdin`, written to its standard input, which is
   then closed (otherwise standard input is the null device; 0.1.39, on
-  Windows, as vettid-agent#135 built: the write ends at the run's limit,
-  and a program that has not read the whole value by then is ended and
-  answered `run_failed`, not `timed_out`, since it never received its
-  input); `file`, in
+  Windows, as vettid-agent#135 built, the lead's ruling, GC #30131: the
+  write shares the run's limit; a write still blocked at the limit,
+  or when the service stops, is cut, the job ended and the run
+  answered `run_failed`, not `timed_out`. Whether the program read the
+  value is never confirmed: a value that fits the pipe's buffer is
+  written at once, and such a run ends as any other); `file`, in
   a file in a new directory under `run/` (directory 0700, file 0600; on
   Windows the owner-only DACL of A1.1), whose path is in the variable
   `name` and replaces each argument that is exactly `{secret_file}`.
   The file is the run's `secret/` (above). The file is overwritten (best
-  effort, as above) and deleted when the process ends; `run/` is emptied at every start, so a
-  crash leaves nothing past the next one.
+  effort, as above) and deleted when the process ends, and `run/` is
+  emptied at every start, so a crash leaves nothing past the next one
+  that succeeds. (0.1.39, on Windows, as vettid-agent#137 builds.) Both
+  are attempts: a failed overwrite still deletes the file and is
+  reported, and a slot whose cleanup fails stays out of use until a
+  later cleanup succeeds (AGENT-SEPARATE-ACCOUNT §2).
 - **The process.** Its own process group (POSIX `setsid`) or a Windows
   job object that kills its processes when closed; no terminal.
   `timeout_seconds` 1–600, default 60 (0.1.39, on Windows: counted from
-  the program's resume, so the run's setup does not count); at the limit the whole group gets
-  SIGTERM, then SIGKILL after 5 s (Windows: the job is ended), and
-  `timed_out` is true. At most 2 runs at once per connector: a third
+  the program's resume, so the run's setup does not count); at the
+  limit the whole group gets SIGTERM, then SIGKILL after 5 s (Windows:
+  the job is ended), and `timed_out` is true (on Windows, except a run
+  whose `stdin` write was still blocked: `run_failed`, above). At most 2 runs at once per connector: a third
   is answered `rate_limited_local` with the "Two programs running"
   text of §11, and the connector reserves the slot before it sends
   `item.run`, so a value never arrives for a run that cannot start (the
