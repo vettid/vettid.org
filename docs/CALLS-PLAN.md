@@ -1,8 +1,8 @@
 ---
 title: CALLS-PLAN
 status: approved by the owner 2026-10-11 (D1–D11 as recommended; D1 with the owner's position of §3.1) and 2026-10-12 (§13, D12–D26 as recommended; D23 as (c))
-version: 0.1.19
-date: 2026-12-15
+version: 0.1.20
+date: 2026-12-18
 owner: Al Liebl (Mesmer)
 related:
   - STAGING-DEVELOPMENT-PLAN.md (0.1.2) §2 rules, §2.4 promotion, §5 phase 2
@@ -207,6 +207,11 @@ changelog:
     25 s), and during a relay outage the first housekeeping after `exp`.
     V2's "at least every 25 s" is marked as the original assumption. No
     decision changes
+  - 0.1.20 (2026-12-18): erratum with ANDROID-PLAN 0.1.155. §12.5: on
+    Android the ringing notification shows no name while the app lock
+    would show on opening VettID (the owner's rule of 2026-11-02 for
+    every notification; the ongoing call notice keeps the name); to be
+    built in vettid/vettid-android#519. No decision changes
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -874,6 +879,12 @@ went from 31.3 to 51.0 MB and the `foss` release from 30.7 to 50.3 MB.
   notification content sees the name there (the notification is
   `VISIBILITY_PRIVATE`). When the member's notifications hide names,
   Android's call notification shows no name at all, in either version.
+  (0.1.20.) Nor does the ringing notification while VettID's app lock
+  would show on opening the app (ANDROID-PLAN 0.1.155, D6 and
+  Notification modes 8: the owner's rule of 2026-11-02 that no
+  notification shows a name under the app lock's cover; the ongoing
+  call notice is that rule's one exception; to be built in
+  vettid/vettid-android#519).
   Names are bidi-isolated wherever they are shown.
 - **The app cannot read a feature list, because there is none.**
   VAULT-MESSAGING §11.10.8 ("No list in the protocol"): no message
