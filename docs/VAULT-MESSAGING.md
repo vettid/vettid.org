@@ -10833,9 +10833,11 @@ it. The idle lock ends that.
     own clocks.
   - *A step forward* that a reading sees brings the lock closer, by as
     much as the step takes the wall clock above that time, and that is
-    kept until the next successful check (fail secure). Readings come at
-    each request, collect cycle and housekeeping round, and from
-    `idleWatch` at most 30 s apart.
+    kept until the next successful check (fail secure). The idle time is
+    read at the opening's start, before each batch's housekeeping and
+    each housekeeping round, after a settings change, and from
+    `idleWatch` at most 30 s apart. A request's own gate reads the wall
+    clock, not the idle time.
   - *Wall times only.* The kept and compared times are wall times: the
     monotonic part enters only as the difference between two readings.
   - *At a successful check,* and at each operation §3.6.1 counts as
@@ -10854,19 +10856,22 @@ it. The idle lock ends that.
       enabled, and stopping or terminating the parent terminates its
       enclaves (Nitro Enclaves User Guide, "Considerations").
     - The enclave kernel is built with `HIBERNATION=n` (vettid-vault
-      docs/KERNEL.md §4).
-    - A parent that pauses stops pinging, and the vault then locks
-      after 120 s (§12.3).
+      docs/KERNEL.md §4) and without `CONFIG_SUSPEND`.
+    - A parent that pauses stops pinging, and every vault locks within
+      about two minutes (§12.3).
   - *What the member is shown.* `idle_lock_at` stays
     `owner_check.deadline` + `idle_lock.after_seconds` (or the hour
     after an unlock). It is the threshold, not the exact moment. Until
     the next check, after a forward step the vault has kept, the vault
     may reach it earlier than a correct clock does, by up to the step.
     After a step back, the vault locks on time by a correct clock, while
-    the enclave's own wall clock still reads before `idle_lock_at`. In
-    both cases `vault.status` may show the time still ahead at the
-    lock. That is fail secure; the `vault.locking{reason: "idle"}`
-    notice still says why.
+    the enclave's own wall clock still reads before `idle_lock_at` (an
+    app with a correct clock sees the time reached). After a forward
+    step, an app may see the time still ahead at the lock. After a step
+    back of more than `idle_lock.after_seconds`, `owner_check.state` may
+    still say "ok" at the lock, with no due or held state first. Both
+    are fail secure; the `vault.locking{reason: "idle"}` notice still
+    says why.
 - **The setting** `idle_lock.after_seconds` (§10.8) is 3,600–2,592,000
   seconds (1 hour to 30 days), default **604,800 (7 days)**. Any other
   value is `bad_request`. There is no value for "never".
