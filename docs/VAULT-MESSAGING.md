@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.17
-date: 2026-12-17
+version: 0.100.18
+date: 2026-12-18
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,15 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.18: erratum, 2026-12-18, from what vettid/vettid-vault#411
+    built, merged on the owner's go (GC #30291); no new rule. §3.6.8:
+    the idle lock's time never goes back within an opening (the wall
+    clock, but never earlier than its last time plus the monotonic time
+    since), so a wall clock stepped back, slowed or stopped does not
+    defer it; a step forward is kept until the next check; a check sets
+    it again from the new deadline's clock and ends the hour after an
+    unlock; it is per opening and in memory only; `idle_lock_at` can be
+    ahead of the lock by a kept step until the next check.
   - 0.100.17: erratum, 2026-12-17, from what vettid/vettid-vault#408
     built, merged on the owner's go (GC #29759); no new rule. §12.2:
     `Session.Collected` counts a poll only if the mailbox it polled is
@@ -10807,6 +10816,38 @@ it. The idle lock ends that.
   housekeeping round while collects fail or are refused, as for the hold
   (§3.6.3), with the enclave's own clock (§3.6.1). The idle lock also has
   its own timer (`idleWatch`), which does not wait for the collect loop.
+- **The idle lock's time never goes back** (0.100.18, as built,
+  vettid/vettid-vault#411). The time the rule compares is the
+  enclave's wall clock, but never earlier than the last such time plus
+  the monotonic time since it was read. A monotonic clock is one that a
+  step of the wall clock does not move: the vault uses Go's reading of
+  Linux's `CLOCK_MONOTONIC`.
+  - *A wall clock stepped back, slowed or stopped* does not defer the
+    idle lock.
+  - *A step forward* brings it closer and is kept until the next
+    successful check (fail secure).
+  - *Wall times only.* The kept and compared times are wall times: the
+    monotonic part enters only as the difference between two readings.
+  - *At a successful check,* and at each operation §3.6.1 counts as
+    one, the idle lock's time is set again from the clock the new
+    deadline is set on. A check after a step either way therefore
+    gives the whole interval and idle time. The check also ends the
+    hour after an unlock (below), even if that unlock read a clock
+    since corrected.
+  - *Each opening starts its own time* from its first reading. It is
+    held in memory only; the stored deadline and setting are unchanged.
+    A vault restarted counts from its unlock as before, and a step
+    back made while the vault was not running is not seen. Time a host
+    spends suspended is not counted by the monotonic clock. On Nitro
+    that changes nothing: an enclave's parent can't hibernate, and
+    stopping it ends the enclave, so the next opening needs the PIN.
+  - *What the member is shown.* `idle_lock_at` stays
+    `owner_check.deadline` + `idle_lock.after_seconds` (or the hour
+    after an unlock). Until the next check, after a step the vault has
+    kept, the vault reaches that time earlier than a correct clock
+    does, by the step. The vault may then idle-lock while `vault.status`
+    still says the time is ahead. That is fail secure; the
+    `vault.locking{reason: "idle"}` notice still says why.
 - **The setting** `idle_lock.after_seconds` (§10.8) is 3,600–2,592,000
   seconds (1 hour to 30 days), default **604,800 (7 days)**. Any other
   value is `bad_request`. There is no value for "never".
