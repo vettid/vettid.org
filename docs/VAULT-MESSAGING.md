@@ -32,13 +32,15 @@ related:
 changelog:
   - 0.100.18: erratum, 2026-12-18, from what vettid/vettid-vault#411
     built, merged on the owner's go (GC #30291); no new rule. §3.6.8:
-    the idle lock's time never goes back within an opening (the wall
+    the idle lock's time never goes back between checks (the wall
     clock, but never earlier than its last time plus the monotonic time
-    since), so a wall clock stepped back, slowed or stopped does not
-    defer it; a step forward is kept until the next check; a check sets
-    it again from the new deadline's clock and ends the hour after an
-    unlock; it is per opening and in memory only; `idle_lock_at` can be
-    ahead of the lock by a kept step until the next check.
+    since), so a wall clock stepped back, or held back or stopped by
+    steps, does not defer it (a clock source that runs slow slows the
+    monotonic clock too, and defers it); a step forward a reading sees
+    is kept until the next check; a check sets it again from the new
+    deadline's clock and ends the hour after an unlock; it is per
+    opening and in memory only. §10.2: `idle_lock_at` is the rule's
+    threshold, which the vault may reach early by up to a kept step.
   - 0.100.17: erratum, 2026-12-17, from what vettid/vettid-vault#408
     built, merged on the owner's go (GC #29759); no new rule. §12.2:
     `Session.Collected` counts a poll only if the mailbox it polled is
@@ -10816,16 +10818,24 @@ it. The idle lock ends that.
   housekeeping round while collects fail or are refused, as for the hold
   (§3.6.3), with the enclave's own clock (§3.6.1). The idle lock also has
   its own timer (`idleWatch`), which does not wait for the collect loop.
-- **The idle lock's time never goes back** (0.100.18, as built,
+- **The idle lock's time never goes back between checks** (0.100.18, as built,
   vettid/vettid-vault#411). The time the rule compares is the
   enclave's wall clock, but never earlier than the last such time plus
   the monotonic time since it was read. A monotonic clock is one that a
   step of the wall clock does not move: the vault uses Go's reading of
   Linux's `CLOCK_MONOTONIC`.
-  - *A wall clock stepped back, slowed or stopped* does not defer the
-    idle lock.
-  - *A step forward* brings it closer and is kept until the next
-    successful check (fail secure).
+  - *A wall clock stepped back, or held back or stopped by steps,* does
+    not defer the idle lock: its time advances at least as the
+    monotonic clock does. A clock source that itself runs slow or stops
+    (a rate adjustment such as `adjtime` or NTP slewing, or the
+    hypervisor's clock) slows the monotonic clock too. It defers the
+    idle lock as it does the deadline, and the vault can't tell from its
+    own clocks.
+  - *A step forward* that a reading sees brings the lock closer, by as
+    much as the step takes the wall clock above that time, and that is
+    kept until the next successful check (fail secure). Readings come at
+    each request, collect cycle and housekeeping round, and from
+    `idleWatch` at most 30 s apart.
   - *Wall times only.* The kept and compared times are wall times: the
     monotonic part enters only as the difference between two readings.
   - *At a successful check,* and at each operation §3.6.1 counts as
@@ -10837,17 +10847,26 @@ it. The idle lock ends that.
   - *Each opening starts its own time* from its first reading. It is
     held in memory only; the stored deadline and setting are unchanged.
     A vault restarted counts from its unlock as before, and a step
-    back made while the vault was not running is not seen. Time a host
-    spends suspended is not counted by the monotonic clock. On Nitro
-    that changes nothing: an enclave's parent can't hibernate, and
-    stopping it ends the enclave, so the next opening needs the PIN.
+    back made while the vault was not running is not seen. Time the
+    enclave's kernel spends suspended is not counted by the monotonic
+    clock. On Nitro this changes nothing:
+    - AWS doesn't allow hibernation on an instance with enclaves
+      enabled, and stopping or terminating the parent terminates its
+      enclaves (Nitro Enclaves User Guide, "Considerations").
+    - The enclave kernel is built with `HIBERNATION=n` (vettid-vault
+      docs/KERNEL.md §4).
+    - A parent that pauses stops pinging, and the vault then locks
+      after 120 s (§12.3).
   - *What the member is shown.* `idle_lock_at` stays
     `owner_check.deadline` + `idle_lock.after_seconds` (or the hour
-    after an unlock). Until the next check, after a step the vault has
-    kept, the vault reaches that time earlier than a correct clock
-    does, by the step. The vault may then idle-lock while `vault.status`
-    still says the time is ahead. That is fail secure; the
-    `vault.locking{reason: "idle"}` notice still says why.
+    after an unlock). It is the threshold, not the exact moment. Until
+    the next check, after a forward step the vault has kept, the vault
+    may reach it earlier than a correct clock does, by up to the step.
+    After a step back, the vault locks on time by a correct clock, while
+    the enclave's own wall clock still reads before `idle_lock_at`. In
+    both cases `vault.status` may show the time still ahead at the
+    lock. That is fail secure; the `vault.locking{reason: "idle"}`
+    notice still says why.
 - **The setting** `idle_lock.after_seconds` (§10.8) is 3,600–2,592,000
   seconds (1 hour to 30 days), default **604,800 (7 days)**. Any other
   value is `bad_request`. There is no value for "never".
@@ -16013,7 +16032,7 @@ an answer to an unknown or expired id is dropped.
 |---|---|---|
 | `vault.enrolled` | — | §11.3 |
 | `vault.enroll.confirm` (app) | `{}` | `{}` |
-| `vault.status` (app, desktop, agent) | `{}` | `{vault_id, state_seq, header_seq, provisional, devices, connections, owner_check}`; 0.29.0, release L: also `unlock_id` (to the app and desktops, not to agents or a recovering app) and, inside `owner_check` for the app and desktops, `idle_lock_at` (RFC 3339: when the vault will lock itself if no check is passed, §3.6.8; absent for a vault without a credential); `owner_check` (0.13.0) is `{state: "ok" \| "due" \| "held", deadline, interval_seconds, failures, hold, hold_off_until?, waiting?}` to apps and desktops and `{state}` to agents (§3.6, §3.6.7). `waiting` (0.19.0) is `{messages, requests, calls, other}`, the counts of `vault.held` since the deadline (§3.6.3), present while the state is `due` or `held` for a device that receives `vault.held` (the app; desktops with an access session while `held`) and absent otherwise. (0.32.0, release A) To the app and desktops also `attachments: {count, bytes, max_count, max_bytes}`: the stored attachments, their bytes counted as for `attachment_storage`, and the two bounds (§10.5.1). A recovering app (§11.11.5) gets only `{vault_id, state_seq, header_seq}` (0.16.0): nothing about the vault's devices, connections or owner check before it has proved the credential password. (0.33.0, release R) To the app also `recovery: {state, attempts, present_recorded_at, counter}`, to desktops `recovery: {state}` (§11.14.11). (0.41.0) To desktops and agents also `session: {session_id, expires_at} \| null`: the calling device's own current access session, never another device's (§6.8). (0.43.0, approved by the owner 2026-10-18) To the app and desktops also `time_scale`, the release constant of §11.10.8 (1 in production). (0.84.0; owner decision a, 2026-11-05, §3.4 "What the member sees") To the app also `relay: "refused"` while a pending relay key is in the refused state (§3.4), absent otherwise (0.85.4) To the app also `relay_waiting: {connections: [id], devices: [id]}`: those a relay-key rotation waits for (§3.4.1 "The gate"), absent when none; a change sends `sync.event{kind: "relay.waiting"}` |
+| `vault.status` (app, desktop, agent) | `{}` | `{vault_id, state_seq, header_seq, provisional, devices, connections, owner_check}`; 0.29.0, release L: also `unlock_id` (to the app and desktops, not to agents or a recovering app) and, inside `owner_check` for the app and desktops, `idle_lock_at` (RFC 3339: when the vault will lock itself if no check is passed, §3.6.8; as built (0.100.18) it is the threshold of the rule, which after a wall-clock step the vault can reach before a correct clock does, §3.6.8 "The idle lock's time never goes back between checks"; absent for a vault without a credential); `owner_check` (0.13.0) is `{state: "ok" \| "due" \| "held", deadline, interval_seconds, failures, hold, hold_off_until?, waiting?}` to apps and desktops and `{state}` to agents (§3.6, §3.6.7). `waiting` (0.19.0) is `{messages, requests, calls, other}`, the counts of `vault.held` since the deadline (§3.6.3), present while the state is `due` or `held` for a device that receives `vault.held` (the app; desktops with an access session while `held`) and absent otherwise. (0.32.0, release A) To the app and desktops also `attachments: {count, bytes, max_count, max_bytes}`: the stored attachments, their bytes counted as for `attachment_storage`, and the two bounds (§10.5.1). A recovering app (§11.11.5) gets only `{vault_id, state_seq, header_seq}` (0.16.0): nothing about the vault's devices, connections or owner check before it has proved the credential password. (0.33.0, release R) To the app also `recovery: {state, attempts, present_recorded_at, counter}`, to desktops `recovery: {state}` (§11.14.11). (0.41.0) To desktops and agents also `session: {session_id, expires_at} \| null`: the calling device's own current access session, never another device's (§6.8). (0.43.0, approved by the owner 2026-10-18) To the app and desktops also `time_scale`, the release constant of §11.10.8 (1 in production). (0.84.0; owner decision a, 2026-11-05, §3.4 "What the member sees") To the app also `relay: "refused"` while a pending relay key is in the refused state (§3.4), absent otherwise (0.85.4) To the app also `relay_waiting: {connections: [id], devices: [id]}`: those a relay-key rotation waits for (§3.4.1 "The gate"), absent when none; a change sends `sync.event{kind: "relay.waiting"}` |
 | `vault.owner-check` (app: the holder) | `{credential, utk_id, sealed{pin, password, hold?, hold_off_until?}}` | `{credential, version, utks, deadline, interval_seconds, hold, hold_off_until?}` (§3.6.1, §3.6.7); (0.33.0, release R) also `recovery: {state, present_recorded}` (§11.14.5); `bad_pin`, `bad_password`, `backoff` (body `{retry_after}`, §10.1), `utk_invalid`, `stale_credential`, `credential_frozen`, `rotation_required`, `forbidden` (not the holder), `bad_request` (a PIN that is not 6–32 digits) |
 | `vault.held` (V→D, to the app and desktops in an access session) | — | `{deadline, waiting: {messages, requests, calls, other}}` (§3.6.3); 0.29.0, release L: also `idle_lock_at` (§3.6.8) |
 | `vault.lock` (app, desktop) | `{}`; 0.29.0, release L: `{unlock_id}` ("Locks", below) | `{}`; then `vault.locking`. 0.29.0, release L: `stale_lock` when `unlock_id` does not name the current unlock (nothing is done); `bad_request` when it is not 32 lowercase hex characters |
