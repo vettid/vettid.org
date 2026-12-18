@@ -365,8 +365,10 @@ not checked, `pass_linux.go:251-259`); the loop that then writes each
 result takes its `made` time and writes without comparing to the
 deadline again (`pass_linux.go:456-469`). The socket connect to the bus
 has no bound at all (`busask/bus_linux.go:53-58`; a known follow-up),
-so a pass can overrun its 20 seconds. If no valid result arrives by the
-helper's own deadline, the helper times out and refuses as not checked;
+so a pass can overrun its 20 seconds. If the helper is still waiting when
+its own deadline passes, it refuses with `checker:timeout` (or
+`checker:timeouts`; a result that arrives in time but is invalid is
+refused at once as `checker:bad_result`);
 and a pass that overruns may outlast the waiting child (25 s).
 
 The pass's work is:
@@ -575,8 +577,8 @@ where `M` is the digest of the times below.
      not an input that changed. If the questions themselves ran out of
      time it says `checker:budget` (§3.2). With matching unreadable
      readings a not-checked answer keeps its code even when time has
-     run out; an admin answer past the deadline becomes `checker:late`,
-     as any answer does (`pass_linux.go:215-259`).
+     run out; an admin answer past the deadline becomes `checker:late`
+     (`pass_linux.go:215-259`).
 
    Each read of the version in the identity read is bounded to 1 s
    (§4; chosen; not in the spec). A cold activation of polkitd slower
@@ -686,7 +688,8 @@ on systemd 255 and 259), then reads each session's `Class` property on
     else only that child's answers are discarded and the asker records
     `checker:nosession`. The other subjects' answers stand. The asker then reads the
     sessions again: if that fails, its code is the answer, and if they
-    changed, the pass repeats (`ask.go:615-627`). If that recheck
+    changed, the asker asks again, up to three attempts in all and then
+    `checker:logind_changed` (`ask.go:357-366, 615-627`). If that recheck
     succeeds and one of the other subjects establishes admin, the
     result is admin with the grant reasons
     only, and `nosession` is not in it (`ask.go:605-614, 725-755`);
