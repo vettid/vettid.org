@@ -7,9 +7,9 @@ owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
   - AGENT-LINUX-CHECKER.md (0.1.1), the checker oneshot's design note (§11.4)
-  - AGENT-SEPARATE-ACCOUNT.md (0.1.16) §2, §3, §4, §5, §6, §8
+  - AGENT-SEPARATE-ACCOUNT.md (0.1.17) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.39) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
-  - VAULT-MESSAGING.md (0.100.16) §10.11 "Files handed in and out"
+  - VAULT-MESSAGING.md (0.100.18) §10.11 "Files handed in and out"
 changelog:
   - 0.1.8: 2026-12-18, erratum (as vettid/vettid-agent#139 built it, merged
     as 80ff9dd), beside AGENT-LINUX-CHECKER 0.1.1, which has the figures
@@ -25,7 +25,7 @@ changelog:
     note's §4 (the owner's own words, GC #29775, are quoted as they
     were). **The checker never answers clear yet** (the pass's
     `checker:groups_unchecked`, the helper's `external:policycheck`), so
-    every production run is refused for now; the status lines now say what
+    no production run can start for now; the status lines now say what
     is built (C1 #136, C2 #139; part 3b #126 merged as 7dbf346).
   - 0.1.7: 2026-12-18, erratum (card GC #15760, the lead's call a, GC
     #29873), beside AGENT-LINUX-CHECKER 0.1.0, which is the checker's
@@ -43,7 +43,7 @@ changelog:
     hides it again. Hiding `/run/systemd/private` through its folder
     instead isn't possible, since `/run/systemd` holds what runs need.
     §2: the policy-check unit gets what AGENT-LINUX-CHECKER §3.6 adds,
-    and the checker's row names that note. §11.4: "Owed, not built"
+    and the checker's row names that note. §11.4: "Owed, not built" (since 0.1.8 "Set in the checker's design note")
     points at it.
   - 0.1.6: 2026-12-17, erratum (what was decided and built in the A5.6
     parts since 0.1.5, vettid/vettid-agent#121, #123 and #125, and the
@@ -1939,7 +1939,7 @@ in the checker's design note):
   (§2), opened with `O_NOFOLLOW` and `fstat`ed (a regular file, root's,
   one link).
 
-**Owed, not built.** The checker's files, unit names (which keep §2's
+**Set in the checker's design note.** The checker's files, unit names (which keep §2's
 separate prefixes, so no pairing's name can make one), the request
 mechanism and its id (for the policy-check oneshot's requests too, and
 that no runner can write or pre-create one), the folder it uses and its
@@ -1959,10 +1959,18 @@ policy-check oneshot) and the checker's units.
 into not checked with `checker:groups_unchecked` until the held-groups
 scan (§11.5) lands in it, and the helper turns a clear into
 `external:policycheck` until the `admin.json` half lands (AGENT-LINUX-
-CHECKER §3.2; an admin answer stays admin). So every production run on
-Linux is refused for now, with the connector's "not available in this
-build" text, and the release gate (§11.3) holds every release. Lifting
-either hold is a change that needs its own review.
+CHECKER §3.2; an admin answer stays admin). So no production run
+on Linux can start for now, and the release gate (§11.3) holds every
+release. Lifting either hold is a change that needs its own review. The
+texts differ: the connector's "not available in this build" is given
+only for a build hold (`checker:groups_unchecked`,
+`external:policycheck`, `checker:no_bus`); other not-checked codes
+(`checker:timeout`, `checker:folders`, `checker:budget`, and so on) have
+their own texts, and an admin answer is `member_is_admin`. Since the
+checker's units are not built, a production helper's request meets no
+checker today and sees `checker:timeout` (`checker:timeouts` after
+three in a row), or `checker:folders` if its folders are missing, before
+it can see the hold.
 
 **The subjects** (chosen), so that whichever way the member signs in is
 covered. Each is a process (`unix-process`), never a `unix-session`

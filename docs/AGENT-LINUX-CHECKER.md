@@ -1,6 +1,6 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Owed, not built") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd). Not built: the hidden-path identity check (C3), the held-groups scan, the policy-check oneshot's `admin.json` half, the units and `tmpfiles.d`. The checker never answers clear yet (§3.2).
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd). Not built: the hidden-path identity check (C3), the held-groups scan, the policy-check oneshot's `admin.json` half, the units and `tmpfiles.d`. The checker never answers clear yet (§3.2).
 version: 0.1.1
 date: 2026-12-18
 owner: Al Liebl (Mesmer)
@@ -45,7 +45,7 @@ each run start and each proxy opening the helper requests a check and
 refuses as "not checked" (the owner's decision, GC #29775). The runtime
 note fixes those principles and leaves the rest to this note:
 
-| Owed (§11.4 "Owed, not built", §11.5) | Here |
+| Owed (§11.4 "Set in the checker's design note", §11.5) | Here |
 |---|---|
 | the checker's unit names and files | §2 |
 | its folder, and its creation after a boot | §2 |
@@ -63,8 +63,10 @@ the spec) unless it cites the runtime note.
 
 The measurements cited are from two machines: Ubuntu 24.04 (polkit 124,
 systemd 255) and Ubuntu 26.04 (polkit 127, systemd 259). The code PR
-repeated them on five of the six desktops of the runtime note's §13
-(§4, as built); Arch is not measured. Every
+(vettid-agent#139) measured the pass's timing on five of the six
+desktops of the runtime note's §13 (§4, as built); its root tests ran on
+Ubuntu 24.04 and 26.04 (and in CI on 26.04), and Debian 12's pid-subject
+path passed. Nothing was run on Arch. Every
 measured behavior that this design relies on has a test there (§9), so
 a polkit or systemd release that changes it fails a test rather than a
 member.
@@ -351,13 +353,20 @@ against the run's time limit. **The pass's budget is 20 seconds**
 starting the service. Both are limits, not waits: a result is read when
 it arrives.
 
-**The wait is not a guarantee.** The budget governs which results a pass
-may publish (it publishes only not checked once past it). But the setup
-before the questions is not under it: the bus connection is dialed with
-no bound from the budget (`busask/bus_linux.go:53-58`; a known
-follow-up), so a pass can overrun its 20 seconds. Then the helper times
-out and refuses as not checked, and the waiting child (25 s) may not
-outlive the pass.
+**The wait is not a guarantee.** The two deadlines are not the same
+clock. The pass's 20 seconds run from the pass's start; the helper's 22
+run from its own start, taken before it writes the request. A pass that
+ends in 21 seconds can still answer in time, and the helper times out
+only when its own deadline passes
+(`external_checker_linux.go:169-208`). The pass checks its deadline
+once, just before it writes the results (a pass past it publishes only
+not checked, `pass_linux.go:251-259`); the loop that then writes each
+result takes its `made` time and writes without comparing to the
+deadline again (`pass_linux.go:456-469`). The setup before the questions
+is not under the budget at all: the bus connection is dialed with no
+bound from it (`busask/bus_linux.go:53-58`; a known follow-up), so a
+pass can overrun its 20 seconds. Then the helper times out and refuses
+as not checked, and the waiting child (25 s) may not outlive the pass.
 
 The pass's work is:
 - systemd starting the service;
@@ -559,14 +568,21 @@ where `M` is the digest of the times below.
      `checker:polkit_identity`, and an admin answer or a not-checked
      answer that already stands is kept (an admin answer says more than
      was asked);
-   - a pass whose time ends with an identity unreadable on either side
-     says `checker:polkit_identity`, not `checker:changed`: what failed
-     is not an input that changed. If the questions themselves ran out
-     of time it says `checker:budget` (§3.2).
+   - when the second reading differs or couldn't be taken and the
+     pass's time has ended, an identity unreadable on either side gives
+     `checker:polkit_identity`, not `checker:changed`: what failed is
+     not an input that changed. If the questions themselves ran out of
+     time it says `checker:budget` (§3.2). With matching unreadable
+     readings an existing refusal keeps its code even when time has run
+     out (`pass_linux.go:215-259`).
 
    Each read of the version in the identity read is bounded to 1 s
    (§4; chosen; not in the spec). A cold activation of polkitd slower
-   than that costs one repeat of the questions, not a wrong answer.
+   than that makes that reading unreadable. If the other reading is
+   known, the two differ and the pass repeats the questions while time
+   remains (and ends as above when it doesn't); if both are unreadable
+   the pass stops with no repeat, and a clear becomes
+   `checker:polkit_identity`. Either way the answer is not a wrong one.
 
 **What this delays or refuses:** only a check that begins within 2
 seconds of a change to polkit's inputs, of content or of times (a
@@ -627,10 +643,11 @@ on systemd 255 and 259), then reads each session's `Class` property on
   none, the checker asks polkit about the no-session subject only, and
   a clear answer is the asker's clear answer** (runtime note §11.4).
   This build holds it: the pass turns any clear into not checked
-  (`checker:groups_unchecked`, `pass_linux.go:264`), and the helper
-  turns what is left into `external:policycheck`
-  (`external_checker_linux.go:107-114`). It becomes a clear result
-  once the holds are lifted (§3.2).
+  (`checker:groups_unchecked`, `pass_linux.go:264`), and the result
+  keeps that code at the helper. The helper adds `external:policycheck`
+  only to a result with no admin and no not-checked code
+  (`external_checker_linux.go:107-114`), which the pass's held result
+  is not. It becomes a clear result once the holds are lifted (§3.2).
 - **A session that ends** between `ListSessions` and its `Class` read
   (`NoSuchSession`) makes the checker read the sessions again, within
   the budget.
@@ -663,9 +680,11 @@ on systemd 255 and 259), then reads each session's `Class` property on
     else the child is killed and the subject not made
     (`checker:nosession`);
   - it must be equal again after the questions, and the child alive,
-    else only that child's answers are discarded and the pass says
-    `checker:nosession`. The other subjects' answers stand, and an admin
-    answer from one of them still decides the pass.
+    else only that child's answers are discarded and the asker records
+    `checker:nosession`. The other subjects' answers stand. If one of
+    them establishes admin, the result is admin with the grant reasons
+    only, and `nosession` is not in it (`ask.go:605-614, 725-755`);
+    otherwise the result is not checked with `checker:nosession`.
   The check compares the cgroup path only, on where the child is and not
   how it got there. It doesn't prove which login session polkit sees.
   **These are two checks at the ends, not continuous confinement.** A
