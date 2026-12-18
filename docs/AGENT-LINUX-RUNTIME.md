@@ -828,12 +828,15 @@ else.
     device and inode of the empty nodes and checks that every hidden
     path that exists (`/run/dbus`, `/run/systemd/private` and the Varlink
     list below) is one of them, and checks them again before each run
-    start and each proxy opening and on an `inotify` event in the folders
-    that hold them. A path that is absent or goes away is no refusal,
+    start and each proxy opening and on an `inotify` event (the folders
+    that hold them, or a missing folder's nearest existing ancestor,
+    re-armed as folders come and go; a watch it can't keep refuses runs). A path that is absent or goes away is no refusal,
     since nothing is there to reach (the `-` above, and sockets that come
     and go with their job). A path that exists and is not an empty node
     refuses as "not checked" and ends the running runs at once (frozen,
-    then `cgroup.kill`, with no grace period, reason `hidden_path`); once
+    then `cgroup.kill`, with no grace period, and an `error` with the code
+    `hidden_path`; its `ended` says, as everywhere, whether the slot was
+    cleaned, §9); once
     both slots are clean the helper closes its connection and exits, the
     connector takes that as an ordinary close and reconnects, and the next
     connection's helper mounts over the new file. Hiding
