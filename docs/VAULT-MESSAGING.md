@@ -6474,7 +6474,8 @@ these rules hold against anyone but the relay and its host (§13.5).
   can go with the round that collected it, and a set of one mailbox releases at once. A hand-off skips only the
   originating mailbox's boundary: it releases at once when no other
   mailbox holds the message back, and otherwise waits for those, even
-  after the next collector adopts it. But a hold can last about 90 s or more, up to an hour
+  after the next collector adopts it. But a hold can last about 90 s or
+  more, up to an hour
   behind an old mailbox's `retry_after`, and until an old mailbox whose
   collects keep failing is collected again. (Relay-key rotation is off in
   every build today, so no release holds anything yet.) Rules follow, from
@@ -6500,9 +6501,8 @@ these rules hold against anyone but the relay and its host (§13.5).
     `pin.change`, `credential.password.change`, `credential.reset`
     or `vault.delete` among them, whose `exp` has passed by then is refused
     (audited `stale_or_future`) and never applies; §11.14.9's four
-    properties hold unchanged. A handler that reads the clock again
-    (`Session.HandledAt`) reads the clock again, apart from that batch's
-    start.
+    properties hold unchanged. A handler can read the clock again
+    (`Session.HandledAt`), apart from that batch's start.
   - **Known limitation: a short-lived request can die in the hold.** A
     message that is not ephemeral and is held past its `exp` is refused.
     A rotation's hold can last 90 s or more, so a held `call.offer`
