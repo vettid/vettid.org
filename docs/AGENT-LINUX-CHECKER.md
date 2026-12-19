@@ -1,14 +1,18 @@
 ---
 title: AGENT-LINUX-CHECKER
 status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built). Not built: install's writing of `varlink.json` and of the unit's Varlink hidden list (so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged), the held-groups scan, the policy-check oneshot's `admin.json` half, the units and `tmpfiles.d`. The checker never answers clear yet (§3.2).
-version: 0.1.2
+version: 0.1.3
 date: 2026-12-19
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.9) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.10) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.39) A5.6, §9
 changelog:
+  - 0.1.3: 2026-12-19, erratum beside AGENT-LINUX-RUNTIME 0.1.10: the
+    `groups_unchecked` hold is lifted (C6, vettid/vettid-agent#148); the
+    scan decides a clear between the readings, with the subset rule
+    (C7c, #160); a clear result names the user manager (C6b, #159).
   - 0.1.2: 2026-12-19, erratum (as vettid/vettid-agent#141 built it, merged
     as e1041cf, part C3; AGENT-LINUX-RUNTIME 0.1.9 beside it). §8: the
     identity check as built (`lstat`, never followed; a failed `lstat` is
@@ -241,11 +245,16 @@ in the same file, 98-105):
 pass whose time ended when the second reading differed from the first
 for any reason (a digest or time that changed, polkitd restarted, or the
 second digest couldn't be read) and nothing else says why
-(`pass_linux.go:237-247`). `late` is a pass that ran past its budget. **The checker never answers clear yet**:
-until the scan of the groups the member holds (runtime note §11.5) lands
-in the checker, the pass turns any clear into not checked with
+(`pass_linux.go:237-247`). `late` is a pass that ran past its budget. **The build still never answers clear**:
+until the scan of the groups the member holds (runtime note §11.4) landed
+in the checker, the pass turned any clear into not checked with
 `checker:groups_unchecked` (after every other decision, just before
-the result is written; an admin answer stays admin). The helper does the
+the result was written; an admin answer stayed admin). (0.1.3) That hold
+was lifted by C6 (vettid/vettid-agent#148): the scan now decides a clear
+answer between the two readings, with the subset rule of the runtime
+note §11.4 (C7c, #160), and a clear result names the user manager's pid
+and start time (`manager_pid`, `manager_start`, C6b, #159; the parser
+refuses them on any other result). The helper does the
 same for the policy-check oneshot's half (§3.6): until the `admin.json`
 half lands, a result with no admin and no not-checked code becomes not
 checked with `external:policycheck`, in the production build only (the
