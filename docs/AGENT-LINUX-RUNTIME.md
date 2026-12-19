@@ -1481,7 +1481,8 @@ the root-owned program folder, as the slot's runner:
     and the closing of the cgroup, so it takes no time for them.
   - **The kill works, but the cgroup is not empty.** The check for
     `populated 0` takes up to 10 s, and fails at once if `cgroup.events`
-    can't be read or parsed; failing sets the mark, and only the closing
+    can't be read or parsed (a cgroup that is gone or already closed
+    counts as empty and sets no mark); failing sets the mark, and only the closing
     of the cgroup is skipped. For a run that is going, the end first waits
     for the program, up to 10 s, but only if it has not been waited for
     and the mark is still clear; the watcher that ends the run checks the

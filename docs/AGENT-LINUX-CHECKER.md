@@ -951,7 +951,8 @@ and exits** once no connection is open, as follows.
 - **The exit gate (0.1.2).** After a breach the helper exits whether or
   not a slot is clean (0.1.1 and runtime note 0.1.8 said "once both slots
   are clean"). It first serves what it has already accepted: a connection
-  that came after the breach is answered as "not checked" and closed
+  that came after the breach is answered as "not checked" (an `admin`
+  answer stays `admin`) and closed
   once at least one request has been answered and every one still
   pending (several checks can be) is answered too; a helper that has served no connection waits for
   the one that started it, so that its caller is not looped through
@@ -986,8 +987,8 @@ since a restart re-applies the same list.
   signal `KILL`, then `ended`. A run that fails after it was counted
   among those that something showing through ends gets `hidden_path`
   too, whatever its own failure, but only once something has showed
-  through (the guard has latched or the helper's code is set); before
-  that its own code stands.
+  through (the helper's own code is set, which happens right after the
+  guard latches); before that its own code stands.
 
 **A run that can't be ended, as built (0.1.2).** If the write of
 `cgroup.kill` fails, the helper ends each process of `cgroup.procs`
@@ -1000,7 +1001,8 @@ signaled. It then has two cases.
   program, the emptiness check and the cgroup close.
 - **The kill works, but the cgroup is not empty.** The check for an empty
   cgroup takes up to 10 s, and fails at once if `cgroup.events` can't be
-  read or parsed; failing sets the mark, and only the cgroup close is
+  read or parsed (a cgroup that is gone or already closed counts as empty
+  and sets no mark); failing sets the mark, and only the cgroup close is
   skipped. For a run that is going, the end first waits for the program
   for up to 10 s, but only if it has not been waited for and the mark is
   still clear; the watcher that ends the run checks the cgroup at once,
