@@ -880,8 +880,8 @@ went from 31.3 to 51.0 MB and the `foss` release from 30.7 to 50.3 MB.
   microphone, or offers Open Settings when it is turned off. Once it is
   allowed, the app answers through its own gate (or the member taps the
   app's Answer). After a held-back Accept, the app's Decline or End on
-  CallKit's screen sends a decline. With the app not in front, the call
-  ends at once on this phone as missed, reported to CallKit as
+  CallKit's screen sends a decline. With the app in the background at
+  the Accept, the call ends at once on this phone as missed, reported to CallKit as
   unanswered, with nothing sent, so the caller rings on until the ring
   runs out; a provider reset likewise ends it as missed with nothing
   sent. On Android a
