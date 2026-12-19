@@ -270,13 +270,12 @@ in the checker, the pass turned any clear into not checked with
 the result was written; an admin answer stayed admin). (0.1.3) That hold
 was lifted by C6 (vettid/vettid-agent#148): the scan now decides a clear
 answer between the two readings, with the subset rule of the runtime
-note §11.4 (C7c, #160), and a clear result names the user manager's pid
-and start time (`manager_pid`, `manager_start`, C6b, #159; the parser
-refuses them on any other result). The helper does the
-same for the policy-check oneshot's half (§3.6): until the `admin.json`
+note §11.4 (C7c, #160), and a clear result may name the user manager's pid
+and start time (`manager_pid`, `manager_start`, C6b, #159; below). The helper holds
+clear answers in its turn, for the policy-check oneshot's half (§3.6): until the `admin.json`
 half lands, a result with no admin and no not-checked code becomes not
 checked with `external:policycheck`, in the production build only (the
-`runtest` stand-in has none). Lifting either hold is a change that needs
+`runtest` stand-in has none). Lifting that hold is a change that needs
 its own independent review (AGENT-PLAN §9 rule 6).
 
 ### 3.3 The helper reads it
