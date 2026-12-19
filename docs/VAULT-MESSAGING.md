@@ -6471,8 +6471,10 @@ these rules hold against anyone but the relay and its host (§13.5).
   The hold above can last longer than a message's life. The 90 s
   freshness window is not a minimum: release compares a message's
   ordering time with each mailbox's collected-to time, so an older message
-  can go with the round that collected it, and a set of one mailbox releases at once (a hand-off too, when no
-  other mailbox is in the set). But a hold can last about 90 s or more, up to an hour
+  can go with the round that collected it, and a set of one mailbox releases at once. A hand-off skips only the
+  originating mailbox's boundary: it releases at once when no other
+  mailbox holds the message back, and otherwise waits for those, even
+  after the next collector adopts it. But a hold can last about 90 s or more, up to an hour
   behind an old mailbox's `retry_after`, and until an old mailbox whose
   collects keep failing is collected again. (Relay-key rotation is off in
   every build today, so no release holds anything yet.) Rules follow, from
@@ -6499,7 +6501,8 @@ these rules hold against anyone but the relay and its host (§13.5).
     or `vault.delete` among them, whose `exp` has passed by then is refused
     (audited `stale_or_future`) and never applies; §11.14.9's four
     properties hold unchanged. A handler that reads the clock again
-    (`Session.HandledAt`) sees a later time than that batch's start.
+    (`Session.HandledAt`) reads the clock again, apart from that batch's
+    start.
   - **Known limitation: a short-lived request can die in the hold.** A
     message that is not ephemeral and is held past its `exp` is refused.
     A rotation's hold can last 90 s or more, so a held `call.offer`
@@ -16241,7 +16244,8 @@ device belongs to the unlock it ends.
   `exp` then is refused, audited `stale_or_future`, and the vault stays
   as it was. (#414 first judged it at its collect's start; #416 narrowed
   that to ephemeral types.) The lock handler itself is unchanged. A
-  device's wait for the lock's `exp` (§8.6) closes the window as before.
+  device's wait for the lock's `exp` works as §8.6 describes, with its
+  clock-skew qualification, as before #414.
   Rotation is off in every build today.
 - **Idempotent.** A repeated `vault.lock` for the current unlock locks
   once: the first locks the vault, and a locked vault collects nothing
@@ -20456,7 +20460,9 @@ device of an active call is gone.
   (§3.4.1), so the fixed "90 s, within about 120 s" above grows. A
   keep-alive that is held, or waits in an old mailbox, should not end a
   live call before its 12 h are over. A held keep-alive's `exp` is judged
-  at its collect's start (§3.4.1), so it is handled even after its `exp`.
+  at its collect's start (§3.4.1), so it can be handled after its `exp`
+  when its collect began by then and its batch begins no more than
+  10 min after that collect; later, dispatch refuses it (§8.5).
   - **Silence is judged at `Session.HandledThrough`**, not at the batch's
     time: the time by which everything the vault had in its mailboxes
     has been handled. It is the batch's time, or during a rotation the
@@ -20485,12 +20491,15 @@ device of an active call is gone.
     own time from the last keep-alive the vault handled (or the answer, or
     its first look after an unlock), which neither a hold nor a gap in
     collecting moves. When the vault has not heard from it for more than
-    90 s, it ends `failed`, whatever the gaps and whatever is held. At 12 h the
-    call also stops counting as live (`Call.live`), so a keep-alive after
-    that is answered `unavailable` and does not refresh the time: a
-    keep-alive handled shortly before the 12 h may postpone the end by up to
-    90 s, and none after it can extend the call. No timer fires at exactly
-    12 h; the end comes at the first such batch. This holds with
+    90 s, it ends `failed`, whatever the gaps and whatever is held. From the
+    first batch whose start is at least 12 h after the answer, the call
+    no longer counts as live (`Call.live`, judged at the batch's time), so
+    a keep-alive in such a batch is answered `unavailable` and does not
+    refresh the time (which a handled keep-alive stamps from
+    `Session.HandledAt`). A keep-alive handled in an earlier batch may
+    postpone the end by up to 90 s; none later can extend the call. No
+    timer fires at exactly 12 h; the end comes at the end of the first
+    qualifying batch with more than 90 s of silence. This holds with
     rotation off too, and there it tightens the older behavior: a dead
     call kept up by relay blips, each gap starting the count again, now
     ends at 12 h, where it was kept up. An unwatched call is not affected
