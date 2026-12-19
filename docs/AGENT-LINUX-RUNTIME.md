@@ -909,14 +909,19 @@ else.
       result: an `admin` result stays `admin`, a `clear` becomes
       `not_checked` with the code among its reasons, and a `not_checked`
       gets the code added. After a path has showed through, a start is
-      refused through that result (`member_is_admin`, with the code in the
-      reasons); a run that finds the latch only after its administrator
+      refused through that result: `not_checked` with the code, or the
+      administrator check's own `admin` result, which stays (its error is
+      `member_is_admin`, or `service_account_admin` when only the service
+      accounts' own are the cause). The guard gives one code, not a list
+      (`hidden:watch` before `hidden:varlink_file`). A run that finds the latch only after its administrator
       check, or whose last check (§7) finds it, gets `error hidden_path`.
     - **The exit.** After a breach the helper exits once no connection is
       open, even if a slot's cleanup failed (chosen; 0.1.7's "once both
       slots are clean" did not say so). A connection it had already
       accepted is served first: one that came after the breach is answered
-      for one request, as "not checked", and then closed, and a helper that
+      as "not checked" and closed once at least one request has been
+      answered and every one still pending (several checks can be) is
+      answered too, and a helper that
       has served no connection waits for the one that started it, so that
       its caller is not looped through restarts. A helper that stayed
       would keep mounts that no longer hide the new file. What a failed
@@ -1184,9 +1189,9 @@ is refused if it repeats one the connection used. Descriptors travel with
   before the program starts, the helper checks the hidden paths once
   more, AGENT-LINUX-CHECKER §8. If that check refuses and nothing has
   showed through (the watches not whole, say), the helper asks the
-  administrator check again, sends its result as another `admin`, and
-  then `error` with the code that result gives (`member_is_admin` or
-  `service_account_admin`); it ends the run as for `refuse`. If something has
+  administrator check again, sends its result as another `admin` (an
+  `admin` result stays), and then `error` with the code that result
+  gives (`member_is_admin` or `service_account_admin`); it ends the run as for `refuse`. If something has
   showed through, it sends `error` with `hidden_path` and no `admin`,
   after ending the run's cgroup at once. For a run that is going when
   something shows through, the helper sends `error` with `hidden_path`,
@@ -1466,16 +1471,22 @@ the root-owned program folder, as the slot's runner:
   still listed), and never signals a bare pid. It reads the list again
   every 20 ms, for at most 50 rounds (about a second), until it is empty;
   a read error on `cgroup.procs`, or any pid still listed after the last
-  round (one not in the run's cgroup included), is an error.
+  round (one not in the run's cgroup included), is an error. A pid not in
+  the run's cgroup is skipped, not signaled; if a later scan finds the
+  list empty, the fallback has succeeded.
   **The unkillable mark** is the helper's own flag, set once a run that
   was ended at once can't be shown to have ended. It is set in two cases.
   - **The kill and the fallback both fail.** The mark is set at once. The
     run's end then skips the wait for the program, the emptiness check
     and the closing of the cgroup, so it takes no time for them.
-  - **The kill works, but the cgroup is not empty.** The run's end first
-    waits for the program, up to 10 s as usual, then checks for `populated
-    0`, up to 10 s; when that fails, it sets the mark and skips only the
-    closing of the cgroup.
+  - **The kill works, but the cgroup is not empty.** The check for
+    `populated 0` takes up to 10 s, and fails at once if `cgroup.events`
+    can't be read or parsed; failing sets the mark, and only the closing
+    of the cgroup is skipped. For a run that is going, the end first waits
+    for the program, up to 10 s, but only if it has not been waited for
+    and the mark is still clear; the watcher that ends the run checks the
+    cgroup at once, as does a run ended while starting or at the last
+    check.
   Whenever the mark is set, a run's end with a cgroup leaves the cgroup
   and reports the cgroup reason, so that slot is out of use; the cleanup
   of step 2 and after still runs. The mark is the helper's, not the
@@ -1488,7 +1499,8 @@ the root-owned program folder, as the slot's runner:
   at systemd's default) ends the rest, as it does after any exit; here
   that is a hope, not a promise, since the helper's own kill failed.
   Exit 1, not 0, makes `Restart=on-failure` start the unit again after
-  `RestartSec=5`; that start counts toward the thirty in sixty of §6.
+  `RestartSec=5`; that start counts toward the thirty in sixty of §6,
+  which bounds the restarts. Ending what is left is best effort.
 - **The sweeper.** Some cleanup can only be done as the runner: another
   uid's SysV IPC objects need `CAP_IPC_OWNER`, which the helper doesn't
   hold, and a user keyring belongs to its uid. So the helper starts

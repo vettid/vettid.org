@@ -823,9 +823,11 @@ example:
   `io.systemd.service`, `org.varlink.service`), and `org.varlink.service`
   among them.
 - **What a bad file does.** One that is present but breaks any of this
-  refuses every run start and every proxy opening as "not checked"
-  (`hidden:varlink_file`; `hidden:watch` comes first in the reasons when
-  the watches are not whole too).
+  refuses every run start and every proxy opening, with the code
+  `hidden:varlink_file` merged into the administrator check's answer as
+  in "The refusals" below (an `admin` answer stays `admin`). The guard
+  gives one code, not a list: when the watches are not whole too, it is
+  `hidden:watch` and not `hidden:varlink_file`.
 - **An absent file** turns off the judging of sockets on neither list;
   the identity check of `/run/dbus` and `/run/systemd/private`, and the
   watches over the folders, still run. The install part is to make an
@@ -888,13 +890,16 @@ for `/run/dbus` and `/run/systemd/private` too (GC #29873). Hiding
   a run's program is started, after the launcher and the wait for `go`.
 - **The walk's bounds, as built (0.1.2).** The walk lists the folders
   under `/run/systemd`, counting `/run/systemd` itself as the first.
-  It is not whole, and the watches refuse runs (`hidden:watch`), when:
-  there are more than 512 folders in all, `/run/systemd` included (so
-  511 below it at most); a folder is 6 or more levels below `/run/systemd`
-  (5 levels is the deepest that is watched); the walk looks at more than
-  200000 entries, files included; or a folder can't be read for a reason
-  other than being gone. In the judging, a walk that is not whole gives
-  `hidden:budget`.
+  The walk itself is not whole when a folder is 6 or more levels below
+  `/run/systemd` (5 levels is the deepest), when it looks at more than
+  200000 entries, files included, or when a folder can't be read for a
+  reason other than being gone. Then the watches refuse runs
+  (`hidden:watch`), the judging gives `hidden:budget`, and `JudgeVarlink`
+  gives an error. Separately, the 512 cap is applied after the walk, only
+  when the watches are set: more than 512 folders in all, `/run/systemd`
+  included (511 below it at most), makes the watch coverage not whole
+  (`hidden:watch`), though a shallow tree of 513 folders is walked whole,
+  and its inventory and `JudgeVarlink` are whole.
 - **A lost watcher, as built (0.1.2).** A `poll` error other than
   `EINTR`, `POLLERR`, `POLLHUP` or `POLLNVAL` on the watch, or a `read`
   error other than `EINTR` and "try again" (which ends a read normally),
@@ -921,15 +926,18 @@ for `/run/dbus` and `/run/systemd/private` too (GC #29873). Hiding
   helper's namespace the hidden ones can't answer. (0.1.2: a socket that
   is kept is asked once per identity, not at every check: the helper
   remembers its device and inode until it is gone, and a socket made
-  again has another identity and is asked again. The judging has 8
+  again has another identity and is asked again. The questions have 8
   seconds in all, or what is left of the helper's 10 s bound if less,
-  with 8 questions at once; past it the answer is `hidden:budget`, a
-  refusal that is not a latch. A socket that can't be looked at because of
+  counted from when the first is asked, with 8 at once; the walk and the
+  `lstat` of each candidate come before that time starts. Past it the
+  answer is `hidden:budget`, a refusal that is not a latch. A socket that can't be looked at because of
   an `lstat` error other than "gone" is a doubt, `hidden:watch`. A socket
   that fails and is gone by then is not a hidden one.)
 
 **What the helper does then.** The run that is starting is refused as
-"not checked", and so is every later run start and proxy opening. A
+"not checked", and so is every later run start and proxy opening (0.1.2:
+unless the administrator check's own answer is `admin`, which stays;
+see "The refusals" below). A
 running run is ended at once: its cgroup is frozen and `cgroup.kill`
 written, with no grace period (unlike `terminate`'s 5 seconds, runtime
 note §7). The helper sends that run an `error` with the code
@@ -943,8 +951,9 @@ and exits** once no connection is open, as follows.
 - **The exit gate (0.1.2).** After a breach the helper exits whether or
   not a slot is clean (0.1.1 and runtime note 0.1.8 said "once both slots
   are clean"). It first serves what it has already accepted: a connection
-  that came after the breach is answered for one request, as "not
-  checked", and closed; a helper that has served no connection waits for
+  that came after the breach is answered as "not checked" and closed
+  once at least one request has been answered and every one still
+  pending (several checks can be) is answered too; a helper that has served no connection waits for
   the one that started it, so that its caller is not looped through
   restarts. It exits 0, or 1 when the unkillable mark is set.
 - **Why the exit does not wait for a clean slot.** A helper that stayed
@@ -976,7 +985,9 @@ since a restart re-applies the same list.
 - **A running run** gets `error hidden_path`, then `exited` with the
   signal `KILL`, then `ended`. A run that fails after it was counted
   among those that something showing through ends gets `hidden_path`
-  too, whatever its own failure.
+  too, whatever its own failure, but only once something has showed
+  through (the guard has latched or the helper's code is set); before
+  that its own code stands.
 
 **A run that can't be ended, as built (0.1.2).** If the write of
 `cgroup.kill` fails, the helper ends each process of `cgroup.procs`
@@ -987,10 +998,13 @@ signaled. It then has two cases.
 - **The kill and the fallback both fail.** The helper's unkillable mark
   (runtime note §9) is set at once. The run's end skips the wait for the
   program, the emptiness check and the cgroup close.
-- **The kill works, but the cgroup is not empty.** The run's end waits
-  for the program for up to 10 s, then checks for an empty cgroup for up
-  to 10 s; that failing sets the mark, and only the cgroup close is
-  skipped.
+- **The kill works, but the cgroup is not empty.** The check for an empty
+  cgroup takes up to 10 s, and fails at once if `cgroup.events` can't be
+  read or parsed; failing sets the mark, and only the cgroup close is
+  skipped. For a run that is going, the end first waits for the program
+  for up to 10 s, but only if it has not been waited for and the mark is
+  still clear; the watcher that ends the run checks the cgroup at once,
+  as does a run ended while starting or at the last check.
 
 With the mark set, the run's end leaves the cgroup and reports the cgroup
 reason, so the slot is out of use, and the cleanup runs. The mark is the
@@ -998,15 +1012,18 @@ helper's: a run of the other slot that ends afterward, with a cgroup, is
 reported unclean too; one refused before it made a cgroup can still
 report clean. The helper then **exits 1**, which makes `Restart=on-failure`
 start the unit again after `RestartSec=5` (a start that counts toward the
-thirty in sixty), and the unit's stop (`KillMode=control-group`) ends what
-is left, as after any exit.
+thirty in sixty; the restart is bounded by that start limit), and the
+unit's stop (`KillMode=control-group`) ends what is left, as after any
+exit; that is best effort (runtime note §9).
 
 **The connector's side, as built (0.1.2).** A `hidden:` reason is handled
-as one of the checker's own failures: it starts no one-minute wait (the
+as one of the checker's own failures only when every other reason is a
+`checker:` code or a build hold: then it starts no one-minute wait (the
 next helper is fresh), and its text takes the place of a checker code's.
 It also takes over a result that carries a build hold (`no_bus`,
 `groups_unchecked`), which on its own would wait the minute and say the
-check is not available.
+check is not available. A result with another ordinary reason still takes
+the wait.
 A start that fails on a connection that is closing is sent once more to a
 fresh helper, after up to a second of waiting for the close to show. The
 start guard counts the last check: the hidden-path check's bound and then
