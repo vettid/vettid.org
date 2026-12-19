@@ -1,6 +1,6 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf). Not built: the held-groups scan, the policy-check oneshot's `admin.json` half and the checker's units. The checker never answers clear yet, so every production run is refused for now (§11.4)
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built). Not built: install's writing of `varlink.json` and of the unit's Varlink hidden list (so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged), the held-groups scan, the policy-check oneshot's `admin.json` half and the checker's units. The checker never answers clear yet, so every production run is refused for now (§11.4)
 version: 0.1.9
 date: 2026-12-19
 owner: Al Liebl (Mesmer)
@@ -15,18 +15,21 @@ changelog:
     as e1041cf, the checker's part C3; AGENT-LINUX-CHECKER 0.1.2 beside
     it, which has the details). §6: the identity check `lstat`s and never
     follows or opens a path, and an `lstat` error other than "gone" is a
-    doubt, not an absence; a lost watcher refuses runs; after a path
-    showed through the helper exits once its connection has closed
-    **whether or not a slot is clean** (0.1.7 said "once both slots are
-    clean"), and **exits 1** when a run it ended at once can't be shown to
-    have ended. §9: "A run ended at once": `cgroup.kill`, then, if that
-    fails, a kill of each process of `cgroup.procs` through a pidfd after
-    its cgroup is confirmed (`Terminate`'s rule, never a bare pid, pid 1
-    skipped); when both fail, the run's end skips the program wait, the
-    emptiness check and the cgroup close, the slot is out of use, the
-    cleanup runs, and the unit's stop ends what is left. The flag is the
-    helper's: the other slot's run is also reported unclean. Status: C3 is
-    built.
+    doubt, not an absence; a lost watcher refuses runs and ends the
+    running ones; after a path showed through the helper exits once its
+    connection has closed **whether or not a slot is clean** (0.1.7 said
+    "once both slots are clean"), and **exits 1** when a run it ended at
+    once can't be shown to have ended; the next helper keeps a slot out
+    of use only if its own cleanup fails again. §7: a second `admin` after
+    `go` when the last check refuses without a latch, `exited` with the
+    signal `KILL` between `error hidden_path` and `ended`. §9: "A run
+    ended at once": `cgroup.kill`, then, if that fails, a kill of each
+    process of `cgroup.procs` through a pidfd after its cgroup is
+    confirmed; two cases of a run that can't be shown to have ended; the
+    helper's unkillable mark, which also makes the other slot's run
+    unclean. Status: the helper's side of C3 is built; **install's writing
+    of `varlink.json` and of the unit's Varlink hidden list is not, so
+    today no Varlink socket is hidden or judged**.
   - 0.1.8: 2026-12-18, erratum (as vettid/vettid-agent#139 built it, merged
     as 80ff9dd), beside AGENT-LINUX-CHECKER 0.1.1, which has the figures
     and the details. §11.5: 0.1.7 said a member "that controls" the
@@ -336,7 +339,7 @@ group.
 | Units | `vettid-agent-<n>.socket`, `vettid-agent-<n>.service`, `vettid-runhelper-<n>.socket`, `vettid-runhelper-<n>.service` | in `/etc/systemd/system/` |
 | The rules file (chosen; shared by the pairings, written only on request) | `/etc/polkit-1/rules.d/40-vettid-agent.rules`, written by the elevated `vettid-agent rules-file --write` (§11.4): one list of VettID members, one entry per pairing, and the rule, which applies to the listed members only (the owner's a, GC #16962) | root, 0644; `forget` removes its pairing's entry, and the file once no entry is left |
 | The policy check (chosen; shared by every pairing) | `vettid-agent-polkitcheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on the resolved targets of linked `.policy` files, and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4) and `vettid-agent-polkitcheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and `WantedBy=multi-user.target` so it also runs at boot), which writes every installed pairing's `admin.json`. AGENT-LINUX-CHECKER §2 and §3.6 add (0.1.7): `ReadWritePaths=/run/vettid-policycheck` and `After=systemd-tmpfiles-setup.service` on the service, which always exits 0 and has `StartLimitIntervalSec=0`; `vettid-policycheck-req.path` for the helper's requests; and `/etc/tmpfiles.d/vettid-policycheck.conf` and `/etc/tmpfiles.d/vettid-checker.conf` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
-| The checker oneshot (chosen principles; 0.1.6, GC #29458) | a `Type=oneshot` unit apart from the policy check above, with the system bus, which asks polkitd and logind the live questions and writes a root-only result for the helper to read (§11.4, "Who asks"). Its unit names, files, request mechanism, folder and the wait's bound are specified in the checker's own design note, AGENT-LINUX-CHECKER (0.1.1), reviewed before its code (AGENT-PLAN §9 rule 6); its unit names keep this section's separate prefixes below | its result is root-only; its units and files are removed by that pairing's uninstall |
+| The checker oneshot (chosen principles; 0.1.6, GC #29458) | a `Type=oneshot` unit apart from the policy check above, with the system bus, which asks polkitd and logind the live questions and writes a root-only result for the helper to read (§11.4, "Who asks"). Its unit names, files, request mechanism, folder and the wait's bound are specified in the checker's own design note, AGENT-LINUX-CHECKER (0.1.2), reviewed before its code (AGENT-PLAN §9 rule 6); its unit names keep this section's separate prefixes below | its result is root-only; its units and files are removed by that pairing's uninstall |
 
 - **Separate prefixes.** The run root is outside `/var/lib/vettid-agent/`,
   so a pairing named `run` can't meet it. The helper's units have their
@@ -782,9 +785,10 @@ else.
   It starts when the connector first connects, and exits 0 once that
   connection has closed and both slots are clean, so the next
   connection finds a fresh one (chosen). (0.1.9: after a hidden path
-  showed through it exits once the connection has closed whether or not
+  showed through it exits once its connection has closed whether or not
   a slot is clean, and it exits 1, not 0, when a run it ended at once
-  can't be shown to have ended; see the hidden-path item below and §9.) `Restart=on-failure` brings it
+  can't be shown to have ended; see the hidden-path item below and §9.)
+  `Restart=on-failure` brings it
   back after a crash.
 
   **The start limits** (chosen; 0.1.6, GC #29357 and #29427). The helper
@@ -871,8 +875,8 @@ else.
     refuses as "not checked" and ends the running runs at once (frozen,
     then `cgroup.kill`, with no grace period, and an `error` with the code
     `hidden_path`; its `ended` says, as everywhere, whether the slot was
-    cleaned, §9); once
-    both slots are clean the helper closes its connection and exits, the
+    cleaned, §9); the helper then closes its connection and exits (when,
+    and with what code, is "As built" below), the
     connector takes that as an ordinary close and reconnects, and the next
     connection's helper mounts over the new file. Hiding
     `/run/systemd/private` through its folder isn't possible:
@@ -890,21 +894,39 @@ else.
       paths are `/run/dbus`, `/run/systemd/private` and the hidden list
       of `/etc/vettid-agent/<n>/varlink.json` when that file is present
       and valid. An `lstat` error other than "no such file" or "not a
-      directory" is a doubt, not an absence: it refuses as "not checked".
-    - **A lost watcher** (a `poll` error, an error on the watch, or a
-      `read` error other than "try again") counts as a breach of the
-      watches: runs are refused as "not checked" (`hidden:watch`) and the
-      running runs are ended as for a path that showed through.
-    - **The exit.** After a breach the helper exits once its connection
-      has closed and the runs have been answered, even if a slot's cleanup
-      failed (chosen; 0.1.7's "once both slots are clean" did not say so).
-      A helper that stayed would keep mounts that no longer hide the new
-      file. What a failed cleanup leaves is found by the next helper's own
-      start-up cleanup, which marks the slot out of use again; the run's
-      cgroup and its folder live in the unit and go with it. If a run
-      that was ended at once can't be shown to have ended, the helper
-      exits **1** instead of 0 and the unit's stop ends what is left (§9,
-      "A run ended at once").
+      directory" is a doubt, not an absence: it refuses as "not checked"
+      without ending the running runs (`hidden:nodes`), as does a hidden
+      path that exists when an empty node could not be read at the start.
+    - **A lost watcher** (a `poll` error other than `EINTR`, `POLLERR`,
+      `POLLHUP` or `POLLNVAL` on the watch, or a `read` error other than
+      `EINTR` and "try again", which ends a read normally) is a breach of
+      the watches: runs are refused as "not checked" (`hidden:watch`) and
+      the running runs are ended as for a path that showed through. A
+      watch that can't be added or kept whole, without being lost, only
+      refuses runs until it is whole again.
+    - **The `admin` result and the codes.** At a run's start the helper
+      puts the hidden-path check's refusal into the administrator check's
+      result: an `admin` result stays `admin`, a `clear` becomes
+      `not_checked` with the code among its reasons, and a `not_checked`
+      gets the code added. After a path has showed through, a start is
+      refused through that result (`member_is_admin`, with the code in the
+      reasons); a run that finds the latch only after its administrator
+      check, or whose last check (§7) finds it, gets `error hidden_path`.
+    - **The exit.** After a breach the helper exits once no connection is
+      open, even if a slot's cleanup failed (chosen; 0.1.7's "once both
+      slots are clean" did not say so). A connection it had already
+      accepted is served first: one that came after the breach is answered
+      for one request, as "not checked", and then closed, and a helper that
+      has served no connection waits for the one that started it, so that
+      its caller is not looped through restarts. A helper that stayed
+      would keep mounts that no longer hide the new file. What a failed
+      cleanup leaves is found by the next helper's own start-up cleanup,
+      which keeps the slot out of use only if its own cleanup fails again;
+      the run's cgroup and its folder live in the unit and go with it. If
+      a run that was ended at once can't be shown to have ended, the
+      helper exits **1** instead of 0, and `Restart=on-failure` starts the
+      unit again after `RestartSec=5`, a start that counts toward the
+      unit's thirty in sixty (§9, "A run ended at once").
   - **systemd's Varlink sockets stay reachable, said plainly, and the code
     PR hides them by what they serve, not by folder** (chosen; not in the
     spec; 0.1.6). On systemd 262.2 many Varlink sockets are mode 0666
@@ -1145,7 +1167,7 @@ is refused if it repeats one the connection used. Descriptors travel with
 | connector | `go` | `run`, `final` (the path it approves, as the helper sent it) | — |
 | connector | `refuse` | `run` | — |
 | helper | `started` | `run` | — |
-| helper | `exited` | `run`, `code` or `signal` | — |
+| helper | `exited` | `run`, `code` or `signal` (0.1.9: also `signal` `KILL` for a run ended at once, sent after `error hidden_path`, whether or not the program was seen to end) | — |
 | connector | `terminate` | `run` | — |
 | helper | `outputs` | `run`, `files` (names), `dropped` (`{name, reason}`) | one sealed memory file per file in `files` |
 | connector | `collected` | `run` | — |
@@ -1158,6 +1180,18 @@ is refused if it repeats one the connection used. Descriptors travel with
   code `member_is_admin` and ends the run as for `refuse`. The connector
   keeps the result: `admin` applies to every tool until a later check
   is `clear`; `not_checked` refuses that run only (§11.3).
+  (0.1.9, as built in #141: **a second `admin` can follow `go`.** Just
+  before the program starts, the helper checks the hidden paths once
+  more, AGENT-LINUX-CHECKER §8. If that check refuses and nothing has
+  showed through (the watches not whole, say), the helper asks the
+  administrator check again, sends its result as another `admin`, and
+  then `error` with the code that result gives (`member_is_admin` or
+  `service_account_admin`); it ends the run as for `refuse`. If something has
+  showed through, it sends `error` with `hidden_path` and no `admin`,
+  after ending the run's cgroup at once. For a run that is going when
+  something shows through, the helper sends `error` with `hidden_path`,
+  then `exited` with the signal `KILL`, then, after the cleanup,
+  `ended`.)
 - **`go` names what it approves.** The helper starts the program only
   if `go`'s `final` is exactly the `final` it sent for that run;
   otherwise it ends the run as for `refuse` (chosen). So a `go` meant
@@ -1424,22 +1458,37 @@ the root-owned program folder, as the slot's runner:
   through, AGENT-LINUX-CHECKER §8). The helper freezes the run's cgroup
   (a freeze that fails does not stop the kill) and writes `cgroup.kill`.
   **If that write fails**, it ends each process listed in `cgroup.procs`
-  by `Terminate`'s rule (the rule of step 2 below): it opens a pidfd for
-  the pid, reads `/proc/<pid>/cgroup` and signals `SIGKILL` through the
-  pidfd only if that names the run's own cgroup. It skips pid 1 and a pid
-  that is gone, and never signals a bare pid. It reads the list again
-  every 20 ms, at most 50 rounds, until it is empty. A pid that is listed
-  but not in the run's cgroup is not signaled and counts as left.
-  **If both the write and this fallback fail** (or the cgroup still isn't
-  empty after a kill that worked), the run can't be shown to have ended.
-  Then the run's end skips the wait for the program, the emptiness check
-  and the closing of the cgroup, leaves the cgroup, and marks the slot out
-  of use with the cgroup reason; the cleanup of step 2 and after still
-  runs. The mark is the helper's, not the run's: a run of the other slot
-  that is ended at once afterward also skips them and is reported
-  unclean, even if its own kill worked. The helper then exits 1 once its
-  connection is done, and the unit's stop (`KillMode=control-group`: its
-  `SIGTERM`, then `SIGKILL` after its stop timeout) ends what is left.
+  as `Terminate` does, by cgroup, not by uid as step 2 below does: for
+  each pid it opens a pidfd, reads `/proc/<pid>/cgroup`, and signals
+  `SIGKILL` through the pidfd only if that names the run's own cgroup.
+  It skips pid 1, an entry that is not a number, and any pid whose pidfd
+  can't be opened (such a pid is not signaled and counts as left if it is
+  still listed), and never signals a bare pid. It reads the list again
+  every 20 ms, for at most 50 rounds (about a second), until it is empty;
+  a read error on `cgroup.procs`, a pid listed that is not in the run's
+  cgroup, or any process left at the end, is an error.
+  **The unkillable mark** is the helper's own flag, set once a run that
+  was ended at once can't be shown to have ended. It is set in two cases.
+  - **The kill and the fallback both fail.** The mark is set at once. The
+    run's end then skips the wait for the program, the emptiness check
+    and the closing of the cgroup, so it takes no time for them.
+  - **The kill works, but the cgroup is not empty.** The run's end first
+    waits for the program, up to 10 s as usual, then checks for `populated
+    0`, up to 10 s; when that fails, it sets the mark and skips only the
+    closing of the cgroup.
+  Whenever the mark is set, a run's end with a cgroup leaves the cgroup
+  and reports the cgroup reason, so that slot is out of use; the cleanup
+  of step 2 and after still runs. The mark is the helper's, not the
+  run's: a run of the other slot that ends afterward, by any way, and
+  has a cgroup, is also reported unclean, even if its own kill worked. A
+  start refused before it made a cgroup has none, and can still report
+  clean. When its connection is done the helper exits 1. When its
+  process exits, the unit's stop (`KillMode=control-group`: `SIGTERM` to
+  what is left, `SIGKILL` after the stop timeout, which the unit leaves
+  at systemd's default) ends the rest, as it does after any exit; here
+  that is a hope, not a promise, since the helper's own kill failed.
+  Exit 1, not 0, makes `Restart=on-failure` start the unit again after
+  `RestartSec=5`; that start counts toward the thirty in sixty of §6.
 - **The sweeper.** Some cleanup can only be done as the runner: another
   uid's SysV IPC objects need `CAP_IPC_OWNER`, which the helper doesn't
   hold, and a user keyring belongs to its uid. So the helper starts
@@ -2015,7 +2064,10 @@ the checker oneshot asks; its no-session subject is forked by it
 (§11.5). Since 0.1.7 that note is AGENT-LINUX-CHECKER (0.1.2, a draft). Built: the
 pass and its files (C1, vettid/vettid-agent#136) and its questions to
 logind and polkitd (C2, #139, merged as 80ff9dd), and the run helper's
-hidden-path check (C3, #141, merged as e1041cf). Not built: the held-groups scan, the `admin.json` half (the
+hidden-path check (C3, #141, merged as e1041cf; its install half is not built).
+Not built: install's writing of `varlink.json` and of the unit's Varlink
+hidden list (so today only `/run/dbus` and `/run/systemd/private` are
+hidden and no Varlink socket is judged), the held-groups scan, the `admin.json` half (the
 policy-check oneshot) and the checker's units.
 
 **This build never answers clear.** The checker's pass turns any clear

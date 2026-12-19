@@ -1,6 +1,6 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf). Not built: the held-groups scan, the policy-check oneshot's `admin.json` half, the units and `tmpfiles.d`. The checker never answers clear yet (§3.2).
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built). Not built: install's writing of `varlink.json` and of the unit's Varlink hidden list (so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged), the held-groups scan, the policy-check oneshot's `admin.json` half, the units and `tmpfiles.d`. The checker never answers clear yet (§3.2).
 version: 0.1.2
 date: 2026-12-19
 owner: Al Liebl (Mesmer)
@@ -12,16 +12,24 @@ changelog:
   - 0.1.2: 2026-12-19, erratum (as vettid/vettid-agent#141 built it, merged
     as e1041cf, part C3; AGENT-LINUX-RUNTIME 0.1.9 beside it). §8: the
     identity check as built (`lstat`, never followed; a failed `lstat` is
-    a doubt; the hidden list from `varlink.json`; a lost watcher refuses
-    runs); `GetInfo` has one absolute deadline for the connection and the
-    reply, and a frame over 64 KiB is refused (the bound is checked
-    before a terminated reply is accepted, and a reply with no terminator
-    is cut at the bound); **the helper exits once its connection has
-    closed even if a slot is not clean, and exits 1 when a run it ended
-    at once can't be shown to have ended**, the other slot's run also
-    reported unclean; the kill fallback goes through a pidfd, as
-    `Terminate` does; `varlink.json` as built, and `JudgeVarlink` gives an
-    error and no list for a walk that isn't whole. Status: C3 is built.
+    a doubt; the hidden list from `varlink.json`; the walk's bounds; a
+    lost watcher refuses runs and ends the running ones); `GetInfo` has
+    one absolute deadline for the connection and the reply, and a frame
+    over 64 KiB is refused (checked before a terminated reply is
+    accepted; a reply with no terminator is cut at the bound); a socket
+    kept is asked once per identity; the judging's 8 s budget
+    (`hidden:budget`); **the helper exits once its connection has closed
+    even if a slot is not clean, and exits 1 when a run it ended at once
+    can't be shown to have ended**, with the two cases of that, and the
+    unkillable mark that makes the other slot's run unclean too; the
+    kill fallback goes through a pidfd, as `Terminate` does; the
+    refusals at a start, at the last check and for a running run; the
+    connector's side; `varlink.json` as built (a valid example and every
+    rule), and `JudgeVarlink` gives an error and no list for a walk that
+    isn't whole. §4: a stale line number. §9: tests. Status: the
+    helper's side of C3 is built; **install's writing of `varlink.json`
+    and of the unit's Varlink hidden list is not, so today no Varlink
+    socket is hidden or judged**.
   - 0.1.1: 2026-12-18, erratum (as vettid/vettid-agent#139 built it, merged
     as 80ff9dd; AGENT-LINUX-RUNTIME 0.1.8 beside it). §3.2, §4: the pass's
     budget is 20 seconds and the helper's wait 22 (were 4 and 5): §4's
@@ -441,7 +449,7 @@ The other figures, as built:
 - the connector waits for the helper's answer 10 + 22 + 5 = 37 s: the
   checks that need no bus (10 s, `admincheck.Overall`), the helper's
   22 s, and 5 s for the folder walks and the connection
-  (`cmd/vettid-agent/runs_linux.go:461`).
+  (`cmd/vettid-agent/runs_linux.go:495`, 0.1.2).
 
 The first pass after a boot, or after a change to polkit's inputs, can
 spend up to 2 seconds of its budget waiting (§5.2). A request that
@@ -748,7 +756,11 @@ The rule is the runtime note's §6 rule, with one stricter choice:
   four that aren't Varlink (`journal/dev-log`, `journal/socket`,
   `journal/stdout`, `notify`). A socket that serves an interface outside
   the five allowed, or can't answer `GetInfo` within 1 second, is hidden
-  in the unit's `InaccessiblePaths=`.
+  in the unit's `InaccessiblePaths=`. (0.1.2: as built, the judging also
+  leaves out `/run/systemd/private`, which the unit hides by its own
+  rule, and everything under `/run/systemd/inaccessible/`, the empty
+  nodes the hidden paths are replaced with; and the helper never asks a
+  socket that is one of those nodes.)
 - **The stricter choice:** every socket is judged, not only those a
   runner can reach (chosen; stricter than §6). Hiding a socket a runner
   can't reach changes nothing, and judging all of them needs no access
@@ -788,20 +800,40 @@ and the hidden, with each one's answer, to
 as `service.json`), at the same time as the unit's
 `InaccessiblePaths=`.
 
-**The file as built (0.1.2; chosen; install's writing of it is not built
-yet).** Only the exact `json.Marshal` bytes of `{"v":1,"kept":[{"path","interfaces"}],"hidden":[{"path","reason":"interface|no_answer"}]}`
-are accepted, at most 1 MiB and 4096 entries a list. Both lists are sorted
-by path, with no duplicate and no path on both; every path is under
-`/run/systemd` and none of the four exempt sockets; a kept entry's
-interfaces are sorted, within the five allowed, and include
-`org.varlink.service`. A file that is present but invalid, unreadable, not
-root's, open to group or other write, or a link refuses every run
-(`hidden:varlink_file`). **While the file is absent, the helper judges no
-socket and checks only `/run/dbus` and `/run/systemd/private`**; the
-install part is to make an absent file "not checked" on an installed
-unit. `JudgeVarlink`, which `install` uses, gives an error and no list for
-a walk of `/run/systemd` that isn't whole (an unreadable folder, too
-many entries, too deep), so a short list is never written.
+**The file as built (0.1.2; chosen).** `install` does not write it yet:
+the part that writes it, and the unit's `InaccessiblePaths=` list of
+Varlink sockets, is not built, so on an installed unit today the file is
+absent, no Varlink socket is hidden, and none is judged. The helper
+accepts only the exact bytes `json.Marshal` gives for this shape, for
+example:
+
+`{"v":1,"kept":[{"path":"/run/systemd/resolve/io.systemd.Resolve","interfaces":["io.systemd.Resolve","org.varlink.service"]}],"hidden":[{"path":"/run/systemd/io.systemd.Manager","reason":"interface"}]}`
+
+- **The file.** A regular file, not a link, owned by root, with no mode
+  bit beyond 0644, in folders root's with no group or other write all the
+  way up, at most 1 MiB.
+- **The content.** `v` is 1; no other key; at most 4096 entries in each
+  list. Both lists are sorted by path, with no duplicate and no path on
+  both. A path is absolute and clean, has no NUL, is at most 4096 bytes,
+  is under `/run/systemd/`, and is none of the four exempt sockets. A
+  hidden entry's `reason` is `interface` or `no_answer`. A kept entry has
+  at most 16 interfaces, sorted, with no duplicate, each one of the five
+  allowed (`io.systemd`, `io.systemd.Resolve`, `io.systemd.UserDatabase`,
+  `io.systemd.service`, `org.varlink.service`), and `org.varlink.service`
+  among them.
+- **What a bad file does.** One that is present but breaks any of this
+  refuses every run start and every proxy opening as "not checked"
+  (`hidden:varlink_file`; `hidden:watch` comes first in the reasons when
+  the watches are not whole too).
+- **An absent file** turns off the judging of sockets on neither list;
+  the identity check of `/run/dbus` and `/run/systemd/private`, and the
+  watches over the folders, still run. The install part is to make an
+  absent file "not checked" on an installed unit.
+- **`JudgeVarlink`**, which the install part is to call, judges the
+  sockets under `/run/systemd` and gives an error and no list for a walk
+  that isn't whole (a folder that can't be read, too many entries,
+  too deep), so that a list made from part of the folder is never
+  written.
 
 **A hidden socket that is made again shows through (measured).** On
 24.04, with `/run/systemd/resolve/io.systemd.Resolve` hidden in a
@@ -849,11 +881,28 @@ for `/run/dbus` and `/run/systemd/private` too (GC #29873). Hiding
   `/run/dbus`, `/run/systemd/private` and the hidden list of `varlink.json`
   when that file is present and valid. An `lstat` error other than "no
   such file" or "not a directory" is a doubt, not an absence, and
-  refuses as "not checked". The check also runs again just before a run's
-  program is started, after the launcher and the wait for `go`. A lost
-  watcher (a `poll` or `read` error) latches `hidden:watch`: runs are
-  refused and the running runs are ended. More than 512 folders under
-  `/run/systemd` or a depth over 6 is a watch that can't be kept.
+  refuses as "not checked" (`hidden:nodes`) without ending the running
+  runs; so does a hidden path that exists when one of the empty nodes
+  could not be read at the start. The check also runs again just before
+  a run's program is started, after the launcher and the wait for `go`.
+- **The walk's bounds, as built (0.1.2).** The walk lists the folders
+  under `/run/systemd`, counting `/run/systemd` itself as the first.
+  It is not whole, and the watches refuse runs (`hidden:watch`), when:
+  there are more than 512 folders in all, `/run/systemd` included (so
+  511 below it at most); a folder is 6 or more levels below `/run/systemd`
+  (5 levels is the deepest that is watched); the walk looks at more than
+  200000 entries, files included; or a folder can't be read for a reason
+  other than being gone. In the judging, a walk that is not whole gives
+  `hidden:budget`.
+- **A lost watcher, as built (0.1.2).** A `poll` error other than
+  `EINTR`, `POLLERR`, `POLLHUP` or `POLLNVAL` on the watch, or a `read`
+  error other than `EINTR` and "try again" (which ends a read normally),
+  is a watch lost for good: the guard latches `hidden:watch`, runs are
+  refused, and the running runs are ended. An `EINTR` is tried again.
+  A watch that can't be added or a walk that is not whole, without being
+  lost, only refuses runs until the watches are whole again, and a
+  refusal that is not a latch (`hidden:watch`, `hidden:nodes`,
+  `hidden:budget`, `hidden:varlink_file`) does not end a running run.
 - **A path that exists in the helper's view and is not one of the empty
   nodes** is a hidden socket showing through; its later creation is seen
   by the watches above (AGENT-LINUX-RUNTIME §6, as bumped beside this
@@ -868,7 +917,15 @@ for `/run/dbus` and `/run/systemd/private` too (GC #29873). Hiding
   no answer, checked before a terminated reply is accepted, and a reply
   that has no terminator is cut once it passes 64 KiB). If it would be
   hidden, the helper acts as below. The paths on the lists are never asked again: inside the
-  helper's namespace the hidden ones can't answer.
+  helper's namespace the hidden ones can't answer. (0.1.2: a socket that
+  is kept is asked once per identity, not at every check: the helper
+  remembers its device and inode until it is gone, and a socket made
+  again has another identity and is asked again. The judging has 8
+  seconds in all, or what is left of the helper's 10 s bound if less,
+  with 8 questions at once; past it the answer is `hidden:budget`, a
+  refusal that is not a latch. A socket that can't be looked at because of
+  an `lstat` error other than "gone" is a doubt, `hidden:watch`. A socket
+  that fails and is gone by then is not a hidden one.)
 
 **What the helper does then.** The run that is starting is refused as
 "not checked", and so is every later run start and proxy opening. A
@@ -876,32 +933,80 @@ running run is ended at once: its cgroup is frozen and `cgroup.kill`
 written, with no grace period (unlike `terminate`'s 5 seconds, runtime
 note §7). The helper sends that run an `error` with the code
 `hidden_path` (chosen; the codes are the code PR's to name, §7), then
-cleans its slot as for any end and sends `ended`, whose `clean` says, as
-everywhere, whether the slot was cleaned (runtime note §9): `true`
-normally, and `false` with §9's reason, the slot then out of use, only
-if the cleanup itself failed. Once
-both slots are clean, **the helper closes its connection and exits 0**
-(0.1.2: after a breach it exits once the connection has closed and the
-answers are sent, whether or not a slot is clean; see below).
-The connector takes that close as an ordinary one, not a crash, so
-`status` reports no failure, and it reconnects for its next run, and the new helper starts with the
+`exited` with the signal `KILL`, then cleans its slot as for any end and
+sends `ended`, whose `clean` says, as everywhere, whether the slot was
+cleaned (runtime note §9): `true` normally, and `false` with §9's reason,
+the slot then out of use, when the cleanup failed or when the helper's
+unkillable mark (below) is set. The helper then **closes its connection
+and exits** once no connection is open, as follows.
+- **The exit gate (0.1.2).** After a breach the helper exits whether or
+  not a slot is clean (0.1.1 and runtime note 0.1.8 said "once both slots
+  are clean"). It first serves what it has already accepted: a connection
+  that came after the breach is answered for one request, as "not
+  checked", and closed; a helper that has served no connection waits for
+  the one that started it, so that its caller is not looped through
+  restarts. It exits 0, or 1 when the unkillable mark is set.
+- **Why the exit does not wait for a clean slot.** A helper that stayed
+  would keep mounts that no longer hide the new file. What a failed
+  cleanup leaves is found by the next helper's own start-up cleanup, which
+  keeps the slot out of use only if its own cleanup fails again; the run's
+  cgroup and its folder live in the unit and go with it.
+
+The connector takes the close as an ordinary one, not a crash, so
+`status` reports no failure after an exit 0, and it reconnects for its
+next run, and the new helper starts with the
 list mounted over the new files. That is one helper start per event,
 well inside its start limit. The helper never restarts itself in place,
 since a restart re-applies the same list.
 
-**As built (0.1.2).** If the cgroup write of `cgroup.kill` fails, the
-helper ends each process of `cgroup.procs` through a pidfd, after
-`/proc/<pid>/cgroup` shows it in the run's own cgroup (AGENT-LINUX-RUNTIME
-§9, "A run ended at once"; the rule of `Terminate`): pid 1 is skipped and
-a bare pid is never signaled. If both fail, or the cgroup is still not
-empty after the kill, the run's end skips the wait for the program, the
-emptiness check and the cgroup close; the slot is out of use (the cgroup
-reason), the cleanup runs, and the helper **exits 1** once its connection
-is done, so the unit's stop ends what is left. The flag is the helper's:
-a run of the other slot that is ended at once afterward is also reported
-unclean. A helper that breached exits even when a slot's cleanup failed
-(the next helper's start-up cleanup finds what is left and marks the slot
-out of use again).
+**The refusals, as built (0.1.2).**
+- **At a run's start**, the hidden-path check and the administrator
+  check are asked together, and the first is merged into the second: an
+  `admin` result stays `admin`, a `clear` becomes `not_checked` with the
+  code in its reasons, and a `not_checked` gets the code added. Anything
+  but `clear` is refused as the administrator check is (`member_is_admin`,
+  or `service_account_admin` for the service accounts' own).
+- **At the last check**, after `go`: if something has showed through, the
+  run is ended at once and gets `error hidden_path`, with no `admin`. If
+  the check refuses without a latch (the watches not whole, a doubt, the
+  budget), the helper asks the administrator check again, sends a second
+  `admin` and then the `error` that result gives, without a second
+  hidden-path check.
+- **A running run** gets `error hidden_path`, then `exited` with the
+  signal `KILL`, then `ended`. A run that fails after it was counted
+  among those that something showing through ends gets `hidden_path`
+  too, whatever its own failure.
+
+**A run that can't be ended, as built (0.1.2).** If the write of
+`cgroup.kill` fails, the helper ends each process of `cgroup.procs`
+through a pidfd, after `/proc/<pid>/cgroup` shows it in the run's own
+cgroup (AGENT-LINUX-RUNTIME §9, "A run ended at once": the rule of
+`Terminate`, by cgroup): pid 1 is skipped and a bare pid is never
+signaled. It then has two cases.
+- **The kill and the fallback both fail.** The helper's unkillable mark
+  (runtime note §9) is set at once. The run's end skips the wait for the
+  program, the emptiness check and the cgroup close.
+- **The kill works, but the cgroup is not empty.** The run's end waits
+  for the program for up to 10 s, then checks for an empty cgroup for up
+  to 10 s; that failing sets the mark, and only the cgroup close is
+  skipped.
+
+With the mark set, the run's end leaves the cgroup and reports the cgroup
+reason, so the slot is out of use, and the cleanup runs. The mark is the
+helper's: a run of the other slot that ends afterward, with a cgroup, is
+reported unclean too; one refused before it made a cgroup can still
+report clean. The helper then **exits 1**, which makes `Restart=on-failure`
+start the unit again after `RestartSec=5` (a start that counts toward the
+thirty in sixty), and the unit's stop (`KillMode=control-group`) ends what
+is left, as after any exit.
+
+**The connector's side, as built (0.1.2).** A `hidden:` reason is handled
+as one of the checker's own failures, but starts no one-minute wait (the
+next helper is fresh), and its text takes the place of a checker code's.
+A start that fails on a connection that is closing is sent once more to a
+fresh helper, after up to a second of waiting for the close to show. The
+start guard counts the last check: the hidden-path check's bound and then
+the administrator check again.
 
 For a new socket that would be hidden, the text names the elevated
 `vettid-agent install --upgrade`, which rewrites the list. For a hidden
@@ -976,7 +1081,17 @@ in the helper, which as root can also reach `/run/systemd/private`.
     helper runs;
   - a run ended for `hidden_path` is ended at once, not after 5 s, gets
     the `hidden_path` error, and its `ended` is clean unless its cleanup
-    failed;
+    failed or the helper's unkillable mark is set (0.1.2: then any run's
+    `ended` that has a cgroup is unclean, and the helper exits 1);
+  - a kill of `cgroup.kill` that fails is followed by the pidfd kill of
+    each process, never a bare pid and never a process outside the run's
+    cgroup (0.1.2);
+  - a lost watcher refuses runs and ends the running ones (0.1.2);
+  - the last check before the program finds a path that showed through
+    (`hidden_path`, no `admin`), and refuses without a latch (a second
+    `admin`) (0.1.2);
+  - every `varlink.json` state: absent (no judging), and each way of being
+    bad (0.1.2);
   - a holding folder that is absent at start, or removed and made again,
     is watched through its ancestor, and a socket made in it ends the
     running runs;
