@@ -1,6 +1,6 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear, but the helper turns every clear into `external:policycheck`, so every production run is refused for now (§11.4)
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4)
 version: 0.1.10
 date: 2026-12-19
 owner: Al Liebl (Mesmer)
@@ -2064,7 +2064,8 @@ in the checker's design note):
   folder, is that pid with that start time and every other condition of
   the exemption holds. The checker names the manager whenever it sees its
   `(sd-pam)`, the subset rule included; a clear without the pair is
-  valid, and the helper then refuses any `(sd-pam)` thread (fail closed).
+  valid, and the helper then grants no `(sd-pam)` exemption, so a thread
+that needs it is refused (fail closed).
   The helper's own short probe thread (§11.5) is skipped, by the scan
   both the checker and the helper use, only when its real, effective and
   saved uids are all 0 (the member's uid appears only as its file-system
@@ -2153,19 +2154,20 @@ Not built: the `admin.json` half (the policy-check oneshot's checks and
 writer, C7d onward). So a production helper's request meets no checker
 on an installed machine today.
 
-**This build never answers clear.** The checker's pass turned any clear
+**This build lets no run start.** The checker's pass turned any clear
 into not checked with `checker:groups_unchecked` until the held-groups
 scan landed in it (lifted by C6, #148), and the helper still turns a clear into
 `external:policycheck` until the `admin.json` half lands (AGENT-LINUX-
 CHECKER §3.2; an admin answer stays admin). So no production run
 on Linux can start for now, and the release gate (§11.3) holds every
-release. Lifting either hold is a change that needs its own review. The
+release. Lifting the helper's hold is a change that needs its own review. The
 texts differ: the connector's "not available in this build" is given
 only for a build hold (`checker:groups_unchecked`,
 `external:policycheck`, `external:polkit`, `checker:no_bus`); other not-checked codes
 (`checker:timeout`, `checker:folders`, `checker:budget`, and so on) get
-the connector's other texts (some share its default retry text), and an admin answer is `member_is_admin`. Since the
-checker's units are not built, a production helper's request meets no
+the connector's other texts (some share its default retry text), and an admin answer is `member_is_admin`. Since
+`install` doesn't install the checker's units yet (C4's installer
+functions have no caller), a production helper's request meets no
 checker today and sees `checker:timeout` (`checker:timeouts` after
 three in a row), or `checker:folders` if its folders are missing, before
 it can see the hold.
@@ -2270,23 +2272,22 @@ more): any difference makes every answer "could not check polkit",
 and the text names the process (its pid and program). (0.1.10, as
 vettid/vettid-agent#158 built it, owner decision a, GC #31009.) **A
 thread is the member's when any of its four uids (real, effective, saved,
-file-system) is the member's**, not only when all four are (the built
-form, stricter than the decision's wording, which named root-effective
-threads): a
+file-system) is the member's**, not only when all four are: a
 setuid-root program the member starts (`newgrp`, `sg`) runs as root while
 still holding the member's groups, and a paused one whose parent has
 exited would otherwise be the only holder of a removed group, out of
-scope. **A thread with a root uid** among them must hold exactly one of
+scope. **A thread with any root uid** among them (the built form, stricter
+than the decision's wording, which named root-effective threads) must hold exactly one of
 two sets, never a subset, whatever its user namespace and with no
 `(sd-pam)` exemption: the member's groups from the database, with each
-of its four gids (real, effective, saved, file-system) the member's
-primary gid; or root's groups from the database, with each of its four
-gids the member's or root's (the waiting parent of `su` or `sudo`, which
+of its four gids (real, effective, saved, file-system) in the member's
+database set; or root's groups from the database, with each of its four
+gids in the member's set or root's (the waiting parent of `su` or `sudo`, which
 has taken root's groups while keeping the member's real uid; the gid
 detail chosen). Anything else is "could not check polkit"
 (`checker:groups_differ`; root's set that can't be read is
 `checker:groups_db`). So `sudo`, `su -` to root and `pkexec` pass, and a
-`newgrp` holding a removed group is refused. Two passes refuse for a
+`newgrp` holding a removed group is refused. Two cases refuse for a
 moment and a retry clears them: `pkexec` changes its credentials step by
 step after its authorization, and `sudo -u <another account>` passes
 through the member's gid with the target's groups. **A known false refusal** (measured, GC #31026): while the
@@ -2298,9 +2299,9 @@ owner, #31027).
 **(0.1.10) Fewer groups when no rule grants on an absence** (C7c, as
 vettid/vettid-agent#160 built it; the owner's decision, GC #30863). A
 stock desktop can leave a member's process holding fewer groups than the
-database lists (a group added since sign-in; a desktop service that drops
-none at all, such as KDE's `ksecretd`, started by its PAM module at sign-in
-with no supplementary groups; GC #30861). The checker oneshot accepts such a
+database lists (a group added since sign-in; a desktop service that
+starts with no supplementary groups, such as KDE's `ksecretd`, started by
+its PAM module at sign-in; GC #30861). The checker oneshot accepts such a
 thread in the first user namespace (a map that can't be read counts as
 the first, as below) holding a strict subset of the database's set,
 only when no uid of the thread is root and the scan of polkit's rules
@@ -2311,7 +2312,9 @@ erratum in AGENT-LINUX-CHECKER owed) reads polkit's JavaScript rules
 against a closed whitelist grammar and answers one of three: `None` (no
 rule grants on a group's absence, proved: every rule is inside the
 grammar, or is one of a short table of stock files accepted by the
-SHA-256 of their whole content), `Found` (a rule clearly does: an allow
+SHA-256 of their whole content, or is this tool's own rules file exactly;
+a name not ending in `.rules`, which polkit doesn't load, is passed
+over), `Found` (a rule clearly does: an allow
 under a negated group test, or a non-allow return under a group test
 followed by an allow), or `Undecided` (anything it does not fully
 understand, a rules file or a link's target not owned by root or
@@ -2879,7 +2882,8 @@ scan stays the helper's too):
   §11.1, `/etc/security/console.apps/`, the group database, and the
   owners and modes of `/usr/local`'s folders and of every input it
   reads; for §11.4's groups, each thread's `/proc/<pid>/task/<tid>/status`,
-  each process's `stat`, `comm`, `cgroup`, `uid_map` and `gid_map`, `/etc/subgid` for the member's ranges
+  each thread's `stat`, `comm`, `uid_map` and `gid_map`, and the
+  process's `cgroup` for the probe skip, `/etc/subgid` for the member's ranges
   (checked against the local `/etc/group`) and its digest, and
   `nsswitch.conf` for its digest (`install`, the elevated `status` and the policy-check oneshot
   also run `getent group` for the subgid scan, by its fixed path

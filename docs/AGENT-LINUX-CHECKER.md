@@ -1,6 +1,6 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper still turns every clear into `external:policycheck` (§3.2), and on an installed machine no checker answers yet.
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet.
 version: 0.1.3
 date: 2026-12-19
 owner: Al Liebl (Mesmer)
@@ -242,7 +242,7 @@ The codes are those of the runtime note's §7 `admin` message; no
 rule's or file's text is written. The runtime note leaves the checker's
 own not-checked codes to the code PR; as built they are all
 `checker:<word>` (`internal/checker/names.go`, the helper's in the same file):
-- the pass's own: `no_bus` (C1's stand-in asker, `asker.go:32`; the C2
+- the pass's own: `no_bus` (C1's stand-in asker, `asker.go`; the C2
   asker doesn't give it), `no_member`, `no_boot`, `no_clock`, `folders`,
   `settling`, `changed`, `late`, `no_digest`, `no_digest_<input>` and
   `slow_<input>` (the digest, §5.2; the input's label is added);
@@ -695,9 +695,10 @@ on systemd 255 and 259), then reads each session's `Class` property on
   none, the checker asks polkit about the no-session subject only, and
   a clear answer is the asker's clear answer** (runtime note §11.4).
   (0.1.3) Since C6 (#148) the pass gives that clear once the held-groups
-  scan finds nothing, and the helper then adds `external:policycheck`
-  to it, as it does to any result with no admin and no not-checked code,
-  until the `admin.json` half lands (§3.2).
+  scan finds nothing; the helper then makes its own scan (which may
+  answer `groups_differ`), and adds `external:policycheck` to an answer
+  still clear, as to any with no admin and no not-checked code, until
+  the `admin.json` half lands (§3.2).
 - **A session that ends** between `ListSessions` and its `Class` read
   (`NoSuchSession`) makes the checker read the sessions again, within
   the budget.
@@ -827,9 +828,11 @@ as `service.json`), at the same time as the unit's
 `InaccessiblePaths=`.
 
 **The file as built (0.1.2; chosen).** `install` does not write it yet:
-the part that writes it, and the unit's `InaccessiblePaths=` list of
-Varlink sockets, is not built, so on an installed unit today the file is
-absent, no Varlink socket is hidden, and none is judged. The helper
+(0.1.3) the part that writes it, and the unit's `InaccessiblePaths=` list
+of Varlink sockets, is built as installer functions (C5,
+vettid/vettid-agent#151) that `install` doesn't call yet, so on an
+installed unit today the file is absent, no Varlink socket is hidden,
+and none is judged. The helper
 accepts only the exact bytes `json.Marshal` gives for this shape, for
 example:
 
