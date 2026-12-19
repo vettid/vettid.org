@@ -8,7 +8,7 @@ changelog:
     what vettid/vettid-agent#144 (A3.8b part 4b-2, Windows) built: §4.9,
     kept run answers are read only by a caller with the same token user
     SID, and the service's vault link outlives the stub while runs keep
-    something, and closes at any admitted pair or forget
+    something, and closes at any pair or forget that takes its place
     (AGENT-SEPARATE-ACCOUNT §5); §4.6, the service reaches the vault over
     that link; §11, the pending run's text also names a pair or forget
     and the vault connection ending. Open for part 4b-3: a run answered
@@ -2308,9 +2308,10 @@ allowed ways, so the agent can choose again.
   keeps one vault link per pairing, which outlives the stub while runs
   keep something. It closes when nothing is kept and no stub is
   attached, when its vault connection stops for good (a later
-  `check_status` answers `expired`), when a `pair` or `forget` is
-  admitted (whatever its outcome), and at the service's stop; a run
-  already started then goes on, its answer given to no one. A kept run's answer is
+  `check_status` answers `expired`), when a `pair` or `forget` takes
+  its place (whatever its outcome), and at the service's stop. Except
+  at the service's stop, which ends its runs, a run already started
+  then goes on, its answer given to no one. A kept run's answer is
   read only by a caller whose token user SID equals, exactly, the SID of
   the caller that asked; any other caller gets the answer for an unknown
   id. See AGENT-SEPARATE-ACCOUNT §5, which also lists what stays open
@@ -3142,7 +3143,7 @@ one pass (tool errors with their code):
   does not start." **Erratum (0.1.40):** the last sentence becomes "If
   the connector's service stops first, or a pair or forget is made, or
   the connection to your vault ends, the run does not start." Any
-  admitted `pair` or `forget`, whatever its outcome, or the vault
+  `pair` or `forget` that takes its place, whatever its outcome, or the vault
   connection stopping for good, also gives the waiting run back. (The built text still has the
   shorter sentence.)
 - **Approval timed out** (`approval_timeout`): "Your phone did not

@@ -14,17 +14,18 @@ changelog:
     vettid/vettid-agent#144 (A3.8b part 4b-2, Windows) built: §5, "When
     the stub leaves": the service keeps one vault link per pairing that
     outlives the stub while runs keep something; when it closes (any
-    admitted pair or forget, whatever its outcome; the vault connection
-    stopping for good); a run already started goes on, its answer given
-    to no one; kept run answers are read only by a caller whose token
-    user SID is the same; the request client's results outlive the stub
-    only while the link is kept. The older "when the service runs" and
-    "when the stub leaves" lines are qualified to match (locking doesn't
-    end a stub). Open for part 4b-3: a run answered within the tool call
-    still ends with the call, and a member found to hold Administrators
-    closes a kept link (the lead's call, GC #30567). A build from main
-    starts a referred run approved after its call ended; the release
-    guard keeps any release from carrying it. No decision changes.
+    pair or forget that takes its place, whatever its outcome; the vault
+    connection stopping for good); except at the service's stop, a run
+    already started goes on, its answer given to no one; kept run
+    answers are read only by a caller whose token user SID is the same;
+    the request client's results outlive the stub only while the link is
+    kept. The older "when the service runs" and "when the stub leaves"
+    lines are qualified to match (locking doesn't end a stub). Open for
+    part 4b-3: a run answered within the tool call still ends with the
+    call, and a member found to hold Administrators closes a kept link
+    (the lead's call, GC #30567). A build from main starts a referred
+    run approved after its call ended; the release guard keeps any
+    release from carrying it. No decision changes.
   - 0.1.17: 2026-12-18, erratum (the owner's a, GC #30126): §2, the
     ssh key file stays deleted, not overwritten, at a run's end (the
     service has no write on it, and OpenSSH refuses a key whose list
@@ -2634,7 +2635,8 @@ and the service never takes another name.
   own lock and hold rules (AGENT-PLAN §4.4) still apply.
 - **When the stub leaves** (the client closes or the member logs off;
   0.1.18: locking alone doesn't end it, as above): runs started for
-  that stub go on to their own time limit, and their redacted answers are kept for AG9's 10 minutes.
+  that stub go on to their own time limit, and their redacted answers
+  are kept for AG9's 10 minutes.
   Proxies close, since only the agent that opened them uses them.
   (0.1.18: as built in vettid/vettid-agent#144, Windows.) The service
   keeps **one vault link per pairing**, the vault connection with its
@@ -2649,14 +2651,18 @@ and the service never takes another name.
   - its vault connection stops for good, as when the device is
     unlinked or the relay refuses the agent (a passing network break
     does not close it; a later `check_status` then answers `expired`);
-  - a `pair` or `forget` is admitted, before its request is read and
-    whatever its outcome: kept runs are lost even if the `pair` is
-    refused as already paired or the `forget` fails, and no stub can
-    attach in between. After a successful `forget` the next stub gets
-    `not_paired`; after any other outcome it is served on a new link
-    (for the new pairing after a successful `pair --restart`); and
+  - a `pair` or `forget` takes its place (the host has not refused it
+    `in_use`), before its request is read and whatever its outcome:
+    kept runs are lost even if the `pair` is refused as already paired
+    or the `forget` fails, and no stub can attach in between. The next
+    stub is served by what is then on disk: `not_paired` whenever no
+    finished pairing is left (a successful `forget`, a `forget` that
+    removed the files but may leave a key, a `pair --restart` that
+    replaced the old state and did not finish); otherwise a new link,
+    for the new pairing after a successful `pair --restart`; and
   - the service stops.
-  A run already started when its link closes is not ended: it goes on
+  Except at the service's stop, which ends every run (AGENT-PLAN §4.9),
+  a run already started when its link closes is not ended: it goes on
   to its own time limit, and its answer is zeroed and given to no one.
   Closing the link also ends an attached stub's session.
   A kept run's answer is read only by a caller whose token user SID
