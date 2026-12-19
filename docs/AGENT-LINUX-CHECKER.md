@@ -1,14 +1,27 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd). Not built: the hidden-path identity check (C3), the held-groups scan, the policy-check oneshot's `admin.json` half, the units and `tmpfiles.d`. The checker never answers clear yet (§3.2).
-version: 0.1.1
-date: 2026-12-18
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf). Not built: the held-groups scan, the policy-check oneshot's `admin.json` half, the units and `tmpfiles.d`. The checker never answers clear yet (§3.2).
+version: 0.1.2
+date: 2026-12-19
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.8) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.9) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.39) A5.6, §9
 changelog:
+  - 0.1.2: 2026-12-19, erratum (as vettid/vettid-agent#141 built it, merged
+    as e1041cf, part C3; AGENT-LINUX-RUNTIME 0.1.9 beside it). §8: the
+    identity check as built (`lstat`, never followed; a failed `lstat` is
+    a doubt; the hidden list from `varlink.json`; a lost watcher refuses
+    runs); `GetInfo` has one absolute deadline for the connection and the
+    reply, and a frame over 64 KiB is refused (the bound is checked
+    before a terminated reply is accepted, and a reply with no terminator
+    is cut at the bound); **the helper exits once its connection has
+    closed even if a slot is not clean, and exits 1 when a run it ended
+    at once can't be shown to have ended**, the other slot's run also
+    reported unclean; the kill fallback goes through a pidfd, as
+    `Terminate` does; `varlink.json` as built, and `JudgeVarlink` gives an
+    error and no list for a walk that isn't whole. Status: C3 is built.
   - 0.1.1: 2026-12-18, erratum (as vettid/vettid-agent#139 built it, merged
     as 80ff9dd; AGENT-LINUX-RUNTIME 0.1.8 beside it). §3.2, §4: the pass's
     budget is 20 seconds and the helper's wait 22 (were 4 and 5): §4's
@@ -775,6 +788,21 @@ and the hidden, with each one's answer, to
 as `service.json`), at the same time as the unit's
 `InaccessiblePaths=`.
 
+**The file as built (0.1.2; chosen; install's writing of it is not built
+yet).** Only the exact `json.Marshal` bytes of `{"v":1,"kept":[{"path","interfaces"}],"hidden":[{"path","reason":"interface|no_answer"}]}`
+are accepted, at most 1 MiB and 4096 entries a list. Both lists are sorted
+by path, with no duplicate and no path on both; every path is under
+`/run/systemd` and none of the four exempt sockets; a kept entry's
+interfaces are sorted, within the five allowed, and include
+`org.varlink.service`. A file that is present but invalid, unreadable, not
+root's, open to group or other write, or a link refuses every run
+(`hidden:varlink_file`). **While the file is absent, the helper judges no
+socket and checks only `/run/dbus` and `/run/systemd/private`**; the
+install part is to make an absent file "not checked" on an installed
+unit. `JudgeVarlink`, which `install` uses, gives an error and no list for
+a walk of `/run/systemd` that isn't whole (an unreadable folder, too
+many entries, too deep), so a short list is never written.
+
 **A hidden socket that is made again shows through (measured).** On
 24.04, with `/run/systemd/resolve/io.systemd.Resolve` hidden in a
 unit's `InaccessiblePaths=`, restarting `systemd-resolved` made the
@@ -816,13 +844,29 @@ for `/run/dbus` and `/run/systemd/private` too (GC #29873). Hiding
   added (the `inotify` limits), or a queue overflow it can't recover
   from by checking everything, refuses runs as "not checked" until the
   watches are whole again.
+- **As built (0.1.2).** Each hidden path is `lstat`ed, never followed or
+  opened; a link counts as showing through. The hidden paths are
+  `/run/dbus`, `/run/systemd/private` and the hidden list of `varlink.json`
+  when that file is present and valid. An `lstat` error other than "no
+  such file" or "not a directory" is a doubt, not an absence, and
+  refuses as "not checked". The check also runs again just before a run's
+  program is started, after the launcher and the wait for `go`. A lost
+  watcher (a `poll` or `read` error) latches `hidden:watch`: runs are
+  refused and the running runs are ended. More than 512 folders under
+  `/run/systemd` or a depth over 6 is a watch that can't be kept.
 - **A path that exists in the helper's view and is not one of the empty
   nodes** is a hidden socket showing through; its later creation is seen
   by the watches above (AGENT-LINUX-RUNTIME §6, as bumped beside this
   note).
 - **A path on neither list** is judged when it is seen, at a run start
   or on an event, with a 1-second `GetInfo` on a socket it opens itself
-  (at a run start, counted in the helper's 10 s bound). If it would be
+  (at a run start, counted in the helper's 10 s bound; 0.1.2: the 1 second
+  is one absolute deadline for the connection and the reply, not two, and
+  the helper connects through `/proc/self/fd/N` of the descriptor it
+  opened with `O_PATH|O_NOFOLLOW`, so a link or a rename can't redirect
+  it; a reply frame, what comes before its `\0` terminator, over 64 KiB is
+  no answer, checked before a terminated reply is accepted, and a reply
+  that has no terminator is cut once it passes 64 KiB). If it would be
   hidden, the helper acts as below. The paths on the lists are never asked again: inside the
   helper's namespace the hidden ones can't answer.
 
@@ -836,12 +880,28 @@ cleans its slot as for any end and sends `ended`, whose `clean` says, as
 everywhere, whether the slot was cleaned (runtime note §9): `true`
 normally, and `false` with §9's reason, the slot then out of use, only
 if the cleanup itself failed. Once
-both slots are clean, **the helper closes its connection and exits 0**.
+both slots are clean, **the helper closes its connection and exits 0**
+(0.1.2: after a breach it exits once the connection has closed and the
+answers are sent, whether or not a slot is clean; see below).
 The connector takes that close as an ordinary one, not a crash, so
 `status` reports no failure, and it reconnects for its next run, and the new helper starts with the
 list mounted over the new files. That is one helper start per event,
 well inside its start limit. The helper never restarts itself in place,
 since a restart re-applies the same list.
+
+**As built (0.1.2).** If the cgroup write of `cgroup.kill` fails, the
+helper ends each process of `cgroup.procs` through a pidfd, after
+`/proc/<pid>/cgroup` shows it in the run's own cgroup (AGENT-LINUX-RUNTIME
+§9, "A run ended at once"; the rule of `Terminate`): pid 1 is skipped and
+a bare pid is never signaled. If both fail, or the cgroup is still not
+empty after the kill, the run's end skips the wait for the program, the
+emptiness check and the cgroup close; the slot is out of use (the cgroup
+reason), the cleanup runs, and the helper **exits 1** once its connection
+is done, so the unit's stop ends what is left. The flag is the helper's:
+a run of the other slot that is ended at once afterward is also reported
+unclean. A helper that breached exits even when a slot's cleanup failed
+(the next helper's start-up cleanup finds what is left and marks the slot
+out of use again).
 
 For a new socket that would be hidden, the text names the elevated
 `vettid-agent install --upgrade`, which rewrites the list. For a hidden
