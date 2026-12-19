@@ -1,15 +1,25 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.17
-date: 2026-12-18
+version: 0.1.18
+date: 2026-12-19
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.39) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.40) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.18: 2026-12-19, erratum with AGENT-PLAN 0.1.40, from what
+    vettid/vettid-agent#144 (A3.8b part 4b-2, Windows) built: §5, "When
+    the stub leaves": the service keeps one vault link per pairing that
+    outlives the stub while runs keep something; when it closes; a pair
+    or forget closes it; kept run answers are read only by a caller
+    whose token user SID is the same; the request client's results
+    outlive the stub with the link. Open for part 4b-3: a run answered
+    within the tool call still ends with the call, and a member found to
+    hold Administrators closes a kept link (the lead's call, GC #30567).
+    No decision changes.
   - 0.1.17: 2026-12-18, erratum (the owner's a, GC #30126): §2, the
     ssh key file stays deleted, not overwritten, at a run's end (the
     service has no write on it, and OpenSSH refuses a key whose list
@@ -2619,6 +2629,36 @@ and the service never takes another name.
   locks the computer): runs started for that stub go on to their own
   time limit, and their redacted answers are kept for AG9's 10 minutes.
   Proxies close, since only the agent that opened them uses them.
+  (0.1.18: as built in vettid/vettid-agent#144, Windows.) The service
+  keeps **one vault link per pairing**, the vault connection with its
+  request client and runs, and it outlives the stub while a run keeps
+  something: a run waiting for the vault, starting, running, or
+  answered, its answer kept for AG9's 10 minutes. The next stub of that member is
+  served on the same link. The link closes, and everything it kept is
+  zeroed, when:
+  - nothing is kept and no stub is attached;
+  - the last kept answer expires;
+  - its vault connection stops (a later `check_status` then answers
+    `expired`);
+  - before a `pair` or `forget` runs, so a link cannot outlive its
+    pairing (the next stub gets `not_paired`; no stub can attach in
+    between); and
+  - the service stops.
+  A kept run's answer is read only by a caller whose token user SID
+  equals, exactly, the SID of the caller whose call asked for the run.
+  Any other caller gets exactly the answer for an id the service does not
+  know. The request client's other results, such as an `item.get` the
+  member approves after the stub left, also outlive the stub with the
+  link. They are not bound to a caller, and the next stub of that
+  member can read them. That is safe, because the channel admits the
+  member only (`Admit`), never another account.
+  **Open for part 4b-3 (the lead's call, GC #30567).** In this build a
+  run the vault answers within the tool call still ends with the call: a
+  client that disconnects cancels it. Part 4b-3 keeps such a run like a
+  referred run, so that the text above holds for it too. In 4b-3 a member
+  found to hold Administrators while a link is kept also closes the
+  link. Until then the release guard `runsStartAfterApproval` stays
+  false, and no run starts after its approval.
 - **Sleep and resume, and a wrong clock.** After a resume, or a jump in
   the system clock, the service treats its access session as unknown
   until a `vault.status` answers. It never shows or uses it as live on
