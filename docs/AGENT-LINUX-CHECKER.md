@@ -1,18 +1,21 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built). Not built: install's writing of `varlink.json` and of the unit's Varlink hidden list (so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged), the held-groups scan, the policy-check oneshot's `admin.json` half, the units and `tmpfiles.d`. The checker never answers clear yet (§3.2).
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper still turns every clear into `external:policycheck` (§3.2), and on an installed machine no checker answers yet.
 version: 0.1.3
 date: 2026-12-19
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.10) §2, §6, §7, §11.3, §11.4, §11.5
-  - AGENT-PLAN.md (0.1.39) A5.6, §9
+  - AGENT-PLAN.md (0.1.40) A5.6, §9
 changelog:
   - 0.1.3: 2026-12-19, erratum beside AGENT-LINUX-RUNTIME 0.1.10: the
     `groups_unchecked` hold is lifted (C6, vettid/vettid-agent#148); the
     scan decides a clear between the readings, with the subset rule
-    (C7c, #160); a clear result names the user manager (C6b, #159).
+    (C7c, #160); a clear result names the user manager (C6b, #159); the
+    result's optional `detail` and manager pair, and the scan's codes,
+    are in §3.2; the status line and §6 no longer describe the hold as
+    current; stale line numbers are dropped.
   - 0.1.2: 2026-12-19, erratum (as vettid/vettid-agent#141 built it, merged
     as e1041cf, part C3; AGENT-LINUX-RUNTIME 0.1.9 beside it). §8: the
     identity check as built (`lstat`, never followed; a failed `lstat` is
@@ -200,7 +203,11 @@ fast answers well under it (§4):
    by it.
 3. **Ask logind and polkitd once** (§6 and the runtime note's subjects,
    groups and comparisons). The answers are the same for every request
-   of the pass, since all are for the same member. The checker also
+   of the pass, since all are for the same member. (0.1.3) For a clear
+   answer, before step 4, it scans polkit's rules and then the groups
+   the member's threads hold (the runtime note §11.4: the scope, the
+   root-uid rule, the subset rule under a `None` rules scan); a finding
+   makes the answer not checked with the scan's code. The checker also
    evaluates the runtime note's allowlist (§11.4) and reads its
    conditions again in each pass: fwupd's `OnlyTrusted`, the
    `nsswitch.conf` `sudoers` line, and the rest. Nothing of them is kept
@@ -223,12 +230,18 @@ waiting: systemd re-checks a path unit's condition when the unit it
 triggers deactivates, and §9 tests it.
 
 **The result** is one JSON object:
-`{"v":1,"id":"<id>","uid":<uid>,"boot":"<boot id>","made":<CLOCK_BOOTTIME ns>,"result":"clear"|"admin"|"not_checked","reasons":[...],"not_checked":[...],"polkit":"<BackendVersion>"}`.
+`{"v":1,"id":"<id>","uid":<uid>,"boot":"<boot id>","made":<CLOCK_BOOTTIME ns>,"result":"clear"|"admin"|"not_checked","reasons":[...],"not_checked":[...],"polkit":"<BackendVersion>"}`,
+and (0.1.3, as built) an optional `"detail"` (the safe detail of a
+`groups_differ` or `groups_proc` finding: a pid and program, never a
+file's text) and an optional pair `"manager_pid"`, `"manager_start"`
+(C6b, #159: only on a clear result, and only when the checker read both;
+the parser refuses one without the other, and either on another result;
+a clear without them is valid, and the helper then refuses any
+`(sd-pam)` thread).
 The codes are those of the runtime note's §7 `admin` message; no
 rule's or file's text is written. The runtime note leaves the checker's
 own not-checked codes to the code PR; as built they are all
-`checker:<word>` (`internal/checker/names.go:50-88`, and the helper's
-in the same file, 98-105):
+`checker:<word>` (`internal/checker/names.go`, the helper's in the same file):
 - the pass's own: `no_bus` (C1's stand-in asker, `asker.go:32`; the C2
   asker doesn't give it), `no_member`, `no_boot`, `no_clock`, `folders`,
   `settling`, `changed`, `late`, `no_digest`, `no_digest_<input>` and
@@ -237,7 +250,12 @@ in the same file, 98-105):
   `polkit_reply`, `polkit_actions`, `polkit_check`, `polkit_pidfd`,
   `polkit_identity`, `polkit_route`, `logind`, `logind_changed`,
   `session_process`, `nosession`, `conditions` and `budget`;
-- the hold: `groups_unchecked`;
+- the held-groups scan's: `groups_differ` (a thread's groups differ:
+  more than the database's, fewer outside the subset rule, or a root-uid
+  thread outside its two sets), `groups_proc` (`/proc` couldn't be read
+  in full, or hides processes) and `groups_db` (the database's set, the
+  member's or root's, couldn't be read); and `groups_unchecked`, now only
+  the answer of a pass with no scan wired in (0.1.3);
 - the helper's: `busy`, `timeout`, `timeouts`, `bad_result`,
   `no_request`, `no_reason`, and `external:policycheck` (the hold below).
 
@@ -245,7 +263,7 @@ in the same file, 98-105):
 pass whose time ended when the second reading differed from the first
 for any reason (a digest or time that changed, polkitd restarted, or the
 second digest couldn't be read) and nothing else says why
-(`pass_linux.go:237-247`). `late` is a pass that ran past its budget. **The build still never answers clear**:
+(`pass_linux.go`). `late` is a pass that ran past its budget. **The build still lets no run start** (the helper's hold, below):
 until the scan of the groups the member holds (runtime note §11.4) landed
 in the checker, the pass turned any clear into not checked with
 `checker:groups_unchecked` (after every other decision, just before
@@ -391,9 +409,9 @@ ends in 21 seconds can still answer in time, and the helper times out
 only when its own deadline passes
 (`external_checker_linux.go:169-208`). The pass checks its deadline
 for the last time just before it writes the results (a pass past it publishes only
-not checked, `pass_linux.go:251-259`); the loop that then writes each
+not checked, `pass_linux.go`); the loop that then writes each
 result takes its `made` time and writes without comparing to the
-deadline again (`pass_linux.go:456-469`). The socket connect to the bus
+deadline again (`pass_linux.go`). The socket connect to the bus
 has no bound at all (`busask/bus_linux.go:53-58`; a known follow-up),
 so a pass can overrun its 20 seconds. If the helper is still waiting when
 its own deadline passes, it refuses with `checker:timeout` (or
@@ -593,7 +611,7 @@ where `M` is the digest of the times below.
      that changed between the two reads).
 
    An unreadable identity never satisfies (a). The first and the second
-   read are compared as follows (`pass_linux.go:215-249`):
+   read are compared as follows (`pass_linux.go`):
    - unreadable on one side only makes the two differ, and the pass
      repeats within its budget; the next round's answer can stand;
    - unreadable on both sides, with the rest equal, compares equal and
@@ -608,7 +626,7 @@ where `M` is the digest of the times below.
      time it says `checker:budget` (§3.2). With matching unreadable
      readings a not-checked answer keeps its code even when time has
      run out; an admin answer past the deadline becomes `checker:late`
-     (`pass_linux.go:215-259`).
+     (`pass_linux.go`).
 
    Each read of the version in the identity read is bounded to 1 s
    (§4; chosen; not in the spec). A cold activation of polkitd slower
@@ -677,12 +695,10 @@ on systemd 255 and 259), then reads each session's `Class` property on
   lingering", the same answer, so no second call is needed. **With
   none, the checker asks polkit about the no-session subject only, and
   a clear answer is the asker's clear answer** (runtime note §11.4).
-  This build holds it: the pass turns any clear into not checked
-  (`checker:groups_unchecked`, `pass_linux.go:264`), and the result
-  keeps that code at the helper. The helper adds `external:policycheck`
-  only to a result with no admin and no not-checked code
-  (`external_checker_linux.go:107-114`), which the pass's held result
-  is not. It becomes a clear result once the holds are lifted (§3.2).
+  (0.1.3) Since C6 (#148) the pass gives that clear once the held-groups
+  scan finds nothing, and the helper then adds `external:policycheck`
+  to it, as it does to any result with no admin and no not-checked code,
+  until the `admin.json` half lands (§3.2).
 - **A session that ends** between `ListSessions` and its `Class` read
   (`NoSuchSession`) makes the checker read the sessions again, within
   the budget.
