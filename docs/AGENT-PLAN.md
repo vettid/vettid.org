@@ -2298,7 +2298,9 @@ allowed ways, so the agent can choose again.
   is the service: its runs end with it (a job object on Windows, a
   systemd unit on Linux, a launchd job per run on macOS, which the
   service removes and a restarted service ends). A run whose stub has
-  left goes on to its own time limit and its redacted answer is kept
+  left (0.1.40: in vettid-agent#144's build a referred run only; a
+  run within the tool call ends with the call until part 4b-3) goes
+  on to its own time limit and its redacted answer is kept
   for AG9's 10 minutes; proxies close when the stub that opened them
   leaves. (0.1.16, the lead's call) The on-demand service does not stop
   while a run is in flight (a referred run still waiting for approval
@@ -2310,8 +2312,8 @@ allowed ways, so the agent can choose again.
   attached, when its vault connection stops for good (a later
   `check_status` answers `expired`), when a `pair` or `forget` takes
   its place (whatever its outcome), and at the service's stop. Except
-  at the service's stop, which ends its runs, a run already started
-  then goes on, its answer given to no one. A kept run's answer is
+  at the service's stop, which ends its runs, a referred run already
+  started then goes on, its answer given to no one. A kept run's answer is
   read only by a caller whose token user SID equals, exactly, the SID of
   the caller that asked; any other caller gets the answer for an unknown
   id. See AGENT-SEPARATE-ACCOUNT §5, which also lists what stays open
@@ -3143,8 +3145,9 @@ one pass (tool errors with their code):
   does not start." **Erratum (0.1.40):** the last sentence becomes "If
   the connector's service stops first, or a pair or forget is made, or
   the connection to your vault ends, the run does not start." Any
-  `pair` or `forget` that takes its place, whatever its outcome, or the vault
-  connection stopping for good, also gives the waiting run back. (The built text still has the
+  `pair` or `forget` that takes its place, whatever its outcome, or
+  the vault connection stopping for good, also gives the waiting run
+  back. (The built text still has the
   shorter sentence.)
 - **Approval timed out** (`approval_timeout`): "Your phone did not
   answer in time, and the request was dropped. Make it again if you

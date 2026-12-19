@@ -2662,7 +2662,8 @@ and the service never takes another name.
     for the new pairing after a successful `pair --restart`; and
   - the service stops.
   Except at the service's stop, which ends every run (AGENT-PLAN §4.9),
-  a run already started when its link closes is not ended: it goes on
+  a referred run already started when its link closes is not ended
+  (a run within a tool call ends with the call, below): it goes on
   to its own time limit, and its answer is zeroed and given to no one.
   Closing the link also ends an attached stub's session.
   A kept run's answer is read only by a caller whose token user SID
