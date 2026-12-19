@@ -1,9 +1,22 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.39
-date: 2026-12-18
+version: 0.1.40
+date: 2026-12-19
 changelog:
+  - 0.1.40: 2026-12-19, erratum with AGENT-SEPARATE-ACCOUNT 0.1.18, from
+    what vettid/vettid-agent#144 (A3.8b part 4b-2, Windows) built: §4.9,
+    kept run answers are read only by a caller with the same token user
+    SID, and the service's vault link outlives the stub while runs keep
+    something, and closes at any pair or forget that takes its place
+    (AGENT-SEPARATE-ACCOUNT §5); §4.6, the service reaches the vault over
+    that link; §11, the pending run's text also names a pair or forget
+    and the vault connection ending. Open for part 4b-3: a run answered
+    within the tool call ends with the call, and a member found to hold
+    Administrators closes a kept link (the lead's call, GC #30567). A
+    build from main starts a referred run approved after its call ended;
+    the release guard keeps any release from carrying it. No decision
+    changes.
   - 0.1.39: 2026-12-18, erratum (the lead's, as vettid-agent#135 and
     #137 built; the `run_failed` answer is the lead's ruling, GC
     #30131). §4.9, on Windows: a run's limit counts from the program's
@@ -936,7 +949,7 @@ virtual account's profile stays "in use" for over a minute after the
     AG1a. Nothing in this plan changes a protocol
 owner: Al Liebl (Mesmer)
 related:
-  - AGENT-SEPARATE-ACCOUNT.md (0.1.17) — the connector in its own account
+  - AGENT-SEPARATE-ACCOUNT.md (0.1.18) — the connector in its own account
     (AG14, A3.10, A5.5, A5.6; the macOS side is A5.4)
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) — the separate-account mode on
     Linux: units, the key as a systemd credential, the run helper (A5.6)
@@ -1569,7 +1582,8 @@ VAULT-MESSAGING 0.40.0 §7.2).
 (0.1.16, AG14; AGENT-SEPARATE-ACCOUNT §5.) In the separate-account mode
 the service is started on demand (socket activation; on Windows, by the
 stub) when a stub connects and catches up on start as above. After the
-last stub leaves it reaches the vault only while a run is in flight (a
+last stub leaves it reaches the vault only while a run is in flight
+(0.1.40: on Windows, over the vault link that outlives the stub, §4.9) (a
 referred run still waiting for approval counts) or a run's answer is
 kept for `check_status` (10 minutes), then stops after its idle time
 (§4.9). So "runs it at least every two weeks" means a stub connects at
@@ -2284,12 +2298,26 @@ allowed ways, so the agent can choose again.
   is the service: its runs end with it (a job object on Windows, a
   systemd unit on Linux, a launchd job per run on macOS, which the
   service removes and a restarted service ends). A run whose stub has
-  left goes on to its own time limit and its redacted answer is kept
+  left (0.1.40: in vettid-agent#144's build a referred run only; a
+  run within the tool call ends with the call until part 4b-3) goes
+  on to its own time limit and its redacted answer is kept
   for AG9's 10 minutes; proxies close when the stub that opened them
   leaves. (0.1.16, the lead's call) The on-demand service does not stop
   while a run is in flight (a referred run still waiting for approval
   after its stub left counts) or a run's answer is still kept for
   `check_status` (10 minutes); its idle stop counts from then.
+  (0.1.40: as built in vettid/vettid-agent#144, Windows.) The service
+  keeps one vault link per pairing, which outlives the stub while runs
+  keep something. It closes when nothing is kept and no stub is
+  attached, when its vault connection stops for good (a later
+  `check_status` answers `expired`), when a `pair` or `forget` takes
+  its place (whatever its outcome), and at the service's stop. Except
+  at the service's stop, which ends its runs, a referred run already
+  started then goes on, its answer given to no one. A kept run's answer is
+  read only by a caller whose token user SID equals, exactly, the SID of
+  the caller that asked; any other caller gets the answer for an unknown
+  id. See AGENT-SEPARATE-ACCOUNT §5, which also lists what stays open
+  for part 4b-3.
 - **The output.** Standard output and standard error are each read up
   to 1 MiB; beyond that the rest is read and discarded and `truncated`
   is true. Each is redacted (below) and then returned up to 64 KiB, as
@@ -3108,6 +3136,19 @@ one pass (tool errors with their code):
 
 - **Still in flight** (`pending`, `waiting_for_approval` false): "Your
   vault has not answered yet. Check again with leash.check_status."
+- **Run pending** (a `leash.run_with_secret` the vault has not
+  answered; 0.1.40, as built in vettid/vettid-agent#144, quoted as the
+  code has it): "Your vault has not answered this run yet; it may be
+  asking your phone. Once it is approved, the run starts on its own,
+  even if this session has ended: check its result with
+  leash.check_status. If the connector's service stops first, the run
+  does not start." **Erratum (0.1.40):** the last sentence becomes "If
+  the connector's service stops first, or a pair or forget is made, or
+  the connection to your vault ends, the run does not start." Any
+  `pair` or `forget` that takes its place, whatever its outcome, or
+  the vault connection stopping for good, also gives the waiting run
+  back. (The built text still has the
+  shorter sentence.)
 - **Approval timed out** (`approval_timeout`): "Your phone did not
   answer in time, and the request was dropped. Make it again if you
   still need it."
