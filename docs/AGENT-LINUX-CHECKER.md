@@ -760,8 +760,9 @@ The rule is the runtime note's §6 rule, with one stricter choice:
   judging, `JudgeVarlink`, also leaves out `/run/systemd/private`, which
   the unit hides by its own rule, and everything under
   `/run/systemd/inaccessible/`, the empty nodes the hidden paths are
-  replaced with. The helper's own judging skips only those empty nodes,
-  found by identity: it never asks a socket that is one of them.)
+  replaced with. The helper's own judging skips those empty nodes, found
+  by identity, and never asks a path already on either list;
+  `/run/systemd/private` is always on its hidden list.)
 - **The stricter choice:** every socket is judged, not only those a
   runner can reach (chosen; stricter than §6). Hiding a socket a runner
   can't reach changes nothing, and judging all of them needs no access
@@ -1022,8 +1023,8 @@ exit; that is best effort (runtime note §9).
 as one of the checker's own failures only when every other reason is a
 `checker:` code or a build hold: then it starts no one-minute wait (the
 next helper is fresh), and its text takes the place of a checker code's.
-It also takes over a result that carries a build hold (`no_bus`,
-`groups_unchecked`), which on its own would wait the minute and say the
+It also takes over a result that carries a build hold (such as
+`checker:no_bus` or `checker:groups_unchecked`), which on its own would wait the minute and say the
 check is not available. A result with another ordinary reason still takes
 the wait.
 A start that fails on a connection that is closing is sent once more to a
