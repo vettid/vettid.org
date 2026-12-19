@@ -15,8 +15,9 @@ changelog:
     the stub leaves": the service keeps one vault link per pairing that
     outlives the stub while runs keep something; when it closes (any
     pair or forget that takes its place, whatever its outcome; the vault
-    connection stopping for good); except at the service's stop, a run
-    already started goes on, its answer given to no one; kept run
+    connection stopping for good); except at the service's stop, a
+    referred run already started goes on, its answer given to no one
+    (a run within its tool call ends with the call); kept run
     answers are read only by a caller whose token user SID is the same;
     the request client's results outlive the stub only while the link is
     kept. The older "when the service runs" and "when the stub leaves"
@@ -2636,7 +2637,9 @@ and the service never takes another name.
 - **When the stub leaves** (the client closes or the member logs off;
   0.1.18: locking alone doesn't end it, as above): runs started for
   that stub go on to their own time limit, and their redacted answers
-  are kept for AG9's 10 minutes.
+  are kept for AG9's 10 minutes (0.1.18: in vettid-agent#144's Windows
+  build, referred runs only; a run within its tool call ends with the
+  call until part 4b-3, below).
   Proxies close, since only the agent that opened them uses them.
   (0.1.18: as built in vettid/vettid-agent#144, Windows.) The service
   keeps **one vault link per pairing**, the vault connection with its
