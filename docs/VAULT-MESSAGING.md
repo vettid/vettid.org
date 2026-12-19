@@ -30,37 +30,42 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
-  - 0.100.19: erratum, 2026-12-19, from what vettid/vettid-vault#414
-    built (d10b018); no new rule except the 12 h end below. §8.5: an
-    ephemeral message held more than `EphemeralDedupe` (10 min) since
-    its collect is refused; with relay-key rotation on, its dedupe mark
-    lasts until 10 min past its handling or its `exp`, whichever is
+  - 0.100.19: erratum, 2026-12-19, as vettid/vettid-vault#414 and #416
+    built (2025ed5); no new rule except the 12 h end below. §3.4.1 (new
+    bullet, "What a hold does to `exp`, to silence and to gaps") and §5.3
+    `exp`: only a held ephemeral message (a type registered ephemeral,
+    §8.5) has its `exp` judged at the start of the collect that brought
+    it; every other held message, a `vault.lock`, `pin.change`,
+    `credential.password.change`, `credential.reset` or `vault.delete`
+    among them, is judged at its batch's time as one handled as collected
+    (§11.14.9 holds as written). The bullet also gives the handled-through
+    time and a mailbox's collect gap. §8.5: a held ephemeral message
+    handled more than `EphemeralDedupe` (10 min) after its collect is
+    refused; with relay-key rotation on, an ephemeral message's dedupe
+    mark lasts until 10 min past its handling or its `exp`, whichever is
     later, the `exp` counting at most 1 h past the handling
-    (`ephemeralKeep`); with rotation off the marks are unchanged. §10.10
-    "Ending" and "Liveness": during a rotation a held keep-alive, or a
-    mailbox that is waited on, failing or draining a backlog, does not
-    end a live call `failed` (silence is judged at
+    (`ephemeralKeep`), so up to 70 min; with rotation off the marks are
+    unchanged. §8.2: ephemeral messages are an exception to the inner-id
+    layer, not a third layer; the relay `msg_id` layer still applies.
+    §10.2: a held `vault.lock` past its `exp` is refused (a known
+    limitation of a rotation's hold, below). §10.4 and §10.10: a held
+    offer or challenge handled after its `exp` arrives dead; during a
+    rotation's hold a short-lived offer (45 s) or challenge can expire and
+    is dropped with only a `stale_or_future` audit, with no ring and no
+    missed-call entry, as before #414 (a known limitation; rotation is off
+    in every build). §10.10 "Ending" and "Liveness": during a rotation a
+    held keep-alive, or a mailbox that is waited on, failing or draining a
+    backlog, does not end a live call `failed` (silence is judged at
     `Session.HandledThrough`); a mailbox's gap (`Session.CollectGap`)
     starts the call's silence count again and ends only at its first
-    collect that returns fewer than max; a held offer or challenge
-    handled after its `exp` arrives dead. A watched call a vault has
-    not heard from in 90 s ends `failed` once it is `MaxCallDuration`
-    (12 h) old, in every build, rotation on or off: with rotation off,
-    a dead call kept up by relay blips now ends at 12 h, where it was
-    kept up. Also §5.3 `exp` and §3.4.1 (new bullet, "What a hold does
-    to `exp`, to silence and to gaps"): a held message's `exp` is
-    judged at the start of the collect that brought it (the attempt
-    that answered, a long poll's wait of up to 25 s included), the
-    handled-through time and a mailbox's collect gap. §8.2: ephemeral
-    messages' marks and staleness (pointer to §8.5). §10.4: a held
-    challenge handled after its `exp` arrives dead. §10.2: a
-    `vault.lock` held back by a rotation's collector and handled after
-    its `exp` (after 60 s or more) is now carried out, not refused as
-    expired, which matters for a lock without `unlock_id`; it fails
-    secure (the vault locks); §8.4's wait for a lock's `exp` is
-    qualified. §12.2 "A round is not a collect": a batch that is no
-    collect neither takes nor ends a mailbox's gap. The 12 h end in
-    every build is the owner's decision (GC #30739).
+    collect that returns fewer than max. A watched call that was answered
+    `MaxCallDuration` (12 h) ago and that the vault has not heard from in
+    90 s ends `failed` at the end of a batch that follows a collect, in
+    every build, rotation on or off: with rotation off, a dead call kept
+    up by relay blips now ends at 12 h, where it was kept up; past 12 h
+    keep-alives no longer extend a call. §12.2 "A round is not a collect":
+    a batch that is no collect neither takes nor ends a mailbox's gap. The
+    12 h end in every build is the owner's decision (GC #30739).
   - 0.100.18: erratum, 2026-12-18, from what vettid/vettid-vault#411
     built, merged on the owner's go (GC #30291); no new rule. §3.6.8:
     the idle lock's time never goes back between checks (the wall
@@ -6462,23 +6467,49 @@ these rules hold against anyone but the relay and its host (§13.5).
   window of RELAY-PROTOCOL §4.1; a mailbox answered `mailbox_unknown`
   leaves the set, and so does (0.90.2) a vault's own old mailbox whose
   collects §3.4.2 RK14 step 1 has ended.
-- **What a hold does to `exp`, to silence and to gaps** (0.100.19: as built in vettid/vettid-vault#414).
-  The hold above can last longer than a message's life: at least the 90 s
-  freshness window, up to an hour behind an old mailbox's `retry_after`,
-  and until an old mailbox whose collects keep failing is collected again.
-  (Relay-key rotation is off in every build today, so no release holds
-  anything yet.) Three rules follow, from the owner's decisions of GC #30403 and #30426.
-  - **A held message's `exp` is judged at the start of its collect**, by
-    the vault's clock (`multiCollector.releasedGot`, `Inner.CheckTimeExpAt`),
-    not at its handling and never by the relay's `deposited_at`. `ts` is
-    still judged at handling. If two copies were collected, the earlier
-    start counts. Each collect of a mailbox in the collector of several
-    makes one attempt (`collectOnce`), so the start is that of the attempt
-    that answered, not of relayclient's first try; a long poll's own wait
-    (up to 25 s) is part of its attempt. One consequence: a single failed
-    collect of the current mailbox during a rotation returns at once, and
-    the loop drops the collector of several and builds a new one; before,
-    relayclient's retries absorbed it.
+- **What a hold does to `exp`, to silence and to gaps** (0.100.19: as built in
+  vettid/vettid-vault#414 and #416).
+  The hold above can last longer than a message's life. The 90 s
+  freshness window is not a minimum: release compares a message's
+  ordering time with each mailbox's collected-to time, so an older message
+  can go with the round that collected it, and a set of one mailbox, or a
+  hand-off, releases at once. But a hold can last about 90 s or more, up to an hour
+  behind an old mailbox's `retry_after`, and until an old mailbox whose
+  collects keep failing is collected again. (Relay-key rotation is off in
+  every build today, so no release holds anything yet.) Rules follow, from
+  the owner's decisions of GC #30403, #30426 and #30845.
+  - **Only a held ephemeral message has its `exp` judged at the start of
+    its collect**, by the vault's clock (`multiCollector.releasedGot`,
+    `Inner.CheckTimeExpAt`): a type registered ephemeral (§8.5:
+    `call.ice`, `call.ringing`, `call.keepalive`, `presence.ping`,
+    `presence.pong`, `location.update`; `vault.locking` and
+    `presence.result` are only sent, never registered). Its `ts` is judged
+    at the batch's time, as for any message. If two copies were
+    collected, the earlier start counts. Each collect of a mailbox in the
+    collector of several makes one attempt (`collectOnce`), so the start
+    is that of the attempt that answered, not of relayclient's first try;
+    a long poll's own wait (up to 25 s) is part of its attempt. One
+    consequence: a single failed collect of the current mailbox during a
+    rotation returns at once, and the loop drops the collector of several
+    and builds a new one; before, relayclient's retries absorbed it.
+  - **Every other held message is judged as one handled as collected**:
+    its `exp` and `ts` against the single reading of the vault's clock
+    taken at the start of its batch (dispatch's time, §11.14.9), never the
+    time of its collect. A held durable request, a `vault.lock`,
+    `pin.change`, `credential.password.change`, `credential.reset`
+    or `vault.delete` among them, whose `exp` has passed by then is refused
+    (audited `stale_or_future`) and never applies; §11.14.9's four
+    properties hold unchanged. A handler that reads the clock again
+    (`Session.HandledAt`) sees a later time than that batch's start.
+  - **Known limitation: a short-lived request can die in the hold.** A
+    message that is not ephemeral and is held past its `exp` is refused.
+    A rotation's hold can last 90 s or more, so a held `call.offer`
+    (`exp` 45 s) or a short `connection.authenticate.challenge` can expire
+    and is dropped with only a `stale_or_future` audit: no ring and no
+    missed-call entry. That is how it was before #414, and neither #414
+    nor #416 changes it. It is a
+    limitation of the hold, not a promise either way; it matters only once
+    rotation is on.
   - **The handled-through time** (`Session.HandledThrough`): the time by
     which everything the vault had in its mailboxes has been handled. It
     is the session's time, or during a rotation the earliest of the start
@@ -6487,9 +6518,10 @@ these rules hold against anyone but the relay and its host (§13.5).
     mailbox's latest collect that returned fewer than `max`
     (`collectPart.seen` carries it across a new collector). A mailbox
     whose relay asked to wait, or whose collects fail, holds it back until
-    it is collected again; a mailbox with no such collect yet holds it at
-    the zero time, so no silence is judged until it has one. Work that
-    judges a device's silence (call liveness, §10.10) uses it.
+    it is collected again; a mailbox with no such collect yet holds it
+    before every real message, so no silence is judged by it until the
+    mailbox has one (§10.10's 12 h end is separate). Work that judges a
+    device's silence (call liveness, §10.10) uses it.
   - **A mailbox's collect gap** (`Session.CollectGap`): the longest time a
     mailbox of the collector went without a collect that returned fewer
     than `max`, ended since the last batch that was a collect. A backlog
@@ -11131,7 +11163,7 @@ The inner plaintext is a UTF-8 JSON object, followed by padding:
 | `ts` | MUST | Sender clock, RFC 3339 UTC with milliseconds |
 | `seq` | session mode | Counter per epoch and per direction, starting at 1. An ordering hint and gap detector only. |
 | `re` | responses | `id` of the request being answered |
-| `exp` | MAY | Discard the message if it is still unprocessed after this time. REQUIRED for ephemeral types (§8.5). (0.100.19: as built in vettid/vettid-vault#414) A vault judges it at the start of the collect that brought the message when a collector of several mailboxes held the message back for its order (§3.4.1); otherwise at handling. `ts` is always judged at handling. |
+| `exp` | MAY | Discard the message if it is still unprocessed after this time. REQUIRED for ephemeral types (§8.5). (0.100.19: as built in vettid/vettid-vault#414 and #416) A vault judges `exp` of a held ephemeral message (a type registered ephemeral, §8.5) at the start of the collect that brought it when a collector of several mailboxes released it (§3.4.1). Every other message, held or not, is judged with `ts` against the one reading of the vault's clock taken at the start of its batch (§11.14.9), not a fresh read at handling. |
 | `status`, `error` | responses | `ok` or `error` |
 | `body` | MUST | Type-specific. The schema is TBD per feature unless this document defines it. |
 | `features` | (0.86.0) see §10.8 | The sender's capability names as it advertises them to this recipient (§10.8): an array of `[a-z0-9_]{1,32}`, sorted in ascending byte order, each once, never empty. Older receivers ignore it as an unknown field. |
@@ -14822,13 +14854,18 @@ Both of the following layers are REQUIRED:
    of `code`, and the app asks again (§6.7.2 "Making a code pairing"
    step 6).
 
-3. **Ephemeral messages** (§8.5) have no persisted dedupe. (0.100.19: as built in vettid/vettid-vault#414) Their
-   marks are kept in memory by the type of rule that §8.5 gives: 10 minutes
-   past handling, and with relay-key rotation on until 10 minutes past
-   handling or `exp`, whichever is later, at most an hour past handling. A
-   message a collector held back for its order (§3.4.1) is refused if
-   it was handled more than 10 minutes after its collect, because another
-   copy's mark may be gone; its `exp` is judged at its collect's start.
+(0.100.19: as built in vettid/vettid-vault#414) **Ephemeral messages** (§8.5)
+are an exception to layer 2, not a third layer. The relay `msg_id`
+layer applies to them as to any message. Their inner `id`s are not
+persisted; the vault keeps a mark in memory for each (`ephemeralSeen`),
+for 10 minutes past its handling. With relay-key rotation on the mark lasts
+until 10 minutes past its handling or its `exp`, whichever is later; the
+`exp` counts at most 1 hour past the handling, so a mark lasts at most 70
+minutes (§8.5). An ephemeral message that a collector of several held for
+its order (§3.4.1) is refused if it is handled more than 10 minutes after
+its collect began, because another copy's mark may be gone; its `exp` is
+judged at its collect's start. All times here other than that collect
+start are the batch's time, one reading for the batch.
 
 **Exception: responses that carry secret values in the clear.** A type
 may mark its responses volatile: they are never cached and never written to
@@ -15523,7 +15560,7 @@ deposit fails or the vault stops first). (0.88.6) One is not deposited
 while an entry to the same mailbox waits for a fresh token after
 `quota_exceeded` (§8.6): it is lost.
 
-(0.100.19: as built in vettid/vettid-vault#414) **A held ephemeral
+(0.100.19: as built in vettid/vettid-vault#414 and #416) **A held ephemeral
 message is refused after the dedupe window, and its mark outlasts the
 hold.** During a relay-key rotation the collector holds messages back for
 their order (§3.4.1 "Order of processing"), so a copy can be handled well
@@ -15537,15 +15574,19 @@ after it was collected. `EphemeralDedupe` is 10 minutes (`vault/inbound.go`).
   `EphemeralDedupe` past its handling or past its `exp`, whichever is
   later (`ephemeralKeep`). The `exp` counts at most `ephemeralExpKeep`
   (1 hour) past the handling, so a peer's far `exp` can't keep marks for
-  good. This holds for every ephemeral message, held or not: a first
-  copy handled just before a rotation starts needs it too. A copy can't
-  be handled twice within that hour; one collected later than that is a
-  redelivery, as before.
+  good: a mark lasts up to 70 minutes past handling. This holds for
+  every ephemeral message, held or not: a first copy handled just before
+  a rotation starts needs it too. A copy can't be handled twice within
+  that time; one collected later than that is a redelivery, as before.
+  The relay `msg_id` layer (§8.2 layer 1) applies to these messages as
+  to any; ephemeral messages are an exception only to layer 2.
 - **Rotation off:** the mark is kept `EphemeralDedupe` past its handling,
   unchanged. Rotation is off in every build today, so no release has
   the longer mark.
-- A held message's `exp` is judged at the start of its collect, not at
-  its handling (§3.4.1); its `ts` is judged at handling.
+- A held ephemeral message's `exp` is judged at the start of its collect
+  (#416, §3.4.1); its `ts`, the 10 minute check above and the mark's
+  deadlines use the batch's time, one reading of the clock for the batch.
+  Only ephemeral types get this; no other held message does.
 
 ### 8.6 Retries
 
@@ -15604,9 +15645,7 @@ How each error is handled:
 **`vault.lock` is never retried from a durable outbox** (0.29.0,
 release L; for devices, from the app versions that implement it). A
 device MUST NOT put `vault.lock` (§10.2) in an outbox that outlives the
-attempt, and MUST give it an `exp` of at most 60 s ((0.100.19) a vault
-in a relay-key rotation may carry out a lock handled after its `exp`, if
-its collect began before it, §10.2 "Locks"). A lock is meant for
+attempt, and MUST give it an `exp` of at most 60 s. A lock is meant for
 the vault as it is now; one delivered later would meet whatever the
 member has done since. With an `unlock_id` a late lock is harmless
 (the vault answers `stale_lock`), so a device MAY send it again while
@@ -15616,9 +15655,7 @@ sends it once, and before its next unlock waits until that request's
 `exp` has passed by the vault's clock as well as it can tell (its own
 `exp` plus a margin; the vault accepts a `ts` up to 5 minutes ahead,
 §8.4, so a phone whose clock runs ahead leaves a window it cannot
-close; (0.100.19) and while the vault is in a relay-key rotation, a
-lock it held back may be carried out after that wait, §10.2 "Locks":
-the wait no longer closes the window then).
+close).
 (0.56.1, owner answer of 2026-10-23, VAULT-LOCK Q3) A device that does
 not hold the value of a vault that announced one (an install from
 before the version that implements 0.29.0, a lost record) locks as for
@@ -16193,18 +16230,17 @@ device belongs to the unlock it ends.
 - **Without `unlock_id`** (a device from before release L): the lock
   is carried out as before 0.29.0, while such devices are supported;
   after that it is answered `bad_request` (VAULT-LOCK L2).
-  (0.100.19: as built in vettid/vettid-vault#414) **A late lock is now carried out.** A `vault.lock` is a durable
-  type, whose `exp` a device sets to at most 60 s. Before, one handled
-  after its `exp` was refused as expired (audited `stale_or_future`),
-  however it came. Now, when the collector of several mailboxes of a
-  relay-key rotation held it back for its order (§3.4.1), its `exp` is
-  judged at the start of its collect (§5.3), so one collected before its
-  `exp` is carried out even if handled after it, after 60 s or more
-  (the hold lasts at least 90 s). Without `unlock_id` that can lock an
-  opening the member made after the device sent it, which a lock with the
-  value cannot (it is answered `stale_lock`). It fails secure: the vault
-  locks, and the member unlocks again. A lock handled as collected is
-  judged as before, and rotation is off in every build today. Devices
+  (0.100.19: as built in vettid/vettid-vault#414 and #416) **A held
+  lock past its `exp` is refused.** A `vault.lock` is a durable type, whose
+  `exp` a device sets to at most 60 s. During a relay-key rotation the
+  collector of several mailboxes may hold it back for its order (§3.4.1),
+  but its `exp` is judged as for any message handled as collected, at the
+  batch's time (§3.4.1, §5.3, §11.14.9): one handled after its `exp` is
+  refused, audited `stale_or_future`, and the vault stays as it was.
+  (#414 first judged it at its collect's start; #416 narrowed that to
+  ephemeral types.) The lock handler itself is unchanged. A device's wait
+  for the lock's `exp` (§8.6) closes the window as before. Rotation is
+  off in every build today. Devices
   that implement 0.29.0 MUST send the value to a vault that announced
   one.
 - **Idempotent.** A repeated `vault.lock` for the current unlock locks
@@ -16476,14 +16512,18 @@ vault signs a fresh challenge with the member's **credential key**
   withdrew no longer counts toward either, 0.80.0, below). Since 0.23.0 a received
   challenge is an ask (§10.4.1), gated by its `purpose` since 0.65.0
   (below).
-- **A dead held challenge** (0.100.19: as built in vettid/vettid-vault#414). A challenge that a collector held
-  back for its order during a relay-key rotation (§3.4.1), and that is
-  handled at or after its `exp`, arrives dead: its `exp` was judged at its
-  collect, but the challenger has given up. It makes no ask, no rate
-  bucket and no notice (`features/connauth`). Its §7.3 rate and the
-  connection's activity are charged, as for any message. Only for held
-  delivery: a challenge handled as collected is judged as before, and
-  with rotation off nothing changes.
+- **A dead held challenge** (0.100.19: as built in vettid/vettid-vault#414
+  and #416). A challenge that a collector held back for its order during a
+  relay-key rotation (§3.4.1) is judged like any message handled as
+  collected: if its `exp` has passed at its batch's time it is refused,
+  audited `stale_or_future`, with no ask and no notice. One that passes
+  that check but is handled, by a fresh read of the clock
+  (`Session.HandledAt`), at or after its `exp` arrives dead: no ask, no
+  rate bucket and no notice (`features/connauth`); the challenger has given
+  up. Its §7.3 rate and the connection's activity are charged, as for any
+  message. Only for held delivery; with rotation off nothing changes. A
+  challenge's `exp` is short, so during a rotation's hold it can expire
+  and be dropped with only the audit (§3.4.1, a known limitation).
 - To approve, the app opens the credential's unlock window
   (`credential.unlock`, §3.5.3) and sends `connection.authenticate.approve`;
   the use extends the window. The vault signs
@@ -20390,8 +20430,10 @@ device of an active call is gone.
   releases") MUST send it, in either form.
 - A watched, `active` call whose last keep-alive is more than **90 s**
   old is ended at the end of a batch (the silence is judged at the batch's
-  time, except during a relay-key rotation and at 12 h, "Liveness during
-  a rotation" below), after the batch's messages (0.88.13:
+  time, which is its start; during a relay-key rotation the silence is
+  measured to `Session.HandledThrough`, and from 12 h after the answer
+  also from the last keep-alive handled, "Liveness during a rotation"
+  below), after the batch's messages (0.88.13:
   so a keep-alive in that batch counts first), so, while collection is uninterrupted, within about 120 s of
   the last keep-alive (a gap of more than 30 s between returned collects
   restarts the silence clock, below): `ended` with reason `failed`, `call.end{failed}` to
@@ -20412,8 +20454,9 @@ device of an active call is gone.
   During a rotation the vault collects the old and the current mailbox,
   and its collector holds every collected message back for its order
   (§3.4.1), so the fixed "90 s, within about 120 s" above grows. A
-  keep-alive that is held, or waits in an old mailbox, must not end a
-  live call.
+  keep-alive that is held, or waits in an old mailbox, should not end a
+  live call before its 12 h are over. A held keep-alive's `exp` is judged
+  at its collect's start (§3.4.1), so it is handled even after its `exp`.
   - **Silence is judged at `Session.HandledThrough`**, not at the batch's
     time: the time by which everything the vault had in its mailboxes
     has been handled. It is the batch's time, or during a rotation the
@@ -20434,24 +20477,41 @@ device of an active call is gone.
     only at its first short collect:** a backlog drained `MaxBatch` at a
     time does not end it. A mailbox with no earlier collect known (an
     unlock, a restart mid-rotation) counts its gap from the collector's
-    creation.
-  - **The 12 h end, in every build** (owner decision, GC #30739). Once a
-    watched call is `MaxCallDuration` (12 h) old, it is also judged at
-    the batch's own time from the last keep-alive the vault handled (or
-    the answer, or its first look after an unlock), which a gap in
-    collecting does not move. A call the vault has not heard from in 90 s
-    then ends `failed`, whatever the gaps; one whose keep-alives are being
-    handled goes on. This holds with rotation off too, and there it
-    tightens the older behavior: a dead call kept up by relay blips, each
-    gap starting the count again, now ends at 12 h, where it was kept up.
-    An unwatched call is not affected (below).
-  - **A held offer or challenge arrives dead.** A `call.offer` (and a
-    `connection.authenticate.challenge`, §10.4) that was held, and is
-    handled at or after its `exp`, is judged at its handling
-    (`Session.HeldFrom`; only for held delivery, so nothing changes with
-    rotation off): no ringing, glare, ICE or missed call (for an offer), no
-    ask, rate bucket or notice (for a challenge). Its §7.3 rate and the
-    connection's activity are charged, as for any message.
+    creation. The gap is taken only by a batch that follows a collect
+    (§12.2).
+  - **The 12 h end, in every build** (owner decision, GC #30739). A
+    watched call that was answered `MaxCallDuration` (12 h) ago is also
+    judged at the end of a batch that follows a collect, at the batch's
+    own time from the last keep-alive the vault handled (or the answer, or
+    its first look after an unlock), which neither a hold nor a gap in
+    collecting moves. When the vault has not heard from it for more than
+    90 s, it ends `failed`, whatever the gaps and whatever is held. At 12 h the
+    call also stops counting as live (`Call.live`), so a keep-alive after
+    that is answered `unavailable` and does not refresh the time: a
+    keep-alive handled shortly before the 12 h may postpone the end by up to
+    90 s, and none after it can extend the call. No timer fires at exactly
+    12 h; the end comes at the first such batch. This holds with
+    rotation off too, and there it tightens the older behavior: a dead
+    call kept up by relay blips, each gap starting the count again, now
+    ends at 12 h, where it was kept up. An unwatched call is not affected
+    (below).
+  - **A held offer or challenge arrives dead.** A held `call.offer` (and a
+    `connection.authenticate.challenge`, §10.4) is judged like any
+    message handled as collected: if its `exp` has passed at its batch's
+    time it is refused (`stale_or_future`). One that passes but is handled,
+    by a fresh read of the clock (`Session.HandledAt`), at or after its
+    `exp` is dead (`Session.HeldFrom`; only for held delivery, so nothing
+    changes with rotation off): no ringing, glare, ICE or missed call (for
+    an offer), no ask, rate bucket or notice (for a challenge). Its §7.3
+    rate and the connection's activity are charged, as for any message.
+  - **Known limitation: an offer can die in a rotation's hold.** An offer
+    (`exp` 45 s) or a short challenge held by a rotation's freshness
+    hold (which can last 90 s or more, up to an hour behind a waiting
+    mailbox) can have expired by its release and is dropped with only a
+    `stale_or_future` audit: the callee's phone never rings, and no
+    missed-call entry is made. Before #414 it was the same. This is a
+    limitation of the hold, not a promise; relay-key rotation is off in
+    every build today (§3.4.1).
 - A call that is not watched (its device is an app from before C2)
   keeps S10's rule: live for 12 h. That is what lets an S10-era app use
   a C2 vault. A later release refuses unwatched calls ("Mixed
@@ -32978,9 +33038,13 @@ check. A held vault may still be locked by any trigger of §12.3.
     round or a batch of messages only held from an earlier poll, also
     neither takes nor ends a mailbox's collect gap (`Session.CollectGap`,
     §3.4.1): the gap waits for the next batch that is a collect, and a
-    session of the vault's own activity reports none. The latest short
-    collects of each mailbox are still recorded by every batch
-    (`Manager.shortSeen`), for a new collector. As built this is a guard: the
+    session of a batch that is no collect, of a round, or outside a batch
+    reports none (during a batch the session carries the
+    gap, which is how a call's liveness sees it). A batch that is no collect
+    can still record a short poll of an old mailbox and leave its gap
+    pending; only a batch that follows a collect takes it. The latest
+    short collects of each mailbox are recorded by every batch of a
+    collector of several (`Manager.shortSeen`), for a new collector. As built this is a guard: the
     second write runs only on the vault's own loop (between collects or
     at the end of a batch) or at an unlock or recovery open before the
     loop starts, and the entry that would run it
