@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.19
+version: 0.100.20
 date: 2026-12-19
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -20,7 +20,7 @@ related:
   - AGENT-PLAN.md (0.1.24; §7.3 Q3–Q5; §4.5, AV7, AV8; AG13, AG14, §4.9, AV9–AV11)
   - ENROLLMENT-CODES.md (0.2.3, design note for 0.15.0)
   - PROTEAN-CREDENTIAL.md (0.1.2)
-  - AGENT-SEPARATE-ACCOUNT.md (0.1.5; §6, §9 Q1 a and Q9 a)
+  - AGENT-SEPARATE-ACCOUNT.md (0.1.17; §3 (c), §6, §9 Q1 a and Q9 a)
   - BALLOT-PROTOCOL.md (0.14.1; vettid/service-vault `docs/BALLOT-PROTOCOL.md` at be57292, not in this repository: the vote protocol §10.19 follows; the vectors of §16 are those of 0.14.1)
   - VAULT-ITEMS.md (0.1.2; 0.1.0 approved 2026-10-03)
   - VAULT-RELEASES.md (0.1.37 §7.1, the release transparency log; 0.1.6 approved 2026-10-04)
@@ -30,6 +30,7 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.20: erratum, 2026-12-19 (owner-approved card GC #24162). §10.11 `cwd`: "nothing can be swapped between the check and the use" holds on POSIX only. On Windows the held handle stops a rename, move or delete of the folder and its parents but not an empty folder turned into a junction in place (measured, AGENT-SEPARATE-ACCOUNT 0.1.7 §3 (c)); the text now points to that section's entry hold, its refusals, the service's checks before and after the resume (which detect a swap, not prevent it) and its stated residual. No change to the wire or to any rule.
   - 0.100.19: erratum, 2026-12-19, as vettid/vettid-vault#414 and #416
     built (2025ed5); no new rule except the 12 h end below. §3.4.1 (new
     bullet, "What a hold does to `exp`, to silence and to gaps") and §5.3
@@ -22277,8 +22278,24 @@ item's settings allow for its task:
       rules for case, short names, links and junctions. **Only on the
       service's go does the process start in the held folder:** `fchdir` on the
       descriptor before `exec` on POSIX; on Windows the handle is held, still
-      without `FILE_SHARE_DELETE`, until the process has started. So nothing
-      can be swapped between the check and the use (the lead's call). **On Windows the launcher also refuses a `cwd` with a reparse point
+      without `FILE_SHARE_DELETE`, until the process has started. On POSIX
+      nothing can be swapped between the check and the use (the lead's call).
+      (0.100.20) **On Windows the hold stops less:** it keeps the folder and
+      every folder above it from being renamed, moved or deleted, but an
+      **empty** folder can be turned in place into a junction, before the
+      start or during the run, by anyone who may write its attributes or
+      data, and whatever reaches the folder by its path then follows the
+      junction (measured, AGENT-SEPARATE-ACCOUNT 0.1.7 §3 (c)). So on
+      Windows the launcher also holds one entry inside `cwd`, since a folder
+      that is not empty cannot become a junction; a folder with entries none
+      of which can be held is refused, never run unheld; and the service
+      checks the folder through the held handle before the resume and the
+      program's working folder after it, ending the run on a mismatch
+      (owner decisions a and b, GC #24013, #24113, #24192, #24385). Those
+      checks detect a swap; they do not prevent one. What is left, for a
+      folder with nothing to hold (empty, or not listable) and for the
+      moment before the entry's hold, is AGENT-SEPARATE-ACCOUNT §3 (c)'s
+      stated residual. **On Windows the launcher also refuses a `cwd` with a reparse point
       anywhere in the path as given** (each element opened with
       `FILE_FLAG_OPEN_REPARSE_POINT` and checked, as `O_NOFOLLOW` does on
       POSIX), **and a `cwd` whose final path from the handle differs from the
