@@ -47,8 +47,7 @@ changelog:
     (`ephemeralKeep`), so up to 70 min; with rotation off the marks are
     unchanged. §8.2: ephemeral messages are an exception to the inner-id
     layer, not a third layer; the relay `msg_id` layer still applies.
-    §10.2: a held `vault.lock` past its `exp` is refused (a known
-    limitation of a rotation's hold, below). §10.4 and §10.10: a held
+    §10.2: a held `vault.lock` past its `exp` is refused (§11.14.9). §10.4 and §10.10: a held
     offer or challenge handled after its `exp` arrives dead; during a
     rotation's hold a short-lived offer (45 s) or challenge can expire and
     is dropped with only a `stale_or_future` audit, with no ring and no
@@ -6472,8 +6471,8 @@ these rules hold against anyone but the relay and its host (§13.5).
   The hold above can last longer than a message's life. The 90 s
   freshness window is not a minimum: release compares a message's
   ordering time with each mailbox's collected-to time, so an older message
-  can go with the round that collected it, and a set of one mailbox, or a
-  hand-off, releases at once. But a hold can last about 90 s or more, up to an hour
+  can go with the round that collected it, and a set of one mailbox releases at once (a hand-off too, when no
+  other mailbox is in the set). But a hold can last about 90 s or more, up to an hour
   behind an old mailbox's `retry_after`, and until an old mailbox whose
   collects keep failing is collected again. (Relay-key rotation is off in
   every build today, so no release holds anything yet.) Rules follow, from
@@ -6506,8 +6505,9 @@ these rules hold against anyone but the relay and its host (§13.5).
     A rotation's hold can last 90 s or more, so a held `call.offer`
     (`exp` 45 s) or a short `connection.authenticate.challenge` can expire
     and is dropped with only a `stale_or_future` audit: no ring and no
-    missed-call entry. That is how it was before #414, and neither #414
-    nor #416 changes it. It is a
+    missed-call entry. The outcome, no ring and no missed call, is the
+    same before #414, with #414 (where it arrived dead) and with #416.
+    It is a
     limitation of the hold, not a promise either way; it matters only once
     rotation is on.
   - **The handled-through time** (`Session.HandledThrough`): the time by
@@ -16229,20 +16229,20 @@ device belongs to the unlock it ends.
     device's lock" below).
 - **Without `unlock_id`** (a device from before release L): the lock
   is carried out as before 0.29.0, while such devices are supported;
-  after that it is answered `bad_request` (VAULT-LOCK L2).
-  (0.100.19: as built in vettid/vettid-vault#414 and #416) **A held
-  lock past its `exp` is refused.** A `vault.lock` is a durable type, whose
-  `exp` a device sets to at most 60 s. During a relay-key rotation the
-  collector of several mailboxes may hold it back for its order (§3.4.1),
-  but its `exp` is judged as for any message handled as collected, at the
-  batch's time (§3.4.1, §5.3, §11.14.9): one handled after its `exp` is
-  refused, audited `stale_or_future`, and the vault stays as it was.
-  (#414 first judged it at its collect's start; #416 narrowed that to
-  ephemeral types.) The lock handler itself is unchanged. A device's wait
-  for the lock's `exp` (§8.6) closes the window as before. Rotation is
-  off in every build today. Devices
+  after that it is answered `bad_request` (VAULT-LOCK L2). Devices
   that implement 0.29.0 MUST send the value to a vault that announced
   one.
+- **A held lock past its `exp` is refused** (0.100.19: as built in
+  vettid/vettid-vault#414 and #416). A `vault.lock` is a durable type,
+  whose `exp` a device sets to at most 60 s. During a relay-key rotation
+  the collector of several mailboxes may hold it back for its order
+  (§3.4.1), but its `exp` is judged as for any message handled as
+  collected, at the batch's time (§3.4.1, §5.3, §11.14.9): one past its
+  `exp` then is refused, audited `stale_or_future`, and the vault stays
+  as it was. (#414 first judged it at its collect's start; #416 narrowed
+  that to ephemeral types.) The lock handler itself is unchanged. A
+  device's wait for the lock's `exp` (§8.6) closes the window as before.
+  Rotation is off in every build today.
 - **Idempotent.** A repeated `vault.lock` for the current unlock locks
   once: the first locks the vault, and a locked vault collects nothing
   (§12.1), so a later copy waits at the relay until its `exp`. If the
@@ -20430,7 +20430,7 @@ device of an active call is gone.
   releases") MUST send it, in either form.
 - A watched, `active` call whose last keep-alive is more than **90 s**
   old is ended at the end of a batch (the silence is judged at the batch's
-  time, which is its start; during a relay-key rotation the silence is
+  time, read after its messages; during a relay-key rotation the silence is
   measured to `Session.HandledThrough`, and from 12 h after the answer
   also from the last keep-alive handled, "Liveness during a rotation"
   below), after the batch's messages (0.88.13:
@@ -20452,7 +20452,7 @@ device of an active call is gone.
 - **Liveness during a relay-key rotation** (0.100.19: as built in
   vettid/vettid-vault#414; `features/calls/liveness.go`, `vault/relaycollect.go`).
   During a rotation the vault collects the old and the current mailbox,
-  and its collector holds every collected message back for its order
+  and its collector can hold collected messages back for their order
   (§3.4.1), so the fixed "90 s, within about 120 s" above grows. A
   keep-alive that is held, or waits in an old mailbox, should not end a
   live call before its 12 h are over. A held keep-alive's `exp` is judged
