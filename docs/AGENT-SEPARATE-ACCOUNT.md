@@ -13,13 +13,18 @@ changelog:
   - 0.1.18: 2026-12-19, erratum with AGENT-PLAN 0.1.40, from what
     vettid/vettid-agent#144 (A3.8b part 4b-2, Windows) built: §5, "When
     the stub leaves": the service keeps one vault link per pairing that
-    outlives the stub while runs keep something; when it closes; a pair
-    or forget closes it; kept run answers are read only by a caller
-    whose token user SID is the same; the request client's results
-    outlive the stub with the link. Open for part 4b-3: a run answered
-    within the tool call still ends with the call, and a member found to
-    hold Administrators closes a kept link (the lead's call, GC #30567).
-    No decision changes.
+    outlives the stub while runs keep something; when it closes (any
+    admitted pair or forget, whatever its outcome; the vault connection
+    stopping for good); a run already started goes on, its answer given
+    to no one; kept run answers are read only by a caller whose token
+    user SID is the same; the request client's results outlive the stub
+    only while the link is kept. The older "when the service runs" and
+    "when the stub leaves" lines are qualified to match (locking doesn't
+    end a stub). Open for part 4b-3: a run answered within the tool call
+    still ends with the call, and a member found to hold Administrators
+    closes a kept link (the lead's call, GC #30567). A build from main
+    starts a referred run approved after its call ended; the release
+    guard keeps any release from carrying it. No decision changes.
   - 0.1.17: 2026-12-18, erratum (the owner's a, GC #30126): §2, the
     ssh key file stays deleted, not overwritten, at a run's end (the
     service has no write on it, and OpenSSH refuses a key whose list
@@ -2621,44 +2626,57 @@ and the service never takes another name.
   a stub connects, and it stops a while after the last one leaves. So,
   as AG1a has it today, the connector reaches the vault only while a
   client runs it, and catches up on start (AGENT-PLAN §4.6). The
-  alternative is always running, which changes both.
+  alternative is always running, which changes both. (0.1.18: and,
+  after the last stub leaves, while a run keeps something: the vault
+  link below.)
 - **Locking the computer** does not end a stub (the agent app keeps
   running). Nothing changes: runs and proxies go on, and the vault's
   own lock and hold rules (AGENT-PLAN §4.4) still apply.
-- **When the stub leaves** (the client closes, the member logs off or
-  locks the computer): runs started for that stub go on to their own
-  time limit, and their redacted answers are kept for AG9's 10 minutes.
+- **When the stub leaves** (the client closes or the member logs off;
+  0.1.18: locking alone doesn't end it, as above): runs started for
+  that stub go on to their own time limit, and their redacted answers are kept for AG9's 10 minutes.
   Proxies close, since only the agent that opened them uses them.
   (0.1.18: as built in vettid/vettid-agent#144, Windows.) The service
   keeps **one vault link per pairing**, the vault connection with its
   request client and runs, and it outlives the stub while a run keeps
   something: a run waiting for the vault, starting, running, or
-  answered, its answer kept for AG9's 10 minutes. The next stub of that member is
-  served on the same link. The link closes, and everything it kept is
-  zeroed, when:
-  - nothing is kept and no stub is attached;
-  - the last kept answer expires;
-  - its vault connection stops (a later `check_status` then answers
-    `expired`);
-  - before a `pair` or `forget` runs, so a link cannot outlive its
-    pairing (the next stub gets `not_paired`; no stub can attach in
-    between); and
+  answered, its answer kept for AG9's 10 minutes. The next stub of that
+  member is served on the same link. The link closes, and everything it
+  kept is zeroed, when:
+  - nothing is kept and no stub is attached (the last kept answer
+    expiring closes it only then: an attached stub, or another kept
+    run, keeps it);
+  - its vault connection stops for good, as when the device is
+    unlinked or the relay refuses the agent (a passing network break
+    does not close it; a later `check_status` then answers `expired`);
+  - a `pair` or `forget` is admitted, before its request is read and
+    whatever its outcome: kept runs are lost even if the `pair` is
+    refused as already paired or the `forget` fails, and no stub can
+    attach in between. After a successful `forget` the next stub gets
+    `not_paired`; after any other outcome it is served on a new link
+    (for the new pairing after a successful `pair --restart`); and
   - the service stops.
+  A run already started when its link closes is not ended: it goes on
+  to its own time limit, and its answer is zeroed and given to no one.
+  Closing the link also ends an attached stub's session.
   A kept run's answer is read only by a caller whose token user SID
   equals, exactly, the SID of the caller whose call asked for the run.
   Any other caller gets exactly the answer for an id the service does not
   know. The request client's other results, such as an `item.get` the
-  member approves after the stub left, also outlive the stub with the
-  link. They are not bound to a caller, and the next stub of that
-  member can read them. That is safe, because the channel admits the
-  member only (`Admit`), never another account.
+  member approves after the stub left, also outlive the stub, but only
+  while something else keeps the link (they don't keep it themselves).
+  They are not bound to a caller, and the next stub of that member can
+  read them. That is safe, because the channel admits only the member
+  to the MCP tools (`Admit(OpMCP)`), never another account.
   **Open for part 4b-3 (the lead's call, GC #30567).** In this build a
   run the vault answers within the tool call still ends with the call: a
   client that disconnects cancels it. Part 4b-3 keeps such a run like a
   referred run, so that the text above holds for it too. In 4b-3 a member
   found to hold Administrators while a link is kept also closes the
   link. Until then the release guard `runsStartAfterApproval` stays
-  false, and no run starts after its approval.
+  false, so no release carries the service's runs (the release workflow
+  and `sign-release` refuse such a tag). A build from main does start a
+  referred run approved after its call ended, on the link.
 - **Sleep and resume, and a wrong clock.** After a resume, or a jump in
   the system clock, the service treats its access session as unknown
   until a `vault.status` answers. It never shows or uses it as live on
