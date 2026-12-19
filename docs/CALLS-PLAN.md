@@ -215,9 +215,10 @@ changelog:
   - 0.1.21 (2026-12-19): erratum (as vettid/vettid-ios#416 built, on the
     owner's choice of GC #30489). §12.5: on iOS 27 a failed CallKit
     answer ends the call, so an Accept without the microphone is held
-    back (fulfilled, nothing sent) while the app asks; after it, Decline
-    or CallKit's End sends a decline, and with the app not in front the
-    call ends as missed (unanswered), nothing sent. No decision changes
+    back (fulfilled, nothing sent) while the app asks; while it still
+    rings, Decline or CallKit's End sends a decline, and with the app in
+    the background at the Accept it ends on this phone as missed
+    (unanswered), nothing sent. No decision changes
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -874,17 +875,23 @@ went from 31.3 to 51.0 MB and the `foss` release from 30.7 to 50.3 MB.
   refused Accept, then Decline, ended the call as missed with nothing
   sent. (0.1.21: as built in vettid/vettid-ios#416, on the owner's
   choice of GC #30489, since on iOS 27 a failed CallKit answer ends the
-  call.) An Accept from CallKit without the microphone is held back:
-  CallKit's answer is fulfilled, nothing is sent to the vault, and the
-  call keeps ringing for the caller while the app asks for the
-  microphone, or offers Open Settings when it is turned off. Once it is
-  allowed, the app answers through its own gate (or the member taps the
-  app's Answer). After a held-back Accept, the app's Decline or End on
-  CallKit's screen sends a decline. With the app in the background at
-  the Accept, the call ends at once on this phone as missed, reported to CallKit as
-  unanswered, with nothing sent, so the caller rings on until the ring
-  runs out; a provider reset likewise ends it as missed with nothing
-  sent. On Android a
+  call.) An Accept from CallKit on a ringing call without the
+  microphone is held back: CallKit's answer is fulfilled, nothing is
+  sent to the vault, and the call keeps ringing for the caller while the
+  app asks for the microphone, or offers Open Settings when it is turned
+  off. Dismissing the prompt leaves it ringing. Once the system grants
+  the microphone while the same call still rings, the app answers
+  through its own gate (or the member taps the app's Answer). While the
+  call still rings after a held-back Accept, the app's Decline or End
+  on CallKit's screen sends a decline; the ring timeout or the caller
+  hanging up ends it as missed, reported to CallKit as unanswered; a
+  provider reset ends it as missed with nothing sent. If the app is in
+  the background at the Accept, the call ends at once on this phone as
+  missed, reported to CallKit as unanswered, with nothing sent, so the
+  caller rings on until the ring runs out. Once the app has answered,
+  End or a provider reset hangs up as for any call. A second Accept
+  while the call is already being answered is fulfilled and leaves the
+  call up. On Android a
   refused permission leaves the call ringing, with nothing answered or
   sent, and the member may Answer again or Decline, or let it ring out.
 - **(0.1.11) The lock screen does not say with whom** (owner
