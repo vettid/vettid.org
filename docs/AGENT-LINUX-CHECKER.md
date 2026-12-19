@@ -929,8 +929,9 @@ for `/run/dbus` and `/run/systemd/private` too (GC #29873). Hiding
   remembers its device and inode until it is gone, and a socket made
   again has another identity and is asked again. The questions have 8
   seconds in all, or what is left of the helper's 10 s bound if less,
-  counted from when the first is asked, with 8 at once; the walk and the
-  `lstat` of each candidate come before that time starts. Past it the
+  counted from just before the questions are sent out (so the time to
+  start them and to wait for one of the 8 places is in it); the walk and
+  the `lstat` of each candidate come before that time starts. Past it the
   answer is `hidden:budget`, a refusal that is not a latch. A socket that can't be looked at because of
   an `lstat` error other than "gone" is a doubt, `hidden:watch`. A socket
   that fails and is gone by then is not a hidden one.)
@@ -952,8 +953,8 @@ and exits** once no connection is open, as follows.
 - **The exit gate (0.1.2).** After a breach the helper exits whether or
   not a slot is clean (0.1.1 and runtime note 0.1.8 said "once both slots
   are clean"). It first serves what it has already accepted: a connection
-  that came after the breach is answered as "not checked" (an `admin`
-  answer stays `admin`) and closed
+  that came after the breach is answered by the ordinary merge (`admin`
+  stays `admin`, anything else is "not checked") and closed
   once at least one request has been answered and every one still
   pending (several checks can be) is answered too; a helper that has served no connection waits for
   the one that started it, so that its caller is not looped through
@@ -987,9 +988,11 @@ since a restart re-applies the same list.
 - **A running run** gets `error hidden_path`, then `exited` with the
   signal `KILL`, then `ended`. A run that fails after it was counted
   among those that something showing through ends gets `hidden_path`
-  too, whatever its own failure, but only once something has showed
-  through (the helper's own code is set, which happens right after the
-  guard latches); before that its own code stands.
+  too, whatever its own failure, but only once the helper has recorded
+  that something showed through (its own code is set); before that its
+  own code stands. The last check before the program starts reads the
+  guard's latch itself, which can be set a moment before the helper's
+  code, and sends `hidden_path` on it.
 
 **A run that can't be ended, as built (0.1.2).** If the write of
 `cgroup.kill` fails, the helper ends each process of `cgroup.procs`
@@ -1001,9 +1004,9 @@ signaled. It then has two cases.
   (runtime note §9) is set at once. The run's end skips the wait for the
   program, the emptiness check and the cgroup close.
 - **The kill works, but the cgroup is not empty.** The check for an empty
-  cgroup takes up to 10 s, and fails at once if `cgroup.events` can't be
-  read or parsed (a cgroup that is gone or already closed counts as empty
-  and sets no mark); failing sets the mark, and only the cgroup close is
+  cgroup takes up to 10 s. A cgroup that is gone or already closed counts
+  as ended. Otherwise a timeout, or any other error (a `cgroup.events`
+  with no `populated` line, say), fails the check; failing sets the mark, and only the cgroup close is
   skipped. For a run that is going, the end first waits for the program
   for up to 10 s, but only if it has not been waited for and the mark is
   still clear; the watcher that ends the run checks the cgroup at once,

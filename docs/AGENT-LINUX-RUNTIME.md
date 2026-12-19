@@ -919,7 +919,8 @@ else.
       open, even if a slot's cleanup failed (chosen; 0.1.7's "once both
       slots are clean" did not say so). A connection it had already
       accepted is served first: one that came after the breach is answered
-      as "not checked" and closed once at least one request has been
+      by the ordinary merge (`admin` stays `admin`, anything else is "not
+      checked") and closed once at least one request has been
       answered and every one still pending (several checks can be) is
       answered too, and a helper that
       has served no connection waits for the one that started it, so that
@@ -1182,9 +1183,12 @@ is refused if it repeats one the connection used. Descriptors travel with
 - **`admin` comes first.** After `start`'s checks and before it makes
   anything, the helper makes the administrator checks (§11.1) and sends
   their result. Unless it is `clear`, it then sends `error` with the
-  code `member_is_admin` and ends the run as for `refuse`. The connector
-  keeps the result: `admin` applies to every tool until a later check
-  is `clear`; `not_checked` refuses that run only (§11.3).
+  code `member_is_admin` (0.1.9, as built: `service_account_admin` when
+  only the service accounts' own are the cause) and ends the run as for
+  `refuse`. The connector keeps the result: `admin` applies to every
+  tool until a later check is `clear` (0.1.9, as built: a
+  service-account-only `admin` blocks runs and proxies); `not_checked`
+  refuses that run only (§11.3).
   (0.1.9, as built in #141: **a second `admin` can follow `go`.** Just
   before the program starts, the helper checks the hidden paths once
   more, AGENT-LINUX-CHECKER §8. If that check refuses and nothing has
@@ -1480,9 +1484,10 @@ the root-owned program folder, as the slot's runner:
     run's end then skips the wait for the program, the emptiness check
     and the closing of the cgroup, so it takes no time for them.
   - **The kill works, but the cgroup is not empty.** The check for
-    `populated 0` takes up to 10 s, and fails at once if `cgroup.events`
-    can't be read or parsed (a cgroup that is gone or already closed
-    counts as empty and sets no mark); failing sets the mark, and only the closing
+    `populated 0` takes up to 10 s. A cgroup that is gone or already
+    closed counts as ended. Otherwise a timeout, or any other error (a
+    `cgroup.events` with no `populated` line, say), fails the check;
+    failing sets the mark, and only the closing
     of the cgroup is skipped. For a run that is going, the end first waits
     for the program, up to 10 s, but only if it has not been waited for
     and the mark is still clear; the watcher that ends the run checks the
