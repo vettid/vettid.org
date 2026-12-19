@@ -1188,7 +1188,12 @@ is refused if it repeats one the connection used. Descriptors travel with
   `refuse`. The connector keeps the result: `admin` applies to every
   tool until a later check is `clear` (0.1.9, as built: a
   service-account-only `admin` blocks runs and proxies); `not_checked`
-  refuses that run only (§11.3).
+  refuses that run only (§11.3; 0.1.9, as built: only when its reasons
+  are `checker:` codes alone, or include a `hidden:` reason and otherwise
+  only `checker:` codes or build holds. Any other `not_checked`, a build
+  hold without a `hidden:` reason included, also refuses the next run
+  starts and proxy openings for a minute without a new check,
+  AGENT-LINUX-CHECKER §8).
   (0.1.9, as built in #141: **a second `admin` can follow `go`.** Just
   before the program starts, the helper checks the hidden paths once
   more, AGENT-LINUX-CHECKER §8. If that check refuses and nothing has
@@ -1915,10 +1920,17 @@ file's text.
   only what refuses (the reported settings are read by `install` and
   the elevated `status`). **Admin** ends the run with `member_is_admin`,
   and the connector applies it to every tool, proxies included, until a
-  later check is clear. **Not checked** (the wait timing out, polkitd
+  later check is clear (0.1.9, as built: when only the service accounts'
+  own are the cause, `service_account_admin`, which blocks runs and
+  proxies only; §7). **Not checked** (the wait timing out, polkitd
   restarting) refuses that run only, with the text saying to try again:
   the next run start or proxy opening makes a new request, so a passing
-  failure doesn't send the member to the elevated `status`. No run is
+  failure doesn't send the member to the elevated `status` (0.1.9, as
+  built: this holds when the reasons are `checker:` codes alone, or
+  include a `hidden:` reason and otherwise only `checker:` codes or
+  build holds; otherwise, a build hold alone included, the next minute's
+  starts and openings are refused without a new request,
+  AGENT-LINUX-CHECKER §8). No run is
   refused for being the first after a boot, `install` or sign-in; it
   waits for its check.
 - **When a proxy opens**, the connector sends `check` (§7), and the
