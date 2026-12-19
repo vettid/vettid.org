@@ -756,11 +756,12 @@ The rule is the runtime note's §6 rule, with one stricter choice:
   four that aren't Varlink (`journal/dev-log`, `journal/socket`,
   `journal/stdout`, `notify`). A socket that serves an interface outside
   the five allowed, or can't answer `GetInfo` within 1 second, is hidden
-  in the unit's `InaccessiblePaths=`. (0.1.2: as built, the judging also
-  leaves out `/run/systemd/private`, which the unit hides by its own
-  rule, and everything under `/run/systemd/inaccessible/`, the empty
-  nodes the hidden paths are replaced with; and the helper never asks a
-  socket that is one of those nodes.)
+  in the unit's `InaccessiblePaths=`. (0.1.2: as built, install's
+  judging, `JudgeVarlink`, also leaves out `/run/systemd/private`, which
+  the unit hides by its own rule, and everything under
+  `/run/systemd/inaccessible/`, the empty nodes the hidden paths are
+  replaced with. The helper's own judging skips only those empty nodes,
+  found by identity: it never asks a socket that is one of them.)
 - **The stricter choice:** every socket is judged, not only those a
   runner can reach (chosen; stricter than §6). Hiding a socket a runner
   can't reach changes nothing, and judging all of them needs no access
@@ -1001,8 +1002,11 @@ thirty in sixty), and the unit's stop (`KillMode=control-group`) ends what
 is left, as after any exit.
 
 **The connector's side, as built (0.1.2).** A `hidden:` reason is handled
-as one of the checker's own failures, but starts no one-minute wait (the
+as one of the checker's own failures: it starts no one-minute wait (the
 next helper is fresh), and its text takes the place of a checker code's.
+It also takes over a result that carries a build hold (`no_bus`,
+`groups_unchecked`), which on its own would wait the minute and say the
+check is not available.
 A start that fails on a connection that is closing is sent once more to a
 fresh helper, after up to a second of waiting for the close to show. The
 start guard counts the last check: the hidden-path check's bound and then

@@ -1465,8 +1465,8 @@ the root-owned program folder, as the slot's runner:
   can't be opened (such a pid is not signaled and counts as left if it is
   still listed), and never signals a bare pid. It reads the list again
   every 20 ms, for at most 50 rounds (about a second), until it is empty;
-  a read error on `cgroup.procs`, a pid listed that is not in the run's
-  cgroup, or any process left at the end, is an error.
+  a read error on `cgroup.procs`, or any pid still listed after the last
+  round (one not in the run's cgroup included), is an error.
   **The unkillable mark** is the helper's own flag, set once a run that
   was ended at once can't be shown to have ended. It is set in two cases.
   - **The kill and the fallback both fail.** The mark is set at once. The
