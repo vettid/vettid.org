@@ -22290,8 +22290,8 @@ item's settings allow for its task:
       service's go does the process start:** on POSIX in the held folder,
       `fchdir` on the descriptor before `exec`, so nothing can be swapped
       between the check and the use (the lead's call); on Windows the handle
-      is held, still without `FILE_SHARE_DELETE`, until the process has
-      started, the service checks the folder before it allows the resume and
+      is held, still without `FILE_SHARE_DELETE`, through the process's start
+      (and the service's duplicate of it to the run's end), the service checks the folder before it allows the resume and
       checks the program's working folder again after it (below), and a
       check sees the folder only at the moment it is made.
       (0.100.20) **On Windows the hold stops less:** it keeps the folder and
@@ -22309,10 +22309,12 @@ item's settings allow for its task:
       program's working folder after it, ending the run on a mismatch
       (owner decisions on GC #24013, #24113, #24192, #24215, #24385 and,
       0.1.8, a folder of only links, #24510). Those
-      checks detect a swap; they do not prevent one. What is left, for a
-      folder with nothing to hold (empty, or not listable) and for the
-      moment before the entry's hold, is AGENT-SEPARATE-ACCOUNT §3 (c)'s
-      stated residual. **On Windows the launcher also refuses a `cwd` with a reparse point
+      checks detect a swap; they do not prevent one. What is left is
+      AGENT-SEPARATE-ACCOUNT §3 (c)'s stated residual, chiefly a folder with
+      nothing to hold (empty, or not listable) and the moment before the
+      entry's hold, with the limits that section lists (what was measured,
+      and on which file system; cloud sync roots; what the walk above
+      `cwd` does not see). **On Windows the launcher also refuses a `cwd` with a reparse point
       in any element of the path as given that the runner can open** (each
       such element opened with `FILE_FLAG_OPEN_REPARSE_POINT` and checked,
       as `O_NOFOLLOW` does on POSIX; a folder above `cwd` the runner may not
