@@ -1,0 +1,77 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "VettID",
+    "identifier": "https://vettid.org",
+    "documentationUrl": "https://vettid.org/llms.txt"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:vettid.org:spec/leash",
+      "displayName": "LEASH (Lightweight Encrypted Agent Secret Handling)",
+      "type": "text/html",
+      "url": "https://vettid.org/ai/leash",
+      "description": "A proposed open standard, not a product, for letting AI agents act on a person's behalf without holding their secrets; MCP is its first binding. It is a position paper being prepared for the Agentic AI Foundation (AAIF).",
+      "representativeQueries": [
+        "how can an AI agent use my secrets without holding them",
+        "open standard for agent secret handling with MCP",
+        "what is LEASH"
+      ],
+      "tags": [
+        "leash",
+        "agent-security",
+        "secrets",
+        "mcp",
+        "proposed-standard"
+      ]
+    },
+    {
+      "identifier": "urn:air:vettid.org:paper/leash",
+      "displayName": "LEASH position paper",
+      "type": "text/html",
+      "url": "https://github.com/vettid/LEASH",
+      "description": "The LEASH position paper itself, on GitHub.",
+      "representativeQueries": [
+        "read the LEASH position paper",
+        "LEASH specification source on GitHub"
+      ],
+      "tags": [
+        "leash",
+        "position-paper"
+      ]
+    },
+    {
+      "identifier": "urn:air:vettid.org:site/llms-txt",
+      "displayName": "VettID llms.txt",
+      "type": "text/plain",
+      "url": "https://vettid.org/llms.txt",
+      "description": "A plain-text guide to VettID for language models: what VettID is, where it stands today, and links to its pages, specifications and source code.",
+      "representativeQueries": [
+        "what is VettID",
+        "VettID current status and documentation",
+        "VettID source code repositories"
+      ],
+      "tags": [
+        "vettid",
+        "llms-txt",
+        "documentation"
+      ]
+    },
+    {
+      "identifier": "urn:air:vettid.org:site/security-txt",
+      "displayName": "VettID security.txt",
+      "type": "text/plain",
+      "url": "https://vettid.org/.well-known/security.txt",
+      "description": "VettID's security contact (RFC 9116). Report vulnerabilities to the address it gives, not in public GitHub issues.",
+      "representativeQueries": [
+        "how do I report a security vulnerability to VettID",
+        "VettID security contact"
+      ],
+      "tags": [
+        "vettid",
+        "security",
+        "security-txt"
+      ]
+    }
+  ]
+}

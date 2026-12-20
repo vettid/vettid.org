@@ -819,7 +819,7 @@ function handler(event) {
       distribution: distribution,
       distributionPaths: ['/*'],
     });
-    new s3deploy.BucketDeployment(this, 'DeployWebsiteHtml', {
+    const deployWebsiteHtml = new s3deploy.BucketDeployment(this, 'DeployWebsiteHtml', {
       sources: [s3deploy.Source.asset('./website')],
       destinationBucket: websiteBucket,
       exclude: ['*'],
@@ -828,6 +828,25 @@ function handler(event) {
       distribution: distribution,
       distributionPaths: ['/*'],
     });
+
+    // Agentic Resource Discovery catalog (ARD 1.0 §5.1): the same document at
+    // both well-known names, served as application/ai-catalog+json, the type
+    // the spec says it SHOULD carry. The pass above uploads them as
+    // application/json (they match *.json); this one runs after it and
+    // rewrites the two keys with the right type.
+    const ardCatalogKeys = ['.well-known/ai-catalog.json', '.well-known/ard.json'];
+    const deployArdCatalog = new s3deploy.BucketDeployment(this, 'DeployArdCatalog', {
+      sources: [s3deploy.Source.asset('./website')],
+      destinationBucket: websiteBucket,
+      exclude: ['*'],
+      include: ardCatalogKeys,
+      prune: false,
+      contentType: 'application/ai-catalog+json',
+      cacheControl: [s3deploy.CacheControl.fromString('no-cache, must-revalidate')],
+      distribution: distribution,
+      distributionPaths: ardCatalogKeys.map((k) => `/${k}`),
+    });
+    deployArdCatalog.node.addDependency(deployWebsiteHtml);
 
     // Create Glue Database for Athena
     const glueDatabase = new glue.CfnDatabase(this, 'LogsDatabase', {
