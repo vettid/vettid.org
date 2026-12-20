@@ -7,15 +7,16 @@ owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.40) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.41) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
 changelog:
   - 0.1.19: 2026-12-20, erratum (owner, GC #31516; card #31495,
     vettid/vettid-agent#166): §3 "Logs": the one event that records a
-    run ended by the administrator finding may also carry the run's
-    request id (a ULID the connector makes), its slot, the number of
-    processes in its job when the end began, and whether the end was
-    confirmed; no other event carries them.
+    run ended because the member was found to hold Administrators
+    (§5; `member_is_admin` on Linux) may also carry the run's request
+    id, its slot and the number of processes in the run when its end
+    began; no other event carries them. AGENT-PLAN A3.10b and A5.6 and
+    AGENT-LINUX-RUNTIME §4 "Logs" point here.
   - 0.1.18: 2026-12-19, erratum with AGENT-PLAN 0.1.40, from what
     vettid/vettid-agent#144 (A3.8b part 4b-2, Windows) built: §5, "When
     the stub leaves": the service keeps one vault link per pairing that
@@ -2527,14 +2528,22 @@ alone. The open
   the outcome code and a resolved program path, never arguments,
   `cwd`, variable names or values. They are readable by the member, never with
   a value, code, SAS or email address in them (AGENT-PLAN §4.7).
-  (0.1.19) One event adds to that list: when the administrator
-  finding ends a member's run, its line may also carry the run's
-  request id (a ULID the connector makes itself, written only when it
-  is one), the run's slot, the number of processes in the run's job
-  when the end began, and whether the end was confirmed. They let a
-  hand run tie a run's end to the refusal; the request id's only
-  content is a time the entry already shows. No other event carries
-  them (owner, 2026-12-20).
+  (0.1.19) One event adds to that list: when a run is ended because
+  the member was found to hold Administrators (§5; on Linux
+  `member_is_admin`, AGENT-LINUX-RUNTIME §11), its line may also carry
+  the run's request id, the run's slot, and the number of processes in
+  the run (its job on Windows, its cgroup on Linux) when the end began.
+  Whether the end was confirmed is said by the line's fixed text or its
+  outcome code, never by another field. They let a hand run tie a
+  run's end to the refusal (owner, 2026-12-20). The request id is a
+  ULID the connector makes for the member's request: the time that
+  request was made, which tells a reader how long it waited and ran,
+  and random bits. It is written only when it has that form. It names
+  nothing a reader of the log can open: it travels only inside the
+  encrypted request and to its requester, the apps and History use
+  other ids, and when this event is written the run's link is closed
+  and what it kept is cleared (§5). No other event carries these
+  fields: the request id of a run that goes on would be a live handle.
   `vettid-agent status` shows the latest refusal reasons, so the member
   never needs to read the service's state.
 - **Crash restart** by the service manager (Windows recovery actions,

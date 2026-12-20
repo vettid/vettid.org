@@ -1,16 +1,19 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4)
-version: 0.1.10
-date: 2026-12-19
+version: 0.1.11
+date: 2026-12-20
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
   - AGENT-LINUX-CHECKER.md (0.1.3), the checker oneshot's design note (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
-  - AGENT-PLAN.md (0.1.40) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
+  - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.11: 2026-12-20, erratum with AGENT-SEPARATE-ACCOUNT 0.1.19
+    (owner, GC #31516): §4 "Logs" points to the one log event that may
+    also carry a run's request id, slot and process count.
   - 0.1.10: 2026-12-19, erratum (as vettid/vettid-agent#158, #159 and
     #160 built it; owner decisions GC #30863, #31009 and #31182). §11.4
     "Groups": a thread is the member's when any of its four uids is; a
@@ -547,7 +550,7 @@ KeyringMode=private
   a start of the socket (chosen).
 - **Logs** go to the journal through standard error under
   `vettid-agent-<n>`. They hold only the pairing's name, the tool, the
-  outcome code and a resolved program path (A5.6).
+  outcome code and a resolved program path (A5.6), (0.1.11) except the one event AGENT-SEPARATE-ACCOUNT §3 "Logs" (0.1.19) allows: a run ended because the member was found to hold Administrators (`member_is_admin`) adds its request id, slot and process count.
 - **The accounts check** (A5.6, note §8). At each start the service
   reads the configuration and refuses runs and proxies, with `status`
   saying why, if:
