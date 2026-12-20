@@ -550,7 +550,7 @@ KeyringMode=private
   a start of the socket (chosen).
 - **Logs** go to the journal through standard error under
   `vettid-agent-<n>`. They hold only the pairing's name, the tool, the
-  outcome code and a resolved program path (A5.6), (0.1.11) except the one event AGENT-SEPARATE-ACCOUNT §3 "Logs" (0.1.19) allows: a run ended because the member was found to hold Administrators (`member_is_admin`) adds its request id, slot and process count.
+  outcome code and a resolved program path (A5.6), (0.1.11) except the one event AGENT-SEPARATE-ACCOUNT §3 "Logs" (0.1.19) allows: a run ended because the member was found an administrator (Administrators on Windows, `member_is_admin` on Linux) adds its request id, slot and process count.
 - **The accounts check** (A5.6, note §8). At each start the service
   reads the configuration and refuses runs and proxies, with `status`
   saying why, if:

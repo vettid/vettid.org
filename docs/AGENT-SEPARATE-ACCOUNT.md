@@ -2541,8 +2541,9 @@ alone. The open
   and random bits. It is written only when it has that form. It names
   nothing a reader of the log can open: it travels only inside the
   encrypted request and to its requester, the apps and History use
-  other ids, and when this event is written the run's link is closed
-  and what it kept is cleared (§5). No other event carries these
+  other ids, the same stop closes the run's link and clears what it
+  kept (§5), and a kept answer is read only by a caller whose token
+  user SID is the same. No other event carries these
   fields: the request id of a run that goes on would be a live handle.
   `vettid-agent status` shows the latest refusal reasons, so the member
   never needs to read the service's state.
