@@ -1,8 +1,6 @@
 module github.com/vettid/vettid.org/scripts/release-log
 
-go 1.26.0
-
-toolchain go1.26.12
+go 1.26.12
 
 require (
 	github.com/cyberphone/json-canonicalization v0.0.0-20241213102144-19d51d7fe467
