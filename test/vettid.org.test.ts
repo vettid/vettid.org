@@ -704,3 +704,66 @@ describe('VettidOrgPlaybooksStack', () => {
     });
   });
 });
+
+describe('VettidOrgStack canonical host (raw *.cloudfront.net)', () => {
+  const handlerFor = (enableCustomDomain: boolean, apiDomain?: string) => {
+    const app = new cdk.App();
+    const stack = new VettidOrgStack(app, `TestHost${enableCustomDomain ? 'On' : 'Off'}${apiDomain ? 'Api' : ''}`, {
+      domainName: 'test.example.com',
+      enableCustomDomain,
+      apiDomain,
+      env: { account: '123456789012', region: 'us-east-1' },
+    });
+    const t = Template.fromStack(stack);
+    const fns = Object.values<any>(t.findResources('AWS::CloudFront::Function'));
+    const code = fns.map(f => f.Properties.FunctionCode as string).find(c => c.includes('CANONICAL_HOST_LOCK'))!;
+    expect(code).toBeDefined();
+    return { t, handler: new Function(`${code}; return handler;`)() as (e: unknown) => any };
+  };
+  const ev = (host: string, uri: string, querystring: Record<string, unknown> = {}) =>
+    ({ request: { uri, querystring, headers: host ? { host: { value: host } } : {} } });
+
+  test('raw cloudfront hostname is 301ed to the apex, path and query kept', () => {
+    const { handler } = handlerFor(true);
+    const r = handler(ev('d3qz29hq68i26f.cloudfront.net', '/about', { a: { value: '1' }, b: { value: '' , multiValue: [{ value: 'x' }, { value: 'y' }] } }));
+    expect(r.statusCode).toBe(301);
+    expect(r.headers.location.value).toBe('https://test.example.com/about?a=1&b=x&b=y');
+  });
+
+  test('www and a host in another case go to the apex; the apex is served', () => {
+    const { handler } = handlerFor(true);
+    expect(handler(ev('www.test.example.com', '/')).headers.location.value).toBe('https://test.example.com/');
+    expect(handler(ev('TEST.example.com', '/')).statusCode).toBeUndefined();
+    const ok = handler(ev('test.example.com', '/security'));
+    expect(ok.statusCode).toBeUndefined();
+    expect(ok.uri).toBe('/security/index.html');
+  });
+
+  test('a missing Host header is redirected, not served', () => {
+    const { handler } = handlerFor(true);
+    expect(handler(ev('', '/')).statusCode).toBe(301);
+  });
+
+  test('API calls on another host get 421; on the apex they pass untouched', () => {
+    const { handler } = handlerFor(true);
+    expect(handler(ev('d3qz29hq68i26f.cloudfront.net', '/api/signup')).statusCode).toBe(421);
+    expect(handler(ev('d3qz29hq68i26f.cloudfront.net', '/api')).statusCode).toBe(421);
+    const api = handler(ev('test.example.com', '/api/signup'));
+    expect(api.statusCode).toBeUndefined();
+    expect(api.uri).toBe('/api/signup');
+  });
+
+  test('without a custom domain the raw hostname is served', () => {
+    const { handler } = handlerFor(false);
+    const r = handler(ev('d3qz29hq68i26f.cloudfront.net', '/about'));
+    expect(r.statusCode).toBeUndefined();
+    expect(r.uri).toBe('/about/index.html');
+  });
+
+  test('the /api/* behavior runs the same viewer-request function', () => {
+    const { t } = handlerFor(true, 'abc123.execute-api.us-east-1.amazonaws.com');
+    const dist = Object.values<any>(t.findResources('AWS::CloudFront::Distribution'))[0];
+    const api = dist.Properties.DistributionConfig.CacheBehaviors.find((b: any) => b.PathPattern === '/api/*');
+    expect(api.FunctionAssociations).toEqual([expect.objectContaining({ EventType: 'viewer-request' })]);
+  });
+});
