@@ -34,6 +34,11 @@ jobs:
           DYNAMODB_LOCAL_ENDPOINT: http://127.0.0.1:8000
       - run: npm run check:site
       - run: npm run check:manifest
+      # The ARD catalog (website/.well-known/ai-catalog.json, ard.json):
+      # the official conformance tool, vendored at a pinned commit, with
+      # jsonschema for its strict schema check.
+      - run: python3 -m venv "$RUNNER_TEMP/ard" && "$RUNNER_TEMP/ard/bin/pip" install -q 'jsonschema==4.26.0'
+      - run: PYTHON="$RUNNER_TEMP/ard/bin/python" npm run check:ard
       # The release log check's vectors (testdata/release-log/): every file
       # parses and the generator rebuilds them byte for byte (Go).
       - uses: actions/setup-go@v5
