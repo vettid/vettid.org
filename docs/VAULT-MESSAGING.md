@@ -35,7 +35,7 @@ changelog:
     `relay.token.issued` advances Q's key for P to a key that is not Q's
     current key, Q at once queues a new `relay.address.update` to P in
     place of those still queued, as §3.4 (b)'s resend builds it, apart
-    from (b)'s per-unlock bound (its deposit restarts the hourly one). Before, Q waited for its next unlock, and when both sides
+    from (b)'s per-unlock bound (it restarts the hourly one). Before, Q waited for its next unlock, and when both sides
     rotated quickly P had refused Q's earlier update as
     `superseded_relay` and never learned Q's current key, so both ended
     `stale` (al-cal's model search, #24137, #31148). In 1000 runs of the
@@ -9549,7 +9549,7 @@ holder: the tokens are P's, minted for Q's relay keys.
     rotation"), or when a definite refusal has ended Q's resends to P
     (§3.4 (b)); the older updates are still ended. These guards are
     judged at the advance. It is queued whatever S1's state toward P,
-    since a kept `relay.token.issued` shows that P reaches Q.
+    since P has just issued Q a token for that key.
   - **When the standing token has not arrived.** An advance may come
     from P's reconnect token alone, before P's standing token for the
     same key (the bullet above). The queued update then waits, as that
@@ -9559,11 +9559,15 @@ holder: the tokens are P's, minted for Q's relay keys.
   - **Refusals and fallback.** A refusal of its deposit is met as
     §3.4 (b) meets a resend's: a definite one ends Q's resends to P,
     and (between two vaults) a `mailbox_unknown` holds the update
-    (RK14). When it is not queued, or ends unsent, §3.4 (b)'s resend at
-    Q's next unlock is the fallback, as before this rule.
+    (RK14). When it is not queued, or ends unsent, the fallback is as
+    before this rule: §3.4 (b)'s resend at the next unlock its bounds
+    allow, or, while a relay-key rotation of Q's own is pending, the
+    update that rotation sends. After a definite refusal there is none
+    (§3.4 (b)).
   - **Bounds.** It is not the unlock's resend of §3.4 (b) and does not
-    mark P as resent for that unlock, but its deposit restarts (b)'s
-    hourly clock for P, as any deposit of an update to P does. Per
+    mark P as resent for that unlock, but it restarts (b)'s hourly
+    clock for P when it is queued, as any update to P does: an unlock
+    within the hour after it sends no (b) resend to P. Per
     recipient it is bounded by the advances themselves: Q's key for P
     moves only forward along Q's chain of relay links, which is finite
     (A4 with S4, RK15), so each advance queues at most one such update.
