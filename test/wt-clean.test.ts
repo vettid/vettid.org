@@ -308,6 +308,22 @@ test('a linked worktree record whose folder is gone does not keep its clone', ()
   expect(run('--apply').verdict('r17-opus')).toMatch(/^remove/);
 });
 
+test('a scratch folder holding a read-only Go module cache is removed whole', () => {
+  const s = path.join(root, 'r18-opus-scratch');
+  const mod = path.join(s, 'gomod', 'golang.org', 'x', 'crypto@v0.57.0');
+  fs.mkdirSync(mod, { recursive: true });
+  fs.writeFileSync(path.join(mod, 'a.go'), 'package x\n');
+  fs.chmodSync(path.join(mod, 'a.go'), 0o444);
+  for (const d of [mod, path.dirname(mod), path.join(s, 'gomod', 'golang.org'), path.join(s, 'gomod')]) fs.chmodSync(d, 0o555);
+  age(root, 10);
+  try {
+    expect(run('--apply').verdict('r18-opus-scratch')).toMatch(/^remove/);
+    expect(fs.existsSync(s)).toBe(false);
+  } finally {
+    if (fs.existsSync(s)) execFileSync('chmod', ['-R', 'u+w', s]);
+  }
+});
+
 test('scratch: idle 7 days goes, a nested commit GitHub lacks keeps it', () => {
   const s1 = path.join(root, 'r12-opus-scratch');
   fs.mkdirSync(s1);
@@ -755,7 +771,7 @@ describe('on Windows (Git Bash)', () => {
     fs.mkdirSync(locked);
     fs.writeFileSync(path.join(locked, 'f'), 'x\n');
     age(root, 3);
-    fs.chmodSync(locked, 0o500);
+    fs.chmodSync(locked, 0o000); // no r or x: wt-clean leaves it (an r-x folder, as Go's module cache, it makes writable)
     try {
       const out = winRun();
       expect(out).toMatch(/keep .*r81-opus .*removing it did not finish \(now \.wt-removing\.r81-opus\.\d+\.0; the next run retries\): check by hand/s);
@@ -795,7 +811,7 @@ describe('on Windows (Git Bash)', () => {
     fs.writeFileSync(path.join(locked, 'f'), 'x\n');
     nativeForms();
     age(root, 3);
-    fs.chmodSync(locked, 0o500);
+    fs.chmodSync(locked, 0o000); // no r or x: wt-clean leaves it (an r-x folder, as Go's module cache, it makes writable)
     const tombs = () => fs.readdirSync(root).filter((x) => x.startsWith('.wt-removing'));
     try {
       winRun();
@@ -911,7 +927,7 @@ test('on Linux a removal that cannot finish is reported, not counted as removed'
   fs.mkdirSync(locked);
   fs.writeFileSync(path.join(locked, 'f'), 'x\n');
   age(root, 3);
-  fs.chmodSync(locked, 0o500);
+  fs.chmodSync(locked, 0o000); // no r or x: wt-clean leaves it (an r-x folder, as Go's module cache, it makes writable)
   try {
     const out = run('--apply').out;
     expect(out).toMatch(/keep .*r88-opus .*PR #88 closed, but removing it did not finish: check by hand/);

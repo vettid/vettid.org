@@ -608,6 +608,17 @@ judge() {
   judge_scratch "$d"
 }
 
+# rmtree: rm -rf after making read-only folders writable. Go's module cache
+# marks its folders r-x, so rm -rf alone leaves a half-removed folder. Only
+# folders the owner can already list and enter get u+w; a folder locked
+# harder than that (no r or x) is left, and its removal is reported as not
+# finished. find does not follow symbolic links (-P, the default), and d is
+# checked not to be one before this is reached.
+rmtree() {
+  find "$1" -type d -perm -u=rx ! -perm -u=w -exec chmod u+w {} + 2>/dev/null || true
+  rm -rf -- "$1"
+}
+
 remove() {
   local d=$1 common branch g
   if [ -L "$d" ] || [ ! -d "$d" ]; then rm -f -- "$d"; return; fi
@@ -621,7 +632,7 @@ remove() {
       esac
       return
     fi
-    rm -rf -- "$d"
+    rmtree "$d"
     [ -n "$common" ] && git --git-dir="$common" worktree prune 2>/dev/null
     return
   fi
@@ -629,7 +640,7 @@ remove() {
   find "$d" -mindepth 2 -name .git -type f 2>/dev/null | while IFS= read -r g; do
     git -C "$(dirname "$g")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null
   done | sort -u > "$WORK/commons"
-  rm -rf -- "$d"
+  rmtree "$d"
   while IFS= read -r g; do
     [ -d "$g" ] && git --git-dir="$g" worktree prune 2>/dev/null
   done < "$WORK/commons"
