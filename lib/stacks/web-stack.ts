@@ -819,6 +819,11 @@ function handler(event) {
       distribution: distribution,
       distributionPaths: ['/*'],
     });
+    // DeployArdCatalog below rewrites two of this pass's keys with their own
+    // content type; it depends on this deployment and shares its asset, so
+    // a change here that leaves ./website untouched reruns only this pass
+    // and leaves them application/json until the next site change (harmless:
+    // ARD §5.1 consumers must not refuse on the media type).
     const deployWebsiteHtml = new s3deploy.BucketDeployment(this, 'DeployWebsiteHtml', {
       sources: [s3deploy.Source.asset('./website')],
       destinationBucket: websiteBucket,
@@ -833,7 +838,11 @@ function handler(event) {
     // both well-known names, served as application/ai-catalog+json, the type
     // the spec says it SHOULD carry. The pass above uploads them as
     // application/json (they match *.json); this one runs after it and
-    // rewrites the two keys with the right type.
+    // rewrites the two keys with the right type. The rewrite relies on
+    // `aws s3 sync` re-uploading a file whose local copy is newer: the
+    // handler extracts the asset at run time, after the pass above has
+    // written the keys, so the copy here is always newer. Monday's
+    // post-deploy `curl -sI` checks the served type.
     const ardCatalogKeys = ['.well-known/ai-catalog.json', '.well-known/ard.json'];
     const deployArdCatalog = new s3deploy.BucketDeployment(this, 'DeployArdCatalog', {
       sources: [s3deploy.Source.asset('./website')],
