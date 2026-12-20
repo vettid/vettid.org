@@ -2538,13 +2538,12 @@ alone. The open
   run's end to the refusal (owner, 2026-12-20). The request id is a
   ULID the connector makes for the member's request: the time that
   request was made, which tells a reader how long it waited and ran,
-  and random bits. It is written only when it has that form. It names
-  nothing a reader of the log can open: it travels only inside the
-  encrypted request and to its requester, the apps and History use
-  other ids, the same stop closes the run's link and clears what it
-  kept (§5), and a kept answer is read only by a caller whose token
-  user SID is the same. No other event carries these
-  fields: the request id of a run that goes on would be a live handle.
+  and random bits. It is written only when it has that form. It can be
+  matched to the requester's own copy of the request, but reading the
+  log grants no access to the run or its result: a kept answer is
+  read only by a caller whose token user SID is the same (§5), and the
+  phone's approval and the run's History entry use other ids. No other
+  event carries these fields.
   `vettid-agent status` shows the latest refusal reasons, so the member
   never needs to read the service's state.
 - **Crash restart** by the service manager (Windows recovery actions,
