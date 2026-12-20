@@ -7887,7 +7887,8 @@ each recipient Q).
       rotation arrives. Each side's first update is followed, but the
       `relay.token.issued` answering it carries tokens whose `iss` is
       the answering side's newest mailbox, which the other has not
-      followed; rule T defers them and then refuses them, so neither
+      followed; rule T defers them and then no longer takes them (in
+      238 of the 244 runs below), so neither
       side keeps a token naming the other's K1, and neither side's key
       for the other moves. Each side's second update goes on the other's
       standing token for K0, after its cut-off, carrying an identity
@@ -7907,8 +7908,8 @@ each recipient Q).
       record, and its waiting messages end as §8.3 "Not delivered" says.
     - **Measured** in al-cal's two-sided relay-rotation model with
       bursts of rotations, on a local build of 0.100.21's resend
-      (#31338): 244 of 1000 runs ended `stale`, and each of them had a
-      second update refused `superseded_relay`; 238 also had a
+      (#31338): 244 of 1000 runs ended `stale`, and each of them had an
+      update refused `superseded_relay`; 238 also had a
       `relay.token.issued` deferred by rule T and then refused. "A
       demoted Q whose reconnect token P revoked" occurred in 18 of the
       1000 runs, and the 3 of them that ended `stale` each had a
@@ -7917,10 +7918,12 @@ each recipient Q).
     - **How likely.** A relay key rotates only at a recovery, a transfer
       or a credential rotation (§3.4, S4), so two such rotations on each
       side of one connection before the other side acknowledges are
-      expected to be rare in production. One exception to weigh at the
-      revisit: rotations owed while the gate of §3.4.1 is closed are
-      released together when it opens, so switching rotation on can
-      bunch them.
+      expected to be rare in production. To weigh at the revisit: a
+      rotation owed while the gate of §3.4.1 is closed is released when
+      it opens, on both sides of a connection at once when rotation is
+      switched on, and a rotation made while an earlier key is still
+      pending follows that one quickly; together these are the route to
+      two quick rotations on each side.
     - **To be revisited before relay-key rotation is switched on in
       production.** A faster resend alone does not close it (the resend
       goes from the passed key); following the relay links of a refused
@@ -9491,7 +9494,6 @@ Invariants).
   - A demoted P gets Q's token in answer to its update resend, under its
     new epoch (RK9), except in the residual "A demoted Q whose reconnect
     token P revoked" (roles swapped), which ends `stale` (0.100.2).
-
   - A revoked reconnect token is no failed try (RK9). Held tokens naming
     the newer key are waited on (RK11).
   - A refused reconnect is retried once a newer mailbox is followed
