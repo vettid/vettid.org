@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.20
-date: 2026-12-19
+version: 0.100.21
+date: 2026-12-20
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,19 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.21: erratum, 2026-12-20 (owner-approved card GC #24139, the
+    owner's choice (a) in #31263). §3.4.2 RK17: when a kept
+    `relay.token.issued` advances Q's key for P to a key that is not Q's
+    current key, Q at once deposits a new `relay.address.update` to P,
+    as §3.4 (b)'s resend builds it, outside (b)'s per-unlock and hourly
+    bounds. Before, Q waited for its next unlock, and when both sides
+    rotated quickly P had refused Q's earlier update as
+    `superseded_relay` and never learned Q's current key, so both ended
+    `stale` (al-cal's model search, #24137, #31148). In 1000 runs of the
+    two-sided relay-rotation model this took the stale runs from 17 to
+    4, and under bursts of rotations from 514 to 244, with no new kind
+    of failure (#31251). RK15 says why the resend adds no wait. The
+    rest of the burst staleness is not closed here (a follow-up card).
   - 0.100.20: erratum, 2026-12-19 (owner-approved card GC #24162).
     §10.11 `cwd`: "nothing can be swapped between the check and the use"
     holds on POSIX only. On Windows the held handle stops a rename, move
@@ -9393,7 +9406,9 @@ Invariants).
   the three grows. A pending key's second write raises ν and μ only as π
   falls. Under RK5, a follow also follows the identity links. Restarts
   (S2, RK6) happen only where μ or ν falls, or (0.100.2) at an RK17
-  advance. RK17's advance of a
+  advance. (0.100.21) The resend at such an advance only sends what
+  §3.4 (b) would send at the next unlock, earlier; it stores no key and
+  moves no S2, so it adds nothing to the measure. RK17's advance of a
   side's key for its peer to a key that is not the side's current key
   leaves μ as it is, but moves that key along the side's chain of relay
   links, which is finite (A4 with S4: a relay key rotates only with the
@@ -9514,6 +9529,44 @@ holder: the tokens are P's, minted for Q's relay keys.
   write alone. Q's update resend (§3.4 (b)), which P follows by rule
   U, or RK8, takes P on to Q's current key, and P's
   `relay.token.issued` for it advances Q's key for P again.
+- **(0.100.21) The resend at such an advance.** In the same write as an
+  advance to a key that is not Q's current key, Q deposits a new
+  `relay.address.update` to P, built as §3.4 (b)'s resend is: a new
+  inner `id`; the relay links from Q's new key for P to Q's current
+  key; tokens made again for P's current relay key (§3.4.1 S3); and the
+  identity links §3.4.2 RK5 seals afresh. It goes on the newest
+  standing token from P whose `sub` is Q's new key for P, so it is
+  signed with that key and sent from its mailbox. It is not sent when
+  Q is locked, when a relay-key rotation of Q's own is pending ("The
+  order of a relay-key rotation"), or when a definite refusal has
+  ended Q's resends to P (§3.4 (b)). The older updates whose links
+  start at the key just passed are ended at this write, as S2 ends
+  them, so one update to P is outstanding at a time.
+  - **Bounds.** It is apart from §3.4 (b): it counts toward neither
+    the per-unlock nor the hourly bound, and it does not mark P as
+    resent for them. It is bounded by the advances themselves: Q's key
+    for P only moves forward along Q's chain of relay links, so there
+    is at most one such resend per relay key of Q's, and the chain is
+    finite (A4 with S4, as RK15 says). A resend
+    never moves Q's key for P (only P's kept `relay.token.issued`
+    does), so it cannot trigger itself.
+  - **When the standing token has not arrived.** An advance may come
+    from P's reconnect token alone, before P's standing token for the
+    same key (above). The update then waits in Q's outbox until that
+    token arrives (§8.6), and is deposited then. How often this
+    happens in the model has not been measured yet (follow-up card).
+  - **Why.** Both sides rotate quickly. Q rotates from K0 to K1 and
+    then K2, and its second update, with links K0 to K1 to K2, goes on
+    its standing token for K0. P has just followed K0 to K1 from the
+    first update, so K0 is past its cut-off and P refuses the second as
+    `superseded_relay` (§3.4.1 Table A, "Earlier, after its cut-off"),
+    never learning K2 from it. Q sent it
+    again only at its next unlock, by which time both sides could reach
+    `stale` (al-cal, #24137, #31148). P's acknowledgment of K1 now
+    advances Q's key for P to K1, a key between, and Q's resend from K1
+    reaches P at once. Following the relay links of a refused update
+    instead was tried and dropped: it split identity keys and epochs
+    under bursts (#31251).
 - **From an update, an RK8 follow or a carried adoption.** A standing
   token is kept when its `sub` names Q's current key, or a key Q holds
   that is no older than Q's key for P. A reconnect token is kept when
