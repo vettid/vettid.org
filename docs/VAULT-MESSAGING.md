@@ -7888,9 +7888,9 @@ each recipient Q).
       `relay.token.issued` answering it carries tokens whose `iss` is
       the answering side's newest mailbox, which the other has not
       followed; rule T defers them and then no longer takes them (in
-      238 of the 244 runs below), so neither
-      side keeps a token naming the other's K1, and neither side's key
-      for the other moves. Each side's second update goes on the other's
+      238 of the 244 runs below), so neither side keeps the other's
+      acknowledgment of its own K1, and neither side's key for the other
+      moves (S2). Each side's second update goes on the other's
       standing token for K0, after its cut-off, carrying an identity
       link the other has not followed, so each side refuses the other's
       second update `superseded_relay` (Table A, "Earlier, after its
@@ -7898,11 +7898,10 @@ each recipient Q).
       never fires, since nothing advances, and §3.4 (b)'s resend at an
       unlock goes from the same unmoved key and is refused the same way
       whenever it arrives. Both sides end `stale` at S1's end (RK13).
-    - **What each side's member sees.** As in "A demoted Q whose
-      reconnect token P revoked": the plain `stale` text; or S9's feed
-      item where a held reconnect token was revoked during S1 (RK9, "S9
-      at S1's end"); or `relay_moved` where RK14 holds deposits to a
-      mailbox the relay has ended. "Stale is not final" applies: a later
+    - **What each side's member sees.** S9's feed item where RK9 calls
+      for it; otherwise `relay_moved` where RK14 calls for it; otherwise
+      the plain `stale` text, as in "A demoted Q whose reconnect token P
+      revoked". "Stale is not final" applies: a later
       rekey or reconnect of the existing record brings the connection
       back with its waiting messages. A new invitation replaces the
       record, and its waiting messages end as §8.3 "Not delivered" says.
