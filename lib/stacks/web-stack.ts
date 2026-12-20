@@ -177,15 +177,25 @@ function handler(event) {
   var request = event.request;
   var uri = request.uri;
 
-  // API routes pass through untouched (handled by the /api/* behavior)
-  if (uri === '/api' || uri.indexOf('/api/') === 0) {
-    return request;
-  }
-
-  // Canonical host: 301 www -> apex, preserving path and query string.
-  var WWW_REDIRECT_ENABLED = true;
-  var host = request.headers.host && request.headers.host.value;
-  if (WWW_REDIRECT_ENABLED && host === 'www.${props.domainName}') {
+  // Canonical host. The distribution also answers on its raw
+  // *.cloudfront.net hostname, which CloudFront can't switch off; send any
+  // host other than the apex there (www included), preserving path and
+  // query. API calls on another host are refused (421), not redirected: a
+  // redirected POST loses its body. Off without a custom domain, where the
+  // raw hostname is the only one served.
+  var CANONICAL_HOST_LOCK = ${props.enableCustomDomain ? 'true' : 'false'};
+  var canonical = '${props.domainName}';
+  var host = (request.headers.host && request.headers.host.value || '').toLowerCase();
+  var isApi = uri === '/api' || uri.indexOf('/api/') === 0;
+  if (CANONICAL_HOST_LOCK && host !== canonical) {
+    if (isApi) {
+      return {
+        statusCode: 421,
+        statusDescription: 'Misdirected Request',
+        headers: { 'content-type': { value: 'text/plain' } },
+        body: { encoding: 'text', data: 'Misdirected Request' }
+      };
+    }
     var qsParts = [];
     for (var k in request.querystring) {
       var entry = request.querystring[k];
@@ -203,8 +213,13 @@ function handler(event) {
     return {
       statusCode: 301,
       statusDescription: 'Moved Permanently',
-      headers: { 'location': { value: 'https://${props.domainName}' + uri + qs } }
+      headers: { 'location': { value: 'https://' + canonical + uri + qs } }
     };
+  }
+
+  // API routes pass through untouched (handled by the /api/* behavior)
+  if (isApi) {
+    return request;
   }
 
   // Normalize before matching so percent-encoded evasions (/%2Egit,
@@ -675,6 +690,11 @@ function handler(event) {
             originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
             allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
             responseHeadersPolicy: securityHeadersPolicy,
+            // Only for the canonical-host check: API paths on the apex
+            // pass through the function untouched.
+            functionAssociations: [
+              { eventType: cloudfront.FunctionEventType.VIEWER_REQUEST, function: htmlRewriteFn },
+            ],
           },
         },
       });
