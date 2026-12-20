@@ -614,8 +614,11 @@ judge() {
 # harder than that (no r or x) is left, and its removal is reported as not
 # finished. find does not follow symbolic links (-P, the default), and d is
 # checked not to be one before this is reached.
-rmtree() {
+writable() {
   find "$1" -type d -perm -u=rx ! -perm -u=w -exec chmod u+w {} + 2>/dev/null || true
+}
+rmtree() {
+  writable "$1"
   rm -rf -- "$1"
 }
 
@@ -625,6 +628,7 @@ remove() {
   if [ -f "$d/.git" ]; then
     common=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
     branch=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null)
+    writable "$d"
     if [ -n "$common" ] && git --git-dir="$common" worktree remove --force --force "$d" 2>/dev/null; then
       case "$branch" in
         ''|main|master) ;;
