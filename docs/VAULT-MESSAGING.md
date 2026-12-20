@@ -20,7 +20,7 @@ related:
   - AGENT-PLAN.md (0.1.24; §7.3 Q3–Q5; §4.5, AV7, AV8; AG13, AG14, §4.9, AV9–AV11)
   - ENROLLMENT-CODES.md (0.2.3, design note for 0.15.0)
   - PROTEAN-CREDENTIAL.md (0.1.2)
-  - AGENT-SEPARATE-ACCOUNT.md (0.1.18; §3 (c), §6, §9 Q1 a and Q9 a)
+  - AGENT-SEPARATE-ACCOUNT.md (0.1.19; §3 (c), §6, §9 Q1 a and Q9 a)
   - BALLOT-PROTOCOL.md (0.14.1; vettid/service-vault `docs/BALLOT-PROTOCOL.md` at be57292, not in this repository: the vote protocol §10.19 follows; the vectors of §16 are those of 0.14.1)
   - VAULT-ITEMS.md (0.1.2; 0.1.0 approved 2026-10-03)
   - VAULT-RELEASES.md (0.1.37 §7.1, the release transparency log; 0.1.6 approved 2026-10-04)

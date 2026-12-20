@@ -7,7 +7,7 @@ owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
   - AGENT-LINUX-CHECKER.md (0.1.3), the checker oneshot's design note (§11.4)
-  - AGENT-SEPARATE-ACCOUNT.md (0.1.18) §2, §3, §4, §5, §6, §8
+  - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.40) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
