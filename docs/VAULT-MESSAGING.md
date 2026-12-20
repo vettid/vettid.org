@@ -32,15 +32,17 @@ related:
 changelog:
   - 0.100.22: erratum, 2026-12-20 (the owner's choice (c), GC #31344).
     §3.4.1 Residuals gains "Crossing updates in a two-sided burst":
-    when both vaults rotate their relay keys within one cut-off window,
-    each refuses the other's second update as `superseded_relay`, neither
-    side's key for the other moves, 0.100.21's resend never fires, and
-    both end `stale`. In al-cal's 1000-run burst sweep with 0.100.21, all
-    244 stale runs had this cause (#31338). It is accepted as a stated
-    limit, to be revisited before relay-key rotation is switched on in
-    production. The case of "A demoted Q whose reconnect token P revoked"
-    (#24103) showed only behind this one in that sweep. RK15's "Every
-    wait ends" names it. Sections: §3.4.1 Residuals; §3.4.2 RK15.
+    when each vault rotates its relay key twice before the other's
+    acknowledgment of its first rotation arrives, neither side keeps
+    the other's acknowledgment (rule T), each refuses the other's second
+    update `superseded_relay`, and both end `stale`. In al-cal's
+    two-sided burst model on 0.100.21's resend, all 244 stale runs of
+    1000 had such a refusal (#31338). It is accepted as a stated limit,
+    to be revisited before relay-key rotation is switched on in
+    production. The case "A demoted Q whose reconnect token P revoked"
+    (#24103) went `stale` in that sweep only after such a refusal.
+    RK15's "Every wait ends" points to it. No behavior changes.
+    Sections: §3.4.1 Residuals; §3.4.2 RK15.
   - 0.100.21: erratum, 2026-12-20 (owner-approved card GC #24139, the
     owner's choice (a) in #31263). §3.4.2 RK17: when a kept
     `relay.token.issued` advances Q's key for P to a key that is not Q's
@@ -7879,27 +7881,50 @@ each recipient Q).
     messages. RK9 assumes that the demoted side holds a usable
     reconnect token; this case is where it does not.
   - (0.100.22) **Crossing updates in a two-sided burst** (the owner's
-    choice (c), Ground Control #31344). Both vaults rotate their relay
-    keys within one cut-off window. Each side's second
-    `relay.address.update` goes on the other's standing token for a key
-    the other has just followed past, and carries an identity link the
-    other has not followed, so each refuses the other's
-    `superseded_relay` (Table A, "Earlier, after its cut-off"). Neither
-    side's key for the other moves, so §3.4.2 RK17's resend at an
-    advance never fires, and §3.4 (b)'s resend at the next unlock comes
-    too late: both end `stale` at S1's end. In al-cal's 1000-run sweep
-    of the two-sided relay-rotation model with bursts of rotations, on
-    0.100.21, 244 runs ended `stale`, every one of them this way
-    (#31338); the case "A demoted Q whose reconnect token P revoked"
-    appeared in 18 of them and went `stale` only after this one. Its
-    member sees the plain `stale` text, and "Stale is not final"
-    applies: a later rekey or reconnect, or a new invitation, brings
-    the connection back with its waiting messages. A relay key rotates
-    only at a recovery, a transfer or a credential rotation (§3.4), so
-    two such rotations on the two sides of one connection within one
-    cut-off window are rare. **To be revisited before relay-key
-    rotation is switched on in production**; following the relay
-    links of a refused update was tried and dropped (#31251).
+    choice (c), Ground Control #31344).
+    - **The case.** Each vault rotates its relay key twice, K0 to K1 to
+      K2 with a new `ik`, before the other's acknowledgment of its first
+      rotation arrives. Each side's first update is followed, but the
+      `relay.token.issued` answering it carries tokens whose `iss` is
+      the answering side's newest mailbox, which the other has not
+      followed; rule T defers them and then refuses them, so neither
+      side keeps a token naming the other's K1, and neither side's key
+      for the other moves. Each side's second update goes on the other's
+      standing token for K0, after its cut-off, carrying an identity
+      link the other has not followed, so each side refuses the other's
+      second update `superseded_relay` (Table A, "Earlier, after its
+      cut-off", and its 0.90.6 note). §3.4.2 RK17's resend at an advance
+      never fires, since nothing advances, and §3.4 (b)'s resend at an
+      unlock goes from the same unmoved key and is refused the same way
+      whenever it arrives. Both sides end `stale` at S1's end (RK13).
+    - **What each side's member sees.** As in "A demoted Q whose
+      reconnect token P revoked": the plain `stale` text; or S9's feed
+      item where a held reconnect token was revoked during S1 (RK9, "S9
+      at S1's end"); or `relay_moved` where RK14 holds deposits to a
+      mailbox the relay has ended. "Stale is not final" applies: a later
+      rekey or reconnect of the existing record brings the connection
+      back with its waiting messages. A new invitation replaces the
+      record, and its waiting messages end as §8.3 "Not delivered" says.
+    - **Measured** in al-cal's two-sided relay-rotation model with
+      bursts of rotations, on a local build of 0.100.21's resend
+      (#31338): 244 of 1000 runs ended `stale`, and each of them had a
+      second update refused `superseded_relay`; 238 also had a
+      `relay.token.issued` deferred by rule T and then refused. "A
+      demoted Q whose reconnect token P revoked" occurred in 18 of the
+      1000 runs, and the 3 of them that ended `stale` each had a
+      refused update first. These are model figures, forced by the
+      burst; they do not estimate how often this happens in production.
+    - **How likely.** A relay key rotates only at a recovery, a transfer
+      or a credential rotation (§3.4, S4), so two such rotations on each
+      side of one connection before the other side acknowledges are
+      expected to be rare in production. One exception to weigh at the
+      revisit: rotations owed while the gate of §3.4.1 is closed are
+      released together when it opens, so switching rotation on can
+      bunch them.
+    - **To be revisited before relay-key rotation is switched on in
+      production.** A faster resend alone does not close it (the resend
+      goes from the passed key); following the relay links of a refused
+      update was tried and dropped (#31251).
   - **Arrival order after a relay restart** (SQLite store only; the
     deployed relays use the shared (DynamoDB) store, which keeps the
     per-mailbox order). RELAY-PROTOCOL §6.2 guarantees per-mailbox ULID
@@ -9453,7 +9478,10 @@ Invariants).
 - **Every wait ends.**
   - The update goes through S1 and its resends. A P with no epoch carries
     the links in its reconnect (RK8).
-  - Q follows in one write, by rule U or RK8.
+  - Q follows in one write, by rule U or RK8, (0.100.22) except in the
+    residual "Crossing updates in a two-sided burst" (§3.4.1
+    Residuals), where each side refuses the other's second update and
+    neither acknowledgment is kept, so both end `stale`.
   - Q acknowledges by rule U's `relay.token.issued` when it has an epoch.
     When it is demoted, its reconnect (RK1, RK6, then RK3 for P's
     answer) comes first, then that token (except the residual "A
@@ -9463,9 +9491,7 @@ Invariants).
   - A demoted P gets Q's token in answer to its update resend, under its
     new epoch (RK9), except in the residual "A demoted Q whose reconnect
     token P revoked" (roles swapped), which ends `stale` (0.100.2).
-  - (0.100.22) Except in the residual "Crossing updates in a two-sided
-    burst" (§3.4.1 Residuals), where both sides refuse each other's
-    update and end `stale`.
+
   - A revoked reconnect token is no failed try (RK9). Held tokens naming
     the newer key are waited on (RK11).
   - A refused reconnect is retried once a newer mailbox is followed
