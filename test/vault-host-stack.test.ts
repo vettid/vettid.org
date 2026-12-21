@@ -407,6 +407,7 @@ describe('VettidOrgVaultHostStack: queue, logs, alarms, refs (§8.5, §8.7)', ()
         'vettid-org-vault-active-release-down', 'vettid-org-vault-manifest-rejected', 'vettid-org-vault-manifest-not-in-bucket',
         'vettid-org-vault-unlocked-vaults', 'vettid-org-vault-relay-in-flight', 'vettid-org-vault-relay-stream-wait',
         'vettid-org-vault-relay-growth-refused', 'vettid-org-vault-relay-connection-churn', 'vettid-org-vault-relay-stream-limit',
+        'vettid-org-vault-host-time-source',
       ]),
     );
   });
@@ -504,6 +505,25 @@ describe('VettidOrgVaultHostStack: queue, logs, alarms, refs (§8.5, §8.7)', ()
         DatapointsToAlarm: 2,
         TreatMissingData: 'notBreaching',
       });
+    });
+
+    test('the time source: a filter on the host log for "warning: time:", then an alarm (card #31640)', () => {
+      const f = resources(json, 'AWS::Logs::MetricFilter').find((x) => x.Properties.MetricTransformations[0].MetricName === 'HostTimeWarning')!;
+      expect(f.Properties.FilterPattern).toBe('"warning: time:"');
+      expect(f.Properties.MetricTransformations).toEqual([{ MetricNamespace: 'VettID/Vault', MetricName: 'HostTimeWarning', MetricValue: '1' }]);
+      expect(str(f.Properties.LogGroupName)).toContain('HostLogs');
+      const a = byName('vault-host-time-source');
+      expect(a.Properties).toMatchObject({
+        Namespace: 'VettID/Vault',
+        MetricName: 'HostTimeWarning',
+        Statistic: 'Sum',
+        Period: 300,
+        Threshold: 1,
+        ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+        EvaluationPeriods: 1,
+        TreatMissingData: 'notBreaching',
+      });
+      expect(str(a.Properties.AlarmActions)).toContain('Alerts');
     });
 
     test(`${stage}: no alarm names an instance, and none carries a per-instance dimension`, () => {

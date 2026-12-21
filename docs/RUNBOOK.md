@@ -1916,6 +1916,29 @@ SNS:Publish" (the topic admitted only the CloudTrail rules until the
 host stack that added these alarms was deployed; an alarm that fired
 before that deploy did not notify).
 
+### The host's time source and its alarm (card #31640)
+
+A vault host keeps one time source: chronyd on Amazon Time Sync at
+169.254.169.123 (vettid-vault deploy/host, #422). At the end of each
+boot `vault-time-check`, run by `vault-host-config`, lists chronyd's
+sources into the host log (`/vettid-org/<stage>/vault-host`, stream
+`<instance id>/vault-host-config`) and writes a line containing
+`warning: time:` when that address is not the one selected source:
+none listed, not selected, other sources besides it, chronyc failing,
+or the check failing or timing out. It only logs; the vault starts
+anyway. The metric filter `HostTimeWarning` counts those lines and the
+alarm `vettid-org-<stage>-vault-host-time-source` (any in 5 minutes)
+mails the admin inbox once; it goes back to OK on its own.
+
+When it fires: read the host's `vault-host-config` stream for the
+`time source:` lines and the warning. The vault's attestation and
+message-time checks depend on the host clock, so replace the host
+(terminate it; the scaler starts another) unless the warning is a slow
+first selection that a later `chronyc -n sources` on the host (SSM)
+shows settled. The alarm cannot see a host whose CloudWatch agent did
+not start ("warning: CloudWatch agent or template missing; host logs
+stay local", the same stream's earlier line, also local only).
+
 ### The data bucket's old versions and its size alarm
 
 The data bucket (`vettid-org[-staging]-vault-data-<account>`,
