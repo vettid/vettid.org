@@ -8,8 +8,9 @@ changelog:
     and #32041; as vettid/vettid-agent#173 builds it; its blind review):
     §4.9 Proxy. A hold, a daily check due or a suspension voids every
     proxy approval not yet used, kept by voiding every call admitted
-    before the change, and every unused call when the access session
-    becomes unknown; the limit the owner accepted, at most an hour.
+    before the change and every unused call after a resume or a clock
+    jump, and by a `vault.status` before opening; the limit the owner
+    accepted, at most an hour.
   - 0.1.44: 2026-12-21, erratum (as vettid/vettid-agent#171 built; its
     blind review): §4.9 Proxy. A run of overlapping occurrences longer
     than 64 KiB cuts the answer, on its length alone, whatever the read
@@ -2761,34 +2762,50 @@ form (the whole field's included) is over 64 KiB opens no proxy
     its place before the connector recorded such a change (the place is
     taken before the access session is waited for and the request
     sent) is voided, including one the member approves only after the
-    change has ended. A call that takes its place after the change
-    opens as usual.
+    change has ended. A call that takes its place after the change has
+    ended opens as usual; during it, the call is refused.
   - It records a hold or a due check from a `vault.status` that shows
     it, from every `owner_check_required` answer (to its own requests
     and to the access manager's, whatever the vault says next), and
     from a refusal that finds the vault held; a suspension from the
-    grants. It also voids every unused call whenever its access session
-    becomes unknown (§4.4, §4.6: after a resume, a jump in the clock,
-    or a silence).
+    grants, and also from an applied grant set whose `grant_seq` is more
+    than one past the last one applied (sets may arrive out of order,
+    §8.4, and a suspension may sit in the gap).
+  - It also voids every unused call when its access session becomes
+    unknown on evidence that it may have slept through a change: a
+    resume, or a jump in the clock (§4.4, §4.6). A lapse of the vault's
+    session confirmation alone, with the computer awake, does not void.
+  - **Status before opening.** Once an approval's answer is in (a late
+    one, or one that comes back in the call), the connector sends one
+    `vault.status` and opens only if it shows the vault neither held
+    nor due. This status is the connector's own, like the minute watch's,
+    not one from a tool call, so §4.4's once-a-minute limit does not
+    apply to it. An answer the vault sent just before a hold that
+    arrives during it therefore opens nothing.
   - A voided call opens nothing, whether the approval arrives late or
     the change comes while the proxy is opening (the check runs again
-    once the listener is open): the value is zeroed, the place given
-    back, and the call or `leash.check_status` answers
-    `owner_check_required` or `suspended` (`proxy_not_opened` if the
-    call itself has ended).
+    once the listener is open): the value is zeroed and the place given
+    back. The call or `leash.check_status` answers
+    `owner_check_required` or `suspended` for a hold, a due check or a
+    suspension, and `proxy_not_opened` for a void at an unknown access
+    session (the call still live) or when the call itself has ended.
   - **The limit** (accepted by the owner, GC #32041). Entering a hold,
     the vault answers every request held for approval
     `owner_check_required`, and it approves nothing during one
     (VAULT-MESSAGING §3.6.3). So the one case left is an approval given
-    before a hold whose answer reaches the connector only after the
-    hold and the owner's check have both ended, while the connector,
-    awake and its access session known, saw neither: with only a call
-    pending it sends no `vault.status` of its own (the minute watch runs
-    only while a proxy is open; the link's own `vault.status` comes
-    every 6 hours), so it learns of a hold only from another request.
-    Such an approval opens. It is bounded by the answer's life: an
-    answer collected after its `expires_at` opens nothing, and that is
-    at most an hour after the approval (`seconds` at most 3,600).
+    before a hold or a due check whose answer reaches the connector
+    only after the hold or due state and the owner's check have both
+    ended, while the connector, awake and its access session known,
+    saw neither: with only a call pending it sends no `vault.status` of
+    its own (the minute watch runs only while a proxy is open; the
+    link's own `vault.status` comes every 6 hours), so it learns of a
+    hold only from another request, and the status before opening then
+    shows the vault clear. Such an approval may open (the session,
+    cancellation and expiry checks still apply). It is bounded by the
+    answer's life: an answer collected after its `expires_at` opens
+    nothing, and that is at most an hour after the approval (`seconds`
+    at most 3,600; up to 5 minutes more on a computer clock behind the
+    vault's, under "The end").
 - **A referred proxy opens at once** (the lead's answer, 2026-11-05).
   When the approval arrives the connector opens the listener; it keeps
   only `base_url` and `expires_at` for `leash.check_status`, and the
