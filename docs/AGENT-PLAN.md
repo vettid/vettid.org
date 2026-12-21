@@ -8,9 +8,9 @@ changelog:
     and #32041; as vettid/vettid-agent#173 builds it; its blind review):
     §4.9 Proxy. A hold, a daily check due or a suspension voids every
     proxy approval not yet used, kept by voiding every call admitted
-    before the change and every unused call after a resume or a clock
-    jump, and by a `vault.status` before opening; the limit the owner
-    accepted, at most an hour.
+    before the change (a late suspended set included) and every unused
+    call after a resume or a clock jump, and by a `vault.status` before
+    opening; the limit the owner accepted, at most an hour.
   - 0.1.44: 2026-12-21, erratum (as vettid/vettid-agent#171 built; its
     blind review): §4.9 Proxy. A run of overlapping occurrences longer
     than 64 KiB cuts the answer, on its length alone, whatever the read
@@ -2768,9 +2768,13 @@ form (the whole field's included) is over 64 KiB opens no proxy
     it, from every `owner_check_required` answer (to its own requests
     and to the access manager's, whatever the vault says next), and
     from a refusal that finds the vault held; a suspension from the
-    grants, and also from an applied grant set whose `grant_seq` is more
-    than one past the last one applied (sets may arrive out of order,
-    §8.4, and a suspension may sit in the gap).
+    grants, and also from a set saying suspended that arrives late:
+    numbered above any suspended set seen, but after a higher set was
+    applied (sets may arrive out of order, §8.4; the set itself is still
+    ignored, and the calls admitted before it are voided). A plain jump
+    in `grant_seq` is not counted: the vault keeps one counter for all
+    its agents (VAULT-MESSAGING §10.11), so numbers skip for other
+    agents' changes.
   - It also voids every unused call when its access session becomes
     unknown on evidence that it may have slept through a change: a
     resume, or a jump in the clock (§4.4, §4.6). A lapse of the vault's
