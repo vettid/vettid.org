@@ -21,7 +21,8 @@ changelog:
     an answer in any other version refused; the host's `Content-Length`
     never passed; the library's own 400, 417, 431, 501 and 505; the
     close_notify, echo-test, length and clock-skew limits; the common
-    charset aliases of the four allowed; a table of the proxy's answers;
+    charset aliases of the four allowed, and a `Content-Type` that does
+    not parse refused; a table of the proxy's answers;
     "The limit, said plainly" rewritten; A3.9's tests; §11 "Proxy in
     Approvals" wording bound to the limit.
   - 0.1.41: 2026-12-20, erratum with AGENT-SEPARATE-ACCOUNT 0.1.19
