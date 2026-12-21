@@ -1905,10 +1905,10 @@ than S11 or the agent is not shipping (`…/vault-host-config` stream).
 
 The first five are Metrics Insights queries over every instance (no
 alarm names an instance; one query per alarm, CloudWatch refuses a
-second: "Invalid metrics list"); the last reads the log through the metric
-filter `RelayStreamLimitSuspect`. To see that an alarm reaches the
-admin inbox (it changes nothing but the alarm's state, which the next
-evaluation sets back):
+second: "Invalid metrics list"); the last two read the log through
+the metric filters `RelayStreamLimitSuspect` and `HostTimeWarning`. To
+see that an alarm reaches the admin inbox (it changes nothing but the
+alarm's state, which the next evaluation sets back):
 `aws cloudwatch set-alarm-state $P --alarm-name vettid-org-staging-vault-relay-stream-wait --state-value ALARM --state-reason test`,
 then
 `aws cloudwatch describe-alarm-history $P --alarm-name vettid-org-staging-vault-relay-stream-wait --history-item-type Action --max-items 1 --query 'AlarmHistoryItems[].HistorySummary'`:
@@ -1934,8 +1934,11 @@ the admin inbox when it turns to ALARM, then goes back to OK on its own:
 several hosts warning close together give one mail.
 
 When it fires, find every host that warned, not just one:
-`aws logs filter-log-events $P --log-group-name /vettid-org/<stage>/vault-host --filter-pattern '"warning: time:"' --start-time <ms>`,
-and read each one's `time source:` lines in the same stream.
+`aws logs filter-log-events $P --log-group-name /vettid-org/<stage>/vault-host --filter-pattern '"warning: time:"' --start-time <ms> --query 'events[].[logStreamName,message]'`
+(`$P` the vault account's profile, as above; `<ms>` in milliseconds,
+say 10 minutes before the alarm's `StateUpdatedTimestamp`); each stream
+name starts with the instance id. Read each one's `time source:` lines
+in the same stream.
 
 - **One host:** the vault's attestation and message-time checks depend
   on the host clock, so replace it (terminate it; its group starts a
@@ -1946,7 +1949,10 @@ and read each one's `time source:` lines in the same stream.
 - **The replacement warns again, or every host of a release warns:**
   the fault is in the release's host image or install (`sources
   besides …` on every host, for instance); replacing hosts only
-  repeats it. Fix the release or roll back (Adding a release, below).
+  repeats it. A canary: set its group to 0. A published release: fix
+  it in a new release; read "Removing a release and rescue" before
+  removing anything (the enclave refuses a move to a lower release),
+  and ask the owner.
 
 What it does not see: the check runs once per boot, so a time source
 lost or a clock drifting later is not watched here; and a host whose

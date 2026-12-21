@@ -742,10 +742,11 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
     // #422), logs a line containing "warning: time:" when Amazon Time Sync
     // at 169.254.169.123 is not chronyd's one selected source (none listed,
     // not selected, other sources besides it, or the check failing, timing
-    // out or left no time after a slow SSM). It only logs (a time fault must not stop the vault), so this
-    // alarm is what tells anyone: the vault's attestation and message-time
-    // checks depend on the host clock. The line reaches the host log
-    // through the CloudWatch agent's {instance_id}/vault-host-config stream.
+    // out or left no time after a slow SSM). It only logs (a time fault
+    // must not stop the vault), so this alarm is what tells anyone: the
+    // vault's attestation and message-time checks depend on the host clock.
+    // The line reaches the host log through the CloudWatch agent's
+    // {instance_id}/vault-host-config stream.
     const timeWarning = new logs.MetricFilter(this, 'HostTimeWarningMetric', {
       logGroup: hostLogs,
       filterPattern: logs.FilterPattern.literal('"warning: time:"'),
