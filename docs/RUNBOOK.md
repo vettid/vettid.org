@@ -1901,6 +1901,7 @@ than S11 or the agent is not shipping (`…/vault-host-config` stream).
 | `relay-growth-refused` | requests waited because a bound forbade another connection | which bound: `relay_refused_max_conns` (16 connections) or `relay_refused_min_streams` (the relay announces fewer than 32 streams: "Relay" below, the stream limit check) |
 | `relay-connection-churn` | in an hour more than 64 relay connections were opened, summed over every instance (ordinary: 8 to 16 an hour per host, the load balancer's hourly close) | the relay or its load balancer is closing connections: `aws logs tail` the relay service; `EgressOpenedRelay` against `EgressOpenRelay` per instance in the console. With five or more busy hosts the ordinary close alone passes 64: raise `relayOpenedPerHour` (`lib/stacks/vault-host-stack.ts`) |
 | `relay-stream-limit` | twice in 3 minutes a record had requests waiting while `relay_streams` read 0 or 100 | the relay's front end must announce 128, never exactly 100 ("Relay", the stream limit check) |
+| `host-time-source` | a host's boot time check logged `warning: time:` (from the host log, not the parent's record) | "The host's time source and its alarm" below |
 
 The first five are Metrics Insights queries over every instance (no
 alarm names an instance; one query per alarm, CloudWatch refuses a
@@ -1925,19 +1926,36 @@ sources into the host log (`/vettid-org/<stage>/vault-host`, stream
 `<instance id>/vault-host-config`) and writes a line containing
 `warning: time:` when that address is not the one selected source:
 none listed, not selected, other sources besides it, chronyc failing,
-or the check failing or timing out. It only logs; the vault starts
-anyway. The metric filter `HostTimeWarning` counts those lines and the
-alarm `vettid-org-<stage>-vault-host-time-source` (any in 5 minutes)
-mails the admin inbox once; it goes back to OK on its own.
+the check failing or timing out, or no time left for it after a slow
+SSM. It only logs; the vault starts anyway. The metric filter
+`HostTimeWarning` counts those lines and the alarm
+`vettid-org[-staging]-vault-host-time-source` (any in 5 minutes) mails
+the admin inbox when it turns to ALARM, then goes back to OK on its own:
+several hosts warning close together give one mail.
 
-When it fires: read the host's `vault-host-config` stream for the
-`time source:` lines and the warning. The vault's attestation and
-message-time checks depend on the host clock, so replace the host
-(terminate it; the scaler starts another) unless the warning is a slow
-first selection that a later `chronyc -n sources` on the host (SSM)
-shows settled. The alarm cannot see a host whose CloudWatch agent did
-not start ("warning: CloudWatch agent or template missing; host logs
-stay local", the same stream's earlier line, also local only).
+When it fires, find every host that warned, not just one:
+`aws logs filter-log-events $P --log-group-name /vettid-org/<stage>/vault-host --filter-pattern '"warning: time:"' --start-time <ms>`,
+and read each one's `time source:` lines in the same stream.
+
+- **One host:** the vault's attestation and message-time checks depend
+  on the host clock, so replace it (terminate it; its group starts a
+  new one). To look first instead, run `chronyc -n sources -a` on it as
+  a Run Command ("No interactive access to hosts"; each one sends a
+  `VaultHostAccess` email): `^*` on 169.254.169.123 and no other row
+  means a slow first selection that has since settled.
+- **The replacement warns again, or every host of a release warns:**
+  the fault is in the release's host image or install (`sources
+  besides …` on every host, for instance); replacing hosts only
+  repeats it. Fix the release or roll back (Adding a release, below).
+
+What it does not see: the check runs once per boot, so a time source
+lost or a clock drifting later is not watched here; and a host whose
+CloudWatch agent did not start or was not configured ("warning:
+CloudWatch agent or template missing" or "warning: CloudWatch agent not
+configured", earlier in the same local log) ships none of these lines.
+To see that the alarm reaches the inbox, set its state as for the
+parent's alarms above, with
+`--alarm-name vettid-org-staging-vault-host-time-source`.
 
 ### The data bucket's old versions and its size alarm
 

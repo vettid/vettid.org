@@ -741,8 +741,8 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
     // vault-host-config at the end of each boot (vettid-vault deploy/host,
     // #422), logs a line containing "warning: time:" when Amazon Time Sync
     // at 169.254.169.123 is not chronyd's one selected source (none listed,
-    // not selected, other sources besides it, or the check failing or timing
-    // out). It only logs (a time fault must not stop the vault), so this
+    // not selected, other sources besides it, or the check failing, timing
+    // out or left no time after a slow SSM). It only logs (a time fault must not stop the vault), so this
     // alarm is what tells anyone: the vault's attestation and message-time
     // checks depend on the host clock. The line reaches the host log
     // through the CloudWatch agent's {instance_id}/vault-host-config stream.

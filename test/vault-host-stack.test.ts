@@ -507,7 +507,7 @@ describe('VettidOrgVaultHostStack: queue, logs, alarms, refs (§8.5, §8.7)', ()
       });
     });
 
-    test('the time source: a filter on the host log for "warning: time:", then an alarm (card #31640)', () => {
+    test(`${stage}: the time source: a filter on the host log for "warning: time:", then an alarm (card #31640)`, () => {
       const f = resources(json, 'AWS::Logs::MetricFilter').find((x) => x.Properties.MetricTransformations[0].MetricName === 'HostTimeWarning')!;
       expect(f.Properties.FilterPattern).toBe('"warning: time:"');
       expect(f.Properties.MetricTransformations).toEqual([{ MetricNamespace: 'VettID/Vault', MetricName: 'HostTimeWarning', MetricValue: '1' }]);
