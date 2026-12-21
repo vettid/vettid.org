@@ -737,6 +737,32 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
       evaluationPeriods: 3,
       datapointsToAlarm: 2,
     });
+    // The host's time source (card #31640). vault-time-check, run by
+    // vault-host-config at the end of each boot (vettid-vault deploy/host,
+    // #422), logs a line containing "warning: time:" when Amazon Time Sync
+    // at 169.254.169.123 is not chronyd's one selected source (none listed,
+    // not selected, other sources besides it, or the check failing, timing
+    // out or left no time after a slow SSM). It only logs (a time fault
+    // must not stop the vault), so this alarm is what tells anyone: the
+    // vault's attestation and message-time checks depend on the host clock.
+    // The line reaches the host log through the CloudWatch agent's
+    // {instance_id}/vault-host-config stream.
+    const timeWarning = new logs.MetricFilter(this, 'HostTimeWarningMetric', {
+      logGroup: hostLogs,
+      filterPattern: logs.FilterPattern.literal('"warning: time:"'),
+      metricNamespace: 'VettID/Vault',
+      metricName: 'HostTimeWarning',
+      metricValue: '1',
+    });
+    alarm('HostTimeSource', {
+      alarmName: resourceName(config, 'vault-host-time-source'),
+      alarmDescription:
+        'A vault host booted without Amazon Time Sync (169.254.169.123) as chronyd\'s one selected time source, or its time check failed: read the "warning: time:" lines in its {instance_id}/vault-host-config log stream (RUNBOOK "Vault")',
+      metric: timeWarning.metric({ statistic: 'Sum', period: cdk.Duration.minutes(5) }),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+    });
 
     // ---- CloudTrail rules (§8.7; AuditStack's pattern, in the vault account) ----------
     const ctRule = (cid: string, description: string, source: string, detail: Record<string, unknown>) =>
