@@ -5,14 +5,15 @@ version: 0.1.45
 date: 2026-12-21
 changelog:
   - 0.1.45: 2026-12-21, erratum (the owner's decisions, GC #32021,
-    #32041, #32067 and #32069; as vettid/vettid-agent#173 builds it;
+    #32041, #32067, #32069 and #32095; as vettid/vettid-agent#173 builds it;
     its blind review): §4.9 Proxy. A hold, a daily check due or a suspension voids every
     proxy approval not yet used. It is kept by voiding every call
     admitted before the change (a late suspended set included), every
     unused call after a resume, a clock jump or a silence, by a
     `vault.status` and a fresh `leash.grant.list` before opening, and by an
     elapsed-time bound. The limit the owner accepted (GC #32041, #32067,
-    #32069) is at most 66 minutes after the approval.
+    #32069, #32095; a whole hold, or a whole suspension and resume, that
+    the connector never saw) is at most 66 minutes after the approval.
   - 0.1.44: 2026-12-21, erratum (as vettid/vettid-agent#171 built; its
     blind review): §4.9 Proxy. A run of overlapping occurrences longer
     than 64 KiB cuts the answer, on its length alone, whatever the read
@@ -2813,7 +2814,7 @@ form (the whole field's included) is over 64 KiB opens no proxy
     suspension, and `proxy_not_opened` for a void at an unknown access
     session (the call still live), for a check before opening that gets
     no answer, and when the call itself has ended.
-  - **The limit** (accepted by the owner, GC #32041 and #32067).
+  - **The limit** (accepted by the owner, GC #32041, #32067 and #32095).
     Entering a hold, the vault answers every request held for approval
     `owner_check_required`, and it approves nothing during one
     (VAULT-MESSAGING §3.6.3). So the one case left is an approval given
@@ -2829,6 +2830,13 @@ form (the whole field's included) is over 64 KiB opens no proxy
     vault clear. Such an approval may open (the session, cancellation
     and expiry checks still apply), at most 66 minutes after the
     approval, whatever the clocks say (the elapsed-time bound above).
+    The same holds for a suspension (accepted by the owner, GC #32095):
+    an approval whose answer the vault sent before it suspended the
+    agent, delivered only after the agent was resumed and before the
+    set saying suspended reaches the connector, passes the fresh
+    `leash.grant.list` (not suspended) and may open, within the same
+    bounds. When the late suspended set arrives, it closes that proxy
+    (it was admitted under a lower `grant_seq`).
 - **A referred proxy opens at once** (the lead's answer, 2026-11-05).
   When the approval arrives the connector opens the listener; it keeps
   only `base_url` and `expires_at` for `leash.check_status`, and the
