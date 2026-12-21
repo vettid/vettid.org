@@ -10,7 +10,7 @@ changelog:
     proxy approval not yet used. It is kept by voiding every call
     admitted before the change (a late suspended set included), every
     unused call after a resume, a clock jump or a silence, by a
-    `vault.status` and a `leash.status.get` before opening, and by an
+    `vault.status` and a fresh `leash.grant.list` before opening, and by an
     elapsed-time bound. The limit the owner accepted (GC #32041, #32067,
     #32069) is at most 66 minutes after the approval.
   - 0.1.44: 2026-12-21, erratum (as vettid/vettid-agent#171 built; its
@@ -2785,10 +2785,14 @@ form (the whole field's included) is over 64 KiB opens no proxy
     with the computer awake, does not void, nor does a display change.
   - **Checks before opening** (GC #32069). Once an approval's answer is
     in (a late one, or one that comes back in the call), the connector
-    sends one `vault.status` and one `leash.status.get` for the call's
-    grant. It opens only if the status answers `ok` (it accepts only
-    `ok`, `due` and `held`; anything else counts as no answer) and the
-    grant is neither `forbidden` nor suspended. These requests are the
+    sends one `vault.status` and one fresh `leash.grant.list` (an
+    `item.proxy` request names no grant, and a suspension is the
+    agent's, VAULT-MESSAGING §10.11). It opens only if the status
+    answers `ok` (it accepts only `ok`, `due` and `held`; anything else
+    counts as no answer) and the list answers with the agent not
+    suspended. The list is sent after the answer is in (no earlier list
+    in flight and no kept set stands in for it) and is applied like any
+    other, by `grant_seq`. These requests are the
     connector's own, like the minute watch's, not ones from a tool call,
     so §4.4's once-a-minute limit does not apply to them. An answer the
     vault sent just before a hold, a due check or a suspension that
