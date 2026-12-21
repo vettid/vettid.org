@@ -32,9 +32,10 @@ related:
 changelog:
   - 0.100.23: erratum, 2026-12-20 (card GC #31670; from the review of
     vettid/vettid-agent#167 and of this erratum): §10.11, the connector
-    reads an `item.proxy` answer strictly (the `withheld` marker
-    first, then the seven members, no case variant, `protocol_error`
-    otherwise); the cached copy asks again; a new member needs a
+    reads an `item.proxy` answer strictly (`withheld: true` the cached
+    copy, another `withheld` unreadable, no `withheld` and no `value`
+    the cached copy with any value zeroed, then the seven members, no
+    case variant, `protocol_error` otherwise); the cached copy asks again; a new member needs a
     connector release that reads both forms first, in release order.
     No vault change.
   - 0.100.22: erratum, 2026-12-20 (the owner's choice (c), GC #31344).
@@ -22910,7 +22911,8 @@ item's settings allow for its task:
   (0.100.23) The connector reads that answer strictly, in this order
   (§8.2; AGENT-PLAN §4.4): `withheld: true` is the cached copy whatever
   else it carries; `withheld` present with any other value is
-  unreadable; no `withheld` and no `value` is also the cached copy. For
+  unreadable; no `withheld` and no `value` member is also the cached
+  copy (a `null` `value` is unreadable). For
   the cached copy the connector zeroes any value, opens no proxy and
   asks again (below). Otherwise it accepts no member other
   than these seven, each at most once, names compared exactly (a case
