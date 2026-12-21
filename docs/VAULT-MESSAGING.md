@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.22
+version: 0.100.23
 date: 2026-12-20
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -17,7 +17,7 @@ related:
   - MEMBER-API.md (2.14.0)
   - ANDROID-PLAN.md (0.1.149)
   - IOS-PLAN.md (0.1.91; §9.1 VA1–VA4)
-  - AGENT-PLAN.md (0.1.24; §7.3 Q3–Q5; §4.5, AV7, AV8; AG13, AG14, §4.9, AV9–AV11)
+  - AGENT-PLAN.md (0.1.42; §7.3 Q3–Q5; §4.5, AV7, AV8; AG13, AG14, §4.9, AV9–AV11)
   - ENROLLMENT-CODES.md (0.2.3, design note for 0.15.0)
   - PROTEAN-CREDENTIAL.md (0.1.2)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19; §3 (c), §6, §9 Q1 a and Q9 a)
@@ -30,6 +30,16 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.23: erratum, 2026-12-20 (card GC #31670; from the review of
+    vettid/vettid-agent#167 and of this erratum): §10.11, the connector
+    reads an `item.proxy` answer strictly (`withheld: true` the cached
+    copy, any value zeroed; another `withheld` unreadable; no
+    `withheld` and no `value` the cached copy; a `null` `value`
+    unreadable; then the seven members, no case variant,
+    `protocol_error` otherwise); the cached copy asks again; a new
+    member needs a connector release that reads both forms first, in
+    release order.
+    No vault change.
   - 0.100.22: erratum, 2026-12-20 (the owner's choice (c), GC #31344).
     §3.4.1 Residuals gains "Crossing updates in a two-sided burst":
     when each vault rotates its relay key twice before the other's
@@ -22900,6 +22910,24 @@ item's settings allow for its task:
   go in a header (`bad_request`); an `address` field cannot be used
   (`not_found`). The answer is `{item_id, field_id, value, header,
   prefix, host, expires_at}`. Recorded as `leash.item.proxy`.
+  (0.100.23) The connector reads that answer strictly, in this order
+  (§8.2; AGENT-PLAN §4.4): `withheld: true` is the cached copy whatever
+  else it carries; `withheld` present with any other value is
+  unreadable; no `withheld` and no `value` member is also the cached
+  copy (a `null` `value` is unreadable). For
+  the cached copy the connector zeroes any value, opens no proxy and
+  asks again (below). Otherwise it accepts no member other
+  than these seven, each at most once, names compared exactly (a case
+  variant is another member, so it is refused), and the answer must
+  hold all seven. An answer the connector cannot read opens no proxy,
+  its value, if any, is zeroed, and the tool answers `protocol_error`
+  (AGENT-PLAN §11 "Unreadable answer"). This is unlike §10.1's rule
+  that unknown members are ignored, so a new member in this answer
+  needs a connector release first that reads the answer both with and
+  without it (absent meaning what it meant before), and a vault release
+  sends it only after that connector release is the oldest one
+  supported. This is a release-order rule: the vault cannot check the
+  connector's release.
   (0.91.1) As built (vettid/vettid-vault#276). The lead's calls (GC
   #14605) are the unbound host, the re-referral on a changed note,
   `session_required`, and the header-safe check after the read; the
