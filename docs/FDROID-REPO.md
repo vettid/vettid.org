@@ -4,7 +4,7 @@ status: draft
 version: 0.1.0
 date: 2026-12-21
 changelog:
-  - 0.1.0: first draft (plan GC #31948, owner-approved; task GC #31951). The repository's layout, address, categories, review gate, keys, hosting and its place beside F-Droid proper. ANDROID-PLAN 0.1.156 takes the update address this needs. Revised after the blind reviews of vettid/vettid.org#805 at 3f935f0 and 005bde9 (the second round: no diffs, the old formats removed before signing, the go bound to the exact index, the owner's whole-index check and timestamp bounds, the host's older-index risk, the freshness check, the two-repository fallback kept): how the client picks the repository an update comes from, the page's availability rule, what a stolen index key can do, what the owner checks before signing, the archive, the add link, the PQC row, logs and freshness.
+  - 0.1.0: first draft (plan GC #31948, owner-approved; task GC #31951). The repository's layout, address, categories, review gate, keys, hosting and its place beside F-Droid proper. ANDROID-PLAN 0.1.156 takes the update address this needs. Revised after the blind reviews of vettid/vettid.org#805 at 3f935f0, 005bde9, f4cdb53 and 667b125 (the later rounds: no diffs, the old formats removed before signing, the go bound to the exact index, the owner's whole-index check and timestamp bounds, the host's older-index risk, the freshness check, the two-repository fallback kept, a fresh `tmp/` with the last index seeded, strict entry and parse checks, the owner's signed record for the freshness check): how the client picks the repository an update comes from, the page's availability rule, what a stolen index key can do, what the owner checks before signing, the archive, the add link, the PQC row, logs and freshness.
 ---
 
 # VettID's F-Droid repository
@@ -82,31 +82,33 @@ For each change:
 1. **The source** is a release commit, named by its full hash in the go. VettID's release tag is `v<versionName>` (ANDROID-PLAN §7). Gantry and Weather Balloon tag their releases without signatures today, so the go names the commit hash; a signed tag is preferred when one exists.
 2. **The build** is reproducible: built from that commit, with its unsigned contents matching an independent rebuild (task GC #31952 for VettID). Listing an APK that hasn't been rebuilt that way needs the owner's explicit approval, named in the go for that APK. Weather Balloon passes this check today in F-Droid proper's own build.
 3. **The review:** a blind review of the diff since the last listed release. For VettID, Rule 2 applies wherever the diff touches lock, unlock, owner check, erase, recovery, keys or money.
-4. **Preparing:** the pipeline runs `fdroid update --nosign`, with the index certificate (`repo_pubkey`) in its configuration and no key, in a fresh working tree each time. fdroidserver 2.4.6 keeps a copy of each index it makes in `tmp/` and writes a diff against each earlier one it finds there, so a reused tree would produce diffs that step 6 refuses. It hands over `entry.json` and `index-v2.json` only.
+4. **Preparing:** the pipeline runs `fdroid update --nosign`, with the index certificate (`repo_pubkey`) in its configuration and no key, in a fresh working tree each time, with an empty `tmp/`. fdroidserver 2.4.6 keeps a copy of each index it makes in `tmp/` and writes a diff against each earlier one it finds there, so a reused `tmp/` would produce diffs that step 6 refuses. The tree's `repo/` is seeded with the last published `index-v2.json`, from which fdroidserver takes each app's `added` and `lastUpdated` dates; without it every app would show as newly added. It doesn't pass `--pretty`. It hands over `entry.json` and `index-v2.json` only.
 5. **The go:** a GC ask tagged merge-request and needs-owner. It names:
    - each package, `versionCode`, APK SHA-256 and signer certificate SHA-256 the new index will list;
    - every other change: metadata, categories, the repository's configuration, a removal;
    - the SHA-256 of the exact `index-v2.json` to be signed, and its timestamp.
 6. **Checking and signing, on the owner's machine,** with a check script and a `config.yml` the owner keeps. Neither comes with the index, because the config chooses the programs that run with the key.
-   - **The script** lives in this repository, under review with Rule 2 (it guards a key). The owner runs it only after checking its SHA-256 against the one in the last merged version.
-   - **The owner's fdroidserver** is installed from pinned hashes (`pip install --require-hashes`).
-   1. The script refuses a bundle holding anything but `entry.json` and `index-v2.json`. In particular it refuses `index-v1.json`, `index.xml`, `index_unsigned.jar`, any other `.jar` and any `archive/`.
+   - **The script** lives in this repository, under review with Rule 2 (it guards a key). Its SHA-256 is in the owner's signed go that merged it, and the owner checks it against that before running it.
+   - **The owner's tools:** fdroidserver is installed from pinned hashes (`pip install --require-hashes`). The JDK and apksigner, which run with the key, are the owner's own installs, at versions named in the RUNBOOK.
+   1. The script refuses a bundle holding anything but `entry.json` and `index-v2.json` (so the older formats of §2 never reach `signindex`). In particular it refuses `index-v1.json`, `index.xml`, `index_unsigned.jar`, any other `.jar` and any `archive/`.
    2. It checks `entry.json` strictly. It holds exactly `timestamp`, `version`, `index` and `diffs`, and nothing else (`maxAge` only if the go names it):
+      - `timestamp`, `index.size` and `index.numPackages` are JSON integers (not booleans or floats), and `version` is the integer `20002` (fdroidserver 2.4.6);
+      - `index` holds exactly `name`, `sha256`, `size` and `numPackages`;
       - `index.name` is `/index-v2.json`;
       - `index.sha256` is the file's SHA-256 and the one in the go;
       - `index.size` is the file's size in bytes;
       - `index.numPackages` is the number of packages it lists;
       - `diffs` is `{}`.
-   3. It parses both files strictly. It refuses a duplicate key at any depth. It re-serializes each as fdroidserver writes it, and requires the result to be byte-identical to the file. So the owner signs only what a plain parse shows, whichever parser a client uses (the owner's rule of 2026-12-17: refuse unusual input).
+   3. It parses both files strictly. It refuses a duplicate key at any depth, and `NaN`, `Infinity` and `-Infinity`. It checks each field's type and range. It re-serializes each file as fdroidserver 2.4.6 writes it, and requires the result to be byte-identical to the file. That form is Python's `json.dump` with `ensure_ascii=False`, keys in their own order (never sorted), separators `", "` and `": "`, no indent and no final newline. So the owner signs only what a plain parse shows, whichever parser a client uses (the owner's rule of 2026-12-17: refuse unusual input).
    4. It checks the timestamps in `entry.json` and `index-v2.json`: equal to each other and to the go's, newer than the last index the owner signed, and not ahead of the owner's clock by more than an hour. A far-future timestamp, once signed, would make clients ignore every later index, and with no rotation (§5) that can't be undone.
    5. It shows the **whole** difference between this `index-v2.json` and the owner's own copy of the last one signed, kept on the owner's machine outside fdroidserver's `tmp/`. For the first signing there is no last one: the baseline is empty, the whole index is shown, and the timestamp has only the clock bound. The listing (package, `versionCode`, APK SHA-256, signer) is compared with the go mechanically. The owner reads every other change against the go.
    6. The owner signs only if everything matches: nothing more, nothing less. `fdroid signindex` runs. The script then checks:
-      - that `entry.jar` is the only file it signed, by comparing `repo/` before and after (`fdroid signindex` reports the source `entry.json`, not the jar);
-      - that `entry.jar` holds byte for byte the `entry.json` it checked;
+      - that `entry.jar` is the only new signed file, by comparing `repo/` before and after. The only other changes allowed are `status/running.json` and `status/signindex.json`, which `fdroid signindex` always writes; `entry.json` and `index-v2.json` must be unchanged;
+      - that `entry.jar` holds byte for byte the `entry.json` it checked, plus its `META-INF` signature files, and nothing else;
       - that `entry.jar` verifies against the pinned certificate.
 
-      It keeps a copy of this `index-v2.json` as the new last-signed one.
-   7. **The owner records the expected release before upload.** The script prints the signed timestamp, the SHA-256 of `index-v2.json` and a deadline (signing plus two hours). The owner posts them on GC as a reply to the go. The pipeline doesn't write this record, because it is what the freshness check (§7) checks.
+      It keeps a copy of this `index-v2.json` as the new last-signed one. `entry.jar` and the checked `entry.json` (the bytes inside the jar) go back to the pipeline, which uploads those and not its own copy. The owner's `config.yml` leaves `deploy_process_logs` off, so `signindex` sends nothing anywhere.
+   7. **The owner records the expected release before upload.** The script prints the signed timestamp, the SHA-256 of `index-v2.json` and a deadline (signing plus two hours). The owner posts them on GC as a reply to the go, signed as every owner record is. The pipeline doesn't write this record, because it is what the freshness check (§7) checks. If a signed index is never published, the owner posts a signed withdrawal of that record, and the check goes back to the previous one.
 7. **Publishing:** the pipeline uploads the APKs first, then `index-v2.json`, then `entry.json`/`entry.jar`. `index-v2.json` keeps its name from one release to the next, so for a moment a client holding the previous `entry.jar` can fetch the new `index-v2.json`. Its hash check then fails, and it retries later. That is safe, but brief failures are possible.
 8. **Receipt:** the pipeline replies on GC when the upload is done. That is a receipt only; the freshness check uses the owner's record from step 6.7.
 
@@ -186,14 +188,19 @@ The page is built under task GC #31956. Unlike the old address, which the F-Droi
 **Freshness:** a check runs hourly, outside the AWS account that holds the bucket.
 - It fetches `entry.jar` and `index-v2.json` through the public address, as a client does.
 - It verifies `entry.jar` against the pinned certificate, and the index's SHA-256 against the entry.
-- It compares the served timestamp and SHA-256 with the owner's latest record (§4, step 6.7). That record comes from the owner's side and lives off the host, because the host and its writer are what is being checked.
+- It reads the owner's records (§4, step 6.7) from GC, taking only owner records with a valid signature (`sig_ok`) posted as a reply to a merge-request go. It uses the one with the highest timestamp that hasn't been withdrawn, and never goes back to a lower one it has already accepted except by a signed withdrawal. A post by anyone else, the pipeline included, is ignored.
+- It compares the served timestamp and SHA-256 with that record.
 
 It alarms to the alerts topic:
-- **at once,** when the fetch fails, the signature or hash doesn't verify, or the served index is newer than the owner's record or differs from it at the same timestamp;
-- **after the record's deadline,** when the served index is still older than the record;
+- **at once** (after one retry five minutes later, to pass over the upload's moment in §4 step 7):
+  - when the fetch fails, or the owner's records can't be read;
+  - when the signature or hash doesn't verify;
+  - when the served index is newer than the owner's record, or differs from it at the same timestamp;
+  - when it is older than the record before the latest, the only older one allowed before the deadline;
+- **after the record's deadline,** when the served index is still older than the latest record;
 - **when the check itself goes silent,** by its own job-silent alarm (the owner's rule of 2026-12-12).
 
-This catches a frozen or stale index (§5). Its limit: a host that serves the current index to the check and an older one to some members isn't caught.
+"At once" means at that hourly run. This catches a frozen or stale index (§5). Its limit: a host that serves the current index to the check and an older one to some members isn't caught.
 
 ## 8. Published fingerprints
 
