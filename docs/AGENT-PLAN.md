@@ -1,9 +1,16 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.41
-date: 2026-12-20
+version: 0.1.42
+date: 2026-12-21
 changelog:
+  - 0.1.42: 2026-12-21, erratum (card GC #31670; the owner's a, GC
+    #31665; the blind review of vettid/vettid-agent#169): §4.9 Proxy,
+    the request-header rule (names of `[A-Za-z0-9-]` only; Range,
+    If-Range, Referer, Cookie and X-Forwarded-* never pass), 206 and
+    Content-Range answers refused, the response-head limit, the limits
+    on the agent's side, a foreign Location on a non-redirect dropped,
+    and expiry judged by the time of day.
   - 0.1.41: 2026-12-20, erratum with AGENT-SEPARATE-ACCOUNT 0.1.19
     (owner, GC #31516): A3.10b and A5.6 point to the one log event
     that may also carry a run's request id, slot and process count.
@@ -2418,6 +2425,29 @@ replace unrelated text.
   later, the certificate verified against the system roots for that
   host, and `Host` and SNI set to it. Request bodies at most 16 MiB,
   responses at most 64 MiB, each request at most 120 s.
+  **(0.1.42, erratum; owner's a, GC #31665)** An end-to-end request
+  header passes only if its name is made of `A`–`Z`, `a`–`z`, `0`–`9`
+  and `-`; any other name (`_` included, which some servers fold into
+  `-`) makes the request 400 `{"code": "request_refused"}`. These never
+  pass, whatever the agent sends: `Range`, `If-Range`, `Referer` (after
+  a rewritten `Location` it would carry the proxy's token), `Cookie`,
+  any `X-Forwarded-*`, the hop-by-hop and `Proxy-*` headers and the
+  item's own header. A fragment (`#…`) in the target is dropped, and a
+  trailer the request did not declare is refused. **Why:** a byte range
+  lets the agent read an echo of the value in pieces that each pass
+  redaction (demonstrated on vettid/vettid-agent#169, GC #31664). The
+  name check refuses unusual forms (the owner's rule of 2026-12-17);
+  other ordinary API headers (`X-GitHub-Api-Version`,
+  `Idempotency-Key` and the like) still pass, so the proxy stays usable
+  (the owner's choice a over a fixed list).
+- **Limits on both sides (0.1.42).** The 120 s holds on the agent's
+  side too: reading the agent's request body and writing the answer
+  back have the same deadline, and never past `expires_at`; an idle
+  kept-alive connection closes after 30 s; at most 8 requests are in
+  flight per proxy, more get 503 `{"code": "proxy_busy"}`. The host's
+  status line and headers, interim (1xx) answers included, are at most
+  1 MiB in all; past it the answer is 502
+  `{"code": "response_too_large"}` (the 64 MiB counts the body only).
 - **Other hosts and redirects.** Only the one host the approval named is
   ever contacted. Redirects are never followed: a `Location` on the same
   host is rewritten to `base_url`; one to any other host or scheme turns
@@ -2429,10 +2459,20 @@ replace unrelated text.
   `Content-Length` recomputed (chunked when it changes). A response
   with a `Content-Encoding` other than `identity` cannot be scanned and
   becomes 502 `{"code": "encoded_response"}`.
+  (0.1.42) A 206 answer, or any answer with a `Content-Range` header, is
+  a part of something and could be a part of an echo: it becomes 502
+  `{"code": "partial_response"}`. A `Location` on an answer that is not
+  a redirect (3xx) and names another host is dropped rather than turning
+  the answer into 502 (the action may already be done). A same-host
+  `Location` is redacted before `base_url` is put in front of it.
 - **The end.** At `expires_at` (`seconds` 60–3,600, default 900, never
   past the access session's end), on `leash.close_proxy`, when the
   access session ends, the vault is held, the agent is suspended or the
-  connector exits: the listener closes and the value is zeroed. The
+  connector exits: the listener closes and the value is zeroed.
+  (0.1.42) Each request also compares the time of day with `expires_at`
+  and is refused (503 `{"code": "proxy_closed"}`, the proxy then
+  closing) once it has passed: a timer alone stops while the computer
+  sleeps, so a proxy would outlive `expires_at` by the sleep. The
   connector learns of a hold only from `vault.status`, so while any
   proxy is open it sends `vault.status` in the background at most once
   a minute, and closes every proxy when the answer shows the vault held

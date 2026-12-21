@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.22
-date: 2026-12-20
+version: 0.100.23
+date: 2026-12-21
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,10 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.23: erratum, 2026-12-21 (card GC #31670; from the review of
+    vettid/vettid-agent#167): §10.11, the connector refuses an
+    `item.proxy` answer with an unknown or case-variant member, so a new
+    member needs a connector release first. No vault change.
   - 0.100.22: erratum, 2026-12-20 (the owner's choice (c), GC #31344).
     §3.4.1 Residuals gains "Crossing updates in a two-sided burst":
     when each vault rotates its relay key twice before the other's
@@ -22900,6 +22904,11 @@ item's settings allow for its task:
   go in a header (`bad_request`); an `address` field cannot be used
   (`not_found`). The answer is `{item_id, field_id, value, header,
   prefix, host, expires_at}`. Recorded as `leash.item.proxy`.
+  (0.100.23) The connector reads that answer strictly: exactly these
+  members, each once, names compared exactly (a case variant is not the
+  member). An unknown member makes the answer unreadable to it, unlike
+  §10.1's rule for other messages, so a vault that adds a member to this
+  answer needs a connector release that knows it first.
   (0.91.1) As built (vettid/vettid-vault#276). The lead's calls (GC
   #14605) are the unbound host, the re-referral on a changed note,
   `session_required`, and the header-safe check after the read; the
