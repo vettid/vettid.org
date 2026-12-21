@@ -4,7 +4,7 @@ status: draft
 version: 0.1.156
 date: 2026-12-21
 changelog:
-  - 0.1.156: erratum, 2026-12-21 (owner-approved plan GC #31948, task GC #31951; docs/FDROID-REPO.md 0.1.0). VettID's own F-Droid repository (`https://fdroid.vettid.org/repo`) now runs **beside** F-Droid proper, carrying the same VettID-signed APK, and is no longer only its fallback (§7 "Signing and the two distributions"). An F-Droid client cannot tell the app which repository installed it (the installer is `org.fdroid.fdroid` or `org.fdroid.basic` either way), so §4's **Get the update** address for a production build installed by an F-Droid client changes from `https://f-droid.org/packages/com.vettid.app/` to `https://vettid.org/fdroid/`, a page on vettid.org that serves both sources and works before F-Droid proper lists the app. The availability rule is unchanged and covers the new address. The app's address and its test change with it (an app card). No new text.
+  - 0.1.156: erratum, 2026-12-21 (owner-approved plan GC #31948, task GC #31951; docs/FDROID-REPO.md 0.1.0). VettID's own F-Droid repository (`https://fdroid.vettid.org/repo`) now runs **beside** F-Droid proper, carrying the same VettID-signed APK, and is no longer only its fallback (§7 "Signing and the two distributions"). An F-Droid client cannot tell the app which repository installed it (the installer is `org.fdroid.fdroid` or `org.fdroid.basic` either way), so §4's **Get the update** address for a production build installed by an F-Droid client changes from `https://f-droid.org/packages/com.vettid.app/` to `https://vettid.org/fdroid/`, a page on vettid.org that lists both sources and works before F-Droid proper lists the app. The availability rule says what "serves" means for that page: VettID's own repository lists the build, and the page carries the add link with its fingerprint and the step that makes VettID's repository the app's preferred one (an F-Droid client updates an app only from its preferred repository, by default F-Droid proper once it lists the app; FDROID-REPO §6); F-Droid proper's queue is no condition. Nothing is stranded: production is not yet pinned or released. The app's address, its test and the vettid-android README change with it (an app card). No new text.
   - 0.1.155: erratum, 2026-12-18 (owner decisions a, Ground Control #30042 and #30147; the owner decisions of 2026-11-02 as vettid/vettid-android#258 built; C3, vettid/vettid-android#519). D6: Answer and Decline on the incoming-call notification act without the app lock; every other way into the app goes through it, and no screen of the app shows over the keyguard (built in #519). §4 Notification modes 8: the cover rule as #258 built it and the app's CLAUDE.md records it (no names, re-posted when the cover comes up, item notifications not restored when it goes; the ongoing call notice keeps the caller's name); the ringing notification follows it (to be built in #519; CALLS-PLAN 0.1.20). Sounds: when Android cannot ring the call, the app plays the ringtone itself only while it is in front (to be built in #519). IOS-PLAN is unchanged: CallKit rings and shows the call itself.
   - 0.1.154: erratum, 2026-12-11 (owner-approved card GC #25793; owner decision b, GC #19650, 2026-11-27). §7 "Signing and the two distributions" records that VettID is never distributed through Google Play: F-Droid proper first, VettID's own F-Droid repository only as its fallback, and direct installs from `https://vettid.org/download/` (0.1.153). Production's F-Droid and direct APKs are `fossRelease`; the staging app is `fullStaging`. Whether a direct `full` production APK (Google push) is also published stays open under card GC #19654. What the section says about Play is kept as the record of the decision and applies to no published build; the "Installed from" row's Play explanation is named as now false, owed a rewording and an app change, and not shown in new builds until reworded (the row and its signing certificate digest show without it); the transfer confirmation's Play halves are unreachable while `google_play` is never pinned. No new text here.
   - 0.1.153: erratum, 2026-12-10, **for the owner's approval of the text** (owner-approved card GC #25724; the blind pair on vettid/vettid-android#500). Two gaps in §4. (1) **The update link.** `release_log_update_app` asked for "a link to where this build was installed from" with no label and no addresses. It now has a button, **Get the update** (`release_log_update_app_link`), opening an update source for the build, an address built in: every staging build opens VettID's staging download page; a production build installed by an F-Droid client opens VettID's F-Droid page; any other production build opens VettID's download page on vettid.org. Its addresses are checked when a channel is pinned, and before a change leaves installed builds unable to check the release list, every address they open already serves a newer build that can. When an address cannot be opened, a notice says so (`release_log_update_app_open_failed`). There is no Play branch (owner, 2026-11-27, GC #19650 b). (2) **A refusal while a line reads "Not checked".** A refusal after line 10 was described only with every line "Passed", and neither approved body is true when a line was not checked (line 2 in a build whose channel is not pinned): it now has a body of its own, "The checks that ran passed, but this phone refused the release: <reason>" (`settings_attestation_refused_unchecked_body`), with the same four reasons; the test clauses cover pinned and unpinned builds and each address. IOS-PLAN 0.1.97 takes both. Three new texts.
@@ -8756,9 +8756,10 @@ VAULT-MESSAGING §11.10.1 "The release log check". On Android:
     - **a production build installed by an F-Droid client**
       (`getInstallSourceInfo(packageName).installingPackageName` is
       `org.fdroid.fdroid` or `org.fdroid.basic`):
-      `https://vettid.org/fdroid/` (0.1.156), VettID's page for its
-      two F-Droid sources, F-Droid proper and VettID's own repository
-      (docs/FDROID-REPO.md), since the installer is the same for both;
+      `https://vettid.org/fdroid/` (0.1.156), VettID's page listing
+      its two F-Droid sources, F-Droid proper and VettID's own
+      repository (docs/FDROID-REPO.md §6), since the installer is the
+      same for both. It opens in the browser;
     - **any other production build** (another installer, none
       recorded, or the call failing): `https://vettid.org/download/`,
       which serves the current production APK (`com.vettid.app`, the
@@ -8766,7 +8767,13 @@ VAULT-MESSAGING §11.10.1 "The release log check". On Android:
       APK, so either source updates either install).
 
     There is no Play branch (owner, 2026-11-27, GC #19650 b).
-    **Availability:** the
+    **What "serves" means for `https://vettid.org/fdroid/`**
+    (0.1.156): VettID's own F-Droid repository's signed index lists
+    the build under VettID's signer and its APK downloads, and the
+    page carries the repository's add link with its fingerprint, the
+    step that makes it the app's preferred repository, and the direct
+    APK at `https://vettid.org/download/`. F-Droid proper listing the
+    build is not a condition. **Availability:** the
     pull request that pins a channel checks its routing, and that each
     of its addresses serves, or is set up to serve, that channel's
     application id under VettID's signer; the release procedure checks
@@ -9273,9 +9280,11 @@ schema for the cache and the request verb belong to the location batch.
 **No Google Play (0.1.154; owner decision b, GC #19650, 2026-11-27).**
 VettID is not distributed through Google Play, now or later. Android
 installs come from F-Droid proper and, beside it, VettID's own F-Droid
-repository (`https://fdroid.vettid.org/repo`, 0.1.156; docs/FDROID-REPO.md),
-which carries the same VettID-signed APK and gets each reviewed release
-without waiting on F-Droid proper's queue, and directly
+repository (`https://fdroid.vettid.org/repo`, 0.1.156, plan GC #31948;
+docs/FDROID-REPO.md), which carries the same VettID-signed APK and lists
+each reviewed release without waiting on F-Droid proper's queue (a
+member gets it from there when VettID's repository is the app's
+preferred one, FDROID-REPO §6), and directly
 from `https://vettid.org/download/` (§4 "The release log check",
 0.1.153). Production's F-Droid APK and the direct APK are
 `fossRelease`; the staging app (`com.vettid.app.staging`, from

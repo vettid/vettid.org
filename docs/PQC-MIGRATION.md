@@ -1,8 +1,8 @@
 ---
 title: PQC-MIGRATION
 status: draft
-version: 0.4.3
-date: 2026-12-03
+version: 0.4.4
+date: 2026-12-21
 owner: Al Liebl (Mesmer)
 component: cross-cutting (vettid-agent, relay, vault manager, credential format)
 related:
@@ -13,6 +13,8 @@ related:
   - CALLS-PLAN.md
   - VAULT-MESSAGING.md
 changelog:
+  - 0.4.4: 2026-12-21, with FDROID-REPO 0.1.0 (plan GC #31948): row 27, the
+    F-Droid repository index signing key.
   - 0.4.3: 2026-12-03, with VAULT-RELEASES 0.1.37 §7.1 (for the owner's
     approval); the blind pair's round 1 fixes (vettid/vettid.org#706):
     §3 and §4 row 26 list the Rekor roots the Android and iOS apps pin
@@ -234,6 +236,7 @@ Plan statement (for the owner's approval):
 | 24 | App key (iOS) and device key (Android) | P-256: iOS Secure Enclave; Android Keystore/StrongBox | iOS: **Secure Enclave ML-DSA-65 (iOS 26+), to confirm**. Android: platform timeline, to confirm for Android 17 | platform | Hardware-bound (VAULT-MESSAGING §11.7, §11.12.2). App-key signatures are checked online within a 300-second window (`TS_WINDOW_S`, `lambda/shared/app-auth.ts`), which is what qualifies this row for the exception. |
 | 25 | Android app signing certificate | APK signing, pinned by vault releases (`android_signers`) | **Hybrid: APK Signature Scheme v3.2 (classical + ML-DSA-65)** | 2 (by 2030-12-31) | v3.2 starts at Android 17 (API 37). Older Android ignores it and uses v3.0/v3.1. Moving is an implicit key rotation: vault releases' `android_signers` must pin the new signer first. Tooling and store route to confirm. |
 | 26 | Short-lived or third-party keys (grouped) | APNs ES256 and FCM RS256 provider JWTs; service-vault pinned P-256 TLS identity; Sigstore TSA and Rekor roots pinned in the vault, and the Rekor roots pinned in the Android and iOS apps for the release log (VAULT-RELEASES §7.1); GitHub/Sigstore build provenance; Cognito tokens; WebPKI leaves (RSA-2048); iOS code signing; the admin tunnel (Headscale/WireGuard X25519) | **External** | external | Minutes-to-an-hour lived or owned by others. Re-confirmed each review. |
+| 27 | F-Droid repository index signing key (`fdroid.vettid.org`, FDROID-REPO §5) | RSA-4096, held offline by the owner; signs `entry.jar` (SHA-256 with RSA, apksigner defaults). The SHA-1-signed `index-v1.jar` and `index.jar` are not published (owner decision a, GC #31975) | **Whatever post-quantum or hybrid index signature F-Droid supports** | external (track) | Signs what F-Droid clients may install from VettID's repository; clients pin its certificate, so a change means every member re-adds the repository (FDROID-REPO §5 "No rotation"). F-Droid has no PQ index signature today. |
 
 ## 5. Hybrid constructions
 
