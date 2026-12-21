@@ -5,8 +5,8 @@ version: 0.1.45
 date: 2026-12-21
 changelog:
   - 0.1.45: 2026-12-21, erratum (the owner's decisions, GC #32021,
-    #32041, #32067 and #32069; as vettid/vettid-agent#173 builds it; its blind review):
-    §4.9 Proxy. A hold, a daily check due or a suspension voids every
+    #32041, #32067 and #32069; as vettid/vettid-agent#173 builds it;
+    its blind review): §4.9 Proxy. A hold, a daily check due or a suspension voids every
     proxy approval not yet used. It is kept by voiding every call
     admitted before the change (a late suspended set included), every
     unused call after a resume, a clock jump or a silence, by a
