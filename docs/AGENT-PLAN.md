@@ -21,7 +21,7 @@ changelog:
     only to the host, an HTTP/1.0 answer refused; the host's
     `Content-Length` never passed; the library's own 400, 417, 431, 501
     and 505; the close_notify, echo-test and clock-skew limits; the
-    common charset aliases of the four allowed (owner, 2026-12-20); a
+    common charset aliases of the four allowed; a
     table of the
     proxy's answers; "The limit, said plainly" rewritten; A3.9's
     tests; §11 "Proxy in Approvals" wording bound to the limit.
@@ -2571,8 +2571,8 @@ replace unrelated text.
   becomes 502 `{"code": "encoded_response"}`. (0.1.42)
   - **Charsets.** So does one whose `Content-Type` names a `charset`
     other than `utf-8`, `us-ascii`, `iso-8859-1` or `windows-1252`
-    (compared without case, the value read without quotes; the owner's
-    choice, 2026-12-20: these common aliases name the same four and
+    (compared without case, the value read without quotes; the lead's
+    call, 2026-12-20: these common aliases name the same four and
     pass: `utf8`; `ascii`, `us`, `iso646-us`, `ansi_x3.4-1968`;
     `latin1`, `l1`, `iso_8859-1`, `iso8859-1`, `cp819`, `ibm819`;
     `cp1252`; any other name is refused), one with more than
