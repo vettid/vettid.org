@@ -1,9 +1,13 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.44
+version: 0.1.45
 date: 2026-12-21
 changelog:
+  - 0.1.45: 2026-12-21, erratum (the owner's decision (a), GC #32021;
+    as vettid/vettid-agent#173 built): §4.9 Proxy. A hold, a daily
+    check due or a suspension voids every proxy request not yet opened,
+    counted from when the request was sent; the agent asks again.
   - 0.1.44: 2026-12-21, erratum (as vettid/vettid-agent#171 built; its
     blind review): §4.9 Proxy. A run of overlapping occurrences longer
     than 64 KiB cuts the answer, on its length alone, whatever the read
@@ -2744,6 +2748,21 @@ form (the whole field's included) is over 64 KiB opens no proxy
   proxy is open it sends `vault.status` in the background once a minute,
   and closes every proxy when the answer shows the vault held or its
   daily check due (the lead's answer, 2026-11-05).
+- **A hold voids approvals not yet used** (0.1.45; the owner's decision,
+  GC #32021). An `item.proxy` request sent before the connector sees the
+  vault held or its daily check due, or the agent suspended, opens no
+  proxy afterwards, even once that has ended. That covers an approval
+  delivered late, and a hold or a suspension that comes and goes while
+  the proxy is opening (the check runs again once the listener is open).
+  The value is zeroed, the place given back, and the call or
+  `leash.check_status` answers `owner_check_required` or `suspended`;
+  the agent asks again, and a request sent after the change opens as
+  usual. The connector cannot tell when the member approved, so it
+  counts from when the request was sent. It sees a hold or a due check
+  through `vault.status`, an `owner_check_required` answer or a check
+  at an event, and a suspension through the grants. A change that
+  begins and ends without the connector seeing it does not void a
+  request.
 - **A referred proxy opens at once** (the lead's answer, 2026-11-05).
   When the approval arrives the connector opens the listener; it keeps
   only `base_url` and `expires_at` for `leash.check_status`, and the
