@@ -33,10 +33,12 @@ changelog:
   - 0.100.23: erratum, 2026-12-20 (card GC #31670; from the review of
     vettid/vettid-agent#167 and of this erratum): §10.11, the connector
     reads an `item.proxy` answer strictly (`withheld: true` the cached
-    copy, another `withheld` unreadable, no `withheld` and no `value`
-    the cached copy with any value zeroed, then the seven members, no
-    case variant, `protocol_error` otherwise); the cached copy asks again; a new member needs a
-    connector release that reads both forms first, in release order.
+    copy, any value zeroed; another `withheld` unreadable; no
+    `withheld` and no `value` the cached copy; a `null` `value`
+    unreadable; then the seven members, no case variant,
+    `protocol_error` otherwise); the cached copy asks again; a new
+    member needs a connector release that reads both forms first, in
+    release order.
     No vault change.
   - 0.100.22: erratum, 2026-12-20 (the owner's choice (c), GC #31344).
     §3.4.1 Residuals gains "Crossing updates in a two-sided burst":
