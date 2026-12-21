@@ -22907,11 +22907,12 @@ item's settings allow for its task:
   go in a header (`bad_request`); an `address` field cannot be used
   (`not_found`). The answer is `{item_id, field_id, value, header,
   prefix, host, expires_at}`. Recorded as `leash.item.proxy`.
-  (0.100.23) The connector reads that answer strictly. It judges the
-  `withheld` marker first (§8.2; AGENT-PLAN §4.4): `withheld: true`, or
-  no `value`, is the cached copy whatever else it carries, and the
-  connector opens no proxy and asks again (below); `withheld` with any
-  value but `true` is unreadable. Otherwise it accepts no member other
+  (0.100.23) The connector reads that answer strictly, in this order
+  (§8.2; AGENT-PLAN §4.4): `withheld: true` is the cached copy whatever
+  else it carries; `withheld` present with any other value is
+  unreadable; no `withheld` and no `value` is also the cached copy. For
+  the cached copy the connector zeroes any value, opens no proxy and
+  asks again (below). Otherwise it accepts no member other
   than these seven, each at most once, names compared exactly (a case
   variant is another member, so it is refused), and the answer must
   hold all seven. An answer the connector cannot read opens no proxy,
