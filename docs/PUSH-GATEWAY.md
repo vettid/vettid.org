@@ -733,8 +733,8 @@ with any other token or impersonation host is refused at start.
 | App ids (Android) | the staging build's application id (0.4.4: `com.vettid.app.staging` since staging release S10, VAULT-MESSAGING 0.26.0 §11.10.8; `com.vettid.app` before) | `com.vettid.app` |
 | App ids (iOS) | `com.vettid.app.staging`, extension `com.vettid.app.staging.NotificationService` | `com.vettid.app`, extension `com.vettid.app.NotificationService` |
 | iOS App Group | `group.com.vettid.app.staging` | `group.com.vettid.app` |
-| iOS keychain access group | `<team id>.com.vettid.app.staging` | `<team id>.com.vettid.app` |
-| iOS push-only keychain access group (0.5.6; IOS-PLAN §6.9, shared with the extension; the app's own group is not) | `<team id>.com.vettid.app.staging.push` | `<team id>.com.vettid.app.push` |
+| iOS keychain access group (the app's own, its default and first in its entitlements; 0.5.6: not shared with the extension) | `<team id>.com.vettid.app.staging` | `<team id>.com.vettid.app` |
+| iOS push-only keychain access group (0.5.6; IOS-PLAN §6.9, shared with the extension; every item in it names it in `kSecAttrAccessGroup`) | `<team id>.com.vettid.app.staging.push` | `<team id>.com.vettid.app.push` |
 
 The APNs environment of a registration follows how the iOS build is
 signed (its `aps-environment` entitlement, §11.2): builds installed from
@@ -919,8 +919,9 @@ The extension, in its ~30 s:
    otherwise), and `threadIdentifier` per category;
 5. remembers what it notified as HMACs of the item ids (keyed by a device
    key, 7 days, in the app group) so a later wake does not repeat it.
-   Nothing else is written, except (0.5.6) the erase of the push
-   snapshot's open part that IOS-PLAN §6.9 sets out.
+   Nothing else is written, except (0.5.6) the raise of the push
+   snapshot's generation and the erase of its open part that IOS-PLAN
+   §6.9 sets out.
 
 **What shows when the extension cannot finish**: the payload's fallback
 "New activity in VettID" (timeout, no network, phone not yet unlocked
