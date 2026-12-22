@@ -1,13 +1,13 @@
 # VettID Push Gateway Protocol
 
-**Version:** 0.5.4
+**Version:** 0.5.5
 **Status:** Approved by the owner (N2; the owner asked on 2026-10-10: "we can
 start to design the push service for google play and apple ios", reviewed
 the design the same day, and approved 0.4.2 on 2026-10-11; each later
 version below was approved as it came). Status of the deployment as of
-2026-10-26 (unchanged since 2026-10-23; `vettid-push` has no merged pull
-request after 2026-10-20): deployed for staging without a platform enabled
-(no Firebase or APNs credentials).
+2026-12-22: deployed for staging with `apns` enabled (vettid.org#807,
+deployed 2026-12-22); FCM is not enabled (no Firebase credentials).
+Production has no gateway.
 Implemented by `vettid/vettid-push` (the gateway) and vettid-android #109
 (the app's Google push mode), N4; 0.4.2 carries their errata. 0.4.2
 and 0.4.3 approved by the owner 2026-10-11. Deployed for staging since
@@ -744,10 +744,11 @@ why staging accepts both. The staging and production iOS apps have
 separate bundle ids, App Groups and keychain access groups, so a staging
 install never shares storage with a production one on the same phone.
 
-(0.4.4) **State, 2026-10-11.** The staging gateway is live at
-`https://push.staging.vettid.org` (two tasks) with **no platform
-enabled**: the Firebase project does not exist yet (owner: hold), so
-every registration is answered `platform_invalid` (§5.1 step 3).
+(0.5.5) **State, 2026-12-22.** The staging gateway is live at
+`https://push.staging.vettid.org` (two tasks) with **`apns` enabled**
+(vettid.org#807; the owner's key in `vettid-org/staging/push/apns`,
+§10.2). FCM is not enabled (no Firebase project), so an `fcm`
+registration is answered `platform_invalid` (§5.1 step 3).
 Production has no gateway
 (`pushStages` is `staging`). vettid.org's open source page lists
 `vettid-push`.
@@ -1185,6 +1186,10 @@ again computes another digest and refuses a good signature.
 ```
 
 ## 17. Changelog
+
+- **0.5.5** — editorial (status as of 2026-12-22). The staging gateway
+  has `apns` enabled (vettid.org#807); the header's status and §10.4's
+  state note say so. No rule changes.
 
 - **0.5.4** — editorial (status as of 2026-10-26). The header's status
   date moves on (nothing in the gateway or its deployment changed after
