@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.24
+version: 0.100.25
 date: 2026-12-22
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -10,7 +10,7 @@ related:
   - VAULT-SERVICE-CONTRACT.md (1.0.0), VAULT-SERVICE-INDEPENDENCE.md (0.2.1)
   - RELAY-PLAN.md
   - PQC-MIGRATION.md
-  - CALLING-SERVICE.md (0.3.5) §5.4, §7.2
+  - CALLING-SERVICE.md (0.3.6) §5.4, §7.2
   - CALLS-PLAN.md (0.1.15) §6.1 V4 and V7, §13 (phase C2; decisions D12–D26, decided 2026-10-12), §7 (phase C4)
   - PUSH-GATEWAY.md (0.5.1)
   - ACCOUNT-ADMIN-PLAN.md (0.3.0)
@@ -30,6 +30,14 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.25: erratum, 2026-12-22 (card GC #32413; the follow-ups of
+    the review of vettid.org #811 and of vettid-vault's change). §10.10
+    "One credential, one call": the vault remembers the credentials of
+    at most its 16 latest calls, and retires a call's credential when it
+    forgets that call (a later answer could no longer retire it).
+    `call.list`'s `ice_pool`: "too large" is more than 16 KiB, and an
+    error answer of any size is `failed`. CALLING-SERVICE 0.3.6,
+    VAULT-RELEASES 0.1.42 and CALLS-PLAN 0.1.24 follow.
   - 0.100.24: erratum, 2026-12-22 (card GC #32413; the owner's choice
     a+c, GC #32438; from the C2 exit test, CALLS-PLAN 0.1.22 §13.9).
     §10.10 "Servers and credentials": the vault's limits are 15
@@ -20442,7 +20450,7 @@ new one on the other device.
 | `call.update` (C4; V↔V) | — | `{call_id, seq, role, media, sdp, exp?, device_ik, device_sig, vault_sig}` (`exp` in an offer; no `now`: the peer vault forwards with its own) |
 | `call.update` (C4; V→D) | — | `{call_id, seq, role, media, sdp, exp?, now?, device_ik, device_sig, vault_sig, peer_ik}` (`exp` and `now`, the vault's clock, in an offer) |
 | `call.end` (D→V, V↔V, V→D) | — | `{call_id, reason}`; (C2) V→D also `superseded_by?` |
-| `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?`; (0.100.24) also `ice_pool: {usable, last_fetch?, last_fetch_at?}`, an added member (`v` stays 2; a device that does not know it ignores it, §10.1), for a device's call diagnostics only (§10.10 "Servers and credentials"): `usable` (0–4) the credentials the pool would give a configuration now (one that only went out with offers nobody answered still counts; 0 while no TURN URLs are known, since no TURN entry can be given); `last_fetch` how the last request to the issuer since the unlock ended: `ok` (an answer accepted under §10.10, even one with fewer credentials than asked or none), `refused` (a success answer the vault discarded under §10.10's checks, including a body that does not parse or is too large) or `failed` (anything else: no answer, an error answer such as `429` or `attestation_invalid`, or the 10 s bound); `last_fetch_at` when it ended, by the vault's clock (as `now`); both absent until the first request since the unlock has ended, and a request in flight leaves the previous outcome. The whole member is absent in a release without `calls_url`, and an absent `ice_pool` means unknown (an older vault omits it too); never a URL, username or credential |
+| `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?`; (0.100.24) also `ice_pool: {usable, last_fetch?, last_fetch_at?}`, an added member (`v` stays 2; a device that does not know it ignores it, §10.1), for a device's call diagnostics only (§10.10 "Servers and credentials"): `usable` (0–4) the credentials the pool would give a configuration now (one that only went out with offers nobody answered still counts; 0 while no TURN URLs are known, since no TURN entry can be given); `last_fetch` how the last request to the issuer since the unlock ended: `ok` (an answer accepted under §10.10, even one with fewer credentials than asked or none), `refused` (a success answer the vault discarded under §10.10's checks, including a body that does not parse or is too large: (0.100.25) over 16 KiB) or `failed` (anything else: no answer, an error answer such as `429` or `attestation_invalid` whatever its size, or the 10 s bound); `last_fetch_at` when it ended, by the vault's clock (as `now`); both absent until the first request since the unlock has ended, and a request in flight leaves the previous outcome. The whole member is absent in a release without `calls_url`, and an absent `ice_pool` means unknown (an older vault omits it too); never a URL, username or credential |
 | `call.permission.set` (C2; D→V) | `{connection_id, allowed}` (`allowed` boolean) | `{}`; `not_found` |
 | `call.permission.list` (C2; D→V) | `{}` | `{connections: [{connection_id, allowed, limited}]}`: only the connections for which `allowed` is false or `limited` is true |
 
@@ -21426,7 +21434,9 @@ them on.
   4 URLs of each kind, each `username` and `credential` is 1–512 bytes
   without control characters, and each `exp` is in the future and
   (0.90.14) at most 6 h + 5 min ahead, both by the vault's clock;
-  otherwise the answer is discarded as a failed attempt. The 5 minutes
+  and (0.100.25) whose body is at most 16 KiB; otherwise the answer is
+  discarded as a failed attempt. An error status is a failed attempt
+  whatever the size of its body. The 5 minutes
   are a clock allowance, not a longer lifetime: the issuer stamps `exp`
   6 h after its own clock, in whole seconds (CALLING-SERVICE §5.3,
   D14), and the vault's clock may be behind the issuer's. Without the
@@ -21517,8 +21527,15 @@ them on.
   under §9.2, retires nothing). A
   credential that only went out with offers nobody answered is used
   again. So two calls of a member never show the TURN server the same
-  username, and a connection that rings without being answered cannot
-  empty the pool.
+  username, and a connection that rings without being answered spends
+  no credential by itself. (0.100.25) The vault remembers which
+  credential went to at most its **16** latest calls; when it forgets a
+  call, it retires that call's credential then, since a later answer to
+  that call could no longer retire it. Retiring takes a credential out
+  of the vault's own stock, so no later configuration carries it; a
+  configuration already delivered cannot be taken back. A credential
+  that went out only with unanswered offers is retired too once 16
+  later calls have been given one.
   (0.90.15) **The cached `call.start` answer.** When the answer carried
   a credential, the copy kept in the 24-hour response cache (§8.2)
   leaves out the entry with the credential: its ICE configuration has

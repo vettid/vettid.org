@@ -1,7 +1,7 @@
 ---
 title: CALLS-PLAN
 status: approved by the owner 2026-10-11 (D1–D11 as recommended; D1 with the owner's position of §3.1) and 2026-10-12 (§13, D12–D26 as recommended; D23 as (c))
-version: 0.1.23
+version: 0.1.24
 date: 2026-12-22
 owner: Al Liebl (Mesmer)
 related:
@@ -230,6 +230,8 @@ changelog:
     #32413). §5.2: moving the TURN server needs no vault release for the
     URLs the issuer answers, but the release constant `calls_stun` changes
     only with one.
+  - 0.1.24 (2026-12-22): wording (card GC #32413): §5.2 "until an accepted
+    answer lists STUN URLs"; §13.9 the pool's old limit in the past tense.
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -489,8 +491,8 @@ egress controls existed. Proposed changes:
   name added to the parent's allowlist and to `lib/vault/egress.ts`; the
   STUN and TURN URLs come back from the issuer, so moving servers needs
   no vault release for those; (0.1.23) the release constant `calls_stun`
-  (VAULT-MESSAGING 0.100.24), the STUN URL after an unlock until the
-  issuer answers, changes only with a release.
+  (VAULT-MESSAGING 0.100.24), the STUN URL after an unlock until an
+  accepted answer lists STUN URLs, changes only with a release.
 
 ### 5.3 Abuse and observability
 
@@ -1452,11 +1454,12 @@ staging build of 0f1be6c. Times are UTC.
   failure at about 15 s otherwise, with no message saying why. The
   issuer, the TURN server and the clocks were sound. A caller's vault
   spends one credential per placed call, even one that never rings, and
-  a callee's vault spends one per answered call. A vault asks the issuer
-  at most 4 times in any hour (the one at unlock included), and only
+  a callee's vault spends one per answered call. A vault asked the issuer
+  at most 4 times in any hour (the one at unlock included; 15 since
+  VAULT-MESSAGING 0.100.24), and only
   when fewer than 2 credentials are left, for as many as fill the pool
   of 4 (usually 3). So about 13 calls in the hour after an unlock, and
-  about 12 in any later hour, leave a vault with no relay until an hour
+  about 12 in any later hour, left a vault with no relay until an hour
   after the earliest of those requests. One result is not explained: a
   call into the 10 Pro 1.5 minutes after its vault was locked and
   unlocked (a fresh pool) also failed.
