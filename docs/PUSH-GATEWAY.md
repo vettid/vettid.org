@@ -1,13 +1,13 @@
 # VettID Push Gateway Protocol
 
-**Version:** 0.5.4
+**Version:** 0.5.6
 **Status:** Approved by the owner (N2; the owner asked on 2026-10-10: "we can
 start to design the push service for google play and apple ios", reviewed
 the design the same day, and approved 0.4.2 on 2026-10-11; each later
 version below was approved as it came). Status of the deployment as of
-2026-10-26 (unchanged since 2026-10-23; `vettid-push` has no merged pull
-request after 2026-10-20): deployed for staging without a platform enabled
-(no Firebase or APNs credentials).
+2026-12-22: deployed for staging with `apns` enabled (vettid.org#807,
+deployed 2026-12-22); FCM is not enabled (no Firebase credentials).
+Production has no gateway.
 Implemented by `vettid/vettid-push` (the gateway) and vettid-android #109
 (the app's Google push mode), N4; 0.4.2 carries their errata. 0.4.2
 and 0.4.3 approved by the owner 2026-10-11. Deployed for staging since
@@ -733,7 +733,8 @@ with any other token or impersonation host is refused at start.
 | App ids (Android) | the staging build's application id (0.4.4: `com.vettid.app.staging` since staging release S10, VAULT-MESSAGING 0.26.0 §11.10.8; `com.vettid.app` before) | `com.vettid.app` |
 | App ids (iOS) | `com.vettid.app.staging`, extension `com.vettid.app.staging.NotificationService` | `com.vettid.app`, extension `com.vettid.app.NotificationService` |
 | iOS App Group | `group.com.vettid.app.staging` | `group.com.vettid.app` |
-| iOS keychain access group | `<team id>.com.vettid.app.staging` | `<team id>.com.vettid.app` |
+| iOS keychain access group (the app's own, its default and first in its entitlements; 0.5.6: not shared with the extension) | `<team id>.com.vettid.app.staging` | `<team id>.com.vettid.app` |
+| iOS push-only keychain access group (0.5.6; IOS-PLAN §6.9, shared with the extension; every item in it names it in `kSecAttrAccessGroup`) | `<team id>.com.vettid.app.staging.push` | `<team id>.com.vettid.app.push` |
 
 The APNs environment of a registration follows how the iOS build is
 signed (its `aps-environment` entitlement, §11.2): builds installed from
@@ -744,10 +745,11 @@ why staging accepts both. The staging and production iOS apps have
 separate bundle ids, App Groups and keychain access groups, so a staging
 install never shares storage with a production one on the same phone.
 
-(0.4.4) **State, 2026-10-11.** The staging gateway is live at
-`https://push.staging.vettid.org` (two tasks) with **no platform
-enabled**: the Firebase project does not exist yet (owner: hold), so
-every registration is answered `platform_invalid` (§5.1 step 3).
+(0.5.5) **State, 2026-12-22.** The staging gateway is live at
+`https://push.staging.vettid.org` (two tasks) with **`apns` enabled**
+(vettid.org#807; the owner's key in `vettid-org/staging/push/apns`,
+§10.2). FCM is not enabled (no Firebase project), so an `fcm`
+registration is answered `platform_invalid` (§5.1 step 3).
 Production has no gateway
 (`pushStages` is `staging`). vettid.org's open source page lists
 `vettid-push`.
@@ -892,9 +894,12 @@ modes: **Apple push** (the default) and **Off**.
 **Decision (recommended): the extension.** It is the only reliable path.
 The extension, in its ~30 s:
 
-1. reads the device's session keys and relay token from the keychain
-   access group shared with the app
-   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`);
+1. reads what it needs to collect and open (0.5.6: as IOS-PLAN §6.9,
+   0.1.98, plans) from the push snapshot in the App Group, under keys
+   from the push-only keychain access group shared with the app
+   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), with the exact
+   contents listed there (the mailbox key's copy to sign the collect;
+   not the relay token);
 2. collects from the relay **without acking** (Relay §6.3; the messages
    reappear after their lease, `visibility_timeout_seconds`, 60 s, and
    the app collects, persists and acks them when opened), and decrypts
@@ -914,7 +919,10 @@ The extension, in its ~30 s:
    otherwise), and `threadIdentifier` per category;
 5. remembers what it notified as HMACs of the item ids (keyed by a device
    key, 7 days, in the app group) so a later wake does not repeat it.
-   Nothing else is written.
+   Nothing else is written, except (0.5.6) what IOS-PLAN §6.9 sets out
+   on iOS: HMACs of the relay `msg_id` of each `vault.held` and
+   `vault.locking` handled (in the same file), the raise of the push
+   snapshot's generation and the erase of its open part.
 
 **What shows when the extension cannot finish**: the payload's fallback
 "New activity in VettID" (timeout, no network, phone not yet unlocked
@@ -1185,6 +1193,16 @@ again computes another digest and refuses a good signature.
 ```
 
 ## 17. Changelog
+
+- **0.5.6** — erratum (owner decisions a, GC #32213 and #32226; IOS-PLAN
+  0.1.98, vettid/vettid.org#809). §11.2 steps 1 and 5 point to IOS-PLAN
+  §6.9's push snapshot: the extension's keys and names come from it,
+  and the extension raises its generation and erases its open part,
+  keeping `msg_id` HMACs beside its item HMACs. §10.4 adds the push-only
+  keychain access group and says the app's own group is not shared. No rule change for the gateway.
+- **0.5.5** — editorial (status as of 2026-12-22). The staging gateway
+  has `apns` enabled (vettid.org#807); the header's status and §10.4's
+  state note say so. No rule changes.
 
 - **0.5.4** — editorial (status as of 2026-10-26). The header's status
   date moves on (nothing in the gateway or its deployment changed after

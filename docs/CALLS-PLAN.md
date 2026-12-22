@@ -1,13 +1,13 @@
 ---
 title: CALLS-PLAN
 status: approved by the owner 2026-10-11 (D1–D11 as recommended; D1 with the owner's position of §3.1) and 2026-10-12 (§13, D12–D26 as recommended; D23 as (c))
-version: 0.1.21
-date: 2026-12-19
+version: 0.1.26
+date: 2026-12-22
 owner: Al Liebl (Mesmer)
 related:
   - STAGING-DEVELOPMENT-PLAN.md (0.1.2) §2 rules, §2.4 promotion, §5 phase 2
   - CALLING-SERVICE.md (0.2.0 approved 2026-10-12; 0.2.2 current; 0.1.1 is what §5.1 describes)
-  - VAULT-MESSAGING.md (0.100.8 §10.10, §6.8, §3.6.3, §16 for §14; 0.98.1 §10.10 "Changing a call", V7; 0.28.0) §10.10 calls, §7.3, §8.5, §10.4.1, §11.10.8; (0.38.0) §14.2 trigger 5, the call wake (V4)
+  - VAULT-MESSAGING.md (0.100.26 §10.10 `call.end` reasons; 0.100.8 §10.10, §6.8, §3.6.3, §16 for §14; 0.98.1 §10.10 "Changing a call", V7; 0.28.0) §10.10 calls, §7.3, §8.5, §10.4.1, §11.10.8; (0.38.0) §14.2 trigger 5, the call wake (V4)
   - RELAY-PROTOCOL.md (0.7.1) §6.2–§6.4, §7.2 (rewritten in 0.7.0: limits per key)
   - PUSH-GATEWAY.md (0.4.4) §6, §14.2 item 13; (0.5.1) §8
   - ANDROID-PLAN.md (0.1.149 §4 "Video in calls (C4)"; 0.1.37; 0.1.71 "Sounds") §4 Notification modes, §5, §6
@@ -219,6 +219,32 @@ changelog:
     rings, Decline or CallKit's End sends a decline, and with the app in
     the background at the Accept it ends on this phone as missed
     (unanswered), nothing sent. No decision changes
+  - 0.1.22 (2026-12-22): §13.9, the C2 exit test's first results (steps
+    2, 3, 7, 9's limit, 11 and 12; GC #32367, #32410) and what they found: the
+    vault's TURN pool runs dry after about 12 calls an hour
+    (GC #32413), STUN is lost at a lock with the issuer unreachable, and
+    three app findings (GC #32414). §13.8: step 12 showed coturn keeps
+    an allocation past its credential's expiry; permissions, channels
+    and media remain unsettled. No decision changes
+  - 0.1.23 (2026-12-22): erratum with VAULT-MESSAGING 0.100.24 (card GC
+    #32413). §5.2: moving the TURN server needs no vault release for the
+    URLs the issuer answers, but the release constant `calls_stun` changes
+    only with one.
+  - 0.1.24 (2026-12-22): wording (card GC #32413): §5.2 "until an accepted
+    answer lists STUN URLs"; §13.9 the pool's old limit in the past tense.
+  - 0.1.25 (2026-12-22): erratum to §13.9 (GC #32535). Step 9's limit
+    passes: the merged notification was the vault's one missed-call
+    item with a count, as specified. The separate entries seen were the
+    conversation's call history (§6.4; the app shows one row per call),
+    and the two offers thought lost were recorded as unavailable but
+    fell outside the conversation's loaded page. The feed item's second line read
+    "N things"; vettid-android#525 makes it "N missed calls".
+  - 0.1.26 (2026-12-22): VAULT-MESSAGING 0.100.26 (card GC #32414, the
+    owner's choices a, GC #32442, and b, GC #32576): the new `call.end`
+    reason `not_encrypted` for a call that could not be encrypted, sent
+    by either device. §14 DC's form 1 refusal and DC3's 20 s rule, and
+    DT2, DT3, DT5 (a), DT6 and DT20, end `not_encrypted`; DT5 (b), no
+    connection, stays `failed`.
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -477,7 +503,9 @@ egress controls existed. Proposed changes:
 - **Vault side:** a release constant `calls_url` per channel; the host
   name added to the parent's allowlist and to `lib/vault/egress.ts`; the
   STUN and TURN URLs come back from the issuer, so moving servers needs
-  no vault release.
+  no vault release for those; (0.1.23) the release constant `calls_stun`
+  (VAULT-MESSAGING 0.100.24), the STUN URL after an unlock until an
+  accepted answer lists STUN URLs, changes only with a release.
 
 ### 5.3 Abuse and observability
 
@@ -1394,11 +1422,12 @@ Found while writing this, by reading vettid-vault `origin/main`
 ### 13.8 Not settled
 
 - Everything in CALLING-SERVICE 0.2.0 §13: the enclave's handshake with
-  the issuer's front; whether coturn cuts a call when its credential
-  expires; whether the pinned coturn takes several secrets and a change
-  without a restart, and its exact option names; relay on both sides
-  through one server; IPv6 on the test networks; the cost of an
-  attestation per request at production scale.
+  the issuer's front; whether coturn keeps a call's permissions,
+  channels and media past its credential's expiry (step 12 showed only
+  the allocation, §13.9); whether the pinned coturn takes several
+  secrets and a change without a restart, and its exact option names;
+  relay on both sides through one server; IPv6 on the test networks; the
+  cost of an attestation per request at production scale.
 - The share of calls that need TURN (C5), and so the real traffic cost.
 - Whether C1's last pull request and its two-phone test change anything
   written here. They are not done; the specifications are corrected
@@ -1410,6 +1439,48 @@ Found while writing this, by reading vettid-vault `origin/main`
   implementations must reproduce them.
 - F-Droid's acceptance of the media library (§10 risk 1) is still open
   and is not a C2 item.
+
+### 13.9 C2 exit test results (0.1.22)
+
+Run 2026-12-21 (step 12) and 2026-12-22 (the rest) on staging release
+r38. **Phones:** Pixel 10 Pro (GrapheneOS, mobile data; "Calls Ten") and
+Pixel 7 (stock, Wi-Fi; "Calls Seven") on the call-test build of master
+0f1be6c, later a7673bf (vettid-android#524, which shows the ICE servers
+a call got); the Pixel 10 Pro Fold (Wi-Fi; "Calls Fold") on a normal
+staging build of 0f1be6c. Times are UTC.
+
+| # | Result | Notes |
+|---|---|---|
+| 2 | **Pass** | Decline: "Declined", no missed call. Busy: a Fold call during a 10 Pro ↔ 7 call got busy; the 7 recorded a missed call from the Fold. No answer: a missed call |
+| 3 | **Pass** | 20 calls 7 → 10 Pro (Wi-Fi to mobile data), all rang: tap to ring median **0.961 s**, p90 1.485 s, max 1.799 s. Tap is the caller's `call STARTING`, ring the callee's new ringtone player, both on a host clock synced to UTC. Each call was answered, to keep the unanswered limit clear; none connected (the pool finding below) |
+| 7 | **Pass** | Forced relay on the 10 Pro: audio both ways; the server counted 2 allocations and 4.2 MB relayed; no address or username in the calling service's log groups (issuer, renewer, TURN server). The vault and relay log groups were not searched |
+| 9 (limit only) | **Pass** (0.1.25; first recorded as a fail) | After 3 unanswered calls in 10 minutes the next offers did not ring and updated one merged missed-call notification, which is the body of the vault's one merged missed-call item with a count, as designed (the feed item itself was not looked at on screen). The separate entries first taken for a failure were the conversation's call history (§6.4; the app shows one row per call); two offers thought lost were recorded as unavailable but fell outside the conversation's loaded page (GC #32535). The feed item's second line read "N things", now "N missed calls" (vettid-android#525). The calls-off half was not run |
+| 11 | **Pass**, with a finding | The issuer's name out of the vault host's DNS allowlist for 15:18:46–15:25:36, both vaults locked and unlocked: a normal call between two Wi-Fi subnets of one site connected direct; a relay-only call failed, though with "cannot reach the network for calls" where the step expects "could not connect" (GC #32414); messages went both ways. **Finding:** the new opening had no STUN either (`ice: none`): a lock clears the STUN URLs, and they come only from an issuer answer |
+| 12 | **Pass** for the allocation (operator side) | 2026-12-21: an allocation made with a 3-minute credential (`callsctl credential -ttl 3m`) was refreshed 2 and 7 minutes after the credential expired and held 14 minutes. The server does not cut an allocation at its credential's expiry, so D14 (6 h) stands. Not shown: permission and channel refreshes with an expired credential, and media on such a call (§13.8) |
+
+**Not run yet:** steps 1, 4, 5, 6, 8, 9 (calls off), 10.
+
+**Found:**
+- **The TURN pool runs dry** (GC #32369, #32413). From about 14:10 to
+  15:00 no phone opened a TURN allocation, and every call that needed
+  the relay failed: 8 s gather timeout for a relay-only phone, ICE
+  failure at about 15 s otherwise, with no message saying why. The
+  issuer, the TURN server and the clocks were sound. A caller's vault
+  spends one credential per placed call, even one that never rings, and
+  a callee's vault spends one per answered call. A vault asked the issuer
+  at most 4 times in any hour (the one at unlock included; 15 since
+  VAULT-MESSAGING 0.100.24), and only
+  when fewer than 2 credentials are left, for as many as fill the pool
+  of 4 (usually 3). So about 13 calls in the hour after an unlock, and
+  about 12 in any later hour, left a vault with no relay until an hour
+  after the earliest of those requests. One result is not explained: a
+  call into the 10 Pro 1.5 minutes after its vault was locked and
+  unlocked (a fresh pool) also failed.
+- **The callee's end message** (GC #32414): when a relay-only caller ends
+  for want of an address, the callee shows "This call couldn't be
+  encrypted", a security message for a network failure.
+- **The Fold's calls** (normal build) rang but did not connect, within
+  the same window; not tested after the pool refilled.
 
 ## 14. Desktop calls (0.1.16, revised in 0.1.17 and 0.1.18; for the owner's approval)
 
@@ -1448,7 +1519,8 @@ DC3 must build, so that nothing an app does is left out on a desktop.
   no `v`: S10; `v: 2`: C2; `v: 3`: form 1 retired). With `v: 2` a
   `call.start` carries form 1 as well as form 2, and a form 1 answer is
   taken under the fail-closed rules 1–3; with `v: 3` the desktop sends
-  form 2 only and refuses a form 1 answer (`call.end{failed}`, rule 2).
+  form 2 only and refuses a form 1 answer (`call.end{not_encrypted}`,
+  rule 2).
   Form 1 is built only if staging still accepts it when DC1 starts
   (§14.4); without it, a desktop whose vault answers without `v` or
   with `v: 2` offers no calls, rings for none, and says that its vault
@@ -1467,9 +1539,9 @@ DC3 must build, so that nothing an app does is left out on a desktop.
   (no key set, no SDP applied, no frame sent) before `confirm`
   verifies, and frames sent at once after, muted or not; as callee, no
   outgoing track, microphone or camera, enabled before the first frame
-  decrypts, the call ended `failed` 20 s after its connection is
-  established without one, and 60 s after its `call.answer` without a
-  connection, each with its own text.
+  decrypts; the call ended `not_encrypted` 20 s after its connection is
+  established without a decrypted frame, and ended `failed` 60 s after
+  its `call.answer` without a connection; each with its own text.
 - **"Rules for a device" 1–7**, where a call could otherwise go out
   unencrypted: the stack's logging never enabled (rule 1, and the last
   item of this list); both cryptors created and enabled before any SDP
@@ -1623,11 +1695,11 @@ altered copies of them.
 | # | §14.2 item | Test | Passes when | In |
 |---|---|---|---|---|
 | DT1 | Call forms | Unit: the §16 vectors, negatives included. Staging: a call desktop ↔ phone | Every vector reproduced and every negative refused; the call is form 2 with key confirmation | DC1 |
-| DT2 | Call forms | Unit: a `v: 3` vault and a form 1 answer to the desktop's form 2 offer. Staging: the desktop against a `v: 2` vault; once a release with `v: 3` is on staging, a form 1 answer (a test build) to the desktop's form 2 offer. If form 1 is built: the desktop against an S10-era vault (no `v`) | Unit: `call.end{failed}`, no key set. `v: 2`: form 1 sent too and a form 1 answer taken, or, without form 1, no calls and the text. Staging `v: 3`: the answer dropped (`drop.call_share`) and the call rings on until it ends. S10: form 1 only, no `keepalive` and no `call.keepalive`, `call.end{timeout}` sent as caller at `exp`, no clock sweep (a phone's live call is left alone), and an `unsupported_type` answer taken as not offered, with nothing else broken | DC1, DC3 |
-| DT3 | Key confirmation | A test build of the phone answers the desktop with a wrong `confirm`; one answers, correctly signed and confirmed, with a `suite` not in the offered list; one calls the desktop with `suites` changed after signing; unit: an offer whose `m2` signatures fail | Wrong `confirm`, and a `suite` not offered: the desktop sets no key, applies no SDP, sends no frame, ends `failed` and says the call could not be encrypted. Changed `suites`: the call never rings (`drop.call_share` in the History). Unit: no ring, nothing shown | DC1, DC3 |
+| DT2 | Call forms | Unit: a `v: 3` vault and a form 1 answer to the desktop's form 2 offer. Staging: the desktop against a `v: 2` vault; once a release with `v: 3` is on staging, a form 1 answer (a test build) to the desktop's form 2 offer. If form 1 is built: the desktop against an S10-era vault (no `v`) | Unit: `call.end{not_encrypted}`, no key set. `v: 2`: form 1 sent too and a form 1 answer taken, or, without form 1, no calls and the text. Staging `v: 3`: the answer dropped (`drop.call_share`) and the call rings on until it ends. S10: form 1 only, no `keepalive` and no `call.keepalive`, `call.end{timeout}` sent as caller at `exp`, no clock sweep (a phone's live call is left alone), and an `unsupported_type` answer taken as not offered, with nothing else broken | DC1, DC3 |
+| DT3 | Key confirmation | A test build of the phone answers the desktop with a wrong `confirm`; one answers, correctly signed and confirmed, with a `suite` not in the offered list; one calls the desktop with `suites` changed after signing; unit: an offer whose `m2` signatures fail | Wrong `confirm`, and a `suite` not offered: the desktop sets no key, applies no SDP, sends no frame, ends `not_encrypted` and says the call could not be encrypted. Changed `suites`: the call never rings (`drop.call_share` in the History). Unit: no ring, nothing shown | DC1, DC3 |
 | DT4 | Key confirmation | A test build acting as a shared connection C passes a phone's call to the desktop as its own, and the desktop's call to a phone; once re-vouching the shares, once re-signing them with its own device | Re-vouched: never rings (`drop.call_share`). Re-signed, desktop calling: it refuses the answer before any key or audio. Re-signed, desktop called: it rings, its microphone is never enabled, and its call ends within about 80 s (not encrypted, or not connected after 60 s). No frame decrypts on either side | DC3 |
-| DT5 | Key confirmation | The desktop answers a test build that (a) connects and sends no frame; (b) never lets the connection establish. As caller: a packet capture from `call.start` to the verified answer | No microphone audio leaves the desktop, and the microphone is off (the OS's indicator), before the first decrypt; (a) ended `failed` 20 s after the connection, "could not be encrypted"; (b) ended `failed` 60 s after `call.answer`, "could not connect". As caller: no frame sent before its key is set (rule 4), seen in a packet capture | DC3 |
-| DT6 | Rules for a device | A test build of the phone sends (a) clear audio (its sending cryptor off); (b) frames under a wrong key; (c) a second audio stream, in clear, beside the encrypted one; (d) in DC5, a second video stream at the same time. Unit: an SDP with remote `a=ssrc` and `a=ssrc-group` lines, in the audio and the video section; one that fails "Sections"; a peer connection with an extra transceiver; a cryptor error, and a missing-key report once media flows | (a), (b): nothing played, `DECRYPTIONFAILED` seen by the desktop's code, `call.end{failed}`, "could not be encrypted", no key set again; (c), (d): nothing of the second stream played, the call ended as not encrypted. Unit: the lines removed before the stack sees the SDP; the failing SDP refused before it is applied; the extra transceiver, the cryptor error and the missing key each end the call `failed`; cryptors enabled before the first SDP | DC3, DC5 |
+| DT5 | Key confirmation | The desktop answers a test build that (a) connects and sends no frame; (b) never lets the connection establish. As caller: a packet capture from `call.start` to the verified answer | No microphone audio leaves the desktop, and the microphone is off (the OS's indicator), before the first decrypt; (a) ended `not_encrypted` 20 s after the connection, "could not be encrypted"; (b) ended `failed` 60 s after `call.answer`, "could not connect". As caller: no frame sent before its key is set (rule 4), seen in a packet capture | DC3 |
+| DT6 | Rules for a device | A test build of the phone sends (a) clear audio (its sending cryptor off); (b) frames under a wrong key; (c) a second audio stream, in clear, beside the encrypted one; (d) in DC5, a second video stream at the same time. Unit: an SDP with remote `a=ssrc` and `a=ssrc-group` lines, in the audio and the video section; one that fails "Sections"; a peer connection with an extra transceiver; a cryptor error, and a missing-key report once media flows | (a), (b): nothing played, `DECRYPTIONFAILED` seen by the desktop's code, `call.end{not_encrypted}`, "could not be encrypted", no key set again; (c), (d): nothing of the second stream played, the call ended `not_encrypted`. Unit: the lines removed before the stack sees the SDP; the failing SDP refused before it is applied, the call ended `not_encrypted`; the extra transceiver, the cryptor error and the missing key each end the call `not_encrypted`; cryptors enabled before the first SDP | DC3, DC5 |
 | DT7 | Rules for a device | Unit: an event whose `peer_ik` is not the key shown on the connection; one for a pending or blocked connection; an answer naming another connection | Each refused; nothing rings; no pin is stored | DC1 |
 | DT8 | Rules for a device | The member locks the vault from the desktop mid-call; again with the relay unreachable from the desktop | The desktop's `call.end` deposit is accepted by the relay before it sends `vault.lock`, and the phone sees `hangup`, not `failed` 90 s later. Relay down: `vault.lock` is sent no later than 2 s after the hang-up, not held back by it | DC3 |
 | DT9 | ICE configuration | Unit: an `ice_sig` that does not verify; one under a former vault `ik`; an `exp` that has passed; another call's `call_id`. Staging: a call with a packet capture; calls whose first `call.start` answer is the `withheld` copy, once with a STUN entry and once with an empty list | Unit: the configuration not used, and no server from anywhere else. Capture: only the signed servers contacted, never a public STUN server. `withheld`: the call kept and not placed again, only the copy's STUN server contacted (none with the empty list) | DC1, DC4 |
@@ -1641,7 +1713,7 @@ altered copies of them.
 | DT17 | Sessions | (a) No session: a call to the member, and one from the desktop. (b) The session expires during an active call. (c) It expires while the desktop's outgoing call rings, then the peer answers; again with no answer. (d) It expires while an incoming call rings. (e) End session mid-call; End access from the phone; "Deny and end access now"; an unlink. (f) During a call after the session expired, the WebSocket upgrade refused with `429`, and a call event (the peer's `call.ice`) sent during the backoff | (a) Not rung; `session_required`. (b) The call goes on to its end, keep-alives passing. (c) Ended `unavailable` when the peer answers, and the desktop told; with no answer, the ring timer's `call.end{timeout}` reaches it. (d) The desktop stops ringing at once; the phone still rings. (e) A warning before End session; each ends the call `unavailable` on both sides. (f) The desktop long-polls at once and gets the event over HTTPS; no upgrade is tried before the `retry_after`; the call goes on | DC2, DC3 |
 | DT18 | The hold | (a) A held vault: a call to the member; one from the desktop. (b) Hold off, check due: the desktop answers, then the hold begins (`hold_off_until` lapses). (c) A call answered before the deadline, through the hold's start. (d) A call ringing when the hold begins. (e) The desktop's outgoing call ringing when the hold begins. (f) The peer answers the desktop's outgoing call while the vault is held | (a) The desktop not rung, the caller times out; `owner_check_required`. (b) Ended `unavailable` when the hold begins, both sides told. (c) Goes on to its end. (d) Stops ringing (`call.end{unavailable}`). (e), (f) Ended `unavailable`, both sides told; (f) never active, no audio | DC3 |
 | DT19 | Audio only until DC5 | Before DC5: a phone places a video call to the desktop, turns video on mid-call, and changes network mid-call | The video section's cryptors created and enabled before each SDP with a video section is applied (checked in the engine), the camera never on (the OS's indicator); the desktop rings and answers with audio (video `port 0`); it answers the update `media: "audio"`; it answers the ICE restart and the call stays up | DC3 |
-| DT20 | Liveness, Changing a call | Keep-alives over a 10-minute call; video added and dropped; a video section dropped and added again; a test-only desktop build whose re-added video sender reuses an old SSRC; unit: the video direction keys against the audio ones, each key on its own frames, a video frame under the audio key, and an audio frame under the video key; unit: the 12 h end on the engine's clock, for a call whose video was dropped | A keep-alive every 30 s; video both ways and dropped on either side; the re-added sender's new SSRC checked by the desktop, and the reused one ends the call `failed`; the keys differ; each key opens its own frames; neither crossed frame decrypts; the 12 h end sent 12 h after the call's first answer, though video was dropped | DC3, DC5 |
+| DT20 | Liveness, Changing a call | Keep-alives over a 10-minute call; video added and dropped; a video section dropped and added again; a test-only desktop build whose re-added video sender reuses an old SSRC; unit: the video direction keys against the audio ones, each key on its own frames, a video frame under the audio key, and an audio frame under the video key; unit: the 12 h end on the engine's clock, for a call whose video was dropped | A keep-alive every 30 s; video both ways and dropped on either side; the re-added sender's new SSRC checked by the desktop, and the reused one ends the call `not_encrypted`; the keys differ; each key opens its own frames; neither crossed frame decrypts; the 12 h end sent 12 h after the call's first answer, though video was dropped | DC3, DC5 |
 | DT21 | Nothing stored | After a relayed video call: the app's data folder, its settings and the OS's credential store searched for the call's SDP, candidates, ICE username fragment, TURN username and credential; the IPC traced in a test build | None found; the IPC carries only call state, and no media frame (DD6) | DC3, DC5 |
 | DT22 | Nothing in a log | A whole relayed call with the desktop's log at the most verbose level a member can choose; stdout, stderr, the log files and a forced crash report captured and searched for the call's addresses, ICE username fragments, SSRCs, SDP lines and the TURN username and credential; a positive control line written and found | Nothing of the call or the stack found; the bindings' log sink off | DC3 |
 | DT23 | Nothing in a log | DT22 repeated on Windows and macOS, the stack's own output captured as §12.8 did on macOS | Nothing from the stack in any output | DC7 |

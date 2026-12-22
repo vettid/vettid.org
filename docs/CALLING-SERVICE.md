@@ -1,13 +1,13 @@
 ---
 title: CALLING-SERVICE
 status: approved by the owner 2026-10-12 (D12–D26 of CALLS-PLAN §13.5; D23 as (c))
-version: 0.3.4
-date: 2026-12-01
+version: 0.3.6
+date: 2026-12-22
 owner: Al Liebl (Mesmer)
 component: calling-service (optional, media plane only): a STUN/TURN server and a credential issuer
 related:
   - CALLS-PLAN.md (0.1.3) §3, §5, §7, §9 D1–D11, §12, §13 (phase C2; D12–D26, decided 2026-10-12)
-  - VAULT-MESSAGING.md (0.28.0) §10.10 calls, §11.10.8 `calls_url`
+  - VAULT-MESSAGING.md (0.100.25) §10.10 calls, §11.10.8 `calls_url`, `calls_stun`
   - PUSH-GATEWAY.md (0.4.4) §5.1 (the attestation check this service reuses), §10 (the deployment it is modelled on)
   - RELAY-PROTOCOL.md (0.7.1) §4.1 signed requests, §7.1 error bodies
   - VAULT-RELEASES.md (0.1.19) §5.2, §8.4 egress
@@ -132,6 +132,20 @@ changelog:
     `npm run calls:fetch` downloads them, checks each SHA-256 against its
     pin and keeps them where the synth reads them, so no staging command
     needs a calls value of its own. Nothing deployed changes
+  - 0.3.5 (2026-12-22): erratum with VAULT-MESSAGING 0.100.24 (card GC
+    #32413; the owner's choice a+c, GC #32438; from the C2 exit test).
+    §5.4: a vault's own limit is 15 requests an hour and 120 a day (was
+    4 and 24, which left about 12 calls an hour with the relay); after an
+    unlock, until an accepted answer has listed STUN URLs, a vault gives
+    its devices the release constant `calls_stun`. The issuer does not
+    change
+  - 0.3.6 (2026-12-22): erratum with VAULT-MESSAGING 0.100.25 (card GC
+    #32413). §5.4 decides TURN (URLs and a usable credential) and STUN
+    (learned URLs, else `calls_stun`) separately, and says that relayed
+    calls fail once a vault has no TURN entry to give; §11 item 8 says
+    "until an accepted answer has listed STUN URLs"; §7.5's per-address
+    rule counts the vaults behind one address, a zone's after
+    VAULT-RELEASES §8.4's per-zone egress proxy (GC #28490).
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -371,10 +385,25 @@ in short:
   aged (D13). A call never waits for the issuer except when the pool is
   empty, and then at most 2 s. The pool is never written to the vault's
   state.
-- The vault's own limit is 4 requests an hour and 24 a day. It is part
-  of the measured release, which is what the attestation proves.
-- If the issuer cannot be reached the vault gives its devices the STUN
-  URL it last learned and no TURN entry. Direct calls still connect.
+- The vault's own limit is (0.3.5) 15 requests an hour and 120 a day
+  (4 and 24 before): about 45 calls placed or answered an hour, and
+  about 360 a day, at about 3 credentials a request. It is part of the
+  measured release, which is what the attestation proves.
+- (0.3.5, 0.3.6) When the issuer cannot be reached, TURN and STUN are
+  decided separately:
+  - **TURN:** a TURN entry needs TURN URLs and a usable credential. A
+    vault keeps the credentials it still holds and gives TURN entries
+    until they are used or no longer usable (2 h before their `exp`);
+    then, and in a new opening that has had no accepted answer, none.
+  - **STUN:** the URLs of the last accepted answer that listed any, kept
+    for the opening; in a new opening before such an answer, the
+    release constant `calls_stun` (`stun:turn.staging.vettid.org:3478`
+    on staging), or none without it. An accepted answer with an empty
+    `stun` list still gives TURN, and leaves STUN as it was.
+
+  Direct calls still connect in each case; (0.3.6) calls that need the
+  relay fail once a vault has no TURN entry to give. `calls_stun` adds no egress or DNS entry: devices reach it,
+  not the vault.
 
 ### 5.5 How a vault reaches the issuer
 
@@ -494,9 +523,17 @@ Candidate priorities are left to the media stack.
 - **In total:** the issuer runs at most 4 requests at once on staging;
   more are answered `429`. An attacker can therefore keep vaults from
   getting credentials while the flood lasts. What that costs members is
-  the relay, not calls: vaults keep their pools and their STUN URL.
+  the relay, not calls: vaults keep their pools and their STUN URL, and
+  (0.3.6) new calls that need the relay fail once a vault's stock is
+  spent; calls already relayed keep their relay.
 - **Per source address:** not in C2 (it needs a stateful rule in front
-  of the issuer, about $6 a month). Required before production.
+  of the issuer, about $6 a month). Required before production. (0.3.5)
+  Every vault on a host reaches the issuer through that host's parent,
+  so one address carries all of them: size the rule at the number of
+  vaults behind that address × 15 requests an hour (each vault's own
+  limit; (0.3.6) a host's vaults today, a zone's once VAULT-RELEASES
+  §8.4's per-zone egress proxy carries them),
+  with room for unlocks. Ordinary `429`s from it raise no alarm.
 - **Per vault:** the issuer cannot count per vault, and that is
   intended (§5.2). The vault's own limit (§5.4) is in the measured code
   the attestation proves. What a credential can do is bounded at the
@@ -1106,7 +1143,12 @@ stacks' pull request (not in this one). Its parts:
    lowering the caps.
 8. **Changing a cap or the server's name:** the caps are in the image's
    configuration; the URLs are in the issuer's configuration, so moving
-   the server needs no vault release.
+   the server needs no vault release for what the issuer answers.
+   (0.3.5) But the release constant `calls_stun`, the STUN URL a vault
+   gives after an unlock until an accepted answer has listed STUN URLs,
+   changes only
+   with a vault release: until one is out, a vault that cannot reach
+   the issuer after an unlock gives the old STUN URL.
 9. **Alarms:** what each means and what to do. (0.3.0) `tls_invalid`
    on the server while the renewer reports `kept` can be the two root
    sets disagreeing (§8.5): check the chain from the image.

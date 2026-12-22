@@ -1,8 +1,8 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.40
-date: 2026-12-17
+version: 0.1.42
+date: 2026-12-22
 owner: Al Liebl (Mesmer)
 changelog:
   - 0.1.0: V5 plan. Release pipeline, keys, infrastructure, release
@@ -422,9 +422,20 @@ changelog:
     the endpoint policy did not stop (card GC #29188).
     Production, the proxy, the route, the role Deny and the RCP are
     unchanged as deployed (planned).
+  - 0.1.41: erratum, 2026-12-22 (card GC #32413; the owner's choice
+    a+c, GC #32438). §5.2 gains the optional release constant
+    `calls_stun` (VAULT-MESSAGING 0.100.24 §11.10.8): the STUN URLs a
+    vault gives its devices after an unlock until an accepted issuer
+    answer has listed STUN URLs; staging's is
+    `["stun:turn.staging.vettid.org:3478"]`.
+  - 0.1.42: erratum, 2026-12-22 (card GC #32413). §5.2: a release whose
+    issuer cannot be reached keeps the TURN credentials its vaults hold
+    until used or no longer usable, and the STUN URLs they learned;
+    TURN and STUN are separate cases. (0.1.41 also added `calls_stun` to
+    §8.4 Control 1's promotion list.)
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
-  - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
+  - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
   - RELEASE-UPDATES.md (0.3.3) — member-facing; §3 changes with this plan; §5 the release log
   - ANDROID-PLAN.md (0.1.151) — the app's "What's new" from the log; §4 the release log check
   - IOS-PLAN.md (0.1.93) — §4.22 the release log check
@@ -974,6 +985,7 @@ whose value is recorded in `measurements.json`):
 | `features` (0.1.11) | the optional features the image registers: none in release 1 (staging: all eight from release 25, seven before) | VAULT-MESSAGING 0.26.0 §11.10.8, "Feature allowlist"; STAGING-DEVELOPMENT-PLAN D4 |
 | `relay_url` | `https://relay.vettid.org` | |
 | `calls_url` (0.1.19; planned for staging "release C2"; approved by the owner 2026-10-12) | absent (staging: `https://calls.staging.vettid.org`) | VAULT-MESSAGING 0.28.0 §11.10.8; CALLING-SERVICE 0.2.0 §5; CALLS-PLAN D4 |
+| `calls_stun` (0.1.41; the owner's choice a+c, GC #32438) | absent (staging: `["stun:turn.staging.vettid.org:3478"]`) | VAULT-MESSAGING 0.100.24 §10.10, §11.10.8; CALLING-SERVICE 0.3.5 §5.4 |
 | `recovery_counter` (0.1.28, release R) | `{bucket, account, region}` of production's counter bucket (§8.2); staging: its own bucket in the staging account | VAULT-MESSAGING 0.33.0 §11.14.4; VAULT-HOST-PROTOCOL §8.1 |
 | `recovery_request_keys` (0.1.28, release R) | one or two `{key_id, spki}` of the member API's recovery request key (§8.2) | VAULT-MESSAGING 0.33.0 §11.14.8 |
 | `recovery_wait_unit_seconds`, `recovery_quiet_seconds` (0.1.28, release R) | 86,400 and 259,200 (staging: 600 and 259,200) | VAULT-MESSAGING 0.33.0 §11.14.6, §11.14.14 |
@@ -1062,7 +1074,7 @@ release log entry (§7) from that release says the scale in words:
 2026-10-12).** `calls_url` is optional, and the release build
 refuses it unless `features` lists `calls` and it is an `https` URL of
 its own channel's host name alone (VAULT-MESSAGING §11.10.8). A staging
-release that carries it ("release C2", CALLS-PLAN §13) must also
+release that carries `calls_url` ("release C2", CALLS-PLAN §13) must also
 contain, from the same tag (C4: the host files and the parent travel
 with the release):
 
@@ -1075,11 +1087,21 @@ with the release):
   cannot hear them; unanswered calls end by themselves; calls can be
   turned off per connection.
 
+(0.1.41) `calls_stun` is optional too: the build refuses it unless
+`calls_url` is present and it is exactly the channel's pinned list of 1
+to 4 `stun:`/`stuns:` URLs (VAULT-MESSAGING §11.10.8; staging's is
+`["stun:turn.staging.vettid.org:3478"]`).
+
 Before its hosts start, the staging host stack is deployed with the
 issuer's name in the DNS Firewall (§8.4), and the calling service
 answers at that name (CALLING-SERVICE §8, §11). A release with
-`calls_url` whose issuer cannot be reached still works: its vaults give
-their devices no TURN server, as every release before it. Production's
+`calls_url` whose issuer cannot be reached still works. (0.1.42) TURN
+and STUN are separate: its vaults keep the TURN credentials they still
+hold through the outage and give TURN entries until those are used or
+no longer usable (2 h before their `exp`), then none, as every release
+before C2; for STUN, a vault keeps the URLs it learned in the same
+opening, and after an unlock gives those of `calls_stun` until an
+accepted answer lists STUN URLs, or none without it. Production's
 file has no `calls_url` and production's `features` no `calls` until
 promotion (STAGING-DEVELOPMENT-PLAN §2.4); what changes then is in
 §8.4, Control 1.
@@ -2610,6 +2632,10 @@ except that the parent lists staging's name only (Control 1):
   - `enclave/releasecfg/releasecfg.go` `CallsURLs` gains a production
     entry (otherwise a production `calls_url` is refused);
   - `prod.json` gains `calls_url` and `calls` in `features`;
+  - (0.1.41) `releasecfg` `CallsSTUNs` gains production's STUN URLs and
+    `prod.json` gains `calls_stun` (VAULT-MESSAGING 0.100.24 §11.10.8):
+    without them a production vault that cannot reach the issuer after
+    an unlock gives its devices no STUN server;
   - vettid.org `lib/config.ts` gains production's `callsHost` and lifts
     the `prod` refusal in `loadCalls`. The DNS Firewall entry this
     creates is deployed before that release's hosts start (§5.2).

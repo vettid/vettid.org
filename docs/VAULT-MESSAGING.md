@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.23
-date: 2026-12-20
+version: 0.100.26
+date: 2026-12-22
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -10,8 +10,8 @@ related:
   - VAULT-SERVICE-CONTRACT.md (1.0.0), VAULT-SERVICE-INDEPENDENCE.md (0.2.1)
   - RELAY-PLAN.md
   - PQC-MIGRATION.md
-  - CALLING-SERVICE.md (0.3.3) §7.2
-  - CALLS-PLAN.md (0.1.15) §6.1 V4 and V7, §13 (phase C2; decisions D12–D26, decided 2026-10-12), §7 (phase C4)
+  - CALLING-SERVICE.md (0.3.6) §5.4, §7.2
+  - CALLS-PLAN.md (0.1.26) §6.1 V4 and V7, §13 (phase C2; decisions D12–D26, decided 2026-10-12), §7 (phase C4)
   - PUSH-GATEWAY.md (0.5.1)
   - ACCOUNT-ADMIN-PLAN.md (0.3.0)
   - MEMBER-API.md (2.14.0)
@@ -30,6 +30,50 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.26: erratum, 2026-12-22 (card GC #32414; the owner's choice
+    a, GC #32442, and its scope b, GC #32576; from the C2 exit test).
+    §10.10: a new `call.end` reason, `not_encrypted`, which a device,
+    caller or callee, sends only when a call could not be encrypted (a
+    signature, `confirm`, suite or decryption check failed, a form 1
+    answer refused, a cryptor error or a missing key, a reused video
+    SSRC, an extra received stream or transceiver, or no frame
+    decrypted 20 s after the connection came up), and on which the
+    other device shows the same. `failed` is now every other failure
+    (no address, no connection, an engine error other than a cryptor's,
+    a vault's liveness rule), and a device shows "couldn't be
+    encrypted" only for `not_encrypted` or its own checks. Before, a
+    caller's network failure reached the callee as `failed` and was
+    shown as a call that could not be encrypted. The vault accepts,
+    records and forwards the new reason like the others; a vault from
+    before it refuses it, so the apps and desktops send it only once
+    every staging vault runs the first release that accepts it, with no
+    fallback (owner rule 3 supersedes "Mixed releases" here).
+    CALLS-PLAN 0.1.26 follows.
+  - 0.100.25: erratum, 2026-12-22 (card GC #32413; the follow-ups of
+    the review of vettid.org #811 and of vettid-vault's change). §10.10
+    "One credential, one call": the vault remembers the credentials of
+    at most its 16 latest calls, and retires a call's credential when it
+    forgets that call (a later answer could no longer retire it).
+    `call.list`'s `ice_pool`: "too large" is more than 16 KiB, and an
+    error answer of any size is `failed`. CALLING-SERVICE 0.3.6,
+    VAULT-RELEASES 0.1.42 and CALLS-PLAN 0.1.24 follow.
+  - 0.100.24: erratum, 2026-12-22 (card GC #32413; the owner's choice
+    a+c, GC #32438; from the C2 exit test, CALLS-PLAN 0.1.22 §13.9).
+    §10.10 "Servers and credentials": the vault's limits are 15
+    requests in an hour and 120 in a day (were 4 and 24: with a request
+    only when fewer than 2 usable credentials are left, that was about
+    13 calls after an unlock and 12 an hour, after which calls that
+    need the relay silently got none; the day's cap allows about 360);
+    the STUN entry is the new release constant `calls_stun` (§11.10.8)
+    while no accepted issuer answer since the unlock has listed STUN
+    URLs (a lock forgets them, so an unreachable issuer left a new
+    opening with no server at all), and an accepted answer with an empty
+    `stun` list now keeps the earlier URLs (it replaced them before);
+    `call.list` gains `ice_pool` (how many usable credentials the pool
+    holds and how the last request ended; no URL, username or
+    credential). A credential stays retired once its call is placed or
+    answered, unchanged: a credential given back would show the TURN
+    server one username for two calls.
   - 0.100.23: erratum, 2026-12-20 (card GC #31670; from the review of
     vettid/vettid-agent#167 and of this erratum): §10.11, the connector
     reads an `item.proxy` answer strictly (`withheld: true` the cached
@@ -20425,7 +20469,7 @@ new one on the other device.
 | `call.update` (C4; V↔V) | — | `{call_id, seq, role, media, sdp, exp?, device_ik, device_sig, vault_sig}` (`exp` in an offer; no `now`: the peer vault forwards with its own) |
 | `call.update` (C4; V→D) | — | `{call_id, seq, role, media, sdp, exp?, now?, device_ik, device_sig, vault_sig, peer_ik}` (`exp` and `now`, the vault's clock, in an offer) |
 | `call.end` (D→V, V↔V, V→D) | — | `{call_id, reason}`; (C2) V→D also `superseded_by?` |
-| `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?` |
+| `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?`; (0.100.24) also `ice_pool: {usable, last_fetch?, last_fetch_at?}`, an added member (`v` stays 2; a device that does not know it ignores it, §10.1), for a device's call diagnostics only (§10.10 "Servers and credentials"): `usable` (0–4) the credentials the pool would give a configuration now (one that only went out with offers nobody answered still counts; 0 while no TURN URLs are known, since no TURN entry can be given); `last_fetch` how the last request to the issuer since the unlock ended: `ok` (an answer accepted under §10.10, even one with fewer credentials than asked or none), `refused` (a success answer the vault discarded under §10.10's checks, including a body that does not parse or is too large: (0.100.25) over 16 KiB) or `failed` (anything else: no answer, an error answer such as `429` or `attestation_invalid` whatever its size, or the 10 s bound); `last_fetch_at` when it ended, by the vault's clock (as `now`); both absent until the first request since the unlock has ended, and a request in flight leaves the previous outcome. The whole member is absent in a release without `calls_url`, and an absent `ice_pool` means unknown (an older vault omits it too); never a URL, username or credential |
 | `call.permission.set` (C2; D→V) | `{connection_id, allowed}` (`allowed` boolean) | `{}`; `not_found` |
 | `call.permission.list` (C2; D→V) | `{}` | `{connections: [{connection_id, allowed, limited}]}`: only the connections for which `allowed` is false or `limited` is true |
 
@@ -20437,9 +20481,35 @@ new one on the other device.
   call key). A `call.ice` carries 1–16 candidates, each `candidate` at most
   1,024 bytes, `sdp_mid` at most 64 bytes, `sdp_mline_index` 0–1,023.
   `reason` is `hangup`, `decline`, `busy`, `timeout`,
-  `answered_elsewhere`, `unavailable` or `failed`. `state` is `ringing`,
-  `active` or `ended`. (C2) No reason is added: an S10 vault answers an
-  unknown reason `bad_request`, so C2 uses the seven.
+  `answered_elsewhere`, `unavailable`, `failed` or (0.100.26)
+  `not_encrypted`. `state` is `ringing`, `active` or `ended`.
+  (0.100.26, the owner's choice b, GC #32576) **`not_encrypted`** is
+  sent only by a device, caller or callee, at any point of a call, and
+  only when the call could not be encrypted: every rule below that ends
+  a call "as not encrypted" or "could not be encrypted" sends it
+  ("Call forms" rule 2, "Key confirmation", "What each device shows",
+  an answer it cannot use, the video SSRC, the received-stream counts
+  and the media rules).
+  **`failed`** is every other failure: no address or no connection, an
+  engine error other than a cryptor's, or a vault's own ending
+  (liveness). A vault accepts `not_encrypted`, records it
+  (`call.list`), audits the ending (`call.ended`, `ref` only) and
+  forwards it as it does the other reasons, and never sends it itself.
+  A device sends it only once a call has been answered, so it never
+  ends a missed call. The reason is not signed: on the device that did
+  not detect the failure, "couldn't be encrypted" is the peer's word
+  (as `failed` or `hangup` would be).
+  **Deploy order:** a vault from before 0.100.26 answers an unknown
+  reason `bad_request` (C2 kept S10's seven reasons for that reason):
+  such a `call.end` is lost, the peer is not told, and the call ends by
+  the peer's own rules (its 20 s or 60 s check, or the liveness rule).
+  So no app or desktop build that sends `not_encrypted` ships to
+  staging before every staging vault runs the first vettid-vault
+  release that accepts it: the vault's card (Ground Control #32595)
+  carries that gate, and the iOS and desktop cards (#32596, #32597)
+  and the Android one (#32414) wait for it. No `v` marks it and
+  no device falls back to `failed` (owner rule 3, Ground Control #r58:
+  no backward compatibility before production users).
 - (C2) `suites` and `offered` are arrays of 1 to 8 integers, each
   1–65,535, none repeated, the preferred first; `suite` is one such
   integer; `confirm` is 32 bytes in standard base64 ("Call forms" and
@@ -20861,7 +20931,7 @@ to B as its own call, and B's answer back to A:
   answered if no connection comes up, or as unencrypted 20 s after its
   connection is established without a decrypted frame (the SDP is not
   signed, so a re-signing C can let B's connection come up); at once if
-  the caller's `call.end{failed}` reaches it ("What each device shows"
+  the caller's `call.end{not_encrypted}` reaches it ("What each device shows"
   below).
 
 So the signatures stop the cheap relay at the vaults, and the
@@ -20947,7 +21017,7 @@ the calling device, which alone knows what it sent.
      a form 1 offer that does not list it;
   2. a device that offered any suite other than 1 (0.88.16: or, from the
      release that retires form 1, any form 2 offer) MUST refuse a form 1
-     answer (`call.end{failed}`);
+     answer (`call.end{not_encrypted}`);
   3. a device MUST NOT offer any suite other than 1 in a `call.start`
      that carries a form 1 signature.
 
@@ -21009,7 +21079,7 @@ confirmation by mistake. Form 1's `k_call` is unchanged.
   only for a frame under the keys it derived, so it proves that the
   caller holds the same `k_call` and the same view of what was
   negotiated. If no frame has decrypted 20 s after its connection is
-  established, it ends the call (`call.end{failed}`). (0.88.16, owner
+  established, it ends the call (`call.end{not_encrypted}`). (0.88.16, owner
   decision 2026-11-11) If its connection is not established **60 s**
   after it sent `call.answer`, it also ends the call (`call.end{failed}`)
   and tells the member that the call could not be connected, not that
@@ -21021,7 +21091,7 @@ confirmation by mistake. Form 1's `k_call` is unchanged.
   own `caller_ik` and `callee_ik`, and (0.88.16, normative) **MUST NOT
   set any key, apply the answer's SDP or send any frame before `confirm`
   verifies**. A form 2 answer with a missing or wrong `confirm` MUST be
-  refused: it uses nothing of the answer, sends `call.end{failed}` and
+  refused: it uses nothing of the answer, sends `call.end{not_encrypted}` and
   tells the member that the call could not be encrypted. Once its keys are
   set it **sends frames at once, muted or not** (a muted or disabled
   track still sends encrypted silence), because the answering device
@@ -21044,19 +21114,27 @@ confirmation by mistake. Form 1's `k_call` is unchanged.
     shows nothing. The caller's call times out.
   - **The calling device**, an answer whose signatures do not verify
     over its `m2`, or whose `confirm` does not: it uses nothing of
-    the answer, sends `call.end{failed}`, and tells the member, as
+    the answer, sends `call.end{not_encrypted}`, and tells the member, as
     for a wrong `confirm`, that the call could not be encrypted
     (ANDROID-PLAN and IOS-PLAN word it; a draft: "This call couldn't
     be encrypted, so it was ended. Try calling again.").
-  - **The answering device**, on the caller's `call.end{failed}` or 20 s
-    after its connection is established without a decrypted frame,
-    ends the call and shows the same text; 60 s after it answered
+  - **The answering device**, on the caller's `call.end{not_encrypted}`
+    or 20 s after its connection is established without a decrypted
+    frame, ends the call and shows the same text; (0.100.26) on the
+    caller's `call.end{failed}` it says only that the call failed, never
+    that it could not be encrypted; 60 s after it answered
     without a connection (above), it ends the call and says it could not
     be connected (a draft: "Couldn't connect the call. Try calling
     again."). This is what the callee sees when a connection re-signed a
     relayed call: its phone rang, it answered, and the call ends within
     about 80 s, as unencrypted or as not connected (at once if the
-    caller's `call.end{failed}` reaches it).
+    caller's `call.end{not_encrypted}` reaches it).
+  - (0.100.26) **Any device**, on its peer's `call.end{not_encrypted}`
+    at any point of a call (the callee's 20 s rule, or a media, stream
+    or SSRC rule once the call is up), ends the call and shows the same
+    text. On the peer's `call.end{failed}` it says only that the call
+    failed (a draft: "The call failed. Try calling again."), never that
+    it could not be encrypted.
 
 **Residual.** The relay, the hosts and the peer vault cannot swap a
 share unnoticed. **Each member's own vault can.** It vouches for which
@@ -21409,7 +21487,9 @@ them on.
   4 URLs of each kind, each `username` and `credential` is 1–512 bytes
   without control characters, and each `exp` is in the future and
   (0.90.14) at most 6 h + 5 min ahead, both by the vault's clock;
-  otherwise the answer is discarded as a failed attempt. The 5 minutes
+  and (0.100.25) whose body is at most 16 KiB; otherwise the answer is
+  discarded as a failed attempt. An error status is a failed attempt
+  whatever the size of its body. The 5 minutes
   are a clock allowance, not a longer lifetime: the issuer stamps `exp`
   6 h after its own clock, in whole seconds (CALLING-SERVICE §5.3,
   D14), and the vault's clock may be behind the issuer's. Without the
@@ -21500,8 +21580,15 @@ them on.
   under §9.2, retires nothing). A
   credential that only went out with offers nobody answered is used
   again. So two calls of a member never show the TURN server the same
-  username, and a connection that rings without being answered cannot
-  empty the pool.
+  username, and a connection that rings without being answered spends
+  no credential by itself. (0.100.25) The vault remembers which
+  credential went to at most its **16** latest calls; when it forgets a
+  call, it retires that call's credential then, since a later answer to
+  that call could no longer retire it. Retiring takes a credential out
+  of the vault's own stock, so no later configuration carries it; a
+  configuration already delivered cannot be taken back. A credential
+  that went out only with unanswered offers is retired too once 16
+  later calls have been given one.
   (0.90.15) **The cached `call.start` answer.** When the answer carried
   a credential, the copy kept in the 24-hour response cache (§8.2)
   leaves out the entry with the credential: its ICE configuration has
@@ -21519,9 +21606,22 @@ them on.
   in flight, or start one if its limits allow, and then answers with
   what it has. With no credential the entry is left out; with no URLs
   known the list is empty.
-- **The vault's limits:** at most 4 requests in an hour and 24 in a
-  day, per vault, in memory, reset at unlock. After a failed attempt
-  it waits 1, 5 and 15 minutes (each ±20 %), then 30 minutes between
+- (0.100.24) **The STUN URLs** are those of the last accepted issuer
+  answer since the unlock that listed any (an accepted answer with an
+  empty `stun` list leaves them as they were); while none has (for
+  example, the first request since the unlock is still out, failed or
+  was refused),
+  they are the release constant `calls_stun` (§11.10.8), so a device
+  still gets server-reflexive candidates. URLs once learned stay for the
+  opening, also while the issuer cannot be reached. A release without
+  `calls_stun` keeps the rule above: with no URLs known the list is
+  empty.
+- **The vault's limits:** at most (0.100.24) **15 requests in an hour
+  and 120 in a day** (4 and 24 before), per vault, in memory, reset at
+  unlock. At about 3 credentials a request, that is about 45 calls
+  placed or answered in an hour and about 360 in a day. After a failed
+  attempt (an answer discarded under the checks above included) it
+  waits 1, 5 and 15 minutes (each ±20 %), then 30 minutes between
   attempts. A failure is not audited and creates no feed item.
 - **A device** gives the credentials to its media stack and nowhere
   else: not to a log, a diagnostic, a crash report or another app.
@@ -21631,7 +21731,7 @@ order, that the answerer can do.
 - **What a caller's device does with an answer it cannot use** (the
   same faults; a suite that is not in the list **it sent**, its own
   copy, never a list read back from anywhere; a suite not in its
-  registry): it uses nothing of the answer, sends `call.end{failed}`
+  registry): it uses nothing of the answer, sends `call.end{not_encrypted}`
   and tells the member that the call could not be encrypted.
 - A call never continues on another suite or without one.
 - **The suite is fixed before the phone rings**: the callee chooses
@@ -21644,7 +21744,7 @@ intact: the chosen suite **and the caller's whole list** are inputs of
 the direction keys. The caller derives from the list it sent and the
 choice it read; the answerer from the list it read and the choice it
 made. After a changed list or choice the two devices hold different
-keys, no frame decrypts, and the call ends `failed`: **nothing is
+keys, no frame decrypts, and the call ends `not_encrypted`: **nothing is
 heard**, on any suite. But audio may be **sent** under the weaker
 suite's keys until a receiver notices, and an attacker who also drops
 the media packets keeps both from noticing. That gains ciphertext under
@@ -21847,7 +21947,7 @@ clock and wraps after 2³² ticks, **about 13.25 hours**, against Opus's
 has carried video: the device ends it (`call.end{hangup}`) 12 hours
 after it was answered. And a device MUST check that **a newly created video sender's SSRC
 differs from every SSRC video was earlier sent under in this call**, and
-ends the call (`call.end{failed}`, not encrypted) if it does not **[I]**:
+ends the call (`call.end{not_encrypted}`) if it does not **[I]**:
 a video section dropped and added again must not send under an old SSRC
 with a fresh counter. The same sender continuing on the section, with
 its cryptor and its counter kept, is fine; (0.98.1, #21242) a
@@ -21908,7 +22008,7 @@ the encoder lowers its rate by itself.
    played**, and the call does not continue without it: on
    `DECRYPTIONFAILED` of the receiver, on any cryptor error, or on a
    missing-key report once the keys have been set and media flows, the
-   device ends the call with `call.end{failed}` and says that the call
+   device ends the call with `call.end{not_encrypted}` and says that the call
    could not be encrypted. It does not set the key again: a receiver
    that reported `DECRYPTIONFAILED` drops every further frame until its
    key is set **[S]** **[D]**, and with one fresh key a call a second
@@ -21959,6 +22059,10 @@ learns a peer vault's level and does not need to.
   not ring ("Sections").
 - An app MUST keep working against an S10 vault for as long as a
   staging release without C2 is not `removed` (VAULT-RELEASES §3.2).
+  (0.100.26) Owner rule 3 (Ground Control #r58) supersedes this for
+  the reason `not_encrypted`: a vault from before 0.100.26 refuses it
+  (`bad_request`), and a device neither checks for that nor falls back
+  ("Deploy order" above).
 - **Retiring form 1.** A later staging release (decision D20: the
   first one cut after S10 and every other release without C2 is
   `removed`) refuses form 1 and unwatched calls: a `call.start`
@@ -28300,6 +28404,18 @@ recorded in the build's measurements:
   names only its own channel's host (as for the push gateway URL);
   anything else is malformed. Production's file does not have it until
   production has a calling service;
+- (0.100.24) `calls_stun`, the STUN URLs a vault gives its devices
+  while no accepted issuer answer since the unlock has listed any
+  (§10.10 "Servers and credentials"). **Optional**, and it MAY be
+  present only with `calls_url`: an array of 1 to 4 `stun:` or `stuns:`
+  URLs passing §10.10's URL rules, and exactly the channel's pinned
+  list, as `calls_url` is its pinned URL: staging's is
+  `["stun:turn.staging.vettid.org:3478"]` (the channel's TURN server,
+  CALLING-SERVICE §8.1, and the issuer's own `stun` answer, §5.2);
+  production has none until it has a calling service. Anything else is
+  malformed, and changing the server's STUN URL needs a release.
+  Without it, a vault that has not heard from the issuer gives an empty
+  list, as before. The development enclave takes no `calls_stun`;
 - (0.33.0, release R) `recovery_counter`: `{bucket, account, region}`
   of the attempt counter's S3 bucket (§11.14.4; VAULT-HOST-PROTOCOL
   §8.1), different for staging and production; `recovery_request_keys`:
