@@ -2853,7 +2853,7 @@ form (the whole field's included) is over 64 KiB opens no proxy
     an approval whose answer is already in, where a whole hold or due
     state and the owner's check both start and end while the checks
     before opening are in flight, before the vault answers the status:
-    both checks pass and the proxy opens. This is bounded by the
+    both checks can pass and the proxy may open. This is bounded by the
     checks' time (the call's 20 s, or the status wait's 30 s) and
     needs a complete PIN-and-password check inside it (accepted by the
     owner, GC #32514). The second is an approval given
