@@ -5,15 +5,17 @@ version: 0.1.45
 date: 2026-12-21
 changelog:
   - 0.1.45: 2026-12-21, erratum (the owner's decisions, GC #32021,
-    #32041, #32067, #32069 and #32095; as vettid/vettid-agent#173 builds it;
-    its blind review): §4.9 Proxy. A hold, a daily check due or a suspension voids every
-    proxy approval not yet used. It is kept by voiding every call
+    #32041, #32067, #32069, #32095 and #32212; as
+    vettid/vettid-agent#173 builds it; its blind review): §4.9 Proxy.
+    A hold, a daily check due or a suspension voids every proxy
+    approval not yet used. It is kept by voiding every call
     admitted before the change (a late suspended set included), every
     unused call after a resume, a clock jump or a silence, by a
     `vault.status` and a fresh `leash.grant.list` before opening, and by an
-    elapsed-time bound. The limit the owner accepted (GC #32041, #32067,
-    #32069, #32095; a whole hold, or a whole suspension and resume, that
-    the connector never saw) is at most 66 minutes after the approval.
+    elapsed-time bound on a clock that counts sleep. The limit the owner
+    accepted (GC #32041, #32067, #32095, #32212; a whole hold, or a whole
+    suspension and resume, that the connector never saw) is at most 66
+    minutes after the approval.
   - 0.1.44: 2026-12-21, erratum (as vettid/vettid-agent#171 built; its
     blind review): §4.9 Proxy. A run of overlapping occurrences longer
     than 64 KiB cuts the answer, on its length alone, whatever the read
@@ -2750,14 +2752,15 @@ form (the whole field's included) is over 64 KiB opens no proxy
   allow access" holds to within that.) A clock ahead of the vault's
   shortens every proxy by that much and opens none when it is ahead by
   the proxy's whole time (60 s is enough for the shortest). The
-  connector learns of a hold only from `vault.status`, so while any
+  connector learns that a hold has started only from `vault.status` or
+  an `owner_check_required` answer, so while any
   proxy is open it sends `vault.status` in the background once a minute,
   and closes every proxy when the answer shows the vault held or its
   daily check due (the lead's answer, 2026-11-05).
 - **A hold voids approvals not yet used** (0.1.45; the owner's
-  decisions, GC #32021, #32041, #32067 and #32069). The rule: an
-  approval given before the vault is held or its daily check due, or
-  before the agent is suspended, never opens a proxy after that change,
+  decisions, GC #32021, #32041, #32067, #32069, #32095 and #32212).
+  The rule: an approval given before the vault is held or its daily
+  check due, or before the agent is suspended, never opens a proxy after that change,
   even once the change has ended; the agent asks again. How the
   connector keeps it (chosen, and stricter than the rule, since the
   connector cannot tell when the member approved):
@@ -2785,8 +2788,11 @@ form (the whole field's included) is over 64 KiB opens no proxy
     §4.4, §4.6). A lapse of the vault's session confirmation alone,
     with the computer awake, does not void, nor does a display change.
   - **Checks before opening** (GC #32069). Once an approval's answer is
-    in (a late one, or one that comes back in the call), the connector
-    sends one `vault.status` and one fresh `leash.grant.list` (an
+    in (a late one, or one that comes back in the call), and unless the
+    connector's own checks already refuse it (a voided call, an expired
+    answer, a call already settled, a binding that fails, the access
+    session), the connector sends one `vault.status` and one fresh
+    `leash.grant.list` (an
     `item.proxy` request names no grant, and a suspension is the
     agent's, VAULT-MESSAGING §10.11). It opens only if the status
     answers `ok` (it accepts only `ok`, `due` and `held`; anything else
@@ -2797,15 +2803,21 @@ form (the whole field's included) is over 64 KiB opens no proxy
     connector's own, like the minute watch's, not ones from a tool call,
     so §4.4's once-a-minute limit does not apply to them. An answer the
     vault sent just before a hold, a due check or a suspension that
-    arrives after it therefore opens nothing, whatever order the
-    suspended set arrives in.
+    arrives after it therefore opens nothing if the hold, due check or
+    suspension is still on when these checks are answered, whatever
+    order the suspended set arrives in. A change that starts after the
+    vault answered them is the ordinary case of a proxy open when a hold
+    starts (the minute watch above, and the suspended set, close it).
   - **Elapsed time** (GC #32067). The connector also opens only if, on
-    its own monotonic clock, no more than 5 minutes (the vault's
+    a clock that counts the time the computer sleeps (`CLOCK_BOOTTIME`
+    on Linux, `CLOCK_MONOTONIC` on macOS, Go's monotonic clock on
+    Windows), no more than 5 minutes (the vault's
     approval window, `ApprovalTTL`) plus the `seconds` asked (900 when
     none) plus 1 minute have passed since the request was first sent
     (a resend keeps the first send; asking again is a new request).
     This is beside the `expires_at` check under "The end", and holds
-    whatever either clock's time of day says.
+    whatever either clock's time of day says. If that clock cannot be
+    read, the connector opens nothing.
   - A voided call opens nothing, whether the approval arrives late or
     the change comes while the proxy is opening (the check runs again
     once the listener is open): the value is zeroed and the place given
@@ -2813,8 +2825,10 @@ form (the whole field's included) is over 64 KiB opens no proxy
     `owner_check_required` or `suspended` for a hold, a due check or a
     suspension, and `proxy_not_opened` for a void at an unknown access
     session (the call still live), for a check before opening that gets
-    no answer, and when the call itself has ended.
-  - **The limit** (accepted by the owner, GC #32041, #32067 and #32095).
+    no answer, past the elapsed-time bound or when its clock cannot be
+    read, and when the call itself has ended.
+  - **The limit** (accepted by the owner, GC #32041, #32067, #32095 and
+    #32212).
     Entering a hold, the vault answers every request held for approval
     `owner_check_required`, and it approves nothing during one
     (VAULT-MESSAGING §3.6.3). So the one case left is an approval given
@@ -2822,14 +2836,17 @@ form (the whole field's included) is over 64 KiB opens no proxy
     only after the hold or due state and the owner's check have both
     ended, with the connector seeing neither: awake and its access
     session known, or in a sleep that left it no evidence (no resume,
-    no jump in the clock; a short Windows Modern Standby can be one).
+    no jump in the clock; a short Windows Modern Standby can be one;
+    accepted by the owner, GC #32212), or while the checks before
+    opening are in flight.
     With only a call pending it sends no `vault.status` of its own (the
     minute watch runs only while a proxy is open; the link's own
     `vault.status` comes every 6 hours), so it learns of a hold only
     from another request, and the checks before opening then show the
     vault clear. Such an approval may open (the session, cancellation
-    and expiry checks still apply), at most 66 minutes after the
-    approval, whatever the clocks say (the elapsed-time bound above).
+    and expiry checks still apply), at most 66 minutes of real time
+    after the approval, sleep included, whatever the clocks say (the
+    elapsed-time bound above).
     The same holds for a suspension (accepted by the owner, GC #32095):
     an approval whose answer the vault sent before it suspended the
     agent, delivered only after the agent was resumed and before the
