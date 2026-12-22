@@ -44,8 +44,12 @@ changelog:
     encrypted" only for `not_encrypted` or its own checks. Before, a
     caller's network failure reached the callee as `failed` and was
     shown as a call that could not be encrypted. The vault accepts,
-    records and forwards the new reason like the others; it is
-    deployed before the apps send it. CALLS-PLAN 0.1.26 follows.
+    records and forwards the new reason like the others; a vault from
+    before it refuses it, so the apps and desktops send it only once
+    every staging vault runs the first release that accepts it, with no
+    fallback (owner rule 3 supersedes "Mixed releases" here). Rule 6's
+    refused answer also ends `not_encrypted`. CALLS-PLAN 0.1.26
+    follows.
   - 0.100.25: erratum, 2026-12-22 (card GC #32413; the follow-ups of
     the review of vettid.org #811 and of vettid-vault's change). §10.10
     "One credential, one call": the vault remembers the credentials of
@@ -20489,14 +20493,22 @@ new one on the other device.
   and the media rules).
   **`failed`** is every other failure: no address or no connection, an
   engine error other than a cryptor's, or a vault's own ending
-  (liveness). A vault accepts,
-  records (`call.list`), audits and forwards `not_encrypted` like the
-  other reasons, and never sends it itself. (C2 used the seven reasons
-  of S10, since an S10 vault answers an unknown reason `bad_request`.)
-  **Deploy order:** every staging vault runs a release that accepts
-  `not_encrypted` before an app or desktop that sends it is released
-  (no `v` marks it and no device falls back: there are no production
-  members yet).
+  (liveness). A vault accepts `not_encrypted`, records it
+  (`call.list`), audits the ending (`call.ended`, `ref` only) and
+  forwards it as it does the other reasons, and never sends it itself.
+  A device sends it only once a call has been answered, so it never
+  ends a missed call. The reason is not signed: on the device that did
+  not detect the failure, "couldn't be encrypted" is the peer's word
+  (as `failed` or `hangup` would be).
+  **Deploy order:** a vault from before 0.100.26 answers an unknown
+  reason `bad_request` (C2 kept S10's seven reasons for that reason):
+  such a `call.end` is lost, the peer is not told, and the call ends by
+  the peer's own rules (its 20 s or 60 s check, or the liveness rule).
+  So no app or desktop sends `not_encrypted` before every staging
+  vault runs the first vettid-vault release that accepts it; the app
+  and desktop changes are gated on that release. No `v` marks it and
+  no device falls back to `failed` (owner rule 3, Ground Control #r58:
+  no backward compatibility before production users).
 - (C2) `suites` and `offered` are arrays of 1 to 8 integers, each
   1–65,535, none repeated, the preferred first; `suite` is one such
   integer; `confirm` is 32 bytes in standard base64 ("Call forms" and
@@ -22006,6 +22018,9 @@ the encoder lowers its rate by itself.
    (§10.8), then the share under it; for an answer, the connection is
    the one the call was placed to, whatever the event says. An event
    for a connection the app does not know as active is not used.
+   (0.100.26) A calling device that refuses an answer under this rule
+   ends the call `not_encrypted`; a refused offer does not ring, and
+   nothing is sent.
    **What this adds:** a call cannot be bound to another key than the
    one on the connection's details; an event that names one connection
    and carries another's key is refused; a call from a connection that
@@ -22046,6 +22061,10 @@ learns a peer vault's level and does not need to.
   not ring ("Sections").
 - An app MUST keep working against an S10 vault for as long as a
   staging release without C2 is not `removed` (VAULT-RELEASES §3.2).
+  (0.100.26) Owner rule 3 (Ground Control #r58) supersedes this for
+  the reason `not_encrypted`: a vault from before 0.100.26 refuses it
+  (`bad_request`), and a device neither checks for that nor falls back
+  ("Deploy order" above).
 - **Retiring form 1.** A later staging release (decision D20: the
   first one cut after S10 and every other release without C2 is
   `removed`) refuses form 1 and unwatched calls: a `call.start`
