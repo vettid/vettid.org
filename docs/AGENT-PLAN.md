@@ -1,9 +1,28 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.44
+version: 0.1.45
 date: 2026-12-21
 changelog:
+  - 0.1.45: 2026-12-21, erratum (the owner's decisions, GC #32021,
+    #32041, #32067, #32069, #32095, #32212, #32319, #32514 and #32582; as
+    vettid/vettid-agent#173 builds it; its blind review): §4.9 Proxy.
+    A hold, a daily check due or a suspension voids every proxy
+    approval not yet used. It is kept by voiding every call
+    admitted before the change (a late suspended set included), every
+    unused call after a resume, a clock jump or a silence, by a
+    fresh `leash.grant.list` and then a `vault.status` before opening,
+    and by an elapsed-time bound on a clock that counts sleep. The
+    limits the owner accepted (GC #32041, #32067, #32095, #32212; a
+    whole hold, or a whole suspension and resume, that the connector
+    never saw) are at most 66 minutes after the approval; a change that
+    starts after these checks answered, before the opening, may let it
+    open; the minute watch closes it if the hold or due check is still
+    on at its next look, and the suspended set closes it when it
+    arrives (GC #32319). A whole hold and owner check inside the checks
+    themselves (at most 30 s) is accepted too (GC #32514), and so is a
+    whole suspension and resume there, closed when the late set
+    arrives (GC #32582).
   - 0.1.44: 2026-12-21, erratum (as vettid/vettid-agent#171 built; its
     blind review): §4.9 Proxy. A run of overlapping occurrences longer
     than 64 KiB cuts the answer, on its length alone, whatever the read
@@ -2740,10 +2759,130 @@ form (the whole field's included) is over 64 KiB opens no proxy
   allow access" holds to within that.) A clock ahead of the vault's
   shortens every proxy by that much and opens none when it is ahead by
   the proxy's whole time (60 s is enough for the shortest). The
-  connector learns of a hold only from `vault.status`, so while any
+  connector learns that a hold has started only from `vault.status` or
+  an `owner_check_required` answer, so while any
   proxy is open it sends `vault.status` in the background once a minute,
   and closes every proxy when the answer shows the vault held or its
   daily check due (the lead's answer, 2026-11-05).
+- **A hold voids approvals not yet used** (0.1.45; the owner's
+  decisions, GC #32021, #32041, #32067, #32069, #32095, #32212,
+  #32319, #32514 and #32582).
+  The rule: an approval given before the vault is held or its daily
+  check due, or before the agent is suspended, never opens a proxy after that change,
+  even once the change has ended; the agent asks again. How the
+  connector keeps it (chosen, and stricter than the rule, since the
+  connector cannot tell when the member approved):
+  - It counts from admission: every `leash.open_proxy` call that took
+    its place before the connector recorded such a change (the place is
+    taken before the access session is waited for and the request
+    sent) is voided, including one the member approves only after the
+    change has ended. A call that takes its place after the change has
+    ended opens as usual; during it, the call is refused.
+  - It records a hold or a due check from a `vault.status` that shows
+    it, from every `owner_check_required` answer (to its own requests
+    and to the access manager's, whatever the vault says next), and
+    from a refusal that finds the vault held; a suspension from the
+    grants, and also from a set saying suspended that arrives late:
+    numbered above any suspended set seen, but after a higher set was
+    applied (sets may arrive out of order, §8.4). The late set itself
+    is still ignored; it voids the calls admitted while the connector
+    held a set numbered below it, and closes the proxies they opened,
+    not calls admitted after the newer set. A plain jump in `grant_seq`
+    is not counted: the vault keeps one counter for all its agents
+    (VAULT-MESSAGING §10.11), so numbers skip for other agents' changes.
+  - It also voids every unused call when its access session becomes
+    unknown on evidence that it may have missed a change: a resume, a
+    jump in the clock, or a silence (a request that goes unanswered,
+    §4.4, §4.6). A lapse of the vault's session confirmation alone,
+    with the computer awake, does not void, nor does a display change.
+  - **Checks before opening** (GC #32069). Once an approval's answer is
+    in (a late one, or one that comes back in the call), and unless the
+    connector's own checks already refuse it (a voided call, an expired
+    answer, a call already settled, a missing binding, the access
+    session), the connector sends one fresh `leash.grant.list` and,
+    once the list has answered with the agent not suspended, one
+    `vault.status` (GC #32319; a
+    binding the proxy cannot use is refused when it opens) (an
+    `item.proxy` request names no grant, and a suspension is the
+    agent's, VAULT-MESSAGING §10.11). It opens only if the status
+    answers `ok` (it accepts only `ok`, `due` and `held`; anything else
+    counts as no answer) and the list answers with the agent not
+    suspended. The list is sent after the answer is in (no earlier list
+    in flight and no kept set stands in for it) and is applied like any
+    other, by `grant_seq`. Both checks run inside the call's own time
+    budget (AG9's 20 s when they come back in the call), and a check
+    still unanswered at its end opens nothing. These requests are the
+    connector's own, like the minute watch's, not ones from a tool call,
+    so §4.4's once-a-minute limit does not apply to them. An answer the
+    vault sent just before a hold, a due check or a suspension that
+    arrives after it therefore opens nothing if the hold, due check or
+    suspension is still on when these checks are answered, whatever
+    order the suspended set arrives in. A hold, due check or suspension
+    that starts after the vault answered these checks, and before the
+    proxy opens, is not seen, and the proxy may open (the connector's
+    own rechecks still refuse a change it has recorded by then). The
+    minute watch closes it if the hold or due check is still on at its
+    next look, and the suspended set closes it when it arrives. Because the status is sent only after
+    the list has answered, this window runs from the status answer to
+    the opening for a hold or due check, and from the list answer to
+    the opening for a suspension (accepted by the owner, GC #32319).
+  - **Elapsed time** (GC #32067). The connector also opens only if, on
+    a clock that counts the time the computer sleeps (`CLOCK_BOOTTIME`
+    on Linux, `CLOCK_MONOTONIC` on macOS, Go's monotonic clock on
+    Windows), no more than 5 minutes (the vault's
+    approval window, `ApprovalTTL`) plus the `seconds` asked (900 when
+    none) plus 1 minute have passed since the request was first sent
+    (a resend keeps the first send; asking again is a new request).
+    This is beside the `expires_at` check under "The end", and holds
+    whatever either clock's time of day says. If that clock cannot be
+    read, the connector opens nothing.
+  - A voided call opens nothing, whether the approval arrives late or
+    the change comes while the proxy is opening (the check runs again
+    once the listener is open): the value is zeroed and the place given
+    back. The call or `leash.check_status` answers
+    `owner_check_required` or `suspended` for a hold, a due check or a
+    suspension, and `proxy_not_opened` for a void at an unknown access
+    session (the call still live), for a check before opening that gets
+    no answer, past the elapsed-time bound or when its clock cannot be
+    read, and when the call itself has ended.
+  - **The limit** (accepted by the owner, GC #32041, #32067, #32095,
+    #32212, #32514 and #32582).
+    Entering a hold, the vault answers every request held for approval
+    `owner_check_required`, and it approves nothing during one
+    (VAULT-MESSAGING §3.6.3). So the cases left are two. The first is
+    an approval whose answer is already in, where a whole hold or due
+    state and the owner's check both start and end while the checks
+    before opening are in flight, before the vault answers the status:
+    both checks can pass and the proxy may open. This is bounded by the
+    checks' time (the call's 20 s, or the status wait's 30 s) and
+    needs a complete PIN-and-password check inside it (accepted by the
+    owner, GC #32514). The second is an approval given
+    before a hold or a due check whose answer reaches the connector
+    only after the hold or due state and the owner's check have both
+    ended, with the connector seeing neither: awake and its access
+    session known, or in a sleep that left it no evidence (no resume,
+    no jump in the clock; a short Windows Modern Standby can be one;
+    accepted by the owner, GC #32212).
+    With only a call pending it sends no `vault.status` of its own (the
+    minute watch runs only while a proxy is open; the link's own
+    `vault.status` comes every 6 hours), so it learns of a hold only
+    from another request, and the checks before opening then show the
+    vault clear. Such an approval may open (the session, cancellation
+    and expiry checks still apply), at most 66 minutes of real time
+    after the approval, sleep included, whatever the clocks say (the
+    elapsed-time bound above).
+    The same holds for a suspension (accepted by the owner, GC #32095):
+    an approval whose answer the vault sent before it suspended the
+    agent, delivered only after the agent was resumed and before the
+    set saying suspended reaches the connector, passes the fresh
+    `leash.grant.list` (not suspended) and may open, within the same
+    bounds. When the late suspended set arrives, it closes that proxy
+    (it was admitted under a lower `grant_seq`). This includes a whole
+    suspension and resume while the checks before opening are in
+    flight, with the answer already in: the fresh list answers not
+    suspended, and the late set closes the proxy when it arrives
+    (accepted by the owner, GC #32582, beside GC #32514; bounded the
+    same way, by the checks' time).
 - **A referred proxy opens at once** (the lead's answer, 2026-11-05).
   When the approval arrives the connector opens the listener; it keeps
   only `base_url` and `expires_at` for `leash.check_status`, and the
