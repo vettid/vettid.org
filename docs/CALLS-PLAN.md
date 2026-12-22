@@ -1,7 +1,7 @@
 ---
 title: CALLS-PLAN
 status: approved by the owner 2026-10-11 (D1–D11 as recommended; D1 with the owner's position of §3.1) and 2026-10-12 (§13, D12–D26 as recommended; D23 as (c))
-version: 0.1.22
+version: 0.1.23
 date: 2026-12-22
 owner: Al Liebl (Mesmer)
 related:
@@ -226,6 +226,10 @@ changelog:
     three app findings (GC #32414). §13.8: step 12 showed coturn keeps
     an allocation past its credential's expiry; permissions, channels
     and media remain unsettled. No decision changes
+  - 0.1.23 (2026-12-22): erratum with VAULT-MESSAGING 0.100.24 (card GC
+    #32413). §5.2: moving the TURN server needs no vault release for the
+    URLs the issuer answers, but the release constant `calls_stun` changes
+    only with one.
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -484,7 +488,9 @@ egress controls existed. Proposed changes:
 - **Vault side:** a release constant `calls_url` per channel; the host
   name added to the parent's allowlist and to `lib/vault/egress.ts`; the
   STUN and TURN URLs come back from the issuer, so moving servers needs
-  no vault release.
+  no vault release for those; (0.1.23) the release constant `calls_stun`
+  (VAULT-MESSAGING 0.100.24), the STUN URL after an unlock until the
+  issuer answers, changes only with a release.
 
 ### 5.3 Abuse and observability
 
