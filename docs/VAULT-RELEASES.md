@@ -425,11 +425,12 @@ changelog:
   - 0.1.41: erratum, 2026-12-22 (card GC #32413; the owner's choice
     a+c, GC #32438). §5.2 gains the optional release constant
     `calls_stun` (VAULT-MESSAGING 0.100.24 §11.10.8): the STUN URLs a
-    vault gives its devices until the issuer answers after an unlock;
-    staging's is `["stun:turn.staging.vettid.org:3478"]`.
+    vault gives its devices after an unlock until an accepted issuer
+    answer has listed STUN URLs; staging's is
+    `["stun:turn.staging.vettid.org:3478"]`.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
-  - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
+  - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
   - RELEASE-UPDATES.md (0.3.3) — member-facing; §3 changes with this plan; §5 the release log
   - ANDROID-PLAN.md (0.1.151) — the app's "What's new" from the log; §4 the release log check
   - IOS-PLAN.md (0.1.93) — §4.22 the release log check
@@ -1067,10 +1068,8 @@ release log entry (§7) from that release says the scale in words:
 **The calling service's issuer (0.1.19; planned; approved by the owner
 2026-10-12).** `calls_url` is optional, and the release build
 refuses it unless `features` lists `calls` and it is an `https` URL of
-its own channel's host name alone (VAULT-MESSAGING §11.10.8). (0.1.41)
-`calls_stun` is optional too, and refused unless `calls_url` is present
-and it is 1 to 4 `stun:`/`stuns:` URLs of its own channel's hosts. A staging
-release that carries it ("release C2", CALLS-PLAN §13) must also
+its own channel's host name alone (VAULT-MESSAGING §11.10.8). A staging
+release that carries `calls_url` ("release C2", CALLS-PLAN §13) must also
 contain, from the same tag (C4: the host files and the parent travel
 with the release):
 
@@ -1082,6 +1081,11 @@ with the release):
   can connect across networks through VettID's relay server, which
   cannot hear them; unanswered calls end by themselves; calls can be
   turned off per connection.
+
+(0.1.41) `calls_stun` is optional too: the build refuses it unless
+`calls_url` is present and it is exactly the channel's pinned list of 1
+to 4 `stun:`/`stuns:` URLs (VAULT-MESSAGING §11.10.8; staging's is
+`["stun:turn.staging.vettid.org:3478"]`).
 
 Before its hosts start, the staging host stack is deployed with the
 issuer's name in the DNS Firewall (§8.4), and the calling service

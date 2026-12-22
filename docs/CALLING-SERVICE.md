@@ -7,7 +7,7 @@ owner: Al Liebl (Mesmer)
 component: calling-service (optional, media plane only): a STUN/TURN server and a credential issuer
 related:
   - CALLS-PLAN.md (0.1.3) §3, §5, §7, §9 D1–D11, §12, §13 (phase C2; D12–D26, decided 2026-10-12)
-  - VAULT-MESSAGING.md (0.28.0) §10.10 calls, §11.10.8 `calls_url`
+  - VAULT-MESSAGING.md (0.100.24) §10.10 calls, §11.10.8 `calls_url`, `calls_stun`
   - PUSH-GATEWAY.md (0.4.4) §5.1 (the attestation check this service reuses), §10 (the deployment it is modelled on)
   - RELAY-PROTOCOL.md (0.7.1) §4.1 signed requests, §7.1 error bodies
   - VAULT-RELEASES.md (0.1.19) §5.2, §8.4 egress
@@ -135,9 +135,10 @@ changelog:
   - 0.3.5 (2026-12-22): erratum with VAULT-MESSAGING 0.100.24 (card GC
     #32413; the owner's choice a+c, GC #32438; from the C2 exit test).
     §5.4: a vault's own limit is 15 requests an hour and 120 a day (was
-    4 and 24, which left about 12 calls an hour with the relay); after a
-    lock, before the issuer has answered, a vault gives its devices the
-    release constant `calls_stun`. The issuer does not change
+    4 and 24, which left about 12 calls an hour with the relay); after an
+    unlock, until an accepted answer has listed STUN URLs, a vault gives
+    its devices the release constant `calls_stun`. The issuer does not
+    change
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -378,12 +379,13 @@ in short:
   empty, and then at most 2 s. The pool is never written to the vault's
   state.
 - The vault's own limit is (0.3.5) 15 requests an hour and 120 a day
-  (4 and 24 before): about 45 calls placed or answered an hour, at
-  about 3 credentials a request. It is part of the measured release,
+  (4 and 24 before): about 45 calls placed or answered an hour, and
+  about 360 a day, at about 3 credentials a request. It is part of the measured release,
   which is what the attestation proves.
 - If the issuer cannot be reached the vault gives its devices the STUN
-  URL it last learned and no TURN entry; (0.3.5) after a lock, before
-  any answer, the STUN URLs of the release constant `calls_stun`
+  URL it last learned and no TURN entry; (0.3.5) after an unlock, until
+  an accepted answer has listed STUN URLs, those of the release constant
+  `calls_stun`
   (`stun:turn.staging.vettid.org:3478` on staging). Direct calls still
   connect.
 
