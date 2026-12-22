@@ -1,8 +1,8 @@
 ---
 title: CALLS-PLAN
 status: approved by the owner 2026-10-11 (D1–D11 as recommended; D1 with the owner's position of §3.1) and 2026-10-12 (§13, D12–D26 as recommended; D23 as (c))
-version: 0.1.21
-date: 2026-12-19
+version: 0.1.22
+date: 2026-12-22
 owner: Al Liebl (Mesmer)
 related:
   - STAGING-DEVELOPMENT-PLAN.md (0.1.2) §2 rules, §2.4 promotion, §5 phase 2
@@ -219,6 +219,12 @@ changelog:
     rings, Decline or CallKit's End sends a decline, and with the app in
     the background at the Accept it ends on this phone as missed
     (unanswered), nothing sent. No decision changes
+  - 0.1.22 (2026-12-22): §13.9, the C2 exit test's first results (steps
+    2, 3, 7, 11 and 12; GC #32367, #32410) and what they found: the
+    vault's TURN pool runs dry after about 16 placed calls an hour
+    (GC #32413), STUN is lost at a lock with the issuer unreachable, and
+    three app findings (GC #32414). §13.8: step 12 settled whether
+    coturn cuts a call at its credential's expiry. No decision changes
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -1394,8 +1400,7 @@ Found while writing this, by reading vettid-vault `origin/main`
 ### 13.8 Not settled
 
 - Everything in CALLING-SERVICE 0.2.0 §13: the enclave's handshake with
-  the issuer's front; whether coturn cuts a call when its credential
-  expires; whether the pinned coturn takes several secrets and a change
+  the issuer's front; whether the pinned coturn takes several secrets and a change
   without a restart, and its exact option names; relay on both sides
   through one server; IPv6 on the test networks; the cost of an
   attestation per request at production scale.
@@ -1410,6 +1415,43 @@ Found while writing this, by reading vettid-vault `origin/main`
   implementations must reproduce them.
 - F-Droid's acceptance of the media library (§10 risk 1) is still open
   and is not a C2 item.
+
+### 13.9 C2 exit test results (0.1.22)
+
+Run 2026-12-21 (step 12) and 2026-12-22 (the rest) on staging release
+r38. **Phones:** Pixel 10 Pro (GrapheneOS, mobile data; "Calls Ten") and
+Pixel 7 (stock, Wi-Fi; "Calls Seven") on the call-test build of master
+0f1be6c, later a7673bf (vettid-android#524, which shows the ICE servers
+a call got); the Pixel 10 Pro Fold (Wi-Fi; "Calls Fold") on a normal
+staging build of 0f1be6c. Times are UTC.
+
+| # | Result | Notes |
+|---|---|---|
+| 2 | **Pass** | Decline: "Declined", no missed call. Busy: a Fold call during a 10 Pro ↔ 7 call got busy; the 7 recorded a missed call from the Fold. No answer: a missed call |
+| 3 | **Pass** | 20 calls 7 → 10 Pro (Wi-Fi to mobile data), all rang: tap to ring median **0.961 s**, p90 1.485 s, max 1.799 s. Tap is the caller's `call STARTING`, ring the callee's new ringtone player, both on a host clock synced to UTC. Each call was answered, to keep the unanswered limit clear; none connected (the pool finding below) |
+| 7 | **Pass** | Forced relay on the 10 Pro: audio both ways; the server counted 2 allocations and 4.2 MB relayed; no address or username in the issuer, renewer or TURN server log groups |
+| 9 (limit only) | **Partly** | After 3 unanswered calls in 10 minutes the next offers did not ring and updated one merged missed-call notification, as designed. But the app's list shows each missed call as its own entry, and two later offers left no trace on the callee (GC #32414) |
+| 11 | **Pass**, with a finding | The issuer's name out of the vault host's DNS allowlist for 15:18:46–15:25:36, both vaults locked and unlocked: a normal call between two Wi-Fi subnets of one site connected direct; a relay-only call ended "cannot reach the network for calls"; messages went both ways. **Finding:** the new opening had no STUN either (`ice: none`): a lock clears the STUN URLs, and they come only from an issuer answer |
+| 12 | **Pass** (operator side) | 2026-12-21: an allocation made with a 3-minute credential (`callsctl credential -ttl 3m`) was refreshed 2 and 7 minutes after the credential expired and held 14 minutes. The server does not cut an allocation at its credential's expiry, so D14 (6 h) stands. Not shown: permission and channel refreshes with an expired credential, and media on such a call |
+
+**Not run yet:** steps 1, 4, 5, 6, 8, 9 (calls off), 10.
+
+**Found:**
+- **The TURN pool runs dry** (GC #32369, #32413). From about 14:10 to
+  15:00 no phone opened a TURN allocation, and every call that needed
+  the relay failed: 8 s gather timeout for a relay-only phone, ICE
+  failure at about 15 s otherwise, with no message saying why. The
+  issuer, the TURN server and the clocks were sound. A caller's vault
+  spends one credential per placed call, even one that never rings; it
+  refills at most 4 times an hour, 4 credentials each. About 16 placed
+  calls in an hour leave a vault with no relay until the hour rolls
+  over. One result is not explained: a call into the 10 Pro 1.5 minutes
+  after its vault was locked and unlocked (a fresh pool) also failed.
+- **The callee's end message** (GC #32414): when a relay-only caller ends
+  for want of an address, the callee shows "This call couldn't be
+  encrypted", a security message for a network failure.
+- **The Fold's calls** (normal build) rang but did not connect, within
+  the same window; not tested after the pool refilled.
 
 ## 14. Desktop calls (0.1.16, revised in 0.1.17 and 0.1.18; for the owner's approval)
 
