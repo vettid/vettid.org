@@ -21537,8 +21537,9 @@ them on.
   known the list is empty.
 - (0.100.24) **The STUN URLs** are those of the last accepted issuer
   answer since the unlock that listed any (an accepted answer with an
-  empty `stun` list leaves them as they were); while none has (the
-  first request since the unlock is still out, failed or was refused),
+  empty `stun` list leaves them as they were); while none has (for
+  example, the first request since the unlock is still out, failed or
+  was refused),
   they are the release constant `calls_stun` (§11.10.8), so a device
   still gets server-reflexive candidates. URLs once learned stay for the
   opening, also while the issuer cannot be reached. A release without
