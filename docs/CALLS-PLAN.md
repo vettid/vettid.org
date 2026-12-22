@@ -1459,7 +1459,7 @@ staging build of 0f1be6c. Times are UTC.
   VAULT-MESSAGING 0.100.24), and only
   when fewer than 2 credentials are left, for as many as fill the pool
   of 4 (usually 3). So about 13 calls in the hour after an unlock, and
-  about 12 in any later hour, leave a vault with no relay until an hour
+  about 12 in any later hour, left a vault with no relay until an hour
   after the earliest of those requests. One result is not explained: a
   call into the 10 Pro 1.5 minutes after its vault was locked and
   unlocked (a fresh pool) also failed.

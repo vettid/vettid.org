@@ -7,7 +7,7 @@ owner: Al Liebl (Mesmer)
 component: calling-service (optional, media plane only): a STUN/TURN server and a credential issuer
 related:
   - CALLS-PLAN.md (0.1.3) §3, §5, §7, §9 D1–D11, §12, §13 (phase C2; D12–D26, decided 2026-10-12)
-  - VAULT-MESSAGING.md (0.100.24) §10.10 calls, §11.10.8 `calls_url`, `calls_stun`
+  - VAULT-MESSAGING.md (0.100.25) §10.10 calls, §11.10.8 `calls_url`, `calls_stun`
   - PUSH-GATEWAY.md (0.4.4) §5.1 (the attestation check this service reuses), §10 (the deployment it is modelled on)
   - RELAY-PROTOCOL.md (0.7.1) §4.1 signed requests, §7.1 error bodies
   - VAULT-RELEASES.md (0.1.19) §5.2, §8.4 egress
@@ -140,12 +140,12 @@ changelog:
     its devices the release constant `calls_stun`. The issuer does not
     change
   - 0.3.6 (2026-12-22): erratum with VAULT-MESSAGING 0.100.25 (card GC
-    #32413). §5.4 also says a failed refill keeps the stock it holds, a
-    used-up pool or a new opening has none, and relayed calls fail then;
-    §7.3's runbook item 8 and §7.5's per-address rule (0.3.5) are named
-    in the changelog; after VAULT-RELEASES §8.4's per-zone egress proxy
-    (GC #28490), the address is that proxy's, shared by every
-    host of a zone.
+    #32413). §5.4 decides TURN (URLs and a usable credential) and STUN
+    (learned URLs, else `calls_stun`) separately, and says that relayed
+    calls fail once a vault has no TURN entry to give; §11 item 8 says
+    "until an accepted answer has listed STUN URLs"; §7.5's per-address
+    rule counts the vaults behind one address, a zone's after
+    VAULT-RELEASES §8.4's per-zone egress proxy (GC #28490).
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -389,20 +389,20 @@ in short:
   (4 and 24 before): about 45 calls placed or answered an hour, and
   about 360 a day, at about 3 credentials a request. It is part of the
   measured release, which is what the attestation proves.
-- (0.3.5) When the issuer cannot be reached, three cases differ:
-  - **a refill fails:** the vault keeps the credentials it still holds
-    and the STUN URL it last learned, and gives TURN entries until they
-    are used or age out;
-  - **the pool is used up** (no usable credential left, no refill yet):
-    the STUN URL it last learned and no TURN entry;
-  - **a new opening** (after an unlock, before any accepted answer that
-    listed STUN URLs): the STUN URLs of the release constant
-    `calls_stun` (`stun:turn.staging.vettid.org:3478` on staging), or
-    none without it, and no TURN entry.
+- (0.3.5, 0.3.6) When the issuer cannot be reached, TURN and STUN are
+  decided separately:
+  - **TURN:** a TURN entry needs TURN URLs and a usable credential. A
+    vault keeps the credentials it still holds and gives TURN entries
+    until they are used or no longer usable (2 h before their `exp`);
+    then, and in a new opening that has had no accepted answer, none.
+  - **STUN:** the URLs of the last accepted answer that listed any, kept
+    for the opening; in a new opening before such an answer, the
+    release constant `calls_stun` (`stun:turn.staging.vettid.org:3478`
+    on staging), or none without it. An accepted answer with an empty
+    `stun` list still gives TURN, and leaves STUN as it was.
 
-  Direct calls still connect in each; (0.3.6) calls that need the relay
-  fail once a vault's stock is spent, or from the start of a new
-  opening. `calls_stun` adds no egress or DNS entry: devices reach it,
+  Direct calls still connect in each case; (0.3.6) calls that need the
+  relay fail once a vault has no TURN entry to give. `calls_stun` adds no egress or DNS entry: devices reach it,
   not the vault.
 
 ### 5.5 How a vault reaches the issuer
@@ -524,7 +524,8 @@ Candidate priorities are left to the media stack.
   more are answered `429`. An attacker can therefore keep vaults from
   getting credentials while the flood lasts. What that costs members is
   the relay, not calls: vaults keep their pools and their STUN URL, and
-  (0.3.6) calls that need the relay fail once a vault's stock is spent.
+  (0.3.6) new calls that need the relay fail once a vault's stock is
+  spent; calls already relayed keep their relay.
 - **Per source address:** not in C2 (it needs a stateful rule in front
   of the issuer, about $6 a month). Required before production. (0.3.5)
   Every vault on a host reaches the issuer through that host's parent,

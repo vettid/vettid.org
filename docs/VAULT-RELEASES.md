@@ -430,7 +430,9 @@ changelog:
     `["stun:turn.staging.vettid.org:3478"]`.
   - 0.1.42: erratum, 2026-12-22 (card GC #32413). §5.2: a release whose
     issuer cannot be reached keeps the TURN credentials its vaults hold
-    and the STUN URLs they learned; TURN and STUN are separate cases.
+    until used or no longer usable, and the STUN URLs they learned;
+    TURN and STUN are separate cases. (0.1.41 also added `calls_stun` to
+    §8.4 Control 1's promotion list.)
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -1095,10 +1097,11 @@ issuer's name in the DNS Firewall (§8.4), and the calling service
 answers at that name (CALLING-SERVICE §8, §11). A release with
 `calls_url` whose issuer cannot be reached still works. (0.1.42) TURN
 and STUN are separate: its vaults keep the TURN credentials they still
-hold through the outage and give TURN entries until those are used,
-then none, as every release before C2; for STUN, a vault keeps the URLs
-it learned in the same opening, and after an unlock gives those of
-`calls_stun`, or none without it. Production's
+hold through the outage and give TURN entries until those are used or
+no longer usable (2 h before their `exp`), then none, as every release
+before C2; for STUN, a vault keeps the URLs it learned in the same
+opening, and after an unlock gives those of `calls_stun` until an
+accepted answer lists STUN URLs, or none without it. Production's
 file has no `calls_url` and production's `features` no `calls` until
 promotion (STAGING-DEVELOPMENT-PLAN §2.4); what changes then is in
 §8.4, Control 1.
