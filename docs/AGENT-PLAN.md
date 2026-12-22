@@ -5,7 +5,7 @@ version: 0.1.45
 date: 2026-12-21
 changelog:
   - 0.1.45: 2026-12-21, erratum (the owner's decisions, GC #32021,
-    #32041, #32067, #32069, #32095, #32212, #32319 and #32514; as
+    #32041, #32067, #32069, #32095, #32212, #32319, #32514 and #32582; as
     vettid/vettid-agent#173 builds it; its blind review): §4.9 Proxy.
     A hold, a daily check due or a suspension voids every proxy
     approval not yet used. It is kept by voiding every call
@@ -20,8 +20,9 @@ changelog:
     open; the minute watch closes it if the hold or due check is still
     on at its next look, and the suspended set closes it when it
     arrives (GC #32319). A whole hold and owner check inside the checks
-    themselves (at most 30 s) is accepted too (GC #32514); a whole
-    suspension and resume there is the GC #32095 case.
+    themselves (at most 30 s) is accepted too (GC #32514), and so is a
+    whole suspension and resume there, closed when the late set
+    arrives (GC #32582).
   - 0.1.44: 2026-12-21, erratum (as vettid/vettid-agent#171 built; its
     blind review): §4.9 Proxy. A run of overlapping occurrences longer
     than 64 KiB cuts the answer, on its length alone, whatever the read
@@ -2765,7 +2766,7 @@ form (the whole field's included) is over 64 KiB opens no proxy
   daily check due (the lead's answer, 2026-11-05).
 - **A hold voids approvals not yet used** (0.1.45; the owner's
   decisions, GC #32021, #32041, #32067, #32069, #32095, #32212,
-  #32319 and #32514).
+  #32319, #32514 and #32582).
   The rule: an approval given before the vault is held or its daily
   check due, or before the agent is suspended, never opens a proxy after that change,
   even once the change has ended; the agent asks again. How the
@@ -2880,7 +2881,8 @@ form (the whole field's included) is over 64 KiB opens no proxy
     suspension and resume while the checks before opening are in
     flight, with the answer already in: the fresh list answers not
     suspended, and the late set closes the proxy when it arrives
-    (GC #32095: a whole suspension and resume the connector never saw).
+    (accepted by the owner, GC #32582, beside GC #32514; bounded the
+    same way, by the checks' time).
 - **A referred proxy opens at once** (the lead's answer, 2026-11-05).
   When the approval arrives the connector opens the listener; it keeps
   only `base_url` and `expires_at` for `leash.check_status`, and the
