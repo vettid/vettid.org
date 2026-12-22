@@ -4,7 +4,7 @@ status: approved (owner, 2026-10-17)
 version: 0.1.98
 date: 2026-12-22
 changelog:
-  - 0.1.98: erratum, 2026-12-22 (owner decisions a, Ground Control #32213 and #32226, from al-vmini's questions for phase P-1, card #974; the blind reviews of vettid/vettid.org#809). §6.9: **the push snapshot**, for the notification service extension, which runs in its own process and cannot ask the vault anything. Two files in the app group, both under the state files' key (moved to the app's keychain access group, shared with the extension), excluded from backup, never leaving the phone. **The keys part** is a copy of the transport state the extension needs to collect and open a wake's items; it lasts as the transport state file does (a wipe, Off, an unlink, a transfer away, an account change), so a held or locked iPhone still shows security alarms, the daily check's counts and the lock notice, without names, as Android does (#32226). **The open part** holds an open marker bound to the current `unlock_id` with an expiry at the owner check's deadline, the Show in notifications setting, and, only when that setting shows names, the names the Content rules show; it exists only while the vault is open, the one exception to "vault content is in memory only" (#32213). The app erases the open part first at a lock, a hold, a wipe, Off, a close, an unlink, a transfer away and an account change, and at launch when the vault is not open; the extension erases it on a `vault.locking` or `vault.held` for the current `unlock_id`, after removing the named notifications, and reads it again before posting. The residual (a lock the phone never hears of) is stated. §6.1's state files row, §6.7 (where it departs from PUSH-GATEWAY §11.2 steps 1 and 5) and the Backups paragraph point to it. The lead's choices beyond the decisions: names only when the setting shows them, the open marker, its `unlock_id` and its expiry. No new text.
+  - 0.1.98: erratum, 2026-12-22 (owner decisions a, Ground Control #32213 and #32226, from al-vmini's questions for phase P-1, card #974; the blind reviews of vettid/vettid.org#809, rounds 1 and 2; PUSH-GATEWAY 0.5.6). §6.9: **the push snapshot**, for the notification service extension, which runs in its own process and cannot ask the vault anything. Two files in the app group, under the state files' key (moved to the app's keychain access group, shared with the extension), excluded from backup, never leaving the phone. **The keys part** holds what the extension needs to collect a wake's items and open them (the session keyring, the relay URL, the vault's relay key, a copy of the mailbox's relay key wrapped under a Secure Enclave key of its own, and the Show in notifications setting); it lasts until a wipe, Off, an unlink, a transfer away or an account change, so a held or locked iPhone still shows security alarms, the daily check's counts and the lock notice, without names, as Android does (#32226). **The open part** holds an open marker (the current `unlock_id`, an expiry at the owner check's deadline) and, only when the setting shows names and the app lock is not covering the app, the names the Content rules show; it exists only while the vault is open, the one exception to "vault content is in memory only" (#32213). Only the vault's opening creates it; the app erases it first, then removes the named notifications, at a lock, a hold, a wipe, Off, a close, an unlink, a transfer away, an account change and at launch, and drops the names when the app goes to the background with the app lock on. The extension erases it on a `vault.locking` for its `unlock_id` or a `vault.held` whose `deadline` is not before its expiry, and whenever it finds it expired or unreadable; it removes only notifications that carry names, never the held or locked notices; it reads the open part again before posting. The residual (a lock the phone never hears of) is stated. §6.1's rows, §6.7 (two departures from PUSH-GATEWAY §11.2) and the rule and Backups paragraphs point to it. The lead's choices beyond the decisions: names only when the setting shows them; the open marker, its `unlock_id`, its expiry and the held binding; erasing at a close, an unlink, a transfer away, an account change and at launch; the app lock cover (as ANDROID-PLAN §4); the separate Secure Enclave key for the mailbox key's copy. No new text.
   - 0.1.97: erratum, 2026-12-10, **for the owner's approval of the text** (owner-approved card GC #25724; ANDROID-PLAN 0.1.153). §4.22: (1) **Get the update** (`release_log_update_app_link`) under `release_log_update_app` opens TestFlight (`itms-beta://`), where Staging and Release are installed from today (ID13); Release switches to its App Store page only by an owner-approved erratum once VettID is released on the App Store. When TestFlight cannot be opened, a notice says so (`ios_release_log_update_app_open_failed`, "Couldn't open TestFlight. If it's installed, open it yourself; if not, install it from the App Store."). (2) A refusal after the last line while no line "Failed" and one or more read "Not checked" shows ANDROID-PLAN 0.1.153's "The checks that ran passed, but this phone refused the release: <reason>" (`settings_attestation_refused_unchecked_body`), with the same reasons, in place of the bare reason the iPhone shows today; §4.17 points to it. Three new texts: two the same as Android's, and the open-failed notice in the iPhone's own words.
   - 0.1.96: erratum, 2026-12-09 (owner decision a, Ground Control #24815; the blind reviews of vettid/vettid-ios#396, rounds 9 and 10, and of vettid/vettid.org#734). §4.12, one banner per request: **a time-critical request that got neither banner is owed its in-app banner.** 0.1.94 chose once, at the entry or the wait, with no queue, so a request whose in-app banner could not show (the Approvals list, a request screen, a full-screen flow, a sheet or call screen, the scene not active, held, due or app-locked) and whose notification delivered no banner (notifications not allowed, banner style None, none posted, a batch's list-only update, a posting replaced before its handoff) was on the indicator and the list only, against the owner's no-silent-failure rule. Owed is decided by outcome: the request gets its in-app banner the next time it can show, while open, the soonest to expire first. It stops being owed when a banner of either kind is delivered, when it leaves the open list, or when its own request screen has been in front, unobscured (owner decision a: a request the member opened and left undecided gets no banner afterwards). A passed check's replay is waited for. The app lock, a hold and the background keep what is owed; a vault lock, an account change, a wipe and the process's end clear it. The 2 s wait's "no in-app banner when the entry comes", "no queue" and the replay's "no in-app banner" are qualified. Tests added. ID19 points to it. ANDROID-PLAN is unchanged. No new text.
   - 0.1.95: erratum, 2026-12-08 (owner decision a, Ground Control #23992; the lead's ruling #24064; codex-test's review #24027 of 0.1.94; the blind trio's fixes on vettid/vettid.org#730). §4.12, one banner per request. (1) **A batch's later ask:** 0.1.94 said it gets no in-app banner, against its own "batches unchanged" and the shipped app (vettid/vettid-ios#389). A time-critical later ask gets an in-app banner of its own, once per ask, judged by its own `ref` whatever the batch's earlier choice was; its **View** opens that ask, Its notification, when it updates one still posted, stays the list-only update in place of §6.7, no system banner and no sound, and then its banner replaces one already showing, the batch's own or another request's; when none is posted, the later ask goes through the choice as a new request does, so it never gets both banners (owner decision a). For a later ask, "its entry kept" is the ask kept into its batch's entry. §6.7 "In front", ID19 and I2.6 say the update has no sound. (2) **A choice made when a notification's 2 s wait runs out with no entry** is kept by `ref`, so an entry arriving later gets no in-app banner. With no entry it is kept for the process's life, at most 256 such choices, the oldest dropped first; the app has no `exp` before the entry, and a stale choice can only stop a second banner for its own `ref`. A choice dropped at the cap, or from phase P lost with the process, can let one request get both banners: an accepted residual. A wait that ends in `[]` records no choice. (3) **The device test's** "View stays tappable" is for a single request with no other notification arriving during its banner, including the longer VoiceOver and Switch Control time; the two-request residual, the batch's later ask, the cap, the `[]` wait and the marked replay against an unmarked repeat have their own tests. ANDROID-PLAN is unchanged. No new text.
@@ -3050,17 +3050,19 @@ leaving the screen.
 APNs is not set up (no Apple credentials; PUSH-GATEWAY §14.1 item 2).
 Until phase P the app never calls `registerForRemoteNotifications`,
 never sends `push.register`, and Settings → Notifications says so (§4,
-§14). Phase P implements PUSH-GATEWAY §11.2 as written: Apple push or
+§14). Phase P implements PUSH-GATEWAY §11.2, with the two departures
+below: Apple push or
 Off; the notification service extension collecting **without acking**
 from a keychain access group shared with the app; the content rules
 of `core/notify/…/NotificationContent.kt`; removal of named
 notifications on `vault.locking` and `vault.held`; the filtering
-entitlement when Apple grants it. (0.1.98) Two departures from §11.2:
-the extension reads its keys and names from the push snapshot in the
-app group (§6.9), under the state files' key from the shared keychain
-access group, not keys kept in the keychain itself (step 1); and
-besides its HMACs it erases the snapshot's open part on a current
-`vault.locking` or `vault.held` (step 5's "Nothing else is written").
+entitlement when Apple grants it. (0.1.98; PUSH-GATEWAY 0.5.6) The two
+departures: the extension reads its keys, the setting and the names
+from the push snapshot in the app group (§6.9), under the state files'
+key and a Secure Enclave key from the shared keychain access group,
+not from keys kept in the keychain itself (step 1); and besides its
+HMACs it erases the snapshot's open part (§6.9's table; step 5's
+"Nothing else is written").
 
 **Local notifications for feed items before phase P** (owner decision
 of 2026-11-02, option a; built in vettid-ios #197). The app posts a
@@ -3185,7 +3187,9 @@ is tappable, after "Open link to <host>?", handed to the system.
 ### 6.9 What the phone keeps (0.1.44)
 
 **The rule: vault content is in memory only** (one exception from
-phase P: the names in the push snapshot's open part, below, 0.1.98).
+phase P: the names in the push snapshot's open part, below, 0.1.98,
+which outlive the process until the next launch or the extension's next
+run, but never an open vault).
 Items and their values,
 messages, photos, connections, the feed, History and the profile are
 read from the vault when it is open and held in the app's memory. They
@@ -3219,8 +3223,8 @@ Secure Enclave key only gates the prompt (0.1.46).
 | App lock | Secure Enclave key (.biometryCurrentSet or .devicePasscode), its "made" record in the keychain WhenUnlockedThisDeviceOnly, encrypted settings file | Hardware; protects no data at rest | Turned off; wipe | None |
 | A file handed to the system: History export (vettid-ios #241, in review), vote proof (0.1.66) | A directory of its own in tmp/ (`vettid-history-export-…`, `vettid-proof-…`) | `NSFileProtectionComplete` on the directory and the file | When the member answers (a save, a cancel, a swipe down), on a failure, when the screen leaves, when the §4.4 (1) cover closes the picker, at launch and when the screen opens again. Not at the app lock and not when the app goes to the background: the picker stays up and the file with it, unreadable while the iPhone is locked. To be built (a vettid-ios follow-up): removal when the app goes to the background | Excluded (tmp/ is never backed up by the system) |
 | A copied secret item value | `UIPasteboard`, `.localOnly`, `.expirationDate` 60 s | Local to the phone, not shared with other devices | After 60 seconds, at the vault lock (only if still the app's item) | None |
-| (0.1.98, phase P) Push snapshot, keys part: a copy of only what the notification service extension needs to collect and open a wake's items (§6.7): the session keys, the relay token and the mailbox address. Not the sealed credential blob, the one-time keys' private parts beyond those needed to open, or the outbox. The other keychain items of §6.1 stay the app's own | An encrypted file in the app group container, `NSFileProtectionCompleteUntilFirstUserAuthentication`; written by the app, read by the extension | The state files' key, shared with the extension through the app's keychain access group (AfterFirstUnlockThisDeviceOnly, not synchronizable) | A wipe, Off, this device unlinked or transferred away, an account change. Rewritten whenever the transport state it copies changes (a session, a relay token or address, a key rotation, a one-time key used) | Excluded |
-| (0.1.98, phase P) Push snapshot, open part: an open marker (the current `unlock_id`, an expiry at the owner check's deadline), the Show in notifications setting, and, only when that setting is Names or Names and message text, the names the Content rules show (connections' first and last names and display names, devices' names). No photos, message text, items or other vault content | A second encrypted file beside it, the same protection class | The same key | The vault lock, a hold, a wipe, Off, a close, this device unlinked or transferred away, an account change: the app erases it first, then removes the named notifications. At launch, when the vault is not open. By the extension, on a `vault.locking` or `vault.held` whose `unlock_id` is the marker's, after it removes the named notifications. The names alone when the setting becomes Nothing. Written when the vault opens and whenever the connections, the devices or the setting change (a narrower setting rewritten before the app goes on). While the app lock covers the app (ANDROID-PLAN §4, "Under the app lock's cover") the open part holds no names: the app erases them when the cover comes on and writes them back when it lifts | Excluded |
+| (0.1.98, phase P) Push snapshot, keys part: only what the notification service extension needs to collect a wake's items and open them (§6.7): the session keyring, the relay URL and the vault's relay key; a copy of this device's mailbox relay key seed, wrapped (AES-GCM) under a Secure Enclave key-agreement key of its own (not the seed-wrap key of §6.1), so that the extension can sign the owner-signed collect (RELAY-PROTOCOL §6.3), which it uses for nothing else (it never acks, deletes or rotates); and the Show in notifications setting. Not the identity or KEM seeds, the sealed credential blob, the one-time keys or the outbox; the other keychain items of §6.1 stay the app's own | An encrypted file in the app group container, `NSFileProtectionCompleteUntilFirstUserAuthentication`; written by the app, read by the extension. Its Secure Enclave key is in the shared access group (`.privateKeyUsage`, AfterFirstUnlockThisDeviceOnly) | The state files' key, shared with the extension through the app's keychain access group (AfterFirstUnlockThisDeviceOnly, not synchronizable) | A wipe, Off, this device unlinked or transferred away, an account change (the file and its Secure Enclave key). Rewritten whenever what it copies changes (a session, the relay URL or key, a rotation of the mailbox key, the setting) | Excluded |
+| (0.1.98, phase P) Push snapshot, open part: an open marker (the current `unlock_id`, an expiry at the owner check's deadline) and, only when Show in notifications is Names or Names and message text and the app lock is not covering the app, the names the Content rules show (connections' first and last names and display names, devices' names). No photos, message text, items or other vault content | A second encrypted file beside it, the same protection class | The same key | **Created** only when the vault opens; every later write replaces it only if it is there with the same `unlock_id`, so no write lands after an erase by either process. **Rewritten** when the connections, the devices or the setting change, when an owner check passes (the new deadline), and when the app lock is passed. **Names dropped** (the marker kept) when the app goes to the background with the app lock on, and when the setting becomes Nothing. **Erased** by the app, first, then the named notifications removed: at the vault lock, a hold, a wipe, Off, a close, this device unlinked or transferred away, an account change, and at every launch (a new process starts under the app lock, §6.6; the vault's opening writes it again). **Erased** by the extension: on a `vault.locking` whose `unlock_id` is the marker's, on a `vault.held` whose `deadline` is not before the marker's expiry (an older `vault.held`, seen again since collection does not ack, is ignored), and whenever it runs and finds the part expired or unreadable; it erases first, then removes the named notifications | Excluded |
 | Notifications | The system | Content rules | Before phase P only feed items' local notifications while the app is open (§6.7), removed when the vault stops being open, when the app lock covers the app and when the app goes to the background; from phase P, when the vault stops being open | None |
 
 **Backups:** the state files carry `isExcludedFromBackup`, keychain items
@@ -3233,7 +3237,10 @@ push snapshot's open part, which holds the names notifications show
 while the vault is open (phase P, 0.1.98).
 
 **Notifications never outlive the vault being open.** Every notification
-is removed when the vault locks, is held, is wiped or closes. (Today the
+is removed when the vault locks, is held, is wiped or closes (from
+phase P, 0.1.98: every notification that carries names or message
+text; the held and locked notices the extension posts without names
+stay, as on Android). (Today the
 app posts only feed items' local notifications, while it is open (§6.7):
 they also go when the app lock covers the app and when it goes to the
 background, and any left by an ended process go at launch. It has no
@@ -3241,25 +3248,26 @@ extension yet.) A process that was killed cannot remove one, so (from
 phase P; to be built) a notification service extension's start also
 removes the delivered and pending notifications when the vault is not
 open. (0.1.98) The extension judges that from the push snapshot's
-open part: the vault is open only while that part exists and its
-expiry has not passed. Otherwise it removes the delivered and pending
-notifications and shows no names. With the keys part alone it still
-collects and shows, without names, what the vault sends while held or
-locked (security alarms, the daily check's counts, the lock notice),
-as Android does; with neither part, only the wake's fallback text
-(PUSH-GATEWAY §11.2) until Apple grants the filtering entitlement. It
-reads the open part again just before it posts, and posts nothing
-named when the part has gone. **Order between the two processes:**
-the app and the extension read, write and erase the snapshot under
-one file coordination on the app group (`NSFileCoordinator`); a write
-of the open part checks under it that the vault is still open with the
-same `unlock_id`, so no write lands after an erase, and the extension
-builds names only from the setting the open part holds, never from
-UserDefaults. **Residual:** a lock the phone never
+open part: the vault is open only while that part exists, can be read
+and its expiry has not passed. Otherwise it erases the part (when there
+is one), removes the notifications that carry names or message text,
+and shows no names. With the keys part alone it still collects and
+shows, without names and by the setting the keys part holds, what the
+vault sends while held or locked (security alarms, the daily check's
+counts, the lock notice), as Android does, and never removes those;
+with neither part, only the wake's fallback text (PUSH-GATEWAY §11.2)
+until Apple grants the filtering entitlement. It reads the open part
+again just before it posts, and posts nothing named when the part has
+gone. **Order between the two processes:** the app and the extension
+read, write and erase the snapshot under one file coordination on the
+app group (`NSFileCoordinator`); the app's writes are made in the order
+of its changes, the latest winning, and the creation rule in the
+table above keeps an earlier write from bringing back a part that
+either process erased. **Residual:** a lock or hold the phone never
 hears of (no wake delivered, notifications not allowed, the app not
-run) leaves the open part, encrypted, until its expiry, the next wake
-the extension handles or the app's next launch, whichever comes
-first: erasure then happens at the next chance, not at once.
+run) leaves the open part, encrypted, on disk until the extension or
+the app next runs: an expired part stops being used at its expiry, but
+it is deleted only when one of them runs.
 
 ## 7. Test vectors
 

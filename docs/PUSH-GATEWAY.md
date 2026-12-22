@@ -1,6 +1,6 @@
 # VettID Push Gateway Protocol
 
-**Version:** 0.5.5
+**Version:** 0.5.6
 **Status:** Approved by the owner (N2; the owner asked on 2026-10-10: "we can
 start to design the push service for google play and apple ios", reviewed
 the design the same day, and approved 0.4.2 on 2026-10-11; each later
@@ -895,7 +895,9 @@ The extension, in its ~30 s:
 
 1. reads the device's session keys and relay token from the keychain
    access group shared with the app
-   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`);
+   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); (0.5.6) as
+   built, from the push snapshot that IOS-PLAN §6.9 (0.1.98) defines, in
+   the app group under keys from that access group;
 2. collects from the relay **without acking** (Relay §6.3; the messages
    reappear after their lease, `visibility_timeout_seconds`, 60 s, and
    the app collects, persists and acks them when opened), and decrypts
@@ -915,7 +917,8 @@ The extension, in its ~30 s:
    otherwise), and `threadIdentifier` per category;
 5. remembers what it notified as HMACs of the item ids (keyed by a device
    key, 7 days, in the app group) so a later wake does not repeat it.
-   Nothing else is written.
+   Nothing else is written, except (0.5.6) the erase of the push
+   snapshot's open part that IOS-PLAN §6.9 sets out.
 
 **What shows when the extension cannot finish**: the payload's fallback
 "New activity in VettID" (timeout, no network, phone not yet unlocked
@@ -1187,6 +1190,11 @@ again computes another digest and refuses a good signature.
 
 ## 17. Changelog
 
+- **0.5.6** — erratum (owner decisions a, GC #32213 and #32226; IOS-PLAN
+  0.1.98, vettid/vettid.org#809). §11.2 steps 1 and 5 point to IOS-PLAN
+  §6.9's push snapshot: the extension's keys and names come from it,
+  and the extension erases its open part. No rule change for the
+  gateway.
 - **0.5.5** — editorial (status as of 2026-12-22). The staging gateway
   has `apns` enabled (vettid.org#807); the header's status and §10.4's
   state note say so. No rule changes.
