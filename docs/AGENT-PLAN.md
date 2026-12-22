@@ -2846,7 +2846,7 @@ form (the whole field's included) is over 64 KiB opens no proxy
     no answer, past the elapsed-time bound or when its clock cannot be
     read, and when the call itself has ended.
   - **The limit** (accepted by the owner, GC #32041, #32067, #32095,
-    #32212 and #32514).
+    #32212, #32514 and #32582).
     Entering a hold, the vault answers every request held for approval
     `owner_check_required`, and it approves nothing during one
     (VAULT-MESSAGING §3.6.3). So the cases left are two. The first is
