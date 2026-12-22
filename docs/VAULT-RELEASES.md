@@ -1091,7 +1091,9 @@ Before its hosts start, the staging host stack is deployed with the
 issuer's name in the DNS Firewall (§8.4), and the calling service
 answers at that name (CALLING-SERVICE §8, §11). A release with
 `calls_url` whose issuer cannot be reached still works: its vaults give
-their devices no TURN server, as every release before it. Production's
+their devices no TURN server, as every release before it, and (0.1.41)
+after an unlock the STUN URLs of `calls_stun`, or none without it; a
+vault that had learned STUN URLs in the same opening keeps them. Production's
 file has no `calls_url` and production's `features` no `calls` until
 promotion (STAGING-DEVELOPMENT-PLAN §2.4); what changes then is in
 §8.4, Control 1.
@@ -2622,6 +2624,10 @@ except that the parent lists staging's name only (Control 1):
   - `enclave/releasecfg/releasecfg.go` `CallsURLs` gains a production
     entry (otherwise a production `calls_url` is refused);
   - `prod.json` gains `calls_url` and `calls` in `features`;
+  - (0.1.41) `releasecfg` `CallsSTUNs` gains production's STUN URLs and
+    `prod.json` gains `calls_stun` (VAULT-MESSAGING 0.100.24 §11.10.8):
+    without them a production vault that cannot reach the issuer after
+    an unlock gives its devices no STUN server;
   - vettid.org `lib/config.ts` gains production's `callsHost` and lifts
     the `prod` refusal in `loadCalls`. The DNS Firewall entry this
     creates is deployed before that release's hosts start (§5.2).

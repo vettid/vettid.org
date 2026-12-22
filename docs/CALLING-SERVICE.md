@@ -380,14 +380,21 @@ in short:
   state.
 - The vault's own limit is (0.3.5) 15 requests an hour and 120 a day
   (4 and 24 before): about 45 calls placed or answered an hour, and
-  about 360 a day, at about 3 credentials a request. It is part of the measured release,
-  which is what the attestation proves.
-- If the issuer cannot be reached the vault gives its devices the STUN
-  URL it last learned and no TURN entry; (0.3.5) after an unlock, until
-  an accepted answer has listed STUN URLs, those of the release constant
-  `calls_stun`
-  (`stun:turn.staging.vettid.org:3478` on staging). Direct calls still
-  connect.
+  about 360 a day, at about 3 credentials a request. It is part of the
+  measured release, which is what the attestation proves.
+- (0.3.5) When the issuer cannot be reached, three cases differ:
+  - **a refill fails:** the vault keeps the credentials it still holds
+    and the STUN URL it last learned, and gives TURN entries until they
+    are used or age out;
+  - **the pool is used up** (no usable credential left, no refill yet):
+    the STUN URL it last learned and no TURN entry;
+  - **a new opening** (after an unlock, before any accepted answer that
+    listed STUN URLs): the STUN URLs of the release constant
+    `calls_stun` (`stun:turn.staging.vettid.org:3478` on staging), or
+    none without it, and no TURN entry.
+
+  Direct calls still connect in each. `calls_stun` adds no egress or DNS
+  entry: devices reach it, not the vault.
 
 ### 5.5 How a vault reaches the issuer
 
@@ -509,7 +516,11 @@ Candidate priorities are left to the media stack.
   getting credentials while the flood lasts. What that costs members is
   the relay, not calls: vaults keep their pools and their STUN URL.
 - **Per source address:** not in C2 (it needs a stateful rule in front
-  of the issuer, about $6 a month). Required before production.
+  of the issuer, about $6 a month). Required before production. (0.3.5)
+  Every vault on a host reaches the issuer through that host's parent,
+  so one address carries all of them: size the rule at the number of
+  vaults a host runs × 15 requests an hour (each vault's own limit),
+  with room for unlocks. Ordinary `429`s from it raise no alarm.
 - **Per vault:** the issuer cannot count per vault, and that is
   intended (§5.2). The vault's own limit (§5.4) is in the measured code
   the attestation proves. What a credential can do is bounded at the
@@ -1119,7 +1130,11 @@ stacks' pull request (not in this one). Its parts:
    lowering the caps.
 8. **Changing a cap or the server's name:** the caps are in the image's
    configuration; the URLs are in the issuer's configuration, so moving
-   the server needs no vault release.
+   the server needs no vault release for what the issuer answers.
+   (0.3.5) But the release constant `calls_stun`, the STUN URL a vault
+   gives after an unlock until the issuer has answered, changes only
+   with a vault release: until one is out, a vault that cannot reach
+   the issuer after an unlock gives the old STUN URL.
 9. **Alarms:** what each means and what to do. (0.3.0) `tls_invalid`
    on the server while the renewer reports `kept` can be the two root
    sets disagreeing (§8.5): check the chain from the image.

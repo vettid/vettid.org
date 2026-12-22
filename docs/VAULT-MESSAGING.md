@@ -40,7 +40,8 @@ changelog:
     the STUN entry is the new release constant `calls_stun` (§11.10.8)
     while no accepted issuer answer since the unlock has listed STUN
     URLs (a lock forgets them, so an unreachable issuer left a new
-    opening with no server at all);
+    opening with no server at all), and an accepted answer with an empty
+    `stun` list now keeps the earlier URLs (it replaced them before);
     `call.list` gains `ice_pool` (how many usable credentials the pool
     holds and how the last request ended; no URL, username or
     credential). A credential stays retired once its call is placed or
@@ -20441,7 +20442,7 @@ new one on the other device.
 | `call.update` (C4; V↔V) | — | `{call_id, seq, role, media, sdp, exp?, device_ik, device_sig, vault_sig}` (`exp` in an offer; no `now`: the peer vault forwards with its own) |
 | `call.update` (C4; V→D) | — | `{call_id, seq, role, media, sdp, exp?, now?, device_ik, device_sig, vault_sig, peer_ik}` (`exp` and `now`, the vault's clock, in an offer) |
 | `call.end` (D→V, V↔V, V→D) | — | `{call_id, reason}`; (C2) V→D also `superseded_by?` |
-| `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?`; (0.100.24) also `ice_pool: {usable, last_fetch?, last_fetch_at?}`, an added member (`v` stays 2; a device that does not know it ignores it, §10.1), for a device's call diagnostics only (§10.10 "Servers and credentials"): `usable` (0–4) the credentials the pool would give a configuration now (one that only went out with offers nobody answered still counts); `last_fetch` how the last request to the issuer since the unlock ended: `ok` (an answer accepted under §10.10, even one with fewer credentials than asked or none), `refused` (an answer the vault discarded under §10.10's checks) or `failed` (anything else: no answer, an error answer such as `429` or `attestation_invalid`, or the 10 s bound); `last_fetch_at` when it ended, by the vault's clock (as `now`); both absent until the first request since the unlock has ended, and a request in flight leaves the previous outcome. The whole member is absent in a release without `calls_url`, and an absent `ice_pool` means unknown (an older vault omits it too); never a URL, username or credential |
+| `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?`; (0.100.24) also `ice_pool: {usable, last_fetch?, last_fetch_at?}`, an added member (`v` stays 2; a device that does not know it ignores it, §10.1), for a device's call diagnostics only (§10.10 "Servers and credentials"): `usable` (0–4) the credentials the pool would give a configuration now (one that only went out with offers nobody answered still counts; 0 while no TURN URLs are known, since no TURN entry can be given); `last_fetch` how the last request to the issuer since the unlock ended: `ok` (an answer accepted under §10.10, even one with fewer credentials than asked or none), `refused` (a success answer the vault discarded under §10.10's checks, including a body that does not parse or is too large) or `failed` (anything else: no answer, an error answer such as `429` or `attestation_invalid`, or the 10 s bound); `last_fetch_at` when it ended, by the vault's clock (as `now`); both absent until the first request since the unlock has ended, and a request in flight leaves the previous outcome. The whole member is absent in a release without `calls_url`, and an absent `ice_pool` means unknown (an older vault omits it too); never a URL, username or credential |
 | `call.permission.set` (C2; D→V) | `{connection_id, allowed}` (`allowed` boolean) | `{}`; `not_found` |
 | `call.permission.list` (C2; D→V) | `{}` | `{connections: [{connection_id, allowed, limited}]}`: only the connections for which `allowed` is false or `limited` is true |
 
@@ -21548,9 +21549,9 @@ them on.
 - **The vault's limits:** at most (0.100.24) **15 requests in an hour
   and 120 in a day** (4 and 24 before), per vault, in memory, reset at
   unlock. At about 3 credentials a request, that is about 45 calls
-  placed or answered in an hour and about 360 in a day. After a failed attempt
-  (an answer discarded under the checks above included) it waits 1, 5
-  and 15 minutes (each ±20 %), then 30 minutes between
+  placed or answered in an hour and about 360 in a day. After a failed
+  attempt (an answer discarded under the checks above included) it
+  waits 1, 5 and 15 minutes (each ±20 %), then 30 minutes between
   attempts. A failure is not audited and creates no feed item.
 - **A device** gives the credentials to its media stack and nowhere
   else: not to a log, a diagnostic, a crash report or another app.
