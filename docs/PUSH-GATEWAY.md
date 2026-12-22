@@ -734,6 +734,7 @@ with any other token or impersonation host is refused at start.
 | App ids (iOS) | `com.vettid.app.staging`, extension `com.vettid.app.staging.NotificationService` | `com.vettid.app`, extension `com.vettid.app.NotificationService` |
 | iOS App Group | `group.com.vettid.app.staging` | `group.com.vettid.app` |
 | iOS keychain access group | `<team id>.com.vettid.app.staging` | `<team id>.com.vettid.app` |
+| iOS push-only keychain access group (0.5.6; IOS-PLAN §6.9, shared with the extension; the app's own group is not) | `<team id>.com.vettid.app.staging.push` | `<team id>.com.vettid.app.push` |
 
 The APNs environment of a registration follows how the iOS build is
 signed (its `aps-environment` entitlement, §11.2): builds installed from
@@ -893,12 +894,11 @@ modes: **Apple push** (the default) and **Off**.
 **Decision (recommended): the extension.** It is the only reliable path.
 The extension, in its ~30 s:
 
-1. reads the device's session keys and relay token from the keychain
-   access group shared with the app
-   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); (0.5.6) on
-   iOS, as IOS-PLAN §6.9 (0.1.98) plans: from the push snapshot in the
-   app group, under keys from that access group, with the exact
-   contents listed there (the mailbox key's copy to sign the collect,
+1. reads what it needs to collect and open (0.5.6: as IOS-PLAN §6.9,
+   0.1.98, plans) from the push snapshot in the App Group, under keys
+   from the push-only keychain access group shared with the app
+   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), with the exact
+   contents listed there (the mailbox key's copy to sign the collect;
    not the relay token);
 2. collects from the relay **without acking** (Relay §6.3; the messages
    reappear after their lease, `visibility_timeout_seconds`, 60 s, and
@@ -1195,8 +1195,8 @@ again computes another digest and refuses a good signature.
 - **0.5.6** — erratum (owner decisions a, GC #32213 and #32226; IOS-PLAN
   0.1.98, vettid/vettid.org#809). §11.2 steps 1 and 5 point to IOS-PLAN
   §6.9's push snapshot: the extension's keys and names come from it,
-  and the extension erases its open part. No rule change for the
-  gateway.
+  and the extension erases its open part. §10.4 adds the push-only
+  keychain access group. No rule change for the gateway.
 - **0.5.5** — editorial (status as of 2026-12-22). The staging gateway
   has `apns` enabled (vettid.org#807); the header's status and §10.4's
   state note say so. No rule changes.
