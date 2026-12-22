@@ -47,9 +47,8 @@ changelog:
     records and forwards the new reason like the others; a vault from
     before it refuses it, so the apps and desktops send it only once
     every staging vault runs the first release that accepts it, with no
-    fallback (owner rule 3 supersedes "Mixed releases" here). Rule 6's
-    refused answer also ends `not_encrypted`. CALLS-PLAN 0.1.26
-    follows.
+    fallback (owner rule 3 supersedes "Mixed releases" here).
+    CALLS-PLAN 0.1.26 follows.
   - 0.100.25: erratum, 2026-12-22 (card GC #32413; the follow-ups of
     the review of vettid.org #811 and of vettid-vault's change). §10.10
     "One credential, one call": the vault remembers the credentials of
@@ -20504,9 +20503,11 @@ new one on the other device.
   reason `bad_request` (C2 kept S10's seven reasons for that reason):
   such a `call.end` is lost, the peer is not told, and the call ends by
   the peer's own rules (its 20 s or 60 s check, or the liveness rule).
-  So no app or desktop sends `not_encrypted` before every staging
-  vault runs the first vettid-vault release that accepts it; the app
-  and desktop changes are gated on that release. No `v` marks it and
+  So no app or desktop build that sends `not_encrypted` ships to
+  staging before every staging vault runs the first vettid-vault
+  release that accepts it: the vault's card (Ground Control #32595)
+  carries that gate, and the iOS and desktop cards (#32596, #32597)
+  and the Android one (#32414) wait for it. No `v` marks it and
   no device falls back to `failed` (owner rule 3, Ground Control #r58:
   no backward compatibility before production users).
 - (C2) `suites` and `offered` are arrays of 1 to 8 integers, each
@@ -22018,9 +22019,6 @@ the encoder lowers its rate by itself.
    (§10.8), then the share under it; for an answer, the connection is
    the one the call was placed to, whatever the event says. An event
    for a connection the app does not know as active is not used.
-   (0.100.26) A calling device that refuses an answer under this rule
-   ends the call `not_encrypted`; a refused offer does not ring, and
-   nothing is sent.
    **What this adds:** a call cannot be bound to another key than the
    one on the connection's details; an event that names one connection
    and carries another's key is refused; a call from a connection that
