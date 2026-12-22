@@ -220,12 +220,12 @@ changelog:
     the background at the Accept it ends on this phone as missed
     (unanswered), nothing sent. No decision changes
   - 0.1.22 (2026-12-22): §13.9, the C2 exit test's first results (steps
-    2, 3, 7, 11 and 12; GC #32367, #32410) and what they found: the
+    2, 3, 7, 9's limit, 11 and 12; GC #32367, #32410) and what they found: the
     vault's TURN pool runs dry after about 12 calls an hour
     (GC #32413), STUN is lost at a lock with the issuer unreachable, and
     three app findings (GC #32414). §13.8: step 12 showed coturn keeps
     an allocation past its credential's expiry; permissions, channels
-    and media stay open. No decision changes
+    and media remain unsettled. No decision changes
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
