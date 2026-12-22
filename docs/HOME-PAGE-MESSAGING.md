@@ -18,7 +18,7 @@ changelog:
     under the member's rules (§4.3); §4.5 restores the live lists.
     Signing worded to what it proves (§4.3). /why and "concierge"
     corrected against the live page (§4.12, §6). "No fake calls" goes
-    back to the owner (§7)
+    back to the owner (§7).
   - 0.3.0: al-billie's review of 0.2.0, the owner's go 2026-12-22.
     §4.8 keeps "voting is paused" from the live page. §4.3 names
     calls, checks the signing claim against the spec, and is titled
