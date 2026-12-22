@@ -919,9 +919,10 @@ The extension, in its ~30 s:
    otherwise), and `threadIdentifier` per category;
 5. remembers what it notified as HMACs of the item ids (keyed by a device
    key, 7 days, in the app group) so a later wake does not repeat it.
-   Nothing else is written, except (0.5.6) the raise of the push
-   snapshot's generation and the erase of its open part that IOS-PLAN
-   §6.9 sets out.
+   Nothing else is written, except (0.5.6) what IOS-PLAN §6.9 sets out
+   on iOS: HMACs of the relay `msg_id` of each `vault.held` and
+   `vault.locking` handled (in the same file), the raise of the push
+   snapshot's generation and the erase of its open part.
 
 **What shows when the extension cannot finish**: the payload's fallback
 "New activity in VettID" (timeout, no network, phone not yet unlocked
@@ -1196,8 +1197,9 @@ again computes another digest and refuses a good signature.
 - **0.5.6** — erratum (owner decisions a, GC #32213 and #32226; IOS-PLAN
   0.1.98, vettid/vettid.org#809). §11.2 steps 1 and 5 point to IOS-PLAN
   §6.9's push snapshot: the extension's keys and names come from it,
-  and the extension erases its open part. §10.4 adds the push-only
-  keychain access group. No rule change for the gateway.
+  and the extension raises its generation and erases its open part,
+  keeping `msg_id` HMACs beside its item HMACs. §10.4 adds the push-only
+  keychain access group and says the app's own group is not shared. No rule change for the gateway.
 - **0.5.5** — editorial (status as of 2026-12-22). The staging gateway
   has `apns` enabled (vettid.org#807); the header's status and §10.4's
   state note say so. No rule changes.
