@@ -1,7 +1,7 @@
 ---
 title: HOME-PAGE-MESSAGING
 status: approved (GC plan #32462)
-version: 0.3.0
+version: 0.3.1
 date: 2026-12-22
 owner: Al Liebl (Mesmer)
 related:
@@ -10,6 +10,15 @@ related:
   - vettid.org home page as live on 2026-12-22
   - vettid.org/why
 changelog:
+  - 0.3.1: Opus review of vettid.org#812. Copy brought back to what is
+    true today: Identity Credentials are in build (§4.3); the list also
+    sends VettID updates, as the privacy notice says (§4.10);
+    governance in the future tense with cost recovery (§4.6); recovery
+    needs the backup on (§4.4); an agent uses a key without seeing it,
+    under the member's rules (§4.3); §4.5 restores the live lists.
+    Signing worded to what it proves (§4.3). /why and "concierge"
+    corrected against the live page (§4.12, §6). "No fake calls" goes
+    back to the owner (§7)
   - 0.3.0: al-billie's review of 0.2.0, the owner's go 2026-12-22.
     §4.8 keeps "voting is paused" from the live page. §4.3 names
     calls, checks the signing claim against the spec, and is titled
@@ -30,7 +39,7 @@ changelog:
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
-# Home page messaging rewrite (draft)
+# Home page messaging rewrite
 
 ## 1. Summary
 
@@ -112,7 +121,9 @@ Notes:
 
 - The current H1 is the word "VettID". The brand stays in the logo and
   the page title; the headline does the work.
-- Both calls to action are the current ones, unchanged.
+- Both calls to action keep their targets. The secondary one is
+  shortened from "While you're waiting for VettID, see what you can do
+  right now — free Privacy Playbooks →".
 - The headline's claim stands as written (owner, 2026-12-22): a
   member's connections are a closed network that only the member can
   let someone into, so a fake call cannot arrive inside VettID.
@@ -145,8 +156,8 @@ Notes:
 
 Notes:
 
-- This is the only place on the page that dwells on the threat. Four
-  sentences, then the turn.
+- This is the only place on the page that dwells on the threat. One
+  short paragraph, then the turn.
 - "Privacy should not be a luxury" (current intro) is worth keeping. It
   fits best in 4.6.
 
@@ -160,23 +171,25 @@ Notes:
 > you let them in. Messages and calls come only from people you've
 > connected with: no strangers, no spoofed numbers, no fake calls.
 >
-> Want to be extra sure? Ask a connection to sign. They have to enter
-> their password to do it, so you know it's really them.
+> Want to be extra sure? Ask a connection to sign with their VettID
+> credential, the one only their password opens.
 >
 > *Private Connections, Encrypted Calls · in alpha testing*
 >
 > ### Share what's needed. Nothing more.
 >
-> Prove you're old enough without handing over your birthdate. Share
-> your location for the afternoon, then cut it off. You decide what
-> leaves your vault, who gets it, and for how long.
+> Share your location for the afternoon, then cut it off. Soon, prove
+> you're old enough without handing over your birthdate. You decide
+> what leaves your vault, who gets it, and for how long.
 >
-> *Identity Credentials, Location sharing · in alpha testing*
+> *Location sharing · in alpha testing on Android · Identity
+> Credentials · in build*
 >
 > ### Put AI to work without handing it your keys
 >
-> Your agent asks. Your vault acts. You approve on your phone. The
-> agent gets the job done and never sees the secret.
+> Your agent asks. Your vault acts, under the rules you set, and asks
+> you on your phone when your rules say so. The agent can use a stored
+> key without ever seeing it.
 >
 > *AI Agent Access · in alpha testing · built on LEASH →*
 >
@@ -191,14 +204,27 @@ Notes:
   voices. The live page already says "make secure calls".
 - The signing claim matches the spec: a member asks a connection to
   authenticate (`connection.authenticate`, VAULT-MESSAGING §10.4), and
-  the connection approves by opening their credential with their
-  password (§3.5.3). Confirm it is in the alpha apps on the day this
-  ships.
+  the connection approves with their credential, which their password
+  opens (§3.5.3). The open credential stays usable for a short window
+  (default 5 minutes) and each use extends it, so the copy says what
+  signs, not "it's really them". Confirm the feature is in the alpha
+  apps on the day this ships.
+- The agent line follows the live page ("can use a stored key without
+  seeing it"). An agent can still be given a secret to read
+  (`item.get`, §10.11, referred to an app), and grants can approve
+  automatically, so the copy does not say "never sees the secret" or
+  "you approve" for every use.
+- Age proofs are in build (/use-cases: "verified credentials and the
+  proof-without-revealing flows … are still being built"), so they
+  are "soon" and tagged so. Location sharing is Android only for now.
 - The other cards (Secure Secrets, Encrypted Backup, Bitcoin Wallet,
   Encrypted Agent Messaging, Service Connections, Democratic Voting)
   move to the page behind "See everything VettID does". See §5.
-- Status tags repeat the current page's wording. `[FOUNDER INPUT]`
-  confirm each tag is still right on the day this ships.
+- The live home page has one shared status line, not a tag per
+  feature. These tags follow /use-cases and the release state today;
+  video calls are "in testing" there, and voice calls are what the
+  Encrypted Calls tag means. `[FOUNDER INPUT]` confirm each tag on the
+  day this ships.
 
 ### 4.4 Secure. Private. Trusted.
 
@@ -207,8 +233,9 @@ Notes:
 > ### Secure
 >
 > Your keys live in a hardware-isolated vault that only you can open.
-> No seed phrases to write down and lose. If your phone goes missing,
-> you recover with your credential.
+> No seed phrases to write down and lose. If your phone goes missing
+> and your encrypted backup is on, you recover on a new phone with
+> your credential.
 >
 > ### Private
 >
@@ -227,6 +254,10 @@ Notes:
 - The Trust Model diagram and the crypto detail (Nitro Enclaves,
   attestation, ML-KEM-768 and X25519) stay on /security. The home page
   links to them.
+- Recovery follows the live page: it needs the credential backup on
+  (with it off there is no recovery at all), and the recovery itself
+  takes the PIN, the password and a 24-hour wait (VAULT-MESSAGING
+  §11.11).
 - /security should keep saying plainly what still rests on trust in
   the enclave's attestation. The home page copy above does not claim
   otherwise.
@@ -240,23 +271,32 @@ Notes:
 
 > ## What we can and can't see
 >
-> **We can see:** that encrypted messages moved, how big they were and
-> when; whether you're enrolled and whether your vault is locked; your
-> account details.
+> **We can see:** encrypted messages passing through, with their size
+> and timing but not their content; when your vault is enrolled,
+> unlocked or locked; your account details (name, email, membership,
+> sign-ins); traffic patterns and encrypted data sizes.
 >
-> **We can never see:** what your messages say, your private keys, your
-> vault keys, your PIN, your contact list, or anything in your vault in
+> **We can never see:** your messages, your private keys or seed
+> phrases, your vault keys, your PIN or credential password, the
+> contact lists stored in your vault, or anything in your vault in
 > readable form.
 
-Notes: same content as the current section, tightened.
+Notes:
+
+- Same items as the live section, in shorter sentences.
+- /security should carry the fuller list from VAULT-MESSAGING §2.2:
+  per-vault activity times and state size, whether the credential
+  backup is on, name-change requests, the kind of client, network
+  endpoints, and that VettID could correlate host and relay timing.
 
 ### 4.6 Run for its members
 
 > ## Run for its members. Not for advertisers.
 >
 > Privacy should not be a luxury, and it shouldn't be a product someone
-> sells back to you. VettID is member-governed: members vote, costs are
-> published, and there is no profit motive.
+> sells back to you. VettID will be member-governed: one member, one
+> vote on major decisions. It runs on a cost-recovery basis, with no
+> profit motive.
 >
 > *The legal entity is in formation.*
 
@@ -306,14 +346,15 @@ page. `[FOUNDER INPUT]` confirm the wording on the day this ships.
 >
 > [ Join the list ]
 >
-> We'll email you when membership opens. Nothing else.
+> We'll email you when membership opens, and send the occasional
+> VettID update.
 
 Notes:
 
-- "Nothing else" is true today: the list is only the opt-in for the
-  membership notice (SES identity verification is the opt-in). If the
-  list is ever used for playbooks or updates, this line changes first.
-  `[FOUNDER INPUT]` confirm on the day this ships.
+- The privacy notice says the list is used "to tell you when
+  membership opens and to send VettID updates", so the line says both.
+  If the owner wants "nothing else", the privacy notice changes first,
+  in the same release. `[FOUNDER INPUT]`
 
 ### 4.11 Page title and description
 
@@ -325,9 +366,8 @@ Notes:
 
 ### 4.12 /why: add the age of AI
 
-The current headline stays: "Why VettID: Prove who you are without
-giving up everything else". A new section goes directly under it,
-before the existing argument:
+The page's heading ("Why VettID") stays. A new section goes directly
+under it, before the existing argument:
 
 > ## Why now: the age of AI
 >
@@ -355,7 +395,7 @@ the site repo.
 
 | Content | Goes to |
 |---|---|
-| The seven feature cards not in §4.3 | A new features page ("See everything VettID does") |
+| The six feature cards not in §4.3 | A new features page ("See everything VettID does") |
 | Trust Model diagram and component list | /security |
 | For Businesses (Service Vaults) | Its own page, new if needed |
 | For Developers (Agent Connector), Desktop Client | Their own pages, new if needed; link from Open Source and Get the App |
@@ -372,15 +412,18 @@ Known uses on the home page:
 - Intro body: "A good concierge keeps your keys safe, watches the door,
   and acts only on your instructions."
 
-On /why: "a concierge who reports to someone else isn't a concierge,
-it's a chaperone." §4.12 puts the new section above that argument, so
-the old frame would sit right under the new one. Rewrite it in the
-same change, for example: "guidance that answers to you alone, because
-help that reports to someone else isn't help, it's surveillance."
+On /why, under "Where this goes": the card "A concierge in your
+corner.", which opens "The digital concierge from our front page,
+grown into its job" and ends "a concierge who reports to someone else
+isn't a concierge, it's a chaperone." Once the home page drops
+concierge, "from our front page" is false. Rewrite the card in the
+same change, for example "Help in your corner. … Guidance that answers
+to you alone, because help that reports to someone else isn't help,
+it's surveillance."
 
 Before shipping, search the site repo for "concierge" (pages, page
-titles, descriptions, social cards, playbooks) and the app store
-listings and README files.
+titles, descriptions, social cards, website/llms.txt, playbooks) and
+the app store listings and README files.
 
 ## 7. Decisions and what is left
 
@@ -403,8 +446,13 @@ Still to confirm before shipping:
   paused" and the Encrypted Calls tag. `[FOUNDER INPUT]`
 - That `connection.authenticate` (§4.3, "Ask a connection to sign") is
   in the alpha apps.
-- "We'll email you when membership opens. Nothing else." (§4.10)
+- The closing line of §4.10 and the privacy notice agree.
   `[FOUNDER INPUT]`
+- **"No fake calls" (§4.3), for the owner.** Decision 1 stands for the
+  headline ("a connection you've vetted"). §4.3's "no fake calls" is
+  wider: a connection's own unlocked or stolen phone can still call as
+  them. Keep it as decided, or say "no calls from strangers or spoofed
+  numbers". `[FOUNDER INPUT]`
 
 ## 8. Alternates kept for reference
 
