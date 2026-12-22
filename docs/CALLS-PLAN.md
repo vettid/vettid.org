@@ -1403,10 +1403,10 @@ Found while writing this, by reading vettid-vault `origin/main`
 - Everything in CALLING-SERVICE 0.2.0 §13: the enclave's handshake with
   the issuer's front; whether coturn keeps a call's permissions,
   channels and media past its credential's expiry (step 12 showed only
-  the allocation, §13.9); whether the pinned coturn takes several secrets and a change
-  without a restart, and its exact option names; relay on both sides
-  through one server; IPv6 on the test networks; the cost of an
-  attestation per request at production scale.
+  the allocation, §13.9); whether the pinned coturn takes several
+  secrets and a change without a restart, and its exact option names;
+  relay on both sides through one server; IPv6 on the test networks; the
+  cost of an attestation per request at production scale.
 - The share of calls that need TURN (C5), and so the real traffic cost.
 - Whether C1's last pull request and its two-phone test change anything
   written here. They are not done; the specifications are corrected
@@ -1446,13 +1446,14 @@ staging build of 0f1be6c. Times are UTC.
   failure at about 15 s otherwise, with no message saying why. The
   issuer, the TURN server and the clocks were sound. A caller's vault
   spends one credential per placed call, even one that never rings, and
-  a callee's vault spends one per answered call. A vault asks the
-  issuer at most 4 times in any hour (the one at unlock included), and
-  only when fewer than 2 credentials are left, for as many as fill the
-  pool of 4 (usually 3). So about 13 calls in the hour after an unlock,
-  and about 12 in any later hour, leave a vault with no relay until an
-  hour after the earliest of those requests. One result is not explained: a call into the 10 Pro 1.5 minutes
-  after its vault was locked and unlocked (a fresh pool) also failed.
+  a callee's vault spends one per answered call. A vault asks the issuer
+  at most 4 times in any hour (the one at unlock included), and only
+  when fewer than 2 credentials are left, for as many as fill the pool
+  of 4 (usually 3). So about 13 calls in the hour after an unlock, and
+  about 12 in any later hour, leave a vault with no relay until an hour
+  after the earliest of those requests. One result is not explained: a
+  call into the 10 Pro 1.5 minutes after its vault was locked and
+  unlocked (a fresh pool) also failed.
 - **The callee's end message** (GC #32414): when a relay-only caller ends
   for want of an address, the callee shows "This call couldn't be
   encrypted", a security message for a network failure.
