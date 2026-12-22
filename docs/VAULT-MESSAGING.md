@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.23
-date: 2026-12-20
+version: 0.100.24
+date: 2026-12-22
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,21 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.24: erratum, 2026-12-22 (card GC #32413; the owner's choice
+    a+c, GC #32438; from the C2 exit test, CALLS-PLAN 0.1.22 §13.9).
+    §10.10 "Servers and credentials": the vault's limits are 15
+    requests in an hour and 120 in a day (were 4 and 24: with a request
+    only when fewer than 2 usable credentials are left, that was about
+    13 calls after an unlock and 12 an hour, after which calls that
+    need the relay silently got none); the STUN entry falls back to the
+    new release constant `calls_stun` (§11.10.8) while no issuer answer
+    since the unlock has given STUN URLs (a lock forgets them, so an
+    unreachable issuer left a new opening with no server at all);
+    `call.list` gains `ice_pool` (how many usable credentials the pool
+    holds and how the last request ended; no URL, username or
+    credential). A credential stays retired once its call is placed or
+    answered, unchanged: a credential given back would show the TURN
+    server one username for two calls.
   - 0.100.23: erratum, 2026-12-20 (card GC #31670; from the review of
     vettid/vettid-agent#167 and of this erratum): §10.11, the connector
     reads an `item.proxy` answer strictly (`withheld: true` the cached
@@ -20425,7 +20440,7 @@ new one on the other device.
 | `call.update` (C4; V↔V) | — | `{call_id, seq, role, media, sdp, exp?, device_ik, device_sig, vault_sig}` (`exp` in an offer; no `now`: the peer vault forwards with its own) |
 | `call.update` (C4; V→D) | — | `{call_id, seq, role, media, sdp, exp?, now?, device_ik, device_sig, vault_sig, peer_ik}` (`exp` and `now`, the vault's clock, in an offer) |
 | `call.end` (D→V, V↔V, V→D) | — | `{call_id, reason}`; (C2) V→D also `superseded_by?` |
-| `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?` |
+| `call.list` (D→V) | `{limit?}` (1–200, default 50) | `{calls: [{call_id, connection_id, direction: "in" \| "out", media, state, reason?, started_at, answered_at?, ended_at?}]}`, newest first; (C2) also `v: 2`, `now`, and per call `exp`, `device_id?`; (0.100.24) also `ice_pool: {usable, last_fetch?, last_fetch_at?}` (§10.10 "Servers and credentials": `usable` the pool's usable credentials now; `last_fetch` how the vault's last request to the issuer since the unlock ended, `ok`, `failed` (no answer, an error answer or the 10 s bound) or `refused` (an answer the vault discarded under §10.10's checks), and `last_fetch_at` when, by the vault's clock; both absent before the first request, and the whole member absent in a release without `calls_url`; never a URL, username or credential) |
 | `call.permission.set` (C2; D→V) | `{connection_id, allowed}` (`allowed` boolean) | `{}`; `not_found` |
 | `call.permission.list` (C2; D→V) | `{}` | `{connections: [{connection_id, allowed, limited}]}`: only the connections for which `allowed` is false or `limited` is true |
 
@@ -21519,8 +21534,16 @@ them on.
   in flight, or start one if its limits allow, and then answers with
   what it has. With no credential the entry is left out; with no URLs
   known the list is empty.
-- **The vault's limits:** at most 4 requests in an hour and 24 in a
-  day, per vault, in memory, reset at unlock. After a failed attempt
+- (0.100.24) **The STUN URLs** are those of the last issuer answer
+  since the unlock; while there is none (the issuer has not answered
+  since the unlock, or cannot be reached), they are the release
+  constant `calls_stun` (§11.10.8), so a device still gets
+  server-reflexive candidates. A release without `calls_stun` keeps the
+  rule above: with no URLs known the list is empty.
+- **The vault's limits:** at most (0.100.24) **15 requests in an hour
+  and 120 in a day** (4 and 24 before), per vault, in memory, reset at
+  unlock. At about 3 credentials a request, that is about 45 calls
+  placed or answered in an hour. After a failed attempt
   it waits 1, 5 and 15 minutes (each ±20 %), then 30 minutes between
   attempts. A failure is not audited and creates no feed item.
 - **A device** gives the credentials to its media stack and nowhere
@@ -28300,6 +28323,14 @@ recorded in the build's measurements:
   names only its own channel's host (as for the push gateway URL);
   anything else is malformed. Production's file does not have it until
   production has a calling service;
+- (0.100.24) `calls_stun`, the STUN URLs a vault gives its devices
+  while no issuer answer since the unlock has given any (§10.10
+  "Servers and credentials"): `["stun:turn.staging.vettid.org:3478"]`
+  in staging, the URL the issuer answers with. **Optional**, and it MAY
+  be present only with `calls_url`: an array of 1 to 4 URLs, each
+  `stun:` or `stuns:` and passing §10.10's URL rules, naming only its
+  own channel's hosts; anything else is malformed. Without it, a vault
+  that has not heard from the issuer gives an empty list, as before;
 - (0.33.0, release R) `recovery_counter`: `{bucket, account, region}`
   of the attempt counter's S3 bucket (§11.14.4; VAULT-HOST-PROTOCOL
   §8.1), different for staging and production; `recovery_request_keys`:

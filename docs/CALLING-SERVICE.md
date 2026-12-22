@@ -1,8 +1,8 @@
 ---
 title: CALLING-SERVICE
 status: approved by the owner 2026-10-12 (D12–D26 of CALLS-PLAN §13.5; D23 as (c))
-version: 0.3.4
-date: 2026-12-01
+version: 0.3.5
+date: 2026-12-22
 owner: Al Liebl (Mesmer)
 component: calling-service (optional, media plane only): a STUN/TURN server and a credential issuer
 related:
@@ -132,6 +132,12 @@ changelog:
     `npm run calls:fetch` downloads them, checks each SHA-256 against its
     pin and keeps them where the synth reads them, so no staging command
     needs a calls value of its own. Nothing deployed changes
+  - 0.3.5 (2026-12-22): erratum with VAULT-MESSAGING 0.100.24 (card GC
+    #32413; the owner's choice a+c, GC #32438; from the C2 exit test).
+    §5.4: a vault's own limit is 15 requests an hour and 120 a day (was
+    4 and 24, which left about 12 calls an hour with the relay); after a
+    lock, before the issuer has answered, a vault gives its devices the
+    release constant `calls_stun`. The issuer does not change
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -371,10 +377,15 @@ in short:
   aged (D13). A call never waits for the issuer except when the pool is
   empty, and then at most 2 s. The pool is never written to the vault's
   state.
-- The vault's own limit is 4 requests an hour and 24 a day. It is part
-  of the measured release, which is what the attestation proves.
+- The vault's own limit is (0.3.5) 15 requests an hour and 120 a day
+  (4 and 24 before): about 45 calls placed or answered an hour, at
+  about 3 credentials a request. It is part of the measured release,
+  which is what the attestation proves.
 - If the issuer cannot be reached the vault gives its devices the STUN
-  URL it last learned and no TURN entry. Direct calls still connect.
+  URL it last learned and no TURN entry; (0.3.5) after a lock, before
+  any answer, the STUN URLs of the release constant `calls_stun`
+  (`stun:turn.staging.vettid.org:3478` on staging). Direct calls still
+  connect.
 
 ### 5.5 How a vault reaches the issuer
 

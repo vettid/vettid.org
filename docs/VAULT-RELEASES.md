@@ -1,8 +1,8 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.40
-date: 2026-12-17
+version: 0.1.41
+date: 2026-12-22
 owner: Al Liebl (Mesmer)
 changelog:
   - 0.1.0: V5 plan. Release pipeline, keys, infrastructure, release
@@ -422,6 +422,11 @@ changelog:
     the endpoint policy did not stop (card GC #29188).
     Production, the proxy, the route, the role Deny and the RCP are
     unchanged as deployed (planned).
+  - 0.1.41: erratum, 2026-12-22 (card GC #32413; the owner's choice
+    a+c, GC #32438). §5.2 gains the optional release constant
+    `calls_stun` (VAULT-MESSAGING 0.100.24 §11.10.8): the STUN URLs a
+    vault gives its devices until the issuer answers after an unlock;
+    staging's is `["stun:turn.staging.vettid.org:3478"]`.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.99.0) §11.10 release updates, §11.10.8 release constants, §12.5 deletion, §13.5, §13.9
@@ -974,6 +979,7 @@ whose value is recorded in `measurements.json`):
 | `features` (0.1.11) | the optional features the image registers: none in release 1 (staging: all eight from release 25, seven before) | VAULT-MESSAGING 0.26.0 §11.10.8, "Feature allowlist"; STAGING-DEVELOPMENT-PLAN D4 |
 | `relay_url` | `https://relay.vettid.org` | |
 | `calls_url` (0.1.19; planned for staging "release C2"; approved by the owner 2026-10-12) | absent (staging: `https://calls.staging.vettid.org`) | VAULT-MESSAGING 0.28.0 §11.10.8; CALLING-SERVICE 0.2.0 §5; CALLS-PLAN D4 |
+| `calls_stun` (0.1.41; the owner's choice a+c, GC #32438) | absent (staging: `["stun:turn.staging.vettid.org:3478"]`) | VAULT-MESSAGING 0.100.24 §10.10, §11.10.8; CALLING-SERVICE 0.3.5 §5.4 |
 | `recovery_counter` (0.1.28, release R) | `{bucket, account, region}` of production's counter bucket (§8.2); staging: its own bucket in the staging account | VAULT-MESSAGING 0.33.0 §11.14.4; VAULT-HOST-PROTOCOL §8.1 |
 | `recovery_request_keys` (0.1.28, release R) | one or two `{key_id, spki}` of the member API's recovery request key (§8.2) | VAULT-MESSAGING 0.33.0 §11.14.8 |
 | `recovery_wait_unit_seconds`, `recovery_quiet_seconds` (0.1.28, release R) | 86,400 and 259,200 (staging: 600 and 259,200) | VAULT-MESSAGING 0.33.0 §11.14.6, §11.14.14 |
@@ -1061,7 +1067,9 @@ release log entry (§7) from that release says the scale in words:
 **The calling service's issuer (0.1.19; planned; approved by the owner
 2026-10-12).** `calls_url` is optional, and the release build
 refuses it unless `features` lists `calls` and it is an `https` URL of
-its own channel's host name alone (VAULT-MESSAGING §11.10.8). A staging
+its own channel's host name alone (VAULT-MESSAGING §11.10.8). (0.1.41)
+`calls_stun` is optional too, and refused unless `calls_url` is present
+and it is 1 to 4 `stun:`/`stuns:` URLs of its own channel's hosts. A staging
 release that carries it ("release C2", CALLS-PLAN §13) must also
 contain, from the same tag (C4: the host files and the parent travel
 with the release):
