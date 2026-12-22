@@ -1,9 +1,10 @@
 ---
 title: IOS-PLAN
 status: approved (owner, 2026-10-17)
-version: 0.1.97
-date: 2026-12-10
+version: 0.1.98
+date: 2026-12-22
 changelog:
+  - 0.1.98: erratum, 2026-12-22 (owner decision a, Ground Control #32213, from al-vmini's question #32206 for phase P-1, card #974). §6.9: **the push snapshot.** The notification service extension runs in its own process and cannot ask the vault anything, so the app keeps an encrypted push snapshot in the app group while the vault is open: the transport state the extension needs to collect and open a wake's items, and, when Show in notifications is Names or Names and message text, a table of connection and device display names. It is encrypted under the state files' key (moved to the keychain access group shared with the extension), excluded from backup, never leaves the phone, and holds no photos, message text or other vault content. It is written when the vault opens and whenever the connections, the devices or the setting change, and erased at the vault lock, a hold, a wipe, Off, and when the setting changes to Nothing (names only). The extension erases it too when it handles a `vault.locking` or `vault.held` wake, after removing the named notifications; an extension that starts with no snapshot treats the vault as not open. This is the one exception to "vault content is in memory only": display names on disk, encrypted, only while the vault is open, as Android shows them on a locked phone. A row in §6.9's table; §6.7 points to it. No new text.
   - 0.1.97: erratum, 2026-12-10, **for the owner's approval of the text** (owner-approved card GC #25724; ANDROID-PLAN 0.1.153). §4.22: (1) **Get the update** (`release_log_update_app_link`) under `release_log_update_app` opens TestFlight (`itms-beta://`), where Staging and Release are installed from today (ID13); Release switches to its App Store page only by an owner-approved erratum once VettID is released on the App Store. When TestFlight cannot be opened, a notice says so (`ios_release_log_update_app_open_failed`, "Couldn't open TestFlight. If it's installed, open it yourself; if not, install it from the App Store."). (2) A refusal after the last line while no line "Failed" and one or more read "Not checked" shows ANDROID-PLAN 0.1.153's "The checks that ran passed, but this phone refused the release: <reason>" (`settings_attestation_refused_unchecked_body`), with the same reasons, in place of the bare reason the iPhone shows today; §4.17 points to it. Three new texts: two the same as Android's, and the open-failed notice in the iPhone's own words.
   - 0.1.96: erratum, 2026-12-09 (owner decision a, Ground Control #24815; the blind reviews of vettid/vettid-ios#396, rounds 9 and 10, and of vettid/vettid.org#734). §4.12, one banner per request: **a time-critical request that got neither banner is owed its in-app banner.** 0.1.94 chose once, at the entry or the wait, with no queue, so a request whose in-app banner could not show (the Approvals list, a request screen, a full-screen flow, a sheet or call screen, the scene not active, held, due or app-locked) and whose notification delivered no banner (notifications not allowed, banner style None, none posted, a batch's list-only update, a posting replaced before its handoff) was on the indicator and the list only, against the owner's no-silent-failure rule. Owed is decided by outcome: the request gets its in-app banner the next time it can show, while open, the soonest to expire first. It stops being owed when a banner of either kind is delivered, when it leaves the open list, or when its own request screen has been in front, unobscured (owner decision a: a request the member opened and left undecided gets no banner afterwards). A passed check's replay is waited for. The app lock, a hold and the background keep what is owed; a vault lock, an account change, a wipe and the process's end clear it. The 2 s wait's "no in-app banner when the entry comes", "no queue" and the replay's "no in-app banner" are qualified. Tests added. ID19 points to it. ANDROID-PLAN is unchanged. No new text.
   - 0.1.95: erratum, 2026-12-08 (owner decision a, Ground Control #23992; the lead's ruling #24064; codex-test's review #24027 of 0.1.94; the blind trio's fixes on vettid/vettid.org#730). §4.12, one banner per request. (1) **A batch's later ask:** 0.1.94 said it gets no in-app banner, against its own "batches unchanged" and the shipped app (vettid/vettid-ios#389). A time-critical later ask gets an in-app banner of its own, once per ask, judged by its own `ref` whatever the batch's earlier choice was; its **View** opens that ask, Its notification, when it updates one still posted, stays the list-only update in place of §6.7, no system banner and no sound, and then its banner replaces one already showing, the batch's own or another request's; when none is posted, the later ask goes through the choice as a new request does, so it never gets both banners (owner decision a). For a later ask, "its entry kept" is the ask kept into its batch's entry. §6.7 "In front", ID19 and I2.6 say the update has no sound. (2) **A choice made when a notification's 2 s wait runs out with no entry** is kept by `ref`, so an entry arriving later gets no in-app banner. With no entry it is kept for the process's life, at most 256 such choices, the oldest dropped first; the app has no `exp` before the entry, and a stale choice can only stop a second banner for its own `ref`. A choice dropped at the cap, or from phase P lost with the process, can let one request get both banners: an accepted residual. A wait that ends in `[]` records no choice. (3) **The device test's** "View stays tappable" is for a single request with no other notification arriving during its banner, including the longer VoiceOver and Switch Control time; the two-request residual, the batch's later ask, the cap, the `[]` wait and the marked replay against an unmarked repeat have their own tests. ANDROID-PLAN is unchanged. No new text.
@@ -3051,7 +3052,8 @@ Until phase P the app never calls `registerForRemoteNotifications`,
 never sends `push.register`, and Settings → Notifications says so (§4,
 §14). Phase P implements PUSH-GATEWAY §11.2 as written: Apple push or
 Off; the notification service extension collecting **without acking**
-from a keychain access group shared with the app; the content rules
+from a keychain access group shared with the app, reading the push
+snapshot (§6.9, 0.1.98) for its keys and names; the content rules
 of `core/notify/…/NotificationContent.kt`; removal of named
 notifications on `vault.locking` and `vault.held`; the filtering
 entitlement when Apple grants it.
@@ -3178,7 +3180,8 @@ is tappable, after "Open link to <host>?", handed to the system.
 
 ### 6.9 What the phone keeps (0.1.44)
 
-**The rule: vault content is in memory only.** Items and their values,
+**The rule: vault content is in memory only** (one exception from
+phase P: the push snapshot's display names, below, 0.1.98). Items and their values,
 messages, photos, connections, the feed, History and the profile are
 read from the vault when it is open and held in the app's memory. They
 are cleared at the vault lock, at a hold, at a wipe and when the process
@@ -3211,6 +3214,7 @@ Secure Enclave key only gates the prompt (0.1.46).
 | App lock | Secure Enclave key (.biometryCurrentSet or .devicePasscode), its "made" record in the keychain WhenUnlockedThisDeviceOnly, encrypted settings file | Hardware; protects no data at rest | Turned off; wipe | None |
 | A file handed to the system: History export (vettid-ios #241, in review), vote proof (0.1.66) | A directory of its own in tmp/ (`vettid-history-export-…`, `vettid-proof-…`) | `NSFileProtectionComplete` on the directory and the file | When the member answers (a save, a cancel, a swipe down), on a failure, when the screen leaves, when the §4.4 (1) cover closes the picker, at launch and when the screen opens again. Not at the app lock and not when the app goes to the background: the picker stays up and the file with it, unreadable while the iPhone is locked. To be built (a vettid-ios follow-up): removal when the app goes to the background | Excluded (tmp/ is never backed up by the system) |
 | A copied secret item value | `UIPasteboard`, `.localOnly`, `.expirationDate` 60 s | Local to the phone, not shared with other devices | After 60 seconds, at the vault lock (only if still the app's item) | None |
+| (0.1.98, phase P) Push snapshot: the transport state the notification service extension needs to collect and open a wake's items (§6.7), and, only when Show in notifications is Names or Names and message text, the display names of connections and devices. No photos, message text, items or other vault content | An encrypted file in the app group container, written by the app, read by the extension | The state files' key, shared with the extension through the app's keychain access group (AfterFirstUnlockThisDeviceOnly, not synchronizable) | The vault lock, a hold, a wipe and notifications Off (by the app, or by the extension when it handles a `vault.locking` or `vault.held` wake, after it removes the named notifications); the names alone when the setting becomes Nothing. Written when the vault opens and whenever the connections, the devices or the setting change | Excluded |
 | Notifications | The system | Content rules | Before phase P only feed items' local notifications while the app is open (§6.7), removed when the vault stops being open, when the app lock covers the app and when the app goes to the background; from phase P, when the vault stops being open | None |
 
 **Backups:** the state files carry `isExcludedFromBackup`, keychain items
@@ -3227,7 +3231,10 @@ background, and any left by an ended process go at launch. It has no
 extension yet.) A process that was killed cannot remove one, so (from
 phase P; to be built) a notification service extension's start also
 removes the delivered and pending notifications when the vault is not
-open.
+open. (0.1.98) The extension judges that from the push snapshot: with
+no snapshot the vault is not open, and it shows only the wake's
+fallback text (PUSH-GATEWAY §11.2) until Apple grants the filtering
+entitlement.
 
 ## 7. Test vectors
 
