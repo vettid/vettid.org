@@ -895,9 +895,11 @@ The extension, in its ~30 s:
 
 1. reads the device's session keys and relay token from the keychain
    access group shared with the app
-   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); (0.5.6) as
-   built, from the push snapshot that IOS-PLAN §6.9 (0.1.98) defines, in
-   the app group under keys from that access group;
+   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); (0.5.6) on
+   iOS, as IOS-PLAN §6.9 (0.1.98) plans: from the push snapshot in the
+   app group, under keys from that access group, with the exact
+   contents listed there (the mailbox key's copy to sign the collect,
+   not the relay token);
 2. collects from the relay **without acking** (Relay §6.3; the messages
    reappear after their lease, `visibility_timeout_seconds`, 60 s, and
    the app collects, persists and acks them when opened), and decrypts
