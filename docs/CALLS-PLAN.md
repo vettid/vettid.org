@@ -236,9 +236,8 @@ changelog:
     passes: the merged notification was the vault's one missed-call
     item with a count, as specified. The separate entries seen were the
     conversation's call history (§6.4; the app shows one row per call),
-    and the two
-    offers thought lost were recorded as unavailable but fell outside
-    the conversation's loaded page. The feed item's second line read
+    and the two offers thought lost were recorded as unavailable but
+    fell outside the conversation's loaded page. The feed item's second line read
     "N things"; vettid-android#525 makes it "N missed calls".
 classification: public (no secrets; safe for github.com/vettid)
 ---
