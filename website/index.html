@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
-<title>VettID &mdash; Secure. Private. Trusted.</title>
-<meta name="description" content="Your personal security platform. You hold your keys. Not us. Secure. Private. Trusted."/>
+<title>VettID &mdash; Your trusted foundation for the age of AI</title>
+<meta name="description" content="AI can fake a voice, a face, a message. It can&rsquo;t fake a connection you&rsquo;ve vetted. Secure, private, trusted connections with people, AI agents, and organizations, each on your terms."/>
 <link rel="canonical" href="https://vettid.org/"/>
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
 <link rel="icon" type="image/png" href="/assets/favicon.png"/>
@@ -13,14 +13,16 @@
 <meta name="theme-color" content="#0b0b12"/>
 <meta property="og:type" content="website"/>
 <meta property="og:site_name" content="VettID"/>
-<meta property="og:title" content="VettID — Secure. Private. Trusted."/>
-<meta property="og:description" content="Your personal security platform. You hold your keys. Not us. Secure. Private. Trusted."/>
+<meta property="og:title" content="VettID — Your trusted foundation for the age of AI"/>
+<meta property="og:description" content="AI can fake a voice, a face, a message. It can&rsquo;t fake a connection you&rsquo;ve vetted. Secure, private, trusted connections with people, AI agents, and organizations, each on your terms."/>
 <meta property="og:url" content="https://vettid.org/"/>
 <meta property="og:image" content="https://vettid.org/assets/og.png"/>
 <meta property="og:image:width" content="1200"/>
 <meta property="og:image:height" content="630"/>
 <meta property="og:image:alt" content="VettID tower mark. Secure. Private. Trusted. You hold your keys. Not us."/>
 <meta name="twitter:card" content="summary_large_image"/>
+<meta name="twitter:title" content="VettID — Your trusted foundation for the age of AI"/>
+<meta name="twitter:description" content="AI can fake a voice, a face, a message. It can&rsquo;t fake a connection you&rsquo;ve vetted. Secure, private, trusted connections with people, AI agents, and organizations, each on your terms."/>
 <!-- Self-hosted fonts: Plus Jakarta Sans for headlines, Inter for body -->
 <link rel="preload" href="/assets/fonts/inter-regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/plusjakartasans-bold.woff2" as="font" type="font/woff2" crossorigin>
@@ -29,43 +31,7 @@
   <link rel="stylesheet" href="/assets/site.css">
 <style>
 
-
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 12px 28px;
-    border-radius: 8px;
-    font-family: 'Inter', sans-serif;
-    font-weight: 600;
-    text-decoration: none;
-    transition: transform var(--duration-normal) var(--ease-out-expo),
-                box-shadow var(--duration-normal) var(--ease-out-expo),
-                background var(--duration-normal) var(--ease-out-expo);
-    cursor: pointer;
-    border: none;
-    font-size: 0.95rem;
-  }
-
-  .btn-outline {
-    background: transparent;
-    color: var(--accent);
-    border: 2px solid var(--accent);
-  }
-
-  .btn-outline:hover {
-    background: var(--accent);
-    color: #101018;
-    transform: translateY(-2px) scale(1.02);
-  }
-
-
-
-  .btn:active {
-    transform: translateY(0) scale(0.98);
-  }
-
-  /* Hero Section */
+  /* Hero */
   .hero {
     min-height: 100vh;
     display: flex;
@@ -102,26 +68,15 @@
     color: var(--gold);
   }
 
-
   .hero h1 {
-    font-size: 4.5rem;
-    letter-spacing: -0.03em;
+    font-size: clamp(2rem, 5vw, 3.5rem);
+    line-height: 1.12;
+    letter-spacing: -0.02em;
     font-weight: 800;
-    margin-bottom: 16px;
+    max-width: 880px;
+    margin-bottom: 20px;
     color: var(--ink-hi);
   }
-
-  .hero .tagline {
-    font-family: var(--font-mono);
-    font-size: 0.875rem;
-    color: var(--ink-mute);
-    font-weight: 500;
-    letter-spacing: 0.35em;
-    text-transform: uppercase;
-    margin-bottom: 24px;
-  }
-
-  .hero .tagline b { color: var(--gold); font-weight: 500; }
 
   .hero .subtitle {
     font-size: 1.125rem;
@@ -130,902 +85,9 @@
     margin-bottom: 40px;
   }
 
-
-
-  /* Floating geometric accents */
-
-  /* Trust Badge */
-  .trust-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    background: rgba(255,193,37,0.1);
-    border: 1px solid rgba(255,193,37,0.3);
-    border-radius: 100px;
-    padding: 8px 20px;
-    margin-bottom: 32px;
-    font-size: 0.9rem;
-    color: var(--accent);
-  }
-
-  .trust-badge svg {
-    width: 18px;
-    height: 18px;
-    color: var(--gold);
-  }
-
-  /* Security Section */
-  .security {
-    padding: 96px 24px;
-    background: var(--bg-dark);
-  }
-
-  .security h2 {
-    text-align: center;
-    font-size: 2.5rem;
-    margin-bottom: 16px;
-    color: #fff;
-  }
-
-  .security .section-subtitle {
-    text-align: center;
-    color: #c9c9d6;
-    font-size: 1.1rem;
-    max-width: 700px;
-    margin: 0 auto 60px;
-  }
-
-  .security-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 32px;
-    max-width: 800px;
-    margin: 0 auto;
-  }
-
-  .security-card {
-    background: var(--bg-card);
-    border: 1px solid var(--border-accent);
-    border-radius: 12px;
-    padding: 32px;
-    transition: transform var(--duration-slow) var(--ease-out-expo),
-                border-color var(--duration-slow) var(--ease-out-expo),
-                box-shadow var(--duration-slow) var(--ease-out-expo);
-  }
-
-  .security-card:hover {
-    border-color: #5a58b8;
-    transform: translateY(-6px);
-    box-shadow: none;
-  }
-
-  .security-icon {
-    width: 64px;
-    height: 64px;
-    margin-bottom: 20px;
-  }
-
-  .security-card h3 {
-    font-size: 1.2rem;
-    color: var(--ink-hi);
-    margin-bottom: 12px;
-  }
-
-  .security-card p {
-    color: #d9d9e8;
-    font-size: 0.95rem;
-    margin-bottom: 16px;
-  }
-
-  .security-card .tech-tag {
-    display: inline-block;
-    background: rgba(255,193,37,0.1);
-    color: var(--accent);
-    font-size: 0.75rem;
-    font-weight: 600;
-    padding: 4px 10px;
-    border-radius: 4px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-  }
-
-  /* Nitro Section */
-  .nitro {
-    padding: 96px 24px;
-    background: var(--bg-dark);
-    position: relative;
-    overflow: hidden;
-  }
-
-  .nitro::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 800px;
-    height: 800px;
-    background: radial-gradient(circle, rgba(255,193,37,0.04) 0%, transparent 70%);
-    pointer-events: none;
-  }
-
-  .nitro-content {
-    max-width: 1100px;
-    margin: 0 auto;
-    position: relative;
-    z-index: 1;
-  }
-
-  .nitro h2 {
-    text-align: center;
-    font-size: 2.5rem;
-    margin-bottom: 16px;
-    color: #fff;
-  }
-
-  .nitro .section-subtitle {
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 1.1rem;
-    max-width: 750px;
-    margin: 0 auto 50px;
-  }
-
-  .nitro-diagram {
-    background: var(--bg-card);
-    border: 1px solid var(--border-accent);
-    border-radius: 16px;
-    padding: 40px;
-    margin-bottom: 50px;
-  }
-
-  .diagram-title {
-    text-align: center;
-    font-size: 1rem;
-    color: var(--text-muted);
-    margin-bottom: 30px;
-    text-transform: uppercase;
-    letter-spacing: 2px;
-  }
-
-  .diagram-visual {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 20px;
-  }
-
-  .diagram-layer {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 16px;
-    width: 100%;
-    max-width: 600px;
-  }
-
-  .diagram-box {
-    background: var(--bg-elevated);
-    border: 2px solid var(--border-accent);
-    border-radius: 8px;
-    padding: 16px 24px;
-    text-align: center;
-    flex: 1;
-  }
-
-  .diagram-box.trusted {
-    border-color: var(--accent);
-    background: rgba(255,193,37,0.05);
-  }
-
-  .diagram-box.untrusted {
-    border-color: var(--text-subtle);
-    opacity: 0.7;
-  }
-
-  .diagram-box h4 {
-    color: var(--accent);
-    font-size: 0.9rem;
-    margin-bottom: 4px;
-  }
-
-  .diagram-box.untrusted h4 {
-    color: var(--text-muted);
-  }
-
-  .diagram-box p {
-    color: var(--text-muted);
-    font-size: 0.8rem;
-    margin: 0;
-  }
-
-  .diagram-divider {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    max-width: 600px;
-    color: var(--gold);
-    font-size: 0.75rem;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.15em;
-    font-family: var(--font-mono);
-  }
-
-  .diagram-divider::before,
-  .diagram-divider::after {
-    content: '';
-    flex: 1;
-    height: 2px;
-    background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  }
-
-
-  .nitro-features {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 24px;
-  }
-
-  .nitro-feature {
-    background: var(--bg-card);
-    border: 1px solid var(--border-accent);
-    border-radius: 12px;
-    padding: 24px;
-  }
-
-  .nitro-feature h4 {
-    color: var(--accent);
-    margin-bottom: 8px;
-    font-size: 1.1rem;
-  }
-
-  .nitro-feature p {
-    color: var(--text-muted);
-    font-size: 0.9rem;
-    margin: 0;
-  }
-
-  /* Zero Knowledge Section */
-  .zero-knowledge {
-    padding: 96px 24px;
-    background: var(--bg-dark);
-  }
-
-  .zero-knowledge h2 {
-    text-align: center;
-    font-size: 2.5rem;
-    margin-bottom: 16px;
-    color: var(--ink-on-light);
-  }
-
-  .zero-knowledge .section-subtitle {
-    text-align: center;
-    color: var(--ink-on-light-mute);
-    font-size: 1.1rem;
-    max-width: 700px;
-    margin: 0 auto 60px;
-  }
-
-  .zk-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 40px;
-    max-width: 1000px;
-    margin: 0 auto;
-  }
-
-  .zk-column h3 {
-    font-size: 1.3rem;
-    margin-bottom: 24px;
-    padding-bottom: 12px;
-    border-bottom: 2px solid;
-  }
-
-  .zk-column.can-see h3 {
-    color: var(--ink-on-light);
-    border-color: var(--border-light);
-  }
-
-  .zk-column.cannot-see h3 {
-    color: var(--surface-indigo);
-    border-color: var(--surface-indigo);
-  }
-
-  .zk-list {
-    list-style: none;
-  }
-
-  .zk-list li {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    margin-bottom: 16px;
-    color: var(--ink-on-light-mute);
-    font-size: 0.95rem;
-  }
-
-  .zk-list li svg {
-    flex-shrink: 0;
-    margin-top: 2px;
-  }
-
-  .zk-column.can-see .zk-list li svg {
-    color: var(--text-subtle);
-  }
-
-  .zk-column.cannot-see .zk-list li svg {
-    color: var(--accent);
-  }
-
-  /* Cooperative Section */
-  .cooperative {
-    padding: 96px 24px;
-    background: var(--bg-dark);
-    position: relative;
-    overflow: hidden;
-  }
-
-  .cooperative::before {
-    content: '';
-    position: absolute;
-    top: -12px;
-    left: 0;
-    transform: none;
-    width: auto;
-    height: 12px;
-    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='12'%3E%3Crect width='24' height='12' fill='%23212062'/%3E%3C/svg%3E") repeat-x / 48px 12px;
-    pointer-events: none;
-    right: 0;
-    animation: none;
-    bottom: auto;
-  }
-
-  .cooperative-content {
-    max-width: 800px;
-    margin: 0 auto;
-    text-align: center;
-    position: relative;
-    z-index: 1;
-  }
-
-  .cooperative h2 {
-    font-size: 2.5rem;
-    margin-bottom: 24px;
-    color: #fff;
-  }
-
-  .cooperative .highlight {
-    color: var(--accent);
-  }
-
-  .cooperative p {
-    color: #c9c9d6;
-    font-size: 1.1rem;
-    margin-bottom: 20px;
-  }
-
-  .cooperative-icon {
-    width: 120px;
-    height: 120px;
-    margin: 0 auto 32px;
-  }
-
-  /* Values Grid */
-  .values-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px;
-    max-width: 800px;
-    margin: 50px auto 0;
-  }
-
-  .value-item {
-    background: var(--surface-indigo);
-    border: 1px solid var(--border-indigo);
-    border-radius: 12px;
-    padding: 24px;
-    transition: border-color var(--duration-normal) var(--ease-out-expo);
-  }
-
-  .value-item:hover {
-    border-color: #5a58b8;
-    box-shadow: none;
-  }
-
-  .value-item h4 {
-    color: var(--accent);
-    margin-bottom: 8px;
-    font-size: 1.1rem;
-  }
-
-  .value-item p {
-    color: #d9d9e8;
-    font-size: 0.9rem;
-    margin: 0;
-  }
-
-  /* Use Cases Section */
-  .use-cases {
-    padding: 96px 24px;
-    background: var(--bg-dark);
-  }
-
-  .use-cases h2 {
-    text-align: center;
-    font-size: 2.5rem;
-    margin-bottom: 16px;
-    color: #fff;
-  }
-
-  .use-cases .section-subtitle {
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 1.1rem;
-    max-width: 650px;
-    margin: 0 auto 60px;
-  }
-
-  .use-cases-grid {
-    /* Flex instead of grid so a partial last row centers itself */
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 24px;
-    max-width: 1200px;
-    margin: 0 auto 60px;
-  }
-
-  .use-cases-grid .use-case-card {
-    flex: 0 1 368px;
-  }
-
-  .use-case-card {
-    background: var(--bg-card);
-    border: 1px solid var(--border-accent);
-    border-radius: 12px;
-    padding: 28px;
-    transition: transform var(--duration-slow) var(--ease-out-expo),
-                border-color var(--duration-slow) var(--ease-out-expo);
-  }
-
-  a.use-case-card { display: block; color: inherit; text-decoration: none; }
-  .uc-more {
-    display: inline-block; margin-top: 12px;
-    font-family: var(--font-mono, monospace); font-size: 0.72rem;
-    letter-spacing: 0.08em; text-transform: uppercase; color: var(--gold, #ffc125);
-  }
-  .use-case-card:hover {
-    border-color: var(--border-dark);
-    transform: translateY(-2px);
-    background: var(--surface-2);
-    box-shadow: none;
-  }
-
-  .use-case-icon {
-    width: 48px;
-    height: 48px;
-    margin-bottom: 16px;
-  }
-
-  .use-case-icon svg {
-    width: 100%;
-    height: 100%;
-  }
-
-  .use-case-card h3 {
-    color: var(--ink-hi);
-    font-size: 1.15rem;
-    margin-bottom: 10px;
-  }
-
-  .use-case-card p {
-    color: var(--text-muted);
-    font-size: 0.95rem;
-    line-height: 1.6;
-    margin: 0;
-  }
-
-  .service-highlight {
-    max-width: 900px;
-    margin: 0 auto;
-    background: var(--bg-card);
-    border: 1px solid rgba(255,193,37,0.3);
-    border-radius: 16px;
-    padding: 40px;
-  }
-
-  .service-highlight-content h3 {
-    color: var(--accent);
-    font-size: 1.4rem;
-    margin-bottom: 16px;
-  }
-
-  .service-highlight-content > p {
-    color: var(--text-muted);
-    font-size: 1.05rem;
-    margin-bottom: 24px;
-    line-height: 1.7;
-  }
-
-  .service-features {
-    list-style: none;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 12px;
-  }
-
-  .service-features li {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    color: var(--text);
-    font-size: 0.95rem;
-  }
-
-  .service-features li svg {
-    flex-shrink: 0;
-  }
-
-  /* Status marker: the /use-cases pattern (.uc-status), readable on every band */
-  .uc-status {
-    font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.1em;
-    text-transform: uppercase; color: inherit; opacity: 0.7; margin: 0 0 14px;
-  }
-  .section-subtitle + .uc-status { text-align: center; margin: -40px auto 48px; }
-  h2 + .uc-status { text-align: center; margin: -36px auto 48px; }
-  .signup-note a { color: inherit; text-decoration: underline; }
-
-  /* How It Works Section */
-  .how-it-works {
-    padding: 96px 24px;
-    background: var(--bg-dark);
-  }
-
-  .how-it-works h2 {
-    text-align: center;
-    font-size: 2.5rem;
-    margin-bottom: 60px;
-    color: #fff;
-  }
-
-  .steps {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 40px;
-    max-width: 1000px;
-    margin: 0 auto;
-  }
-
-  .step {
-    flex: 1;
-    min-width: 250px;
-    max-width: 300px;
-    text-align: center;
-    position: relative;
-  }
-
-  .step-number {
-    width: 60px;
-    height: 60px;
-    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-dark) 100%);
-    color: #101018;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.5rem;
-    font-weight: 800;
-    margin: 0 auto 20px;
-  }
-
-  .step h3 {
-    color: #fff;
-    margin-bottom: 12px;
-    font-size: 1.2rem;
-  }
-
-  .step p {
-    color: var(--text-muted);
-    font-size: 0.95rem;
-  }
-
-  /* LEASH Banner */
-  .leash-banner {
-    padding: 92px 24px;
-    text-align: center;
-    background: var(--band-indigo);
-    position: relative;
-    margin: 12px 0;
-  }
-
-  .leash-banner::before,
-  .leash-banner::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 12px;
-    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='12'%3E%3Crect width='24' height='12' fill='%23212062'/%3E%3C/svg%3E") repeat-x / 48px 12px;
-    pointer-events: none;
-  }
-
-  .leash-banner::before { top: -12px; }
-  .leash-banner::after { bottom: -12px; transform: scaleX(-1) scaleY(-1); }
-
-  .leash-banner-content {
-    position: relative;
-    z-index: 1;
-    max-width: 700px;
-    margin: 0 auto;
-  }
-
-  .leash-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    background: rgba(255,193,37,0.1);
-    border: 1px solid rgba(255,193,37,0.4);
-    border-radius: 100px;
-    padding: 6px 18px;
-    margin-bottom: 24px;
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: var(--accent);
-    letter-spacing: 3px;
-    text-transform: uppercase;
-  }
-
-  .leash-banner h2 {
-    font-size: 3.5rem;
-    font-weight: 800;
-    margin-bottom: 8px;
-    color: var(--ink-hi);
-    letter-spacing: 2px;
-  }
-
-  .leash-subtitle {
-    font-family: var(--font-mono);
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: var(--ink-mute);
-    margin-bottom: 20px;
-    letter-spacing: 0.08em;
-    text-transform: none;
-  }
-
-  .leash-desc {
-    color: var(--text-muted);
-    font-size: 1.05rem;
-    line-height: 1.7;
-    margin-bottom: 32px;
-  }
-
-  /* Responsive */
-  @media (max-width: 768px) {
-    .hero-mark { width: 120px; }
-    .intro-banner .intro-lead {
-    font-size: 1rem;
-    color: var(--ink-body);
-  }
-    .hero h1 { font-size: 2.75rem; }
-    .hero .tagline { font-size: 1.1rem; letter-spacing: 2px; }
-    .security h2, .nitro h2, .zero-knowledge h2, .how-it-works h2, .cooperative h2 { font-size: 2rem; }
-    .zk-grid {
-      grid-template-columns: 1fr;
-      gap: 32px;
-    }
-    .nitro-diagram {
-      padding: 24px;
-    }
-    .diagram-layer {
-      flex-direction: column;
-    }
-    .use-cases h2 { font-size: 2rem; }
-    .use-cases-grid .use-case-card {
-      flex-basis: 100%;
-    }
-    .security-grid,
-    .values-grid {
-      grid-template-columns: 1fr;
-    }
-    .service-highlight {
-      padding: 24px;
-    }
-    .service-features {
-      grid-template-columns: 1fr;
-    }
-    .intro-banner { padding: 60px 24px; }
-    .intro-banner h2 { font-size: 2.5rem; }
-    .intro-banner .highlight { font-size: 1.2rem; }
-    .intro-banner::after { width: 300px; height: 300px; }
-    .leash-banner h2 { font-size: 2.5rem; }
-    .leash-subtitle { font-size: 1rem; }
-    .leash-desc { font-size: 0.95rem; }
-  }
-
-  /* Introducing Banner */
-  .intro-banner {
-    padding: 96px 24px 84px;
-    text-align: center;
-    background: var(--ground-1);
-    position: relative;
-  }
-
-
-
-
-  .intro-banner-content {
-    position: relative;
-    z-index: 1;
-  }
-
-  .intro-banner p {
-    color: var(--accent);
-    font-size: 0.9rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 6px;
-    margin-bottom: 16px;
-    opacity: 0.9;
-  }
-
-  .intro-banner h2 {
-    font-size: 4rem;
-    font-weight: 800;
-    margin: 0;
-    line-height: 1;
-    color: var(--ink-hi);
-  }
-
-
-  .intro-banner .highlight {
-    display: block;
-    font-family: 'Plus Jakarta Sans', sans-serif;
-    font-size: 1.6rem;
-    font-weight: 600;
-    margin-top: 16px;
-    color: var(--gold);
-    letter-spacing: 1px;
-  }
-
-  .intro-banner .intro-lead {
-    color: var(--text-muted);
-    font-size: 1.15rem;
-    font-weight: 400;
-    text-transform: none;
-    letter-spacing: normal;
-    line-height: 1.7;
-    max-width: 640px;
-    margin: 28px auto 0;
-    opacity: 1;
-  }
-
-  .intro-banner .divider {
-    width: 96px;
-    height: 8px;
-    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='8'%3E%3Crect x='0' width='24' height='8' fill='%23ffc125'/%3E%3Crect x='36' width='24' height='8' fill='%23ffc125'/%3E%3Crect x='72' width='24' height='8' fill='%23ffc125'/%3E%3C/svg%3E") no-repeat;
-    margin: 28px auto 0;
-  }
-
-  /* ── Components introduced with the Night Watch design:
-     band crenellations, signup band, hero CTA, deep-dive link ── */
-
-  /* Hero evidence pill */ .trust-badge {
-    background: var(--surface-1);
-    border: 1px solid var(--border-dark);
-    border-radius: 6px;
-    color: var(--ink-mute);
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  /* Indigo bands: security + cooperative share the LEASH treatment */ .security,
-  .cooperative,
-  .signup {
-    background: var(--band-indigo);
-    position: relative;
-    margin: 12px 0;
-    overflow: visible;
-  }
-
-  .security::before,
-  .security::after,
-  .cooperative::after,
-  .signup::before,
-  .signup::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    width: auto;
-    height: 12px;
-    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='12'%3E%3Crect width='24' height='12' fill='%23212062'/%3E%3C/svg%3E") repeat-x / 48px 12px;
-    pointer-events: none;
-    animation: none;
-  }
-
-  .security::before,
-  .signup::before { top: -12px; bottom: auto; transform: none; }
-
-  .security::after,
-  .cooperative::after,
-  .signup::after { bottom: -12px; top: auto; transform: scaleX(-1) scaleY(-1); }
-
-  /* Cards on indigo bands carry the raw brand indigo */ .security-card {
-    background: var(--surface-indigo);
-    border: 1px solid var(--border-indigo);
-  }
-
-  .value-item h3 { color: var(--ink-hi); }
-
-  /* Evidence chips */ .security-card .tech-tag {
-    background: var(--gold-wash);
-    color: var(--gold);
-    font-family: var(--font-mono);
-    font-weight: 500;
-    letter-spacing: 0.1em;
-  }
-
-  /* Use-case cards: quiet gray borders,
-  lift on hover */ .use-case-card {
-    background: var(--surface-1);
-    border: 1px solid var(--border-dark);
-    border-radius: 14px;
-    transition: all var(--duration-normal) var(--ease-out-expo);
-  }
-
-  /* Featured panels: single gold left edge marks "featured" */ .service-highlight {
-    background: var(--surface-2);
-    border: 1px solid var(--border-dark);
-    border-left: 3px solid var(--gold);
-  }
-
-  /* LEASH band details */ .leash-badge {
-    background: transparent;
-    border: 1px solid var(--border-indigo);
-    border-radius: 4px;
-    color: var(--gold);
-    font-family: var(--font-mono);
-    font-weight: 500;
-    letter-spacing: 0.1em;
-  }
-
-  .leash-banner p { color: #c9c9d6; }
-
-  /* Intro eyebrow */ .intro-banner p:first-child {
-    font-family: var(--font-mono);
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    color: var(--ink-mute);
-    opacity: 1;
-  }
-
-  /* Daylight band: transparency rendered in the open */ .zero-knowledge {
-    background: var(--band-light);
-  }
-
-  .zk-column.can-see svg { color: #9a9aa4; }
-
-  .zk-column.cannot-see svg { color: var(--gold-ink-light); }
-
-  /* Trust diagram: dashed untrusted,
-  gold crenellated boundary */ .diagram-box.untrusted { border-style: dashed; border-color: var(--border-indigo); }
-
-  .diagram-divider::before,
-  .diagram-divider::after {
-    background:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='10'%3E%3Cpath d='M0 9 H12 V1 H24 V9 H48' fill='none' stroke='%23ffc125' stroke-width='2'/%3E%3C/svg%3E") repeat-x center / 48px 10px;
-    height: 10px;
-  }
-
   .hero-cta {
     display: inline-block;
-    margin-top: 26px;
+    margin-top: 6px;
     border: 1.5px solid var(--gold);
     color: var(--gold);
     font-weight: 600;
@@ -1050,25 +112,339 @@
   }
   .hero-secondary a:hover { color: var(--gold); }
 
-  .security-deep-dive {
+  /* Shared section scaffolding */
+  .moment, .outcomes, .security, .zero-knowledge, .cooperative,
+  .how-it-works, .where-we-are, .building {
+    padding: 96px 24px;
+    background: var(--bg-dark);
+  }
+
+  .moment h2, .outcomes h2, .security h2, .zero-knowledge h2, .cooperative h2,
+  .how-it-works h2, .where-we-are h2, .building h2 {
+    text-align: center;
+    font-size: 2.5rem;
+    margin-bottom: 32px;
+    color: #fff;
+  }
+
+  /* Status line under a section or card */
+  .section-note {
+    text-align: center;
+    font-style: italic;
+    color: var(--ink-mute);
+    font-size: 0.95rem;
+    margin: 40px auto 0;
+    max-width: 560px;
+  }
+
+  .section-link {
     text-align: center;
     margin-top: 40px;
   }
 
-  .security-deep-dive a { color: var(--gold); text-decoration: none; }
+  .section-link a { color: var(--gold); text-decoration: none; }
 
-  .security-deep-dive a:hover { text-decoration: underline; }
+  .section-link a:hover { text-decoration: underline; }
 
-  /* Mailing-list signup band */ .signup {
+  /* The moment */
+  .moment { background: var(--ground-1); }
+
+  .moment-content {
+    max-width: 680px;
+    margin: 0 auto;
+  }
+
+  .moment p {
+    color: var(--text-muted);
+    font-size: 1.15rem;
+    line-height: 1.7;
+    margin-bottom: 20px;
+  }
+
+  .moment p.moment-turn {
+    color: var(--gold);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-size: 1.35rem;
+    margin-top: 36px;
+  }
+
+  /* Three outcomes */
+  .outcomes-grid {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 24px;
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+
+  .outcome-card {
+    flex: 0 1 368px;
+    background: var(--surface-1);
+    border: 1px solid var(--border-dark);
+    border-radius: 14px;
+    padding: 28px;
+    transition: border-color var(--duration-normal) var(--ease-out-expo),
+                transform var(--duration-normal) var(--ease-out-expo);
+  }
+
+  .outcome-card:hover {
+    border-color: var(--border-dark);
+    transform: translateY(-2px);
+    background: var(--surface-2);
+  }
+
+  .outcome-card h3 {
+    color: var(--ink-hi);
+    font-size: 1.15rem;
+    margin-bottom: 12px;
+  }
+
+  .outcome-card p {
+    color: var(--text-muted);
+    font-size: 0.95rem;
+    line-height: 1.6;
+    margin: 0 0 14px;
+  }
+
+  .outcome-card p.outcome-status {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--gold);
+    margin: 18px 0 0;
+  }
+
+  .outcome-status a { color: inherit; text-decoration: underline; }
+
+  .outcomes-promise {
+    text-align: center;
+    color: var(--ink-body);
+    font-size: 1.1rem;
+    max-width: 680px;
+    margin: 48px auto 0;
+  }
+
+  /* Secure. Private. Trusted. (indigo band) */
+  .security,
+  .cooperative,
+  .signup {
+    background: var(--band-indigo);
+    position: relative;
+    margin: 12px 0;
+    overflow: visible;
+  }
+
+  .security::before,
+  .security::after,
+  .cooperative::before,
+  .cooperative::after,
+  .signup::before,
+  .signup::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    width: auto;
+    height: 12px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='12'%3E%3Crect width='24' height='12' fill='%23212062'/%3E%3C/svg%3E") repeat-x / 48px 12px;
+    pointer-events: none;
+    animation: none;
+  }
+
+  .security::before,
+  .cooperative::before,
+  .signup::before { top: -12px; bottom: auto; transform: none; }
+
+  .security::after,
+  .cooperative::after,
+  .signup::after { bottom: -12px; top: auto; transform: scaleX(-1) scaleY(-1); }
+
+  .security-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+    max-width: 1000px;
+    margin: 0 auto;
+  }
+
+  .security-card {
+    background: var(--surface-indigo);
+    border: 1px solid var(--border-indigo);
+    border-radius: 12px;
+    padding: 32px;
+  }
+
+  .security-card h3 {
+    font-size: 1.3rem;
+    color: var(--gold);
+    margin-bottom: 12px;
+  }
+
+  .security-card p {
+    color: #d9d9e8;
+    font-size: 0.95rem;
+    margin: 0;
+  }
+
+  .security .section-link a { color: var(--gold); }
+
+  /* What we can and can't see (daylight band) */
+  .zero-knowledge { background: var(--band-light); }
+
+  .zero-knowledge h2 { color: var(--ink-on-light); }
+
+  .zk-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 40px;
+    max-width: 1000px;
+    margin: 0 auto;
+  }
+
+  .zk-column {
+    border-top: 2px solid var(--border-light);
+    padding-top: 20px;
+  }
+
+  .zk-column.cannot-see { border-color: var(--surface-indigo); }
+
+  .zk-column p {
+    color: var(--ink-on-light-mute);
+    font-size: 1rem;
+    line-height: 1.7;
+    margin: 0;
+  }
+
+  .zk-column p strong { color: var(--ink-on-light); }
+
+  /* Run for its members */
+  .cooperative {
+    position: relative;
+  }
+
+  .cooperative-content {
+    max-width: 800px;
+    margin: 0 auto;
+    text-align: center;
+    position: relative;
+    z-index: 1;
+  }
+
+  .cooperative h2 { margin-bottom: 24px; }
+
+  .cooperative p {
+    color: #c9c9d6;
+    font-size: 1.1rem;
+    margin-bottom: 20px;
+  }
+
+  .cooperative p.cooperative-note {
+    font-style: italic;
+    color: var(--ink-mute);
+    font-size: 0.95rem;
+  }
+
+  .cooperative-icon {
+    width: 120px;
+    height: 120px;
+    margin: 0 auto 32px;
+  }
+
+  /* How it works */
+  .how-it-works h2 { margin-bottom: 48px; }
+
+  .steps {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 40px;
+    max-width: 1000px;
+    margin: 0 auto;
+  }
+
+  .step {
+    flex: 1;
+    min-width: 220px;
+    max-width: 300px;
+    text-align: center;
+  }
+
+  .step-number {
+    width: 60px;
+    height: 60px;
+    background: transparent;
+    border: 1px solid var(--border-dark);
+    color: var(--gold);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 1.5rem;
+    font-weight: 500;
+    margin: 0 auto 20px;
+  }
+
+  .step h3 {
+    color: #fff;
+    font-size: 1.2rem;
+  }
+
+  /* Where we are */
+  .where-we-are { background: var(--ground-1); }
+
+  .where-we-are-content {
+    max-width: 680px;
+    margin: 0 auto;
+    text-align: center;
+  }
+
+  .where-we-are p {
+    color: var(--text-muted);
+    font-size: 1.1rem;
+    line-height: 1.7;
+    margin-bottom: 20px;
+  }
+
+  /* Building something? */
+  .building-list {
+    list-style: none;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 0;
+  }
+
+  .building-list li {
+    background: var(--surface-1);
+    border: 1px solid var(--border-dark);
+    border-left: 3px solid var(--gold);
+    border-radius: 10px;
+    padding: 18px 22px;
+    margin-bottom: 14px;
+    color: var(--text-muted);
+    font-size: 0.98rem;
+    line-height: 1.6;
+  }
+
+  .building-list li strong { color: var(--ink-hi); }
+
+  .building-list a { color: var(--gold); text-decoration: none; }
+
+  .building-list a:hover { text-decoration: underline; }
+
+  /* Closing call to action: mailing-list signup band */
+  .signup {
     padding: 92px 24px;
     text-align: center;
   }
 
-  .signup .eyebrow { display: block; margin-bottom: 16px; color: var(--gold); }
-
   .signup h2 { font-size: clamp(2rem, 4vw, 2.5rem); font-weight: 800; margin-bottom: 12px; }
 
   .signup-lead { max-width: 560px; margin: 0 auto 30px; color: #c9c9d6; }
+
+  .signup-note a { color: inherit; text-decoration: underline; }
 
   .signup-form {
     display: flex;
@@ -1131,25 +507,13 @@
 
   .signup-status.error { color: var(--error); }
 
-  /* How-it-works: outlined step numbers,
-  mono gold numerals */ .step-number {
-    background: transparent;
-    border: 1px solid var(--border-dark);
-    color: var(--gold);
-    font-family: var(--font-mono);
-    font-weight: 500;
-  }
-
-  .service-highlight-stacked { margin-top: 32px; }
-
-  .service-features a { color: var(--accent); text-decoration: underline; }
-
-  .leash-actions {
-    display: flex;
-    gap: 12px;
-    justify-content: center;
-    flex-wrap: wrap;
-    margin-top: 12px;
+  @media (max-width: 768px) {
+    .hero-mark { width: 120px; }
+    .moment h2, .outcomes h2, .security h2, .zero-knowledge h2, .cooperative h2,
+    .how-it-works h2, .where-we-are h2, .building h2 { font-size: 2rem; }
+    .outcome-card { flex-basis: 100%; }
+    .security-grid,
+    .zk-grid { grid-template-columns: 1fr; gap: 24px; }
   }
 </style>
 </head>
@@ -1174,6 +538,7 @@
       <button type="button" class="nav-parent" aria-haspopup="true" aria-expanded="false">Technology</button>
       <div class="nav-drop">
         <a href="/use-cases">Use Cases</a>
+        <a href="/build">Build on VettID</a>
         <a href="/security">Security</a>
         <a href="/security/releases/">Vault Releases</a>
         <a href="/open-source">Open Source</a>
@@ -1211,6 +576,7 @@
   <a class="nav-menu-sub" href="/tools-we-trust">Tools We Trust</a>
   <span class="nav-menu-group">Technology</span>
   <a class="nav-menu-sub" href="/use-cases">Use Cases</a>
+  <a class="nav-menu-sub" href="/build">Build on VettID</a>
   <a class="nav-menu-sub" href="/security">Security</a>
   <a class="nav-menu-sub" href="/security/releases/">Vault Releases</a>
   <a class="nav-menu-sub" href="/open-source">Open Source</a>
@@ -1230,17 +596,6 @@
 
 <!-- Hero Section -->
 <section class="hero">
-  <!-- Abstract geometric accents -->
-
-
-  <div class="trust-badge">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-      <path d="M9 12l2 2 4-4"/>
-    </svg>
-    Built on AWS Nitro Enclaves
-  </div>
-
   <div class="hero-mark-wrap">
   <svg class="hero-mark" viewBox="0 0 264 350" role="img" aria-label="VettID rook mark" xmlns="http://www.w3.org/2000/svg">
     <defs>
@@ -1256,486 +611,84 @@
     <path fill="currentColor" mask="url(#rook-keyhole)" d="M31 112 Q31 108 35 108 L229 108 Q233 108 233 112 L257 330 Q258 344 245 344 L19 344 Q6 344 7 330 Z"/>
   </svg>
   </div>
-  <h1>VettID</h1>
-  <p class="tagline">Secure<b>.</b> Private<b>.</b> Trusted<b>.</b></p>
-  <p class="subtitle subtitle-lead">Your personal concierge &mdash; protecting your identity, your connections, and your AI agents.</p>
-  <p class="subtitle">Your identity should be portable. Your devices should be disposable. Privacy should not be a luxury.</p>
+  <h1>AI can fake a voice, a face, a message. It can&rsquo;t fake a connection you&rsquo;ve vetted.</h1>
+  <p class="subtitle">Secure, private, trusted connections with people, AI agents, and organizations, each on your terms. Your foundation for the age of AI.</p>
   <a class="hero-cta" href="#signup">Membership opens soon &mdash; join the list</a>
-  <p class="hero-secondary">While you're waiting for VettID, <a href="/playbooks/">see what you can do right now &mdash; free Privacy Playbooks &rarr;</a></p>
+  <p class="hero-secondary">Not ready yet? <a href="/playbooks/">Start with our free Privacy Playbooks &rarr;</a></p>
 </section>
 
-<!-- Introducing Banner -->
-<section class="intro-banner">
-  <div class="intro-banner-content">
-    <p>Introducing</p>
-    <h2>VettID</h2>
-    <span class="highlight">Your Personal Concierge for Digital Life</span>
-    <div class="divider"></div>
-    <p class="intro-lead">A good concierge keeps your keys safe, watches the door, and acts only on your instructions. VettID does the same for your digital life &mdash; your identity, your secrets, your connections, and your AI agents, all guarded in a vault only you control. Here's what that looks like.</p>
-  </div>
-</section>
-
-<!-- What You Can Do Section -->
-<section class="use-cases">
-  <h2>What You Can Do with VettID</h2>
-  <p class="section-subtitle">Your vault isn't just secure storage &mdash; it's a foundation for a truly private digital life.</p>
-  <p class="uc-status">Status: most of these are in alpha testing on our staging service, with test accounts only. Service Connections and Democratic Voting are still in build, and voting is paused. No production vault has been released, and membership is not open yet.</p>
-
-  <div class="use-cases-grid">
-    <a class="use-case-card" href="/use-cases#private-connections">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <circle cx="22" cy="24" r="10" stroke="#ffc125" stroke-width="2"/>
-          <circle cx="42" cy="24" r="10" stroke="#ffc125" stroke-width="2"/>
-          <path d="M12 48c0-8 6-14 14-14h12c8 0 14 6 14 14" stroke="#ffc125" stroke-width="2" fill="none"/>
-          <path d="M28 36h8" stroke="#ffc125" stroke-width="2"/>
-        </svg>
-      </div>
-      <h3>Private Connections</h3>
-      <p>Connect directly with friends and family. Send encrypted messages and make secure calls &mdash; no middleman can read your conversations.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-
-    <a class="use-case-card" href="/use-cases#service-connections">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <rect x="8" y="16" width="20" height="32" rx="3" stroke="#ffc125" stroke-width="2"/>
-          <rect x="36" y="12" width="20" height="40" rx="3" stroke="#ffc125" stroke-width="2"/>
-          <path d="M28 32h8" stroke="#ffc125" stroke-width="2" stroke-dasharray="2"/>
-          <circle cx="18" cy="40" r="3" fill="#ffc125"/>
-          <circle cx="46" cy="44" r="3" fill="#ffc125"/>
-        </svg>
-      </div>
-      <h3>Service Connections</h3>
-      <p>Connect with businesses that run VettID Service Vaults. Share only what you choose, revoke access anytime, and keep full control of your data.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-
-    <a class="use-case-card" href="/use-cases#identity-credentials">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <rect x="12" y="8" width="40" height="48" rx="4" stroke="#ffc125" stroke-width="2"/>
-          <path d="M20 20h24M20 28h24M20 36h16" stroke="#ffc125" stroke-width="2" stroke-linecap="round"/>
-          <circle cx="32" cy="48" r="6" fill="#ffc125" opacity="0.3"/>
-          <path d="M29 48l2 2 4-4" stroke="#ffc125" stroke-width="2"/>
-        </svg>
-      </div>
-      <h3>Identity Credentials</h3>
-      <p>Store verified credentials in your vault. Prove who you are without revealing more than necessary &mdash; age verification without sharing your birthdate.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-
-    <a class="use-case-card" href="/use-cases#secure-secrets">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <rect x="16" y="24" width="32" height="24" rx="4" stroke="#ffc125" stroke-width="2"/>
-          <path d="M24 24v-6a8 8 0 1116 0v6" stroke="#ffc125" stroke-width="2" fill="none"/>
-          <circle cx="32" cy="36" r="4" fill="#ffc125"/>
-          <path d="M32 40v4" stroke="#ffc125" stroke-width="2"/>
-        </svg>
-      </div>
-      <h3>Secure Secrets</h3>
-      <p>Keep passwords, API keys, and sensitive notes encrypted in your vault. Access them from your phone, protected by hardware security.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-
-    <a class="use-case-card" href="/use-cases#voting">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <rect x="8" y="20" width="48" height="32" rx="4" stroke="#ffc125" stroke-width="2"/>
-          <path d="M8 32h48" stroke="#ffc125" stroke-width="2"/>
-          <circle cx="20" cy="26" r="3" fill="#ffc125"/>
-          <circle cx="32" cy="26" r="3" fill="#ffc125" opacity="0.5"/>
-          <circle cx="44" cy="26" r="3" fill="#ffc125" opacity="0.3"/>
-          <path d="M20 44h8M36 44h8" stroke="#ffc125" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-      </div>
-      <h3>Democratic Voting</h3>
-      <p>Participate in member governance with privacy-preserving votes. Your vote counts, but no one can see how you voted.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-
-    <a class="use-case-card" href="/use-cases#encrypted-backup">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <path d="M32 8v12M20 14l6 10M44 14l-6 10" stroke="#ffc125" stroke-width="2"/>
-          <circle cx="32" cy="32" r="16" stroke="#ffc125" stroke-width="2"/>
-          <path d="M24 32h16M32 24v16" stroke="#ffc125" stroke-width="2" opacity="0.5"/>
-          <path d="M16 48l8-8M48 48l-8-8" stroke="#ffc125" stroke-width="2"/>
-        </svg>
-      </div>
-      <h3>Encrypted Backup</h3>
-      <p>Your Protean credential is backed up inside your vault, encrypted so only you can open it. Lose your phone, recover on a new one with the same credential, and nobody along the way can peek. Turn the backup off and there is no recovery at all.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-
-    <a class="use-case-card" href="/use-cases#ai-agent-access">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <!-- Brain/circuit icon representing AI agent -->
-          <circle cx="32" cy="28" r="14" stroke="#ffc125" stroke-width="2"/>
-          <path d="M24 28h4M36 28h4M28 22v4M36 22v4" stroke="#ffc125" stroke-width="2"/>
-          <circle cx="32" cy="28" r="4" fill="#ffc125" opacity="0.3"/>
-          <path d="M22 42h20" stroke="#ffc125" stroke-width="2"/>
-          <path d="M26 42v8M38 42v8" stroke="#ffc125" stroke-width="2"/>
-          <rect x="22" y="50" width="20" height="6" rx="2" stroke="#ffc125" stroke-width="2"/>
-          <path d="M32 42v-2" stroke="#ffc125" stroke-width="2" stroke-dasharray="2"/>
-        </svg>
-      </div>
-      <h3>AI Agent Access</h3>
-      <p>Give your AI agents secure access to vault secrets &mdash; API keys, tokens, and credentials &mdash; without ever exposing them. You approve every connection and control exactly what each agent can see.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-
-    <a class="use-case-card" href="/use-cases#bitcoin">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <circle cx="32" cy="28" r="16" stroke="#ffc125" stroke-width="2"/>
-          <text x="32" y="34" text-anchor="middle" fill="#ffc125" font-size="18" font-weight="bold">&#8383;</text>
-          <path d="M20 50h24" stroke="#ffc125" stroke-width="2"/>
-          <path d="M24 50v6M40 50v6" stroke="#ffc125" stroke-width="2"/>
-          <rect x="20" y="56" width="24" height="4" rx="1" stroke="#ffc125" stroke-width="1.5"/>
-        </svg>
-      </div>
-      <h3>Bitcoin Wallet</h3>
-      <p>Generate and manage Bitcoin wallets inside your hardware-isolated vault. Private keys never leave the enclave. Share your address privately with your connections and send Bitcoin directly to them.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-
-    <a class="use-case-card" href="/use-cases#agent-messaging">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <circle cx="20" cy="24" r="8" stroke="#ffc125" stroke-width="2"/>
-          <rect x="36" y="16" width="16" height="16" rx="3" stroke="#ffc125" stroke-width="2"/>
-          <path d="M28 28l8 4" stroke="#ffc125" stroke-width="2" stroke-dasharray="3"/>
-          <path d="M12 44c0-6 4-10 8-10h0" stroke="#ffc125" stroke-width="2"/>
-          <rect x="14" y="46" width="28" height="10" rx="3" stroke="#ffc125" stroke-width="2"/>
-          <path d="M20 51h16" stroke="#ffc125" stroke-width="1.5" stroke-linecap="round"/>
-          <circle cx="44" cy="24" r="4" fill="#ffc125" opacity="0.3"/>
-        </svg>
-      </div>
-      <h3>Encrypted Agent Messaging</h3>
-      <p>Talk to your AI agents over end-to-end encrypted channels of your own &mdash; no third-party chat app in the loop. Messages and approval requests appear in your feed with verified agent identity.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-
-    <a class="use-case-card" href="/use-cases#location">
-      <div class="use-case-icon">
-        <svg viewBox="0 0 64 64" fill="none">
-          <path d="M32 8c-9 0-16 7-16 16 0 12 16 32 16 32s16-20 16-32c0-9-7-16-16-16z" stroke="#ffc125" stroke-width="2"/>
-          <circle cx="32" cy="24" r="6" stroke="#ffc125" stroke-width="2"/>
-        </svg>
-      </div>
-      <h3>Location on Your Terms</h3>
-      <p>Share your live location with the people you choose &mdash; a friend you're meeting, family on a trip &mdash; and cut access the moment you're done. No ad networks tracking you in the background.</p>
-      <span class="uc-more">Learn more &rarr;</span>
-    </a>
-  </div>
-
-  <div class="service-highlight">
-    <div class="service-highlight-content">
-      <h3>For Businesses: Service Vaults</h3>
-      <p class="uc-status">Status: in build. A staging version exists; it is not in alpha testing.</p>
-      <p>Organizations can run VettID Service Vaults to interact with members securely. Reduce your risk exposure by never storing sensitive customer data &mdash; access it on-demand from the customer's vault, with their explicit consent.</p>
-      <ul class="service-features">
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Shrink breach exposure &mdash; you can't leak what you don't store</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Reduce fraud with verified, customer-controlled identity data</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> No data caching &mdash; access on-demand with clear consent</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Customers revoke access instantly when they choose</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Build customer trust through verified privacy practices</li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="service-highlight service-highlight-stacked">
-    <div class="service-highlight-content">
-      <h3>For Developers: Agent Connector</h3>
-      <p>The VettID Agent Connector is the open-source sidecar an AI agent runs to use its owner&rsquo;s vault under <a href="/ai/leash">LEASH</a>. It pairs with the vault as an agent device, and the owner decides from their phone what it may do. It is in alpha testing against our staging vault and is not released.</p>
-      <ul class="service-features">
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Acts only under grants the owner signs and can revoke &mdash; each a LEASH delegation</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Per grant: ask-every-time or automatic approval, rate limits and expiry</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Can use a stored key without seeing it (HMAC) instead of reading the secret</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Never holds the vault&rsquo;s keys; every access is recorded in the vault&rsquo;s audit log</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Open source (AGPL-3.0) &mdash; <a href="https://github.com/vettid/vettid-agent" target="_blank" rel="noopener noreferrer">view on GitHub</a></li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="service-highlight service-highlight-stacked">
-    <div class="service-highlight-content">
-      <h3>Everywhere You Work: Desktop Client</h3>
-      <p class="uc-status">Status: alpha testing</p>
-      <p>The desktop app pairs with your vault and shows your connections and conversations; your phone stays in control. Not everything described here is built yet, and it is not released.</p>
-      <ul class="service-features">
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Time-bounded sessions with automatic expiry and phone-controlled renewal</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Independent access to connections, feeds, messages, and audit logs</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Machine fingerprinting binds credentials to a specific device</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> E2E encrypted &mdash; desktop never holds the vault master key</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Open source (AGPL-3.0) &mdash; <a href="https://github.com/vettid/vettid-desktop" target="_blank" rel="noopener noreferrer">view on GitHub</a></li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="service-highlight service-highlight-stacked">
-    <div class="service-highlight-content">
-      <h3>For Web3: Onboarding Without Seed Phrases</h3>
-      <p class="uc-status">Status: in build &mdash; design, not yet product</p>
-      <p>The hardest part of bringing users on-chain is key custody: seed phrases get lost, custodial wallets defeat the point, and one phishing click drains an account. VettID gives every member a hardware-isolated vault that generates and holds their keys &mdash; so your users onboard with an app install and an approval tap, not a twelve-word ritual.</p>
-      <ul class="service-features">
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Keys are generated inside the enclave &mdash; never written down, never exported</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Users approve signing from their phone; private keys never leave the vault</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> No custodial liability &mdash; you never hold user keys or recovery material</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Connections are revocable by the user, instantly</li>
-        <li><svg width="16" height="16" viewBox="0 0 16 16" fill="#ffc125"><path d="M6 10.8L3.2 8l-.9.9L6 12.6l8-8-.9-.9L6 10.8z"/></svg> Lose the phone, keep the credential &mdash; it is backed up, encrypted, inside the member&rsquo;s vault</li>
-      </ul>
-    </div>
+<!-- The moment -->
+<section class="moment">
+  <div class="moment-content">
+    <h2>It&rsquo;s getting harder to know what&rsquo;s real.</h2>
+    <p>A voice on the phone that sounds like someone you love. A text from &ldquo;your bank.&rdquo; A video, a job offer, a friend request. Any of them can be manufactured now, in seconds, for pennies.</p>
+    <p>And the companies that collected everything about you &ldquo;to keep you safe&rdquo; keep losing it.</p>
+    <p class="moment-turn"><strong>That&rsquo;s the realistic part. Here&rsquo;s the hopeful one.</strong></p>
+    <p>AI is also going to do a lot of good for you. It will handle errands, answer questions, and get real work done on your behalf. You don&rsquo;t have to outsmart it, and you don&rsquo;t have to hide from it.</p>
+    <p>You need solid ground: a few things that are provably yours. Your keys. Your secrets. The people you&rsquo;ve vetted.</p>
+    <p>That&rsquo;s what VettID is for. Not just getting through the age of AI. Thriving in it.</p>
   </div>
 </section>
 
-<!-- LEASH Announcement -->
-<section class="leash-banner">
-  <div class="leash-banner-content">
-    <div class="leash-badge">Position Paper</div>
-    <h2>LEASH</h2>
-    <p class="leash-subtitle">Lightweight Encrypted Agent Secret Handling</p>
-    <p class="leash-desc">MCP (Model Context Protocol) has become the de facto standard for connecting AI agents to tools. LEASH is our proposed security model for how agents use secrets. It complements MCP&rsquo;s own authorization rather than replacing it: secrets stay in the vault wherever possible, the owner decides what an agent may do, and every operation is auditable. It is framework-neutral, with MCP as its first binding. The position paper is being prepared for the Agentic AI Foundation.</p>
-    <div class="leash-actions">
-      <a href="https://github.com/vettid/LEASH" target="_blank" rel="noopener noreferrer" class="btn btn-outline">Read the Position Paper</a>
+<!-- What you can build on it -->
+<section class="outcomes">
+  <h2>Three things VettID is built for</h2>
+  <div class="outcomes-grid">
+    <div class="outcome-card">
+      <h3>People: know who&rsquo;s real</h3>
+      <p>Your VettID connections are a closed network. Nobody gets in unless you let them in. Messages and calls come only from people you&rsquo;ve connected with: no calls from strangers or spoofed numbers.</p>
+      <p>Want to be extra sure? Ask a connection to sign with their VettID credential, the one only their password opens.</p>
+      <p class="outcome-status">Private Connections, Encrypted Calls &middot; in alpha testing</p>
+    </div>
+    <div class="outcome-card">
+      <h3>Organizations: share what&rsquo;s needed, nothing more</h3>
+      <p>When a business or service needs something from you, it asks your vault. You decide what leaves, who gets it, and for how long, and you can cut it off. Soon, prove you&rsquo;re old enough without handing over your birthdate.</p>
+      <p class="outcome-status">Service Connections &middot; in build &middot; Identity Credentials &middot; in build</p>
+    </div>
+    <div class="outcome-card">
+      <h3>AI agents: put AI to work without handing it your keys</h3>
+      <p>Your agent asks. Your vault acts, under the rules you set, and asks you on your phone when your rules say so. The agent can use a stored key without ever seeing it.</p>
+      <p class="outcome-status">AI Agent Access &middot; in alpha testing &middot; <a href="/ai/leash">built on LEASH &rarr;</a></p>
     </div>
   </div>
+  <p class="outcomes-promise">You decide who to trust, and with what. VettID does the rest. And all of it is open source, so you can verify it.</p>
+  <p class="section-link"><a href="/use-cases">See everything VettID does &rarr;</a></p>
 </section>
 
-<!-- Security Section -->
+<!-- Secure. Private. Trusted. -->
 <section class="security">
-  <h2>Security Without Compromise</h2>
-  <p class="section-subtitle">VettID protects your data with hardware isolation and cryptographic proof &mdash; not promises.</p>
-  <p class="uc-status">Status: alpha testing on staging; no production release yet.</p>
-
+  <h2>Secure. Private. Trusted. Here&rsquo;s what we mean.</h2>
   <div class="security-grid">
     <div class="security-card">
-      <svg class="security-icon" viewBox="0 0 64 64" fill="none">
-        <!-- Hardware chip icon -->
-        <rect x="16" y="16" width="32" height="32" rx="4" stroke="#ffc125" stroke-width="2"/>
-        <rect x="22" y="22" width="20" height="20" rx="2" fill="#ffc125" opacity="0.2"/>
-        <rect x="26" y="26" width="12" height="12" rx="1" fill="#ffc125"/>
-        <!-- Connection pins -->
-        <line x1="20" y1="8" x2="20" y2="16" stroke="#ffc125" stroke-width="2"/>
-        <line x1="32" y1="8" x2="32" y2="16" stroke="#ffc125" stroke-width="2"/>
-        <line x1="44" y1="8" x2="44" y2="16" stroke="#ffc125" stroke-width="2"/>
-        <line x1="20" y1="48" x2="20" y2="56" stroke="#ffc125" stroke-width="2"/>
-        <line x1="32" y1="48" x2="32" y2="56" stroke="#ffc125" stroke-width="2"/>
-        <line x1="44" y1="48" x2="44" y2="56" stroke="#ffc125" stroke-width="2"/>
-        <line x1="8" y1="24" x2="16" y2="24" stroke="#ffc125" stroke-width="2"/>
-        <line x1="8" y1="40" x2="16" y2="40" stroke="#ffc125" stroke-width="2"/>
-        <line x1="48" y1="24" x2="56" y2="24" stroke="#ffc125" stroke-width="2"/>
-        <line x1="48" y1="40" x2="56" y2="40" stroke="#ffc125" stroke-width="2"/>
-      </svg>
-      <h3>Hardware-Isolated Vaults</h3>
-      <p>Your vault runs inside AWS Nitro Enclaves, hardware-isolated environments that even AWS employees cannot access. Your secrets are decrypted only in protected memory.</p>
-      <span class="tech-tag">Nitro Enclaves</span>
+      <h3>Secure</h3>
+      <p>Your keys live in a hardware-isolated vault that only you can open. No seed phrases to write down and lose. If your phone goes missing and your encrypted backup is on, you recover on a new phone with your credential.</p>
     </div>
-
     <div class="security-card">
-      <svg class="security-icon" viewBox="0 0 64 64" fill="none">
-        <!-- Attestation document icon -->
-        <rect x="12" y="8" width="40" height="48" rx="4" stroke="#ffc125" stroke-width="2"/>
-        <path d="M20 20h24M20 28h24M20 36h16" stroke="#ffc125" stroke-width="2" stroke-linecap="round"/>
-        <circle cx="44" cy="44" r="10" fill="#ffc125" opacity="0.2" stroke="#ffc125" stroke-width="2"/>
-        <path d="M40 44l3 3 6-6" stroke="#ffc125" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <h3>Cryptographic Attestation</h3>
-      <p>Before connecting, your app verifies the exact code running in the enclave. You don't have to trust us &mdash; you can verify it mathematically.</p>
-      <span class="tech-tag">AWS Attestation</span>
+      <h3>Private</h3>
+      <p>We can&rsquo;t read your vault. Not &ldquo;won&rsquo;t.&rdquo; Can&rsquo;t. You can&rsquo;t lose what you never had, and that goes for us too.</p>
     </div>
-
     <div class="security-card">
-      <svg class="security-icon" viewBox="0 0 64 64" fill="none">
-        <!-- Encrypted tunnel icon -->
-        <ellipse cx="16" cy="32" rx="8" ry="16" stroke="#ffc125" stroke-width="2"/>
-        <ellipse cx="48" cy="32" rx="8" ry="16" stroke="#ffc125" stroke-width="2"/>
-        <line x1="16" y1="16" x2="48" y2="16" stroke="#ffc125" stroke-width="2"/>
-        <line x1="16" y1="48" x2="48" y2="48" stroke="#ffc125" stroke-width="2"/>
-        <!-- Lock in center -->
-        <rect x="26" y="28" width="12" height="10" rx="2" fill="#ffc125"/>
-        <path d="M29 28v-3a3 3 0 016 0v3" stroke="#ffc125" stroke-width="2" fill="none"/>
-      </svg>
-      <h3>End-to-End Encryption</h3>
-      <p>Everything between your devices, your vault and your connections' vaults is encrypted with keys that exist only at the endpoints. The key exchange is post-quantum hybrid, so what's recorded today stays sealed against a future quantum computer.</p>
-      <span class="tech-tag">ML-KEM-768 + X25519</span>
-    </div>
-
-    <div class="security-card">
-      <svg class="security-icon" viewBox="0 0 64 64" fill="none">
-        <!-- Blind infrastructure icon -->
-        <circle cx="32" cy="24" r="12" stroke="#ffc125" stroke-width="2"/>
-        <path d="M20 24h24" stroke="#ffc125" stroke-width="2"/>
-        <path d="M24 56v-20c0-4 4-8 8-8s8 4 8 8v20" stroke="#ffc125" stroke-width="2" fill="none"/>
-        <rect x="20" y="52" width="24" height="8" rx="2" stroke="#ffc125" stroke-width="2"/>
-        <!-- Question marks to indicate blindness -->
-        <text x="32" y="28" text-anchor="middle" fill="#ffc125" font-size="10" font-weight="bold">?</text>
-      </svg>
-      <h3>Zero-Knowledge Design</h3>
-      <p>VettID infrastructure only sees encrypted data. We literally cannot read your messages, access your keys, or view your secrets, even if compelled.</p>
-      <span class="tech-tag">Zero Access</span>
+      <h3>Trusted</h3>
+      <p>Don&rsquo;t trust us. Verify us. The code is open source, and your vault proves it is running that code before you hand it anything.</p>
     </div>
   </div>
+  <p class="section-link"><a href="/security#trust-model">How the security works &rarr;</a></p>
 </section>
 
-<!-- Nitro Enclave Section -->
-<section class="nitro">
-  <div class="nitro-content">
-    <h2>The Trust Model</h2>
-    <p class="section-subtitle">Traditional services ask you to trust them. VettID lets you verify instead: your app cryptographically checks the vault before sharing any data.</p>
-
-    <div class="nitro-diagram">
-      <div class="diagram-title">Security Architecture</div>
-      <div class="diagram-visual">
-        <div class="diagram-layer">
-          <div class="diagram-box trusted">
-            <h4>Your Device</h4>
-            <p>Holds encrypted credential</p>
-          </div>
-          <div class="diagram-box trusted">
-            <h4>Nitro Enclave</h4>
-            <p>Decrypts and processes</p>
-          </div>
-          <div class="diagram-box trusted">
-            <h4>Desktop Client</h4>
-            <p>Phone-approved sessions</p>
-          </div>
-          <div class="diagram-box trusted">
-            <h4>Agent Connector</h4>
-            <p>LEASH sidecar (alpha testing)</p>
-          </div>
-        </div>
-
-        <div class="diagram-divider">Trusted Boundary</div>
-
-        <div class="diagram-layer">
-          <div class="diagram-box untrusted">
-            <h4>VettID Servers</h4>
-            <p>Routes encrypted blobs</p>
-          </div>
-          <div class="diagram-box untrusted">
-            <h4>Cloud Storage</h4>
-            <p>Stores encrypted data</p>
-          </div>
-          <div class="diagram-box untrusted">
-            <h4>VettID Staff</h4>
-            <p>No key access</p>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="nitro-features">
-      <div class="nitro-feature">
-        <h4>Hardware Attestation</h4>
-        <p>AWS Nitro provides cryptographic proof of the exact code running in your vault. Each production release's measurements (PCR values) will be published in a signed manifest and our release log, and builds are reproducible, so you can rebuild from source and compare.</p>
-      </div>
-      <div class="nitro-feature">
-        <h4>Memory Isolation</h4>
-        <p>Your vault's memory is hardware-isolated. Not even hypervisor-level access can read your decrypted secrets.</p>
-      </div>
-      <div class="nitro-feature">
-        <h4>Sealed Storage</h4>
-        <p>Your vault is sealed to the exact release you approved: only that release's measured code can decrypt it. Modified code can't open it, and nobody at VettID can move it to a new release without your approval.</p>
-      </div>
-    </div>
-  </div>
-  <p class="security-deep-dive"><a href="/security">Want the full architecture? Read the security deep-dive.</a></p>
-</section>
-
-<!-- Zero Knowledge Section -->
+<!-- What we can and can't see -->
 <section class="zero-knowledge">
-  <h2>What We Can and Can't See</h2>
-  <p class="section-subtitle">Transparency about our access. This isn't a policy choice &mdash; it's a technical guarantee enforced by hardware.</p>
-
+  <h2>What we can and can&rsquo;t see</h2>
   <div class="zk-grid">
     <div class="zk-column can-see">
-      <h3>What VettID Can See</h3>
-      <ul class="zk-list">
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2"/>
-            <circle cx="10" cy="10" r="3"/>
-          </svg>
-          Encrypted messages in relay mailboxes &mdash; their size and timing, not their content
-        </li>
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2"/>
-            <circle cx="10" cy="10" r="3"/>
-          </svg>
-          When your vault is enrolled, unlocked or locked
-        </li>
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2"/>
-            <circle cx="10" cy="10" r="3"/>
-          </svg>
-          Your account details: name, email, membership, sign-ins
-        </li>
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2"/>
-            <circle cx="10" cy="10" r="3"/>
-          </svg>
-          Traffic patterns and encrypted data sizes (not content)
-        </li>
-      </ul>
+      <p><strong>We can see:</strong> encrypted messages passing through, with their size and timing but not their content; when your vault is enrolled, unlocked or locked; your account details (name, email, membership, sign-ins); traffic patterns and encrypted data sizes.</p>
     </div>
     <div class="zk-column cannot-see">
-      <h3>What VettID Can Never See</h3>
-      <ul class="zk-list">
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" transform="scale(0.8) translate(2,2)"/>
-            <path d="M9 12l2 2 4-4" transform="scale(0.8) translate(2,2)"/>
-          </svg>
-          Your messages and communications
-        </li>
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" transform="scale(0.8) translate(2,2)"/>
-            <path d="M9 12l2 2 4-4" transform="scale(0.8) translate(2,2)"/>
-          </svg>
-          Private keys and seed phrases
-        </li>
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" transform="scale(0.8) translate(2,2)"/>
-            <path d="M9 12l2 2 4-4" transform="scale(0.8) translate(2,2)"/>
-          </svg>
-          Vault encryption keys
-        </li>
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" transform="scale(0.8) translate(2,2)"/>
-            <path d="M9 12l2 2 4-4" transform="scale(0.8) translate(2,2)"/>
-          </svg>
-          Your PIN and credential password
-        </li>
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" transform="scale(0.8) translate(2,2)"/>
-            <path d="M9 12l2 2 4-4" transform="scale(0.8) translate(2,2)"/>
-          </svg>
-          Contact lists stored in your vault
-        </li>
-        <li>
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" transform="scale(0.8) translate(2,2)"/>
-            <path d="M9 12l2 2 4-4" transform="scale(0.8) translate(2,2)"/>
-          </svg>
-          Any plaintext vault data
-        </li>
-      </ul>
+      <p><strong>We can never see:</strong> your messages, your private keys or seed phrases, your vault keys, your PIN or credential password, the contact lists stored in your vault, or anything in your vault in readable form.</p>
     </div>
   </div>
 </section>
 
-<!-- Cooperative Section -->
+<!-- Run for its members -->
 <section class="cooperative">
   <div class="cooperative-content">
     <svg class="cooperative-icon" viewBox="0 0 100 100">
@@ -1759,69 +712,67 @@
       <use href="#coop-rook" transform="translate(16.71, 39.18)"/>
     </svg>
 
-    <h2>A <span class="highlight">Member-Governed</span> Organization, Built for You</h2>
-    <p>VettID is being set up as a member-governed organization where every voice matters; its legal entity is in formation. Our governance will be transparent, our priorities are aligned with yours, and our mission is simple: protect our members.</p>
-    <p>When you join VettID, you won't be just a customer &mdash; members will govern the organization: how we operate, what services we offer, and how we protect our community.</p>
-
-    <div class="values-grid">
-      <div class="value-item">
-        <h4>Democratic Governance</h4>
-        <p>One member, one vote. Major decisions will be made by the members.</p>
-      </div>
-      <div class="value-item">
-        <h4>Transparent Operations</h4>
-        <p>VettID is run on a cost-recovery basis: members&rsquo; subscriptions will pay for the resources their use consumes.</p>
-      </div>
-      <div class="value-item">
-        <h4>No Profit Motive</h4>
-        <p>We exist to serve members, not shareholders seeking returns.</p>
-      </div>
-      <div class="value-item">
-        <h4>Shared Values</h4>
-        <p>Built by privacy advocates, for people who value their digital freedom.</p>
-      </div>
-    </div>
+    <h2>Run for its members. Not for advertisers.</h2>
+    <p>Privacy should not be a luxury, and it shouldn&rsquo;t be a product someone sells back to you. VettID will be member-governed: one member, one vote on major decisions. It runs on a cost-recovery basis, with no profit motive.</p>
+    <p class="cooperative-note">The legal entity is in formation.</p>
   </div>
 </section>
 
 <!-- How It Works Section -->
 <section class="how-it-works">
-  <h2>How It Works</h2>
-  <p class="uc-status">Status: membership is not open yet</p>
+  <h2>How it works</h2>
   <div class="steps">
     <div class="step">
       <div class="step-number">1</div>
-      <h3>Become a Member</h3>
-      <p>Sign up and choose the membership that fits you.</p>
+      <h3>Become a member.</h3>
     </div>
     <div class="step">
       <div class="step-number">2</div>
-      <h3>Create Your Vault</h3>
-      <p>Your personal vault is provisioned inside a hardware-isolated enclave. Only you control the keys.</p>
+      <h3>Create your vault.</h3>
     </div>
     <div class="step">
       <div class="step-number">3</div>
-      <h3>Verify & Connect</h3>
-      <p>Your app cryptographically verifies the vault before connecting. No trust required, just math.</p>
+      <h3>Verify and connect.</h3>
     </div>
+  </div>
+  <p class="section-note">Membership isn&rsquo;t open yet. Join the list and we&rsquo;ll tell you when it is.</p>
+</section>
+
+<!-- Where we are -->
+<section class="where-we-are">
+  <div class="where-we-are-content">
+    <h2>Where we are, honestly</h2>
+    <p>VettID is in alpha. Most features are being tested on staging with test accounts only. Service Connections and Democratic Voting are still being built, and voting is paused. No production vault has been released, and membership isn&rsquo;t open yet.</p>
+    <p>We&rsquo;d rather tell you that than have you find out.</p>
   </div>
 </section>
 
-<!-- CTA Section -->
-<!-- Mailing List Signup -->
+<!-- Building something? -->
+<section class="building">
+  <h2>Building something?</h2>
+  <ul class="building-list">
+    <li><strong>Businesses:</strong> ask for customer data when you need it, with consent, instead of storing it. <a href="/build#businesses"><em>Service Vaults &middot; in build</em> &rarr;</a></li>
+    <li><strong>Developers:</strong> an open-source sidecar that lets your AI agent use secrets without holding them. <a href="/build#developers"><em>Agent Connector &middot; alpha, AGPL-3.0</em> &rarr;</a></li>
+    <li><strong>Desktop:</strong> your vault&rsquo;s messages and connections on your computer. <a href="/build#desktop"><em>Desktop Client &middot; alpha, AGPL-3.0</em> &rarr;</a></li>
+    <li><strong>Web3:</strong> keys made inside the vault, with no seed phrase. <a href="/build#web3"><em>Design, not yet product</em> &rarr;</a></li>
+    <li><strong>Standards:</strong> <a href="/ai/leash">LEASH, a proposed model for how AI agents use secrets &rarr;</a></li>
+  </ul>
+</section>
+
+<!-- Closing call to action: mailing list signup -->
 <section class="signup" id="signup">
-  <span class="eyebrow">Stay in the loop</span>
-  <h2>Be First Through the Gate</h2>
-  <p class="signup-lead">Membership opens soon. Leave your email and we'll tell you the moment it does.</p>
+  <h2>The age of AI is here. Start from something that&rsquo;s yours.</h2>
+  <p class="signup-lead">We&rsquo;ll email you when membership opens, and send the occasional VettID update.</p>
   <form id="signupForm" class="signup-form" action="/api/subscribe" method="post" novalidate>
     <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" class="signup-hp">
     <label for="signupEmail" class="visually-hidden">Email address</label>
     <input type="email" id="signupEmail" name="email" required maxlength="320" placeholder="you@example.com" autocomplete="email">
-    <button type="submit" class="signup-btn">Join the List</button>
+    <button type="submit" class="signup-btn">Join the list</button>
   </form>
   <p class="signup-note">You'll receive a confirmation email from Amazon Web Services (our email provider) &mdash; click it to confirm your spot. No spam, no sharing, and you can leave anytime with the unsubscribe link in our emails: see the <a href="/privacy">privacy notice</a>.</p>
   <p class="signup-status" id="signupStatus" role="status" aria-live="polite"></p>
 </section>
+
 
 <!-- Footer -->
 <footer>

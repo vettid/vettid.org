@@ -13,7 +13,8 @@ Status, as the site states it today:
 
 ## Start here
 
-- [Home](https://vettid.org/): What members will do with a vault, the trust model, and what VettID can and can never see
+- [Home](https://vettid.org/): What VettID is built for (people, organizations, AI agents), what VettID can and can never see, and where things stand
+- [Build on VettID](https://vettid.org/build): For businesses (Service Vaults), developers (the Agent Connector), the desktop client, and Web3 key custody, each with its status
 - [Use Cases](https://vettid.org/use-cases): Ten use cases, each compared with how the internet works today
 - [Why VettID](https://vettid.org/why): The mission and position: privacy as a right, identity and anonymity as different tools, and how that shapes the architecture
 - [About](https://vettid.org/about): Who builds VettID (founder and architect Al Liebl) and where things stand
@@ -21,7 +22,7 @@ Status, as the site states it today:
 
 ## Security
 
-- [Security](https://vettid.org/security): Vulnerability disclosure policy (how to report, scope, severity, safe harbor, PGP key), cryptography at a glance (hybrid post-quantum key exchange, ML-KEM-768 with X25519; Ed25519 signatures, not yet post-quantum), and what the operator side logs
+- [Security](https://vettid.org/security): Vulnerability disclosure policy (how to report, scope, severity, safe harbor, PGP key), the trust model (Nitro Enclaves, attestation, sealed storage, and what still rests on trust), cryptography at a glance (hybrid post-quantum key exchange, ML-KEM-768 with X25519; Ed25519 signatures, not yet post-quantum), and what the operator side logs
 - [Vault release log](https://vettid.org/security/releases/): Every vault release VettID runs (measurements, source, changes, security fixes, status, end date) and how to check a release
 - [How to rebuild and match a release](https://github.com/vettid/vettid-vault/blob/main/docs/RELEASING.md#rebuild-and-match-anyone): Releases are built reproducibly; anyone can rebuild one from its tag and compare the measurement (PCR0) with the release log
 - [Vault release updates](https://github.com/vettid/vettid.org/blob/master/docs/RELEASE-UPDATES.md): What the release statuses mean and how long each release keeps running

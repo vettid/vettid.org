@@ -126,6 +126,69 @@
     .warn-banner strong { color: var(--warn); }
 
       .mt-16 { margin-top: 16px; }
+
+    /* Trust model (moved from the home page) */
+    .trust-lead { color: var(--text-muted); }
+    .nitro-diagram {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-accent);
+      border-radius: 12px;
+      padding: 28px;
+      margin: 20px 0 24px;
+    }
+    .diagram-title {
+      text-align: center;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+      margin-bottom: 24px;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+    }
+    .diagram-visual { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+    .diagram-layer { display: flex; align-items: center; justify-content: center; gap: 16px; width: 100%; }
+    .diagram-box {
+      background: var(--bg-card);
+      border: 2px solid var(--border-accent);
+      border-radius: 8px;
+      padding: 16px 12px;
+      text-align: center;
+      flex: 1;
+    }
+    .diagram-box.trusted { border-color: var(--accent); background: rgba(255,193,37,0.05); }
+    .diagram-box.untrusted { border-style: dashed; border-color: var(--border-indigo); opacity: 0.7; }
+    .diagram-box h4 { color: var(--accent); font-size: 0.9rem; margin-bottom: 4px; }
+    .diagram-box.untrusted h4 { color: var(--text-muted); }
+    .diagram-box p { color: var(--text-muted); font-size: 0.8rem; margin: 0; }
+    .diagram-divider {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      color: var(--gold);
+      font-size: 0.75rem;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.15em;
+      font-family: var(--font-mono);
+    }
+    .diagram-divider::before,
+    .diagram-divider::after {
+      content: '';
+      flex: 1;
+      height: 10px;
+      background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='10'%3E%3Cpath d='M0 9 H12 V1 H24 V9 H48' fill='none' stroke='%23ffc125' stroke-width='2'/%3E%3C/svg%3E") repeat-x center / 48px 10px;
+    }
+    .nitro-features { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    .nitro-feature {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-accent);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .nitro-feature h4 { color: var(--accent); margin-bottom: 8px; font-size: 1rem; }
+    .nitro-feature p { font-size: 0.9rem; margin: 0; }
+    .trust-limit { margin-top: 20px; }
+    @media (max-width: 640px) { .diagram-layer { flex-direction: column; } }
 </style>
 </head>
 <body>
@@ -149,6 +212,7 @@
       <button type="button" class="nav-parent" aria-haspopup="true" aria-expanded="false">Technology</button>
       <div class="nav-drop">
         <a href="/use-cases">Use Cases</a>
+        <a href="/build">Build on VettID</a>
         <a href="/security" aria-current="page">Security</a>
         <a href="/security/releases/">Vault Releases</a>
         <a href="/open-source">Open Source</a>
@@ -186,6 +250,7 @@
   <a class="nav-menu-sub" href="/tools-we-trust">Tools We Trust</a>
   <span class="nav-menu-group">Technology</span>
   <a class="nav-menu-sub" href="/use-cases">Use Cases</a>
+  <a class="nav-menu-sub" href="/build">Build on VettID</a>
   <a class="nav-menu-sub" href="/security" aria-current="page">Security</a>
   <a class="nav-menu-sub" href="/security/releases/">Vault Releases</a>
   <a class="nav-menu-sub" href="/open-source">Open Source</a>
@@ -327,6 +392,70 @@ dfUPJp1chfcTSDeC7O4JCyaDLFrTpBgfNxobpSgBALaLBd69bz7GrelAbCQa
 -----END PGP PUBLIC KEY BLOCK-----</pre>
   </section>
 
+  <section id="trust-model" class="nitro">
+  <div>
+    <h2>The Trust Model</h2>
+    <p class="trust-lead">Traditional services ask you to trust them. VettID lets you verify instead: your app cryptographically checks the vault before sharing any data.</p>
+
+    <div class="nitro-diagram">
+      <div class="diagram-title">Security Architecture</div>
+      <div class="diagram-visual">
+        <div class="diagram-layer">
+          <div class="diagram-box trusted">
+            <h4>Your Device</h4>
+            <p>Holds encrypted credential</p>
+          </div>
+          <div class="diagram-box trusted">
+            <h4>Nitro Enclave</h4>
+            <p>Decrypts and processes</p>
+          </div>
+          <div class="diagram-box trusted">
+            <h4>Desktop Client</h4>
+            <p>Phone-approved sessions</p>
+          </div>
+          <div class="diagram-box trusted">
+            <h4>Agent Connector</h4>
+            <p>LEASH sidecar (alpha testing)</p>
+          </div>
+        </div>
+
+        <div class="diagram-divider">Trusted Boundary</div>
+
+        <div class="diagram-layer">
+          <div class="diagram-box untrusted">
+            <h4>VettID Servers</h4>
+            <p>Routes encrypted blobs</p>
+          </div>
+          <div class="diagram-box untrusted">
+            <h4>Cloud Storage</h4>
+            <p>Stores encrypted data</p>
+          </div>
+          <div class="diagram-box untrusted">
+            <h4>VettID Staff</h4>
+            <p>No key access</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="nitro-features">
+      <div class="nitro-feature">
+        <h4>Hardware Attestation</h4>
+        <p>AWS Nitro provides cryptographic proof of the exact code running in your vault. Each production release's measurements (PCR values) will be published in a signed manifest and our release log, and builds are reproducible, so you can rebuild from source and compare.</p>
+      </div>
+      <div class="nitro-feature">
+        <h4>Memory Isolation</h4>
+        <p>Your vault's memory is hardware-isolated. Not even hypervisor-level access can read your decrypted secrets.</p>
+      </div>
+      <div class="nitro-feature">
+        <h4>Sealed Storage</h4>
+        <p>Your vault is sealed to the exact release you approved: only that release's measured code can decrypt it. Modified code can't open it, and nobody at VettID can move it to a new release without your approval.</p>
+      </div>
+    </div>
+    <p class="trust-limit"><strong>What still rests on trust.</strong> The enclave's attestation is the root of this model. Your app checks it before sharing anything, but the check is only as strong as AWS Nitro and AWS KMS behaving as documented, and as the published code and reproducible builds you can compare it against. If AWS Nitro&rsquo;s attestation or isolation failed, the guarantees above would not hold, and your app&rsquo;s check could not tell you. Likewise, a closed network of connections keeps strangers out, but it can't tell who is holding a connection's phone: a connection's own unlocked or stolen phone can still call as them.</p>
+  </div>
+</section>
+
   <section>
     <h2>Cryptography at a glance</h2>
     <p>The short version: VettID is built so that everything between your devices, your vault and your connections is encrypted end to end, with a post-quantum hybrid key exchange. This is the design as it is specified and implemented in the published code; it runs in alpha testing, and no production release serves members yet. The details, from the <a href="https://github.com/vettid/vettid.org/blob/master/docs/VAULT-MESSAGING.md">vault messaging spec</a>:</p>
@@ -360,6 +489,7 @@ dfUPJp1chfcTSDeC7O4JCyaDLFrTpBgfNxobpSgBALaLBd69bz7GrelAbCQa
       <li><strong>Member API</strong> (<code>account.vettid.org</code>): which member enrolled, unlocked or locked a vault, and when, plus routing records (vault id, enclave instance, release). Never your PIN, why an unlock failed, your mailbox, or anything inside the vault.</li>
       <li><strong>Vault storage</strong> (S3): your vault's state, encrypted under a key derived from your PIN, and a small header sealed to the release you approved. Opaque to the operator.</li>
     </ul>
+    <p><strong>Also visible to us, on our hosts, relay and network:</strong> when each vault was last active and how large its encrypted state is, whether your credential backup is on, name-change requests, the kind of client (for example Android or desktop), and the network endpoints your devices connect from. We never see what is inside any of it.</p>
     <p>Because VettID runs both the enclave hosts and the relay, it could correlate their timing. We disclose that residual metadata rather than hide it.</p>
     <p>What the operator will not be able to see: any decrypted payload, your vault contents, your PIN or credential password, your session keys, your credential values. That rests on the enclave's attestation and on AWS KMS and Nitro behaving as documented, not on our promise.</p>
   </section>
