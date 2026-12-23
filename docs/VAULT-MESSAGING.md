@@ -41,12 +41,12 @@ changelog:
     records a missed call, and it neither counts toward nor clears the
     unanswered-call limit. From the caller's side, before an answer, the
     caller's vault refuses it from its device (`bad_request`), and the
-    callee's vault drops it from the peer, audited `drop.call_end`; the
-    call keeps ringing. This replaces "A device sends it only once a
+    callee's vault drops it from the peer, audited `drop.call_end` (the
+    owner's choice a, GC #32738); the call keeps ringing. This replaces "A device sends it only once a
     call has been answered, so it never ends a missed call", which
     0.100.26's "at any point" contradicted. Chosen, not in the owner's
-    text: the callee's vault's drop, what the callee's other devices
-    and a refused caller device do. The deploy gate extends to sending
+    text: what the callee's other devices and a refused caller device
+    do. The deploy gate extends to sending
     it before an answer.
   - 0.100.26: erratum, 2026-12-22 (card GC #32414; the owner's choice
     a, GC #32442, and its scope b, GC #32576; from the C2 exit test).
@@ -20527,13 +20527,15 @@ new one on the other device.
     a missed call. It neither counts toward nor clears the
     connection's unanswered-call limit ("Permission and limits"). The
     callee's other devices stop ringing and show no "couldn't be
-    encrypted" text (chosen; not in the owner's text). The caller's
+    encrypted" text (chosen; not in the owner's text): while the call
+    rings, a `call.end{not_encrypted}` can reach them only from a
+    sibling device, since the vault drops the peer's. The caller's
     device shows that text (below, "Any device").
   - **The caller's side.** The caller's vault refuses it from its
     device with `bad_request`; the refused device then sends
     `call.end{hangup}` (chosen). The callee's vault drops it from the
     peer and audits `drop.call_end` (`connection_id`, `ref` =
-    `call_id`); V↔V has no response (chosen; not in the owner's text).
+    `call_id`); V↔V has no response (the owner's choice a, GC #32738).
     A refused or dropped `not_encrypted` tells no device, and changes
     no record and no count. The call keeps ringing.
 
@@ -21182,7 +21184,7 @@ confirmation by mistake. Form 1's `k_call` is unchanged.
   - (0.100.26) **Any device**, on its peer's `call.end{not_encrypted}`
     at any point of a call (the callee's 20 s rule, a media, stream or
     SSRC rule once the call is up, or (0.100.27) the callee's failed
-    Answer before an answer), ends the call and shows the same
+    Answer while the call rings), ends the call and shows the same
     text. On the peer's `call.end{failed}` it says only that the call
     failed (a draft: "The call failed. Try calling again."), never that
     it could not be encrypted.
