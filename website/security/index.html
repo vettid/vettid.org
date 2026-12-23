@@ -452,7 +452,7 @@ dfUPJp1chfcTSDeC7O4JCyaDLFrTpBgfNxobpSgBALaLBd69bz7GrelAbCQa
         <p>Your vault is sealed to the exact release you approved: only that release's measured code can decrypt it. Modified code can't open it, and nobody at VettID can move it to a new release without your approval.</p>
       </div>
     </div>
-    <p class="trust-limit"><strong>What still rests on trust.</strong> The enclave's attestation is the root of this model. Your app checks it before sharing anything, but the check is only as strong as AWS Nitro and AWS KMS behaving as documented, and as the published code and reproducible builds you can compare it against. If AWS's hardware attestation were compromised, the enclave's isolation would not hold. We rely on that attestation; we don't ask you to take our word for the rest. Likewise, a closed network of connections keeps strangers out, but it can't tell who is holding a connection's phone: a connection's own unlocked or stolen phone can still call as them.</p>
+    <p class="trust-limit"><strong>What still rests on trust.</strong> The enclave's attestation is the root of this model. Your app checks it before sharing anything, but the check is only as strong as AWS Nitro and AWS KMS behaving as documented, and as the published code and reproducible builds you can compare it against. If AWS Nitro&rsquo;s attestation or isolation failed, the guarantees above would not hold, and your app&rsquo;s check could not tell you. Likewise, a closed network of connections keeps strangers out, but it can't tell who is holding a connection's phone: a connection's own unlocked or stolen phone can still call as them.</p>
   </div>
 </section>
 
@@ -489,7 +489,7 @@ dfUPJp1chfcTSDeC7O4JCyaDLFrTpBgfNxobpSgBALaLBd69bz7GrelAbCQa
       <li><strong>Member API</strong> (<code>account.vettid.org</code>): which member enrolled, unlocked or locked a vault, and when, plus routing records (vault id, enclave instance, release). Never your PIN, why an unlock failed, your mailbox, or anything inside the vault.</li>
       <li><strong>Vault storage</strong> (S3): your vault's state, encrypted under a key derived from your PIN, and a small header sealed to the release you approved. Opaque to the operator.</li>
     </ul>
-    <p><strong>Also visible to us, in the account and routing records:</strong> when each vault was last active and how large its encrypted state is, whether your credential backup is on, name-change requests, the kind of client (for example Android or desktop), and the network endpoints your devices connect from. We never see what is inside any of it.</p>
+    <p><strong>Also visible to us, on our hosts, relay and network:</strong> when each vault was last active and how large its encrypted state is, whether your credential backup is on, name-change requests, the kind of client (for example Android or desktop), and the network endpoints your devices connect from. We never see what is inside any of it.</p>
     <p>Because VettID runs both the enclave hosts and the relay, it could correlate their timing. We disclose that residual metadata rather than hide it.</p>
     <p>What the operator will not be able to see: any decrypted payload, your vault contents, your PIN or credential password, your session keys, your credential values. That rests on the enclave's attestation and on AWS KMS and Nitro behaving as documented, not on our promise.</p>
   </section>
