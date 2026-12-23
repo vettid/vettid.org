@@ -173,7 +173,7 @@ Notes:
 - "Privacy should not be a luxury" (current intro) is worth keeping. It
   fits best in 4.6.
 
-### 4.3 What you can build on it
+### 4.3 What you can do with VettID
 
 > ## What you can do with VettID
 >
@@ -181,7 +181,7 @@ Notes:
 >
 > Messages and calls come only from your connections, so strangers and
 > spoofed numbers can't reach you. If a request ever feels off, ask
-> them to confirm it in VettID, with a password only they know.
+> the person to confirm it in VettID, with a password only they know.
 >
 > *Private Connections, Encrypted Calls · in alpha testing*
 >
@@ -253,7 +253,7 @@ Notes:
   Encrypted Calls tag means. `[FOUNDER INPUT]` confirm each tag on the
   day this ships.
 
-### 4.4 Secure. Private. Trusted.
+### 4.4 Security you can check for yourself
 
 > ## Security you can check for yourself
 >
@@ -351,6 +351,10 @@ Notes:
 - The steps follow the handshake (VAULT-MESSAGING §6.4): an
   invitation, a request each member sees and approves, and the SAS
   (§6.3), compared before confirming.
+- With in-person auto-approval on (`connections.auto_approve_in_person`,
+  §10.8, off by default), the inviter's yes is given in advance for a
+  10-minute invite; the accepter always approves, and the code is
+  still shown.
 - Step 3 sends people to an in-person check or a number they already
   know, because a matching code proves there is no one in the middle,
   not who the other person is.
