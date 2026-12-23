@@ -38,14 +38,13 @@ changelog:
     pool has no usable credential (none, or no TURN URLs known) starts a
     request at once, within those limits, even while the vault waits
     after a failed attempt, unless one is in flight or the vault is held
-    (§3.6.3). It counts toward the limits and, if it
-    fails, toward the waits, as any attempt. A vault that does not wait
-    for it (the 2 s is a MAY) gives the call that found the pool empty
-    no TURN entry; a later call has one once that request has succeeded
-    with TURN URLs. The waits hold back every
-    other request. During an outage a vault with calls may so spend its
-    hour's requests sooner, and then waits for the oldest to be an hour
-    old.
+    (§3.6.3). It counts toward the limits and, if it fails, toward the
+    waits, as any attempt. A vault that does not wait for it (the 2 s is
+    a MAY) gives the call that found the pool empty no TURN entry; a
+    later call has one once that request has succeeded with TURN URLs
+    and a usable credential. The waits hold back every other request.
+    During an outage a vault with calls may so spend its hour's requests
+    sooner, and then waits for the oldest to be an hour old.
   - 0.100.27: erratum, 2026-12-22 (card GC #32595; the owner's choice
     a, GC #32703, from vettid/vettid-vault#426). §10.10:
     `not_encrypted` before a call is answered, which is when the vault
@@ -21693,11 +21692,11 @@ them on.
   usable credential in the pool (none, or no TURN URLs known), a
   configuration starts a request at once, within those limits, unless
   one is in flight or the vault is held (§3.6.3), whether or not the
-  vault then waits for it. That request counts toward the
-  limits and, if it fails, toward the waits, as any attempt. A vault
-  that does not wait for it gives the call that found the pool empty
-  no TURN entry, and a later call has one once that request has
-  succeeded with TURN URLs.
+  vault then waits for it. That request counts toward the limits and,
+  if it fails, toward the waits, as any attempt. A vault that does not
+  wait for it gives the call that found the pool empty no TURN entry,
+  and a later call has one once that request has succeeded with TURN
+  URLs and a usable credential.
 - (0.100.24) **The STUN URLs** are those of the last accepted issuer
   answer since the unlock that listed any (an accepted answer with an
   empty `stun` list leaves them as they were); while none has (for
@@ -21716,10 +21715,11 @@ them on.
   waits 1, 5 and 15 minutes (each ±20 %), then 30 minutes between
   attempts. (0.100.28) The waits hold back every request except one a
   configuration starts, within the hour's and the day's limits, with no
-  usable credential in the pool ("Never waiting, almost"). So during an issuer outage, a vault placing or
-  answering calls may spend its hour's 15 requests sooner than the
-  waits alone would, and once the issuer is back it asks again only
-  when the oldest of them is an hour old.
+  usable credential in the pool ("Never waiting, almost"). So during
+  an issuer outage, a vault placing or answering calls may spend its
+  hour's 15 requests sooner than the waits alone would, and once the
+  issuer is back it asks again only when the oldest of them is an hour
+  old.
   A failure is not audited and creates no feed item.
 - **A device** gives the credentials to its media stack and nowhere
   else: not to a log, a diagnostic, a crash report or another app.
