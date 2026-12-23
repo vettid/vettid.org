@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.28
+version: 0.100.29
 date: 2026-12-23
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,20 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.29: erratum, 2026-12-23 (card GC #32922, part 1, from #32911:
+    the call that found the TURN pool empty went without TURN). §10.10
+    "Placing a call": a `call.start` that waits (the 2 s of "Never
+    waiting, almost") is checked in full first and again after the
+    wait, which ends as soon as the pool's request ends, success or
+    failure, or at 2 s. During it a retransmission is dropped as seen,
+    another `call.start` from the device is `busy`, one with the same
+    `call_id` is `exists`; a `call.end` for that `call_id` from its
+    device ends it: no offer, no record, the `call.start` answered
+    `exists`, and the `call_id` stays used; a lock answers nothing; a
+    hold begun meanwhile is `owner_check_required`. "Never waiting,
+    almost": the configuration made after the wait starts no second
+    request past the waits for that call (one request per call in an
+    outage).
   - 0.100.28: erratum, 2026-12-23 (card GC #32911, from release 39's
     canary: after its requests were refused before the publish, a vault
     waited out its 30 minutes and gave calls no TURN server meanwhile).
@@ -20610,6 +20624,35 @@ new one on the other device.
   member the call could not be placed. It uses the first answer that
   matches the request (§8.1); a later one matches nothing and is
   dropped.
+  (0.100.29) **A `call.start` that waits.** A vault that uses the 2 s
+  of "Never waiting, almost" for a `call.start` makes every check above
+  first and answers a refusal at once. It waits only while the pool has
+  no usable credential and a request is in flight (the one this
+  configuration started, or another), and the wait ends as soon as that
+  request ends, whether it succeeded or failed, or when 2 s have
+  passed. The vault then takes the request up again and checks it all
+  again: `busy`, `exists`, the connection, `calls_off` and the share,
+  and, as dispatch does, the credential, recovery, the hold
+  (`owner_check_required`) and a desktop's session (`session_required`).
+  Only then does it send the offer, record the call and answer. During
+  the wait:
+  - The request has been seen: a retransmission is dropped, as one
+    whose answer is not yet cached (§8.2).
+  - Another `call.start` from the same device is refused `busy`; one
+    with the waiting `call_id` from any device is refused `exists`.
+  - A `call.end` for that `call_id` from the device that sent the
+    `call.start` ends it: the vault sends no offer, records no call
+    (nothing in `call.list`, the feed or the audit) and answers the
+    `call.start` `exists`. The `call_id` stays used: a later
+    `call.start` with it is refused `exists` for as long as the vault
+    remembers it (the last 200 such ids, as many as the call history,
+    in its state). A `call.end{not_encrypted}` from that device is
+    refused `bad_request` and ends nothing, as for its ringing
+    outgoing call; a `call.end` from another device or a peer changes
+    nothing.
+  - A vault that locks answers nothing, sends no offer and records
+    nothing; the device's retransmissions are then dropped as seen,
+    and it gives up at 30 s as above.
 - **Ringing.** The callee's vault drops an offer without `exp` or with an
   `exp` more than 90 s ahead, and treats a repeated `call_id` as a
   duplicate. A **held** vault (§3.6.3, 0.13.0) rings no device and does
@@ -21696,7 +21739,11 @@ them on.
   if it fails, toward the waits, as any attempt. A vault that does not
   wait for it gives the call that found the pool empty no TURN entry,
   and a later call has one once that request has succeeded with TURN
-  URLs and a usable credential.
+  URLs and a usable credential. (0.100.29) A vault that waits starts at
+  most one request past the waits for a call: the configuration it
+  makes after the wait does not start another, so in an outage each
+  call costs one request ("A `call.start` that waits" under "Placing a
+  call").
 - (0.100.24) **The STUN URLs** are those of the last accepted issuer
   answer since the unlock that listed any (an accepted answer with an
   empty `stun` list leaves them as they were); while none has (for
