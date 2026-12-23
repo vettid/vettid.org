@@ -1,15 +1,23 @@
 ---
 title: HOME-PAGE-MESSAGING
 status: approved (GC plan #32462)
-version: 0.3.1
-date: 2026-12-22
+version: 0.4.0
+date: 2026-12-23
 owner: Al Liebl (Mesmer)
 related:
   - WEBSITE-EXPANSION-PLAN (v0.6.0, the owner's working copy, not in docs/)
   - GC plan #32462
+  - GC #32725 (the owner's tweaks), #32736 (decision)
   - vettid.org home page as live on 2026-12-22
   - vettid.org/why
 changelog:
+  - 0.4.0: the owner's tweaks (GC #32725), decided in GC #32736 (a).
+    §4.1: the "Secure. Private. Trusted." eyebrow is dropped and the
+    sub is new. §4.3: the three cards are labeled People, Organizations
+    and AI agents; the second card is about sharing with organizations
+    (Service Connections, in build), and location sharing moves to the
+    features page; the section ends with the promise line. §4.11
+    follows the new sub. §5 and §7 updated.
   - 0.3.1: Opus review of vettid.org#812. Copy brought back to what is
     true today: Identity Credentials are in build (§4.3); the list also
     sends VettID updates, as the privacy notice says (§4.10);
@@ -106,12 +114,10 @@ to the owner.
 
 ### 4.1 Hero
 
-> **Secure. Private. Trusted.**
->
 > # AI can fake a voice, a face, a message. It can't fake a connection you've vetted.
 >
-> VettID is your trusted foundation for the age of AI: a private vault
-> only you control, and connections you can count on.
+> Secure, private, trusted connections with people, AI agents, and
+> organizations, each on your terms. Your foundation for the age of AI.
 >
 > [ Membership opens soon — join the list ]
 >
@@ -128,6 +134,8 @@ Notes:
   member's connections are a closed network that only the member can
   let someone into, so a fake call cannot arrive inside VettID.
 - The "Alpha" label in the header stays.
+- (0.4.0) No eyebrow above the headline: the sub carries "secure,
+  private, trusted", and §4.4 explains them.
 - "Thrive" appears once on the page, at the end of §4.2. The spine
   (§2) uses it as a guide for writers, not as page copy.
 
@@ -165,7 +173,7 @@ Notes:
 
 > ## Three things VettID is built for
 >
-> ### Know who's real
+> ### People: know who's real
 >
 > Your VettID connections are a closed network. Nobody gets in unless
 > you let them in. Messages and calls come only from people you've
@@ -176,22 +184,25 @@ Notes:
 >
 > *Private Connections, Encrypted Calls · in alpha testing*
 >
-> ### Share what's needed. Nothing more.
+> ### Organizations: share what's needed, nothing more
 >
-> Share your location for the afternoon, then cut it off. Soon, prove
-> you're old enough without handing over your birthdate. You decide
-> what leaves your vault, who gets it, and for how long.
+> When a business or service needs something from you, it asks your
+> vault. You decide what leaves, who gets it, and for how long, and you
+> can cut it off. Soon, prove you're old enough without handing over
+> your birthdate.
 >
-> *Location sharing · in alpha testing on Android · Identity
-> Credentials · in build*
+> *Service Connections · in build · Identity Credentials · in build*
 >
-> ### Put AI to work without handing it your keys
+> ### AI agents: put AI to work without handing it your keys
 >
 > Your agent asks. Your vault acts, under the rules you set, and asks
 > you on your phone when your rules say so. The agent can use a stored
 > key without ever seeing it.
 >
 > *AI Agent Access · in alpha testing · built on LEASH →*
+>
+> You decide who to trust, and with what. VettID does the rest. And
+> all of it is open source, so you can verify it.
 >
 > [ See everything VettID does → ]
 
@@ -214,12 +225,23 @@ Notes:
   (`item.get`, §10.11, referred to an app), and grants can approve
   automatically, so the copy does not say "never sees the secret" or
   "you approve" for every use.
+- (0.4.0) The Organizations card is about sharing with businesses
+  and services, which is Service Connections (in build). Location
+  sharing, which is with people, moves to the features page.
+- (0.4.0) The promise line says "open source, so you can verify it"
+  (the owner, GC #32736): all of VettID's code is open source, and the
+  vault proves which code it runs. The relay sees only encrypted
+  traffic, and the account service holds only what §4.5 lists (name,
+  email, membership, sign-ins); /security says what rests on them.
 - Age proofs are in build (/use-cases: "verified credentials and the
   proof-without-revealing flows … are still being built"), so they
-  are "soon" and tagged so. Location sharing is Android only for now.
-- The other cards (Secure Secrets, Encrypted Backup, Bitcoin Wallet,
+  are "soon" and tagged so.
+- The other cards (Location sharing, Android only for now; Secure
+  Secrets, Encrypted Backup, Bitcoin Wallet,
   Encrypted Agent Messaging, Service Connections, Democratic Voting)
   move to the page behind "See everything VettID does". See §5.
+  (0.4.0) Service Connections keeps its full card there; on the home
+  page it is only the Organizations card's tag.
 - The live home page has one shared status line, not a tag per
   feature. These tags follow /use-cases and the release state today;
   video calls are "in testing" there, and voice calls are what the
@@ -361,8 +383,9 @@ Notes:
 > **Title:** VettID — Your trusted foundation for the age of AI
 >
 > **Description:** AI can fake a voice, a face, a message. It can't
-> fake a connection you've vetted. A private vault only you control,
-> and connections you can count on.
+> fake a connection you've vetted. Secure, private, trusted
+> connections with people, AI agents, and organizations, each on your
+> terms.
 
 ### 4.12 /why: add the age of AI
 
@@ -395,7 +418,7 @@ the site repo.
 
 | Content | Goes to |
 |---|---|
-| The six feature cards not in §4.3 | A new features page ("See everything VettID does") |
+| The feature cards not in §4.3, Location sharing among them | A new features page ("See everything VettID does") |
 | Trust Model diagram and component list | /security |
 | For Businesses (Service Vaults) | Its own page, new if needed |
 | For Developers (Agent Connector), Desktop Client | Their own pages, new if needed; link from Open Source and Get the App |
@@ -438,6 +461,13 @@ Decided by the owner on 2026-12-22:
 3. **Moved content** goes where §5 says, with new pages where needed.
 4. **/why** picks up the "age of AI" frame (§4.12).
 5. **Playbooks** are not touched now. AI playbooks come later.
+
+Decided by the owner on 2026-12-23 (GC #32736, on the tweaks in
+GC #32725):
+
+6. **Hero:** no eyebrow; the new sub (§4.1).
+7. **Cards** labeled People, Organizations and AI agents; the
+   Organizations card as in §4.3; the promise line ends the section.
 
 Still to confirm before shipping:
 
