@@ -20550,7 +20550,8 @@ new one on the other device.
     no count. The call keeps ringing until the ring timer ends it
     (`timeout`), an ordinary, counted missed call.
 
-  So it never ends a missed call.
+  So a `not_encrypted` a vault accepts never ends a call as missed;
+  one it refuses or drops ends nothing.
   The reason is not signed: on the device that did not detect the
   failure, "couldn't be encrypted" is the peer's word
   (as `failed` or `hangup` would be).
