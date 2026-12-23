@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.26
+version: 0.100.27
 date: 2026-12-22
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,28 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.27: erratum, 2026-12-22 (card GC #32595; the owner's choice
+    a, GC #32703, from vettid/vettid-vault#426). §10.10:
+    `not_encrypted` before a call is answered, which is when the vault
+    handling the message holds the call `ringing` with no answer
+    accepted. A callee's device that cannot start encryption after the
+    member answers (it cannot encapsulate the call key, derive its
+    keys, or create or enable the media cryptors) sends
+    `call.end{not_encrypted}` instead of `call.answer`; ordinary engine
+    and connectivity failures stay `failed`. The vault accepts it from
+    any owner device the call rings on. Both vaults record it, neither
+    records a missed call, and it neither counts toward nor clears the
+    unanswered-call limit. From the caller's side, before an answer, the
+    caller's vault refuses it from its device (`bad_request`, which the
+    device is not told: `call.end` is an event), and the callee's vault
+    drops it from the peer, audited `drop.call_end`, and tells none of
+    its devices (the owner's choice a, GC #32738). Either way the call
+    rings on until the ring timer ends it as an ordinary missed call.
+    This replaces "A device sends it only once a call has been
+    answered, so it never ends a missed call", which 0.100.26's "at any
+    point" contradicted. Chosen, not in the owner's text: what the
+    callee's other devices show. The deploy gate extends to sending it
+    before an answer.
   - 0.100.26: erratum, 2026-12-22 (card GC #32414; the owner's choice
     a, GC #32442, and its scope b, GC #32576; from the C2 exit test).
     §10.10: a new `call.end` reason, `not_encrypted`, which a device,
@@ -19963,8 +19985,8 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   §10.4.1, 0.23.0); `call.outgoing`,
   `call.incoming`, `call.answered`, `call.ended` (`ref` = `call_id`, no
   SDP or keys), `drop.call_share` (§10.10); (0.28.0, release C2)
-  `drop.call_glare`, `drop.call_off`, `drop.call_rate` (`connection_id`,
-  `ref` = `call_id`), `call.permission_off`, `call.permission_on`
+  `drop.call_glare`, `drop.call_off`, `drop.call_rate`, (0.100.27)
+  `drop.call_end` (`connection_id`, `ref` = `call_id`), `call.permission_off`, `call.permission_on`
   (`connection_id`) (§10.10); (0.98.0) `drop.call_update` (`ref` =
   `call_id`; §10.10 "Changing a call"); (0.88.17) `feature.load_failed` (`ref` =
   the feature's name; §3.3); `leash.grant.issued`, `leash.grant.updated`,
@@ -20484,20 +20506,54 @@ new one on the other device.
   `answered_elsewhere`, `unavailable`, `failed` or (0.100.26)
   `not_encrypted`. `state` is `ringing`, `active` or `ended`.
   (0.100.26, the owner's choice b, GC #32576) **`not_encrypted`** is
-  sent only by a device, caller or callee, at any point of a call, and
+  sent only by a device, caller or callee, at any point of a call
+  ((0.100.27) before an answer, only by the callee's, below), and
   only when the call could not be encrypted: every rule below that ends
   a call "as not encrypted" or "could not be encrypted" sends it
   ("Call forms" rule 2, "Key confirmation", "What each device shows",
-  an answer it cannot use, the video SSRC, the received-stream counts
-  and the media rules).
+  an answer it cannot use, the video SSRC, the received-stream counts,
+  the media rules and (0.100.27) a failed Answer, "Before an answer"
+  below).
   **`failed`** is every other failure: no address or no connection, an
   engine error other than a cryptor's, or a vault's own ending
   (liveness). A vault accepts `not_encrypted`, records it
   (`call.list`), audits the ending (`call.ended`, `ref` only) and
   forwards it as it does the other reasons, and never sends it itself.
-  A device sends it only once a call has been answered, so it never
-  ends a missed call. The reason is not signed: on the device that did
-  not detect the failure, "couldn't be encrypted" is the peer's word
+  (0.100.27, the owner's choice a, GC #32703) **Before an answer.** A
+  call is not yet answered when the vault handling the message holds
+  it `ringing`, with no answer accepted. Only the callee's side sends
+  `not_encrypted` then:
+  - **The callee's device.** When the member answers and the device
+    cannot start encryption (for example, it cannot encapsulate the
+    call key or derive its keys, or cannot create or enable the media
+    cryptors, "Rules for a device" rule 2), it sends
+    `call.end{not_encrypted}` instead of `call.answer`. Ordinary engine
+    and connectivity failures stay `failed`. An offer the device can
+    tell it cannot use before it rings is not answered at all ("What a
+    callee's device does with an offer it cannot use"). The vault
+    accepts it from any owner device the call rings on: it cannot tell
+    whether Answer was tapped. Both vaults accept and record it, and neither records
+    a missed call. It neither counts toward nor clears the
+    connection's unanswered-call limit ("Permission and limits"). The
+    callee's other devices stop ringing and show no "couldn't be
+    encrypted" text (chosen; not in the owner's text): while the call
+    rings, a `call.end{not_encrypted}` can reach them only from a
+    sibling device, since the vault drops the peer's. The caller's
+    device shows that text (below, "Any device").
+  - **The caller's side.** The caller's vault refuses it from its
+    device (`bad_request`). `call.end` is an event, not a request
+    (§8.1), so the device is not told. Only a modified or buggy device
+    sends it. The callee's vault drops it from the peer and audits
+    `drop.call_end` (`connection_id`, `ref` = `call_id`); V↔V has no
+    response (the owner's choice a, GC #32738). A refused or dropped
+    `not_encrypted` tells no other device, and changes no record and
+    no count. The call keeps ringing until the ring timer ends it
+    (`timeout`), an ordinary, counted missed call.
+
+  So a `not_encrypted` a vault accepts never ends a call as missed;
+  one it refuses or drops ends nothing.
+  The reason is not signed: on the device that did not detect the
+  failure, "couldn't be encrypted" is the peer's word
   (as `failed` or `hangup` would be).
   **Deploy order:** a vault from before 0.100.26 answers an unknown
   reason `bad_request` (C2 kept S10's seven reasons for that reason):
@@ -20509,7 +20565,11 @@ new one on the other device.
   carries that gate, and the iOS and desktop cards (#32596, #32597)
   and the Android one (#32414) wait for it. No `v` marks it and
   no device falls back to `failed` (owner rule 3, Ground Control #r58:
-  no backward compatibility before production users).
+  no backward compatibility before production users). (0.100.27) In
+  the same way, no app or desktop build that sends it before an answer
+  ships to staging before every staging vault runs the first
+  vettid-vault release that implements 0.100.27; the vault's card
+  (Ground Control #32595) carries that gate too.
 - (C2) `suites` and `offered` are arrays of 1 to 8 integers, each
   1–65,535, none repeated, the preferred first; `suite` is one such
   integer; `confirm` is 32 bytes in standard base64 ("Call forms" and
@@ -20575,9 +20635,12 @@ new one on the other device.
 - **Ending.** The call's device, or any owner device while an incoming
   call rings (declining), sends `call.end`; the vault forwards it to the
   peer vault and tells its other devices. A vault that receives
-  `call.end` from the peer tells all its owner devices. An incoming call
+  `call.end` from the peer tells all its owner devices ((0.100.27)
+  except a `not_encrypted` it drops while the call rings). An incoming call
   that ends before it was answered (or is answered `busy`) is a missed
-  call (feed `call.missed`). Removing or blocking the connection ends its
+  call (feed `call.missed`), except (0.100.27) one its own device ends
+  `not_encrypted` (the reasons, under the message table above).
+  Removing or blocking the connection ends its
   live calls (`unavailable`). A ringing call stops counting as busy at its
   `exp`, an active call 12 h after it was answered. **A device SHOULD
   end a call 12 hours after it was answered** ((0.98.0) a MUST for a call
@@ -20634,7 +20697,8 @@ itself.
   (by the rule under "Ringing") and the vault's `call.end{timeout}`
   follows.
 - A missed call is recorded once per call, by whichever comes first:
-  the vault's timer, the peer's `call.end`, `busy`, the hold, the
+  the vault's timer, the peer's `call.end` ((0.100.27) not a
+  `not_encrypted`, which it drops while the call rings), `busy`, the hold, the
   unanswered-call limit, or (0.88.15) calls turned off for the
   connection.
 - An offer that expired while the vault was locked is dropped before
@@ -20844,7 +20908,9 @@ other at once, one call connects.
   start ended) are missed calls but are **not** counted, and neither is
   a ringing call ended because this vault's member turned calls off for
   the connection (the peer, which cannot tell why the call ended, counts
-  its missed call as usual). When a connection has
+  its missed call as usual), nor (0.100.27) a ringing call that the
+  callee's own device ended `not_encrypted` (the member tried to
+  answer), which does not clear the counts either. When a connection has
   **3 in the last 10 minutes or 10 in the last 24 hours**, a further
   offer from it rings no device and is not answered; it is recorded as
   an ended call with reason `unavailable` and as a missed call, and
@@ -21130,8 +21196,9 @@ confirmation by mistake. Form 1's `k_call` is unchanged.
     about 80 s, as unencrypted or as not connected (at once if the
     caller's `call.end{not_encrypted}` reaches it).
   - (0.100.26) **Any device**, on its peer's `call.end{not_encrypted}`
-    at any point of a call (the callee's 20 s rule, or a media, stream
-    or SSRC rule once the call is up), ends the call and shows the same
+    at any point of a call (the callee's 20 s rule, a media, stream or
+    SSRC rule once the call is up, or (0.100.27), on the caller's
+    device, the callee's failed Answer while the call rings), ends the call and shows the same
     text. On the peer's `call.end{failed}` it says only that the call
     failed (a draft: "The call failed. Try calling again."), never that
     it could not be encrypted.
