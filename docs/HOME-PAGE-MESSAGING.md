@@ -13,7 +13,8 @@ related:
   - vettid.org/why
 changelog:
   - 0.5.0: the owner's language pass (GC #32986), decided in GC #32988
-    (a: with al-billie's three accuracy tweaks, #32987). The frame,
+    (a: with al-billie's three accuracy tweaks, #32987; step 2's
+    wording, GC #32996). The frame,
     headline and three-card structure stay; the status tags stay.
     §4.1 new sub. §4.2 rewritten ("Do you know who you're really
     talking to?"). §4.7 becomes "How you vet a connection", placed
@@ -338,8 +339,8 @@ member, create your vault, verify and connect), which is dropped.
 >
 > 1. **Invite someone you know.** Every connection starts with a
 >    personal invitation.
-> 2. **Look each other over.** You each see the other's profile, and
->    you both have to say yes.
+> 2. **Look each other over.** You each see who's on the other end,
+>    and you both have to say yes.
 > 3. **Match the code.** You'll both see the same unique code. Compare
 >    it in person, or call them on a number you already know, before
 >    you confirm.
@@ -349,8 +350,11 @@ member, create your vault, verify and connect), which is dropped.
 Notes:
 
 - The steps follow the handshake (VAULT-MESSAGING §6.4): an
-  invitation, a request each member sees and approves, and the SAS
-  (§6.3), compared before confirming.
+  invitation; the inviter sees the requester's name, the accepter the
+  inviter's (the invitation's `hint.name`, if set); each approves; and
+  the SAS (§6.3), compared before confirming. Neither side shares a
+  profile before both approve, so step 2 says "who's on the other
+  end", not "profile" (the owner, GC #32996).
 - With in-person auto-approval on (`connections.auto_approve_in_person`,
   §10.8, off by default), the inviter's yes is given in advance for a
   10-minute invite; the accepter always approves, and the code is
