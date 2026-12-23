@@ -230,8 +230,9 @@ Notes:
   sharing, which is with people, moves to the features page.
 - (0.4.0) The promise line says "open source, so you can verify it"
   (the owner, GC #32736): all of VettID's code is open source, and the
-  vault proves which code it runs. The relay and the account service
-  only ever see encrypted traffic; /security says what rests on them.
+  vault proves which code it runs. The relay sees only encrypted
+  traffic, and the account service holds only what §4.5 lists (name,
+  email, membership, sign-ins); /security says what rests on them.
 - Age proofs are in build (/use-cases: "verified credentials and the
   proof-without-revealing flows … are still being built"), so they
   are "soon" and tagged so.
@@ -239,6 +240,8 @@ Notes:
   Secrets, Encrypted Backup, Bitcoin Wallet,
   Encrypted Agent Messaging, Service Connections, Democratic Voting)
   move to the page behind "See everything VettID does". See §5.
+  (0.4.0) Service Connections keeps its full card there; on the home
+  page it is only the Organizations card's tag.
 - The live home page has one shared status line, not a tag per
   feature. These tags follow /use-cases and the release state today;
   video calls are "in testing" there, and voice calls are what the
