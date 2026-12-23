@@ -1,16 +1,27 @@
 ---
 title: HOME-PAGE-MESSAGING
 status: approved (GC plan #32462)
-version: 0.4.0
+version: 0.5.0
 date: 2026-12-23
 owner: Al Liebl (Mesmer)
 related:
   - WEBSITE-EXPANSION-PLAN (v0.6.0, the owner's working copy, not in docs/)
   - GC plan #32462
   - GC #32725 (the owner's tweaks), #32736 (decision)
+  - GC #32986 (the owner's language pass), #32988 (decision)
   - vettid.org home page as live on 2026-12-22
   - vettid.org/why
 changelog:
+  - 0.5.0: the owner's language pass (GC #32986), decided in GC #32988
+    (a: with al-billie's three accuracy tweaks, #32987). The frame,
+    headline and three-card structure stay; the status tags stay.
+    §4.1 new sub. §4.2 rewritten ("Do you know who you're really
+    talking to?"). §4.7 becomes "How you vet a connection", placed
+    right after §4.2, and the old "How it works" steps are dropped
+    (§3). §4.3 new heading and card copy. §4.4 new heading and copy.
+    §4.5 "seed phrases" becomes "the secrets you store". §4.8 new
+    heading, last line dropped. §4.10 new heading. §4.11 new
+    description.
   - 0.4.0: the owner's tweaks (GC #32725), decided in GC #32736 (a).
     §4.1: the "Secure. Private. Trusted." eyebrow is dropped and the
     sub is new. §4.3: the three cards are labeled People, Organizations
@@ -98,12 +109,12 @@ through it.
 |---|---|---|
 | 1 | Hero | Hero |
 | 2 | The moment | "Your Personal Concierge for Digital Life" intro |
-| 3 | What you can build on it (three outcomes) | "What You Can Do" (ten cards) |
-| 4 | Secure. Private. Trusted. | Security + Trust Model (summarized; detail stays on /security) |
-| 5 | What we can and can't see | Same section, kept |
-| 6 | Run for its members | Member Governance, kept and tightened |
-| 7 | How it works | Same three steps, kept |
-| 8 | Where we are | The status notes, gathered into one honest block |
+| 3 | How you vet a connection (§4.7, 0.5.0) | "How it works" (become a member, create your vault, verify and connect), dropped |
+| 4 | What you can do with VettID (three outcomes) | "What You Can Do" (ten cards) |
+| 5 | Security you can check for yourself | Security + Trust Model (summarized; detail stays on /security) |
+| 6 | What we can and can't see | Same section, kept |
+| 7 | Run for its members | Member Governance, kept and tightened |
+| 8 | Where we are today | The status notes, gathered into one block |
 | 9 | Building something? | For Businesses, For Developers, Desktop Client, For Web3, LEASH (one line each, linked out) |
 | 10 | Closing call to action | Signup |
 
@@ -116,8 +127,9 @@ to the owner.
 
 > # AI can fake a voice, a face, a message. It can't fake a connection you've vetted.
 >
-> Secure, private, trusted connections with people, AI agents, and
-> organizations, each on your terms. Your foundation for the age of AI.
+> VettID is an app for connecting privately with the people,
+> organizations, and AI agents you trust. You decide who gets in and
+> what they can see.
 >
 > [ Membership opens soon — join the list ]
 >
@@ -134,70 +146,59 @@ Notes:
   member's connections are a closed network that only the member can
   let someone into, so a fake call cannot arrive inside VettID.
 - The "Alpha" label in the header stays.
-- (0.4.0) No eyebrow above the headline: the sub carries "secure,
-  private, trusted", and §4.4 explains them.
-- "Thrive" appears once on the page, at the end of §4.2. The spine
-  (§2) uses it as a guide for writers, not as page copy.
+- (0.4.0) No eyebrow above the headline. (0.5.0) The sub says what
+  VettID is and who decides; §4.4 explains security.
+- (0.5.0) "Thrive" and "the age of AI" no longer appear in the page
+  copy; the page title keeps "the age of AI". The spine (§2) still
+  guides writers.
 
 ### 4.2 The moment
 
-> ## It's getting harder to know what's real.
+> ## Do you know who you're really talking to?
 >
-> A voice on the phone that sounds like someone you love. A text from
-> "your bank." A video, a job offer, a friend request. Any of them can
-> be manufactured now, in seconds, for pennies.
+> A familiar voice on the phone. A text from your bank. A job offer
+> that looks perfect. AI can now fake any of them in seconds, well
+> enough to fool careful people.
 >
-> And the companies that collected everything about you "to keep you
-> safe" keep losing it.
->
-> **That's the realistic part. Here's the hopeful one.**
->
-> AI is also going to do a lot of good for you. It will handle errands,
-> answer questions, and get real work done on your behalf. You don't
-> have to outsmart it, and you don't have to hide from it.
->
-> You need solid ground: a few things that are provably yours. Your
-> keys. Your secrets. The people you've vetted.
->
-> That's what VettID is for. Not just getting through the age of AI.
-> Thriving in it.
+> AI will also do a lot of good. It can run your errands, answer your
+> questions, and take work off your plate. To make the most of it, you
+> need to know who you're dealing with and stay in control of what you
+> share. VettID helps you do both.
 
 Notes:
 
 - This is the only place on the page that dwells on the threat. One
-  short paragraph, then the turn.
+  short paragraph, then the turn. (0.5.0) The line about companies
+  losing data is dropped.
 - "Privacy should not be a luxury" (current intro) is worth keeping. It
   fits best in 4.6.
 
 ### 4.3 What you can build on it
 
-> ## Three things VettID is built for
+> ## What you can do with VettID
 >
-> ### People: know who's real
+> ### Hear only from people you've let in
 >
-> Your VettID connections are a closed network. Nobody gets in unless
-> you let them in. Messages and calls come only from people you've
-> connected with: no strangers, no spoofed numbers, no fake calls.
->
-> Want to be extra sure? Ask a connection to sign with their VettID
-> credential, the one only their password opens.
+> Messages and calls come only from your connections, so strangers and
+> spoofed numbers can't reach you. If a request ever feels off, ask
+> them to confirm it in VettID, with a password only they know.
 >
 > *Private Connections, Encrypted Calls · in alpha testing*
 >
-> ### Organizations: share what's needed, nothing more
+> ### Share only what you choose
 >
-> When a business or service needs something from you, it asks your
-> vault. You decide what leaves, who gets it, and for how long, and you
-> can cut it off. Soon, prove you're old enough without handing over
-> your birthdate.
+> When a business needs your information, it has to ask. You choose
+> what to share and for how long, and you can end access at any time.
+> Soon, you'll be able to prove your age without revealing your
+> birthday.
 >
 > *Service Connections · in build · Identity Credentials · in build*
 >
-> ### AI agents: put AI to work without handing it your keys
+> ### Put AI to work without giving up your keys
 >
-> Your agent asks. Your vault acts, under the rules you set, and asks
-> you on your phone when your rules say so. The agent can use a stored
-> key without ever seeing it.
+> Your AI agent can use the keys you store to get things done without
+> ever seeing them. You set the rules, and your phone asks for approval
+> whenever you want the final say.
 >
 > *AI Agent Access · in alpha testing · built on LEASH →*
 >
@@ -208,11 +209,14 @@ Notes:
 
 Notes:
 
-- The heading says "built for", not "can do": all three are in alpha
-  and membership isn't open, so the copy promises what VettID is for,
-  not what a visitor can do today.
+- (0.5.0) The heading is "What you can do with VettID" (the owner,
+  GC #32988). The status tags and §4.8 say what is in alpha or in
+  build.
 - Calls are named because the hero and the moment lean on faked
   voices. The live page already says "make secure calls".
+- (0.5.0) "confirm it in VettID, with a password only they know"
+  (al-billie's tweak, #32987): the connection does not tell anyone a
+  password; they approve in VettID, and their vault signs.
 - The signing claim matches the spec: a member asks a connection to
   authenticate (`connection.authenticate`, VAULT-MESSAGING §10.4), and
   the connection approves with their credential, which their password
@@ -221,7 +225,8 @@ Notes:
   signs, not "it's really them". Confirm the feature is in the alpha
   apps on the day this ships.
 - The agent line follows the live page ("can use a stored key without
-  seeing it"). An agent can still be given a secret to read
+  seeing it"). (0.5.0) "the keys you store", not "your keys", so it
+  can't be read as the vault's own keys (#32987). An agent can still be given a secret to read
   (`item.get`, §10.11, referred to an app), and grants can approve
   automatically, so the copy does not say "never sees the secret" or
   "you approve" for every use.
@@ -250,29 +255,31 @@ Notes:
 
 ### 4.4 Secure. Private. Trusted.
 
-> ## Secure. Private. Trusted. Here's what we mean.
+> ## Security you can check for yourself
 >
 > ### Secure
 >
-> Your keys live in a hardware-isolated vault that only you can open.
-> No seed phrases to write down and lose. If your phone goes missing
-> and your encrypted backup is on, you recover on a new phone with
-> your credential.
+> Only you can unlock your vault, which runs in a hardware-isolated
+> enclave. With encrypted backup turned on, you can recover on a new
+> phone if you lose yours.
 >
 > ### Private
 >
-> We can't read your vault. Not "won't." Can't. You can't lose what you
-> never had, and that goes for us too.
+> We can't read what's in your vault, which means we can't snoop on it
+> or sell it.
 >
 > ### Trusted
 >
 > Don't trust us. Verify us. The code is open source, and your vault
-> proves it is running that code before you hand it anything.
+> proves it's running that code before you put anything in it.
 >
 > [ How the security works → ]
 
 Notes:
 
+- (0.5.0) "a hardware-isolated enclave", not "isolated hardware"
+  (#32987): the vault runs in an enclave on a shared host, not on
+  hardware of its own.
 - The Trust Model diagram and the crypto detail (Nitro Enclaves,
   attestation, ML-KEM-768 and X25519) stay on /security. The home page
   links to them.
@@ -298,8 +305,8 @@ Notes:
 > unlocked or locked; your account details (name, email, membership,
 > sign-ins); traffic patterns and encrypted data sizes.
 >
-> **We can never see:** your messages, your private keys or seed
-> phrases, your vault keys, your PIN or credential password, the
+> **We can never see:** your messages, your private keys, the secrets
+> you store, your vault keys, your PIN or credential password, the
 > contact lists stored in your vault, or anything in your vault in
 > readable form.
 
@@ -322,27 +329,42 @@ Notes:
 >
 > *The legal entity is in formation.*
 
-### 4.7 How it works
+### 4.7 How you vet a connection
 
-> ## How it works
+(0.5.0) Placed right after §4.2; it replaces "How it works" (become a
+member, create your vault, verify and connect), which is dropped.
+
+> ## How you vet a connection
 >
-> 1. **Become a member.**
-> 2. **Create your vault.**
-> 3. **Verify and connect.**
+> 1. **Invite someone you know.** Every connection starts with a
+>    personal invitation.
+> 2. **Look each other over.** You each see the other's profile, and
+>    you both have to say yes.
+> 3. **Match the code.** You'll both see the same unique code. Compare
+>    it in person, or call them on a number you already know, before
+>    you confirm.
 >
-> *Membership isn't open yet. Join the list and we'll tell you when it
-> is.*
+> *Nothing happens unless you both choose it.*
+
+Notes:
+
+- The steps follow the handshake (VAULT-MESSAGING §6.4): an
+  invitation, a request each member sees and approves, and the SAS
+  (§6.3), compared before confirming.
+- Step 3 sends people to an in-person check or a number they already
+  know, because a matching code proves there is no one in the middle,
+  not who the other person is.
+- "Membership isn't open yet" now appears only in §4.8 and the hero
+  and closing calls to action.
 
 ### 4.8 Where we are
 
-> ## Where we are, honestly
+> ## Where we are today
 >
 > VettID is in alpha. Most features are being tested on staging with
 > test accounts only. Service Connections and Democratic Voting are
 > still being built, and voting is paused. No production vault has
 > been released, and membership isn't open yet.
->
-> We'd rather tell you that than have you find out.
 
 Notes: this gathers the status notes that are now scattered down the
 page. `[FOUNDER INPUT]` confirm the wording on the day this ships.
@@ -364,7 +386,7 @@ page. `[FOUNDER INPUT]` confirm the wording on the day this ships.
 
 ### 4.10 Closing call to action
 
-> ## The age of AI is here. Start from something that's yours.
+> ## Start with the people you trust.
 >
 > [ Join the list ]
 >
@@ -383,9 +405,8 @@ Notes:
 > **Title:** VettID — Your trusted foundation for the age of AI
 >
 > **Description:** AI can fake a voice, a face, a message. It can't
-> fake a connection you've vetted. Secure, private, trusted
-> connections with people, AI agents, and organizations, each on your
-> terms.
+> fake a connection you've vetted. Connect privately with the people,
+> organizations, and AI agents you trust.
 
 ### 4.12 /why: add the age of AI
 
