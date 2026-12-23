@@ -1333,11 +1333,12 @@
         "max_instances": 2
       },
       "log": {
-        "summary": "Release 39 makes calls that need the relay work again, and ends a call cleanly when a phone can't encrypt it.",
+        "summary": "Release 39 keeps calls that need the relay working, and lets a call that can't be encrypted end cleanly.",
         "changes": [
-          "Your vault can now ask for calling-relay credentials up to 15 times an hour and 120 times a day (before: 4 and 24), so calls that need the relay no longer run out of them after about a dozen calls. It keeps a fallback server address when the credential service can't be reached.",
-          "When a phone answers a call but can't start its encryption, the call now ends with \"couldn't be encrypted\" instead of ringing on. It is not shown as a missed call.",
-          "Nothing else changes from release 38.",
+          "Your vault can now ask for calling-relay credentials up to 15 times an hour and 120 times a day (before: 4 and 24), so calls that need the relay no longer run out of them after about a dozen calls.",
+          "Your vault keeps an address that helps calls find a direct connection, even when the credential service can't be reached.",
+          "Once your apps send it, a call that can't be encrypted ends with \"couldn't be encrypted\". For example, when a phone answers but can't start encryption, the call ends instead of ringing on, and it isn't shown as missed.",
+          "Call details now show how many relay credentials are ready and how the last request for them went.",
           "Time scale: 1 day = 1 hour (staging)",
           "Built from vettid-vault commit 84e37e2 (tag release/staging/39) and independently rebuilt on 2026-12-23 with a matching PCR0."
         ],
