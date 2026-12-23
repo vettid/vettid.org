@@ -1,9 +1,32 @@
 {
-  "serial": 40,
+  "serial": 41,
   "releases": [
     {
-      "release": 38,
+      "release": 39,
       "status": "active",
+      "published_at": "2026-12-23T13:53:38Z",
+      "pcr0": "26c3ce2678b491f471d9e35d70de3fad6e6720bd2f22ff3d2515ac356ee0697fb80e9bab29018e5e4a065efca55636d2",
+      "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
+      "pcr2": "e5b62ccb970dd2eda69a7fc930bf443878057a19a8f223f8a21cba1902eb6c449b7da7af8c01e898a054bebe6171e80d",
+      "seal_key": "arn:aws:kms:us-east-1:347272280361:key/1963a092-703b-42d6-a93c-e1a123c135be",
+      "notes": "https://staging.vettid.org/security/releases/39/",
+      "tag": "release/staging/39",
+      "source_commit": "84e37e2a52de7bbd5163e5fb6c2e44310b104e24",
+      "summary": "Release 39 keeps calls that need the relay working, and lets a call that can't be encrypted end cleanly.",
+      "changes": [
+        "Your vault can now ask for calling-relay credentials up to 15 times an hour and 120 times a day (before: 4 and 24), so calls that need the relay no longer run out of them after about a dozen calls.",
+        "Your vault keeps an address that helps calls find a direct connection, even when the credential service can't be reached.",
+        "Once your apps send it, a call that can't be encrypted ends with \"couldn't be encrypted\". For example, when a phone answers but can't start encryption, the call ends instead of ringing on, and it isn't shown as missed.",
+        "Call details now show how many relay credentials are ready and how the last request for them went.",
+        "Time scale: 1 day = 1 hour (staging)",
+        "Built from vettid-vault commit 84e37e2 (tag release/staging/39) and independently rebuilt on 2026-12-23 with a matching PCR0."
+      ],
+      "security": "none",
+      "listed": true
+    },
+    {
+      "release": 38,
+      "status": "deprecated",
       "published_at": "2026-12-16T21:47:39Z",
       "pcr0": "02b5dea4ac0cf1e028152c04f5290285160909b56feeebfd64e63b7d0409bc2d2f7364ad2a61671d2726b5e03aa43374",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
@@ -53,8 +76,9 @@
     },
     {
       "release": 36,
-      "status": "deprecated",
+      "status": "removed",
       "published_at": "2026-12-04T18:10:15Z",
+      "ends_at": "2026-12-23T13:53:38Z",
       "pcr0": "9f25afa20758ebd3668020b4e028c2990379d77a489158faabbba139fdb8460868d78852d6c0798f845df790ceeeece8",
       "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
       "pcr2": "78e98d9137bf9aa7529be51e786d8c080d525dff9a6c6465b72963cc7c5a6c8b733aa77d4c44ac2abbca872075f683aa",
