@@ -31,6 +31,7 @@ export const NAV = [
     href: null,
     children: [
       { label: 'Use Cases', href: '/use-cases' },
+      { label: 'Build on VettID', href: '/build' },
       { label: 'Security', href: '/security' },
       { label: 'Vault Releases', href: '/security/releases/' },
       { label: 'Open Source', href: '/open-source' },
