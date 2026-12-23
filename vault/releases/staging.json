@@ -1306,6 +1306,44 @@
           37
         ]
       }
+    },
+    {
+      "release": 39,
+      "status": "candidate",
+      "pcr0": "26c3ce2678b491f471d9e35d70de3fad6e6720bd2f22ff3d2515ac356ee0697fb80e9bab29018e5e4a065efca55636d2",
+      "pcr1": "eaae36dd85aaf7e921f7865ac5de5248da706c61b7021f5cc6ea531cff146996a8d0840e2d981960a1159f5dbb53447b",
+      "pcr2": "e5b62ccb970dd2eda69a7fc930bf443878057a19a8f223f8a21cba1902eb6c449b7da7af8c01e898a054bebe6171e80d",
+      "seal_key": "",
+      "admitted_pcr0s": [
+        "b2d311ea6acae9167b5c54b65d81b320244e54fe7aad890f1800e24b128af3054470b9a8d3d740ab6a5d9f1a1655a57b",
+        "9f25afa20758ebd3668020b4e028c2990379d77a489158faabbba139fdb8460868d78852d6c0798f845df790ceeeece8",
+        "f1eb26898e00ce9ee0980405845d20893028fbe4cc0625aea7b27dabc3aeeaedbe68d0195f434ce1e3cf205f712f3e54",
+        "02b5dea4ac0cf1e028152c04f5290285160909b56feeebfd64e63b7d0409bc2d2f7364ad2a61671d2726b5e03aa43374"
+      ],
+      "notes": "https://staging.vettid.org/security/releases/39/",
+      "host": {
+        "tag": "release/staging/39",
+        "source_commit": "84e37e2a52de7bbd5163e5fb6c2e44310b104e24",
+        "measurements_sha256": "13bd5d0d3fb1dfc06c9400600b7ad25e47aac8910438c275d1c315ca9203674a",
+        "host_files_sha256": "4f4eea4f88ca7be3edda684a6ae4101ea7d84342e13f5e73ea425afe01d6edc8",
+        "nitro_cli_version": "1.5.0",
+        "base_ami": "ami-04048e843b318bc37",
+        "ami_revision": 0,
+        "min_instances": 0,
+        "max_instances": 2
+      },
+      "log": {
+        "summary": "Release 39 keeps calls that need the relay working, and lets a call that can't be encrypted end cleanly.",
+        "changes": [
+          "Your vault can now ask for calling-relay credentials up to 15 times an hour and 120 times a day (before: 4 and 24), so calls that need the relay no longer run out of them after about a dozen calls.",
+          "Your vault keeps an address that helps calls find a direct connection, even when the credential service can't be reached.",
+          "Once your apps send it, a call that can't be encrypted ends with \"couldn't be encrypted\". For example, when a phone answers but can't start encryption, the call ends instead of ringing on, and it isn't shown as missed.",
+          "Call details now show how many relay credentials are ready and how the last request for them went.",
+          "Time scale: 1 day = 1 hour (staging)",
+          "Built from vettid-vault commit 84e37e2 (tag release/staging/39) and independently rebuilt on 2026-12-23 with a matching PCR0."
+        ],
+        "security": "none"
+      }
     }
   ]
 }
