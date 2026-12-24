@@ -271,7 +271,7 @@
 
   <section>
     <h2>How to report</h2>
-    <p>Email us at the address below. Encrypt with the PGP key further down if your report contains exploit details, user identifiers, or anything you wouldn't want in a mailbox compromise.</p>
+    <p>Email us at the address below. Encrypt with one of the PGP keys further down if your report contains exploit details, user identifiers, or anything you wouldn't want in a mailbox compromise.</p>
 
     <div class="contact-box">
       <div class="label">Email</div>
@@ -340,28 +340,32 @@
   </section>
 
   <section>
-    <h2>PGP key</h2>
-    <p>Our key for encrypted reports is a post-quantum key. Download it, and check that its fingerprint matches the one here.</p>
+    <h2>PGP keys</h2>
+    <p>We have two keys for encrypted reports. Please use the post-quantum key if your software can read it. After downloading a key, check that its fingerprint matches the one here.</p>
 
+    <h3>Post-quantum key (preferred)</h3>
     <div class="contact-box">
       <div class="label">Fingerprint</div>
       <div class="value">E1BB EFE0 7633 20FA 361C 538B A26B E6AC<br>B1D7 9A16 A4E4 FF66 611B C247 BE87 FB4C</div>
     </div>
-
     <div class="contact-box">
       <div class="label">Algorithm</div>
       <div class="value">ML-DSA-65 + Ed25519 (signing), ML-KEM-768 + X25519 (encryption)</div>
     </div>
+    <p class="mt-16"><a href="/security/vettid-security-e1bbefe0.asc" download>Download the post-quantum key</a> (19 KB). It uses version 6 of the OpenPGP format, which some programs can't read yet, including GnuPG 2.4.</p>
 
-    <p class="mt-16"><a href="/security/vettid-security-e1bbefe0.asc" download>Download the public key</a> (ASCII-armored, 19 KB)</p>
+    <h3>Standard key, for GnuPG and other software</h3>
+    <div class="contact-box">
+      <div class="label">Fingerprint</div>
+      <div class="value">67DB 46EC 993B E74D F042 54DE E02B CE84 0A31 12F7</div>
+    </div>
+    <div class="contact-box">
+      <div class="label">Algorithm</div>
+      <div class="value">Ed25519 (signing), Curve25519 (encryption)</div>
+    </div>
+    <p class="mt-16"><a href="/security/vettid-security-67db46ec.asc" download>Download the standard key</a> (1 KB) and import it with <code>gpg --import</code>.</p>
 
-    <p>The key uses version 6 of the OpenPGP format, which some programs can't read yet, including GnuPG 2.4. If yours can't, you have two other ways to reach us:</p>
-    <ul>
-      <li>Write from a Proton Mail account. Mail between Proton accounts is end-to-end encrypted automatically.</li>
-      <li>Send us a short note without the details, and we'll agree on another encrypted channel.</li>
-    </ul>
-
-    <p>This key replaced the one ending in 1523 8C03 B404 DAEB on December 24, 2026. Please don't use the old key anymore.</p>
+    <p>These keys replaced the one ending in 1523 8C03 B404 DAEB on December 24, 2026. Please don't use the old key anymore.</p>
   </section>
 
   <section id="trust-model" class="nitro">
