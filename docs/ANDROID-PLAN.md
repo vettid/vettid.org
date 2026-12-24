@@ -1,9 +1,10 @@
 ---
 title: ANDROID-PLAN
 status: draft
-version: 0.1.156
-date: 2026-12-21
+version: 0.1.157
+date: 2026-12-24
 changelog:
+  - 0.1.157: erratum, 2026-12-24 (owner-approved card GC #33572; texts GC #33605; VAULT-MESSAGING 0.100.30 §10.4; IOS-PLAN 0.1.99). On a connection that is `stale` or has `relay_held`, the member's messages with no `delivered` receipt show **Not confirmed** (NEW text), never as sent, and the chat shows one line: the NEW one for `stale`, the approved one of 2026-11-12 for `relay_held`, which was shown per message until now. A message already told as not delivered no longer "keeps that state": no app could follow that. §4 "Relay-key rotation texts" and the new "Messages on a connection out of reach".
   - 0.1.156: erratum, 2026-12-21 (owner-approved plan GC #31948, task GC #31951; docs/FDROID-REPO.md 0.1.0). VettID's own F-Droid repository (`https://fdroid.vettid.org/repo`) now runs **beside** F-Droid proper, carrying the same VettID-signed APK, and is no longer only its fallback (§7 "Signing and the two distributions"). An F-Droid client cannot tell the app which repository installed it (the installer is `org.fdroid.fdroid` or `org.fdroid.basic` either way), so §4's **Get the update** address for a production build installed by an F-Droid client changes from `https://f-droid.org/packages/com.vettid.app/` to `https://vettid.org/fdroid/`, a page on vettid.org that lists both sources and works before F-Droid proper lists the app. The availability rule says what "serves" means for that page: VettID's own repository lists the build, and the page carries the add link with its fingerprint, the step that makes VettID's repository the app's preferred one and the direct APK at `https://vettid.org/download/` (an F-Droid client updates an app only from its preferred repository, by default F-Droid proper once it lists the app; FDROID-REPO §6); F-Droid proper's queue is no condition. Nothing is stranded: production is not yet pinned or released. The app's address, its test and the vettid-android README change with it (an app card). No new text.
   - 0.1.155: erratum, 2026-12-18 (owner decisions a, Ground Control #30042 and #30147; the owner decisions of 2026-11-02 as vettid/vettid-android#258 built; C3, vettid/vettid-android#519). D6: Answer and Decline on the incoming-call notification act without the app lock; every other way into the app goes through it, and no screen of the app shows over the keyguard (built in #519). §4 Notification modes 8: the cover rule as #258 built it and the app's CLAUDE.md records it (no names, re-posted when the cover comes up, item notifications not restored when it goes; the ongoing call notice keeps the caller's name); the ringing notification follows it (to be built in #519; CALLS-PLAN 0.1.20). Sounds: when Android cannot ring the call, the app plays the ringtone itself only while it is in front (to be built in #519). IOS-PLAN is unchanged: CallKit rings and shows the call itself.
   - 0.1.154: erratum, 2026-12-11 (owner-approved card GC #25793; owner decision b, GC #19650, 2026-11-27). §7 "Signing and the two distributions" records that VettID is never distributed through Google Play: F-Droid proper first, VettID's own F-Droid repository only as its fallback, and direct installs from `https://vettid.org/download/` (0.1.153). Production's F-Droid and direct APKs are `fossRelease`; the staging app is `fullStaging`. Whether a direct `full` production APK (Google push) is also published stays open under card GC #19654. What the section says about Play is kept as the record of the decision and applies to no published build; the "Installed from" row's Play explanation is named as now false, owed a rewording and an app change, and not shown in new builds until reworded (the row and its signing certificate digest show without it); the transfer confirmation's Play halves are unreachable while `google_play` is never pinned. No new text here.
@@ -8653,14 +8654,32 @@ elsewhere (§4 Notifications).
 
 | Where | When | Text |
 |---|---|---|
-| The conversation and the connection | The connection carries `relay_held` (refetched at `connection.changed`, whose `version` does not change): the member's messages to it wait for its vault's new address. While it is set, **every** message of the member's to it with no `delivered` receipt shows this, per message, instead of "Sending", never as sent. A message already told `message.not_delivered` or `message.delivery_unconfirmed` keeps that state. This is broader than the vault's hold on purpose (VAULT-MESSAGING §3.4.2 RK14) | "Waiting to reach <First Last> at their vault's new address." |
+| The conversation | The connection carries `relay_held` (refetched at `connection.changed`, whose `version` does not change) and is not `stale`. (0.1.157) While it is set, a message of the member's to it with no `delivered` receipt shows "Not confirmed" (below), never as sent, and while the chat has such a message it shows this line above the composer | "Waiting to reach <First Last> at their vault's new address." |
 | Notifications, History | `connection.stale` (and `connection.event` `stale`) with `reason: "relay_moved"` (VAULT-MESSAGING §3.4.2 RK14) | "<First Last> and your vault both moved to new addresses and couldn't reach each other. Connect again with a new invitation." |
 | Notifications, History | `connection.fork_suspected` with `ref` = `relay_revoked` (S9, judged at S1's end, §3.4.2 RK9) | "<connection name> may have connected to an old copy of your vault. Contact <connection name>." |
 | Notifications | The hold's 60-day limit (§3.4.2 RK14): `message.not_delivered` | The approved text of VAULT-MESSAGING §8.3, unchanged |
 | Notifications | The telling's limit (§3.4.2 RK14): no `relay.mailbox.closed` within 60 days of the vault's follow, `message.delivery_unconfirmed` | The approved text of VAULT-MESSAGING §8.3, unchanged |
 
-When `relay_held` goes, the messages show their usual state again: sent
-once deposited, or "couldn't be delivered" if the vault ended them.
+When `relay_held` goes, the messages show their usual state again.
+
+### Messages on a connection out of reach (0.1.157)
+
+Approved by the owner (2026-12-24, GC #33605). The rule is VAULT-MESSAGING
+0.100.30 §10.4 "Messages on a `stale` connection"; this is where the texts
+go. Both apps are the same.
+
+- **On the message**, in place of "Sent", while the connection is `stale`
+  or has `relay_held` and the message has no `delivered` receipt: "Not
+  confirmed". A photo goes by its attachment's state: `preparing` and
+  `sending` show it, also with a receipt; `delivered` and `failed` keep
+  their own text.
+- **In the chat on `stale`**, in place of the composer, while the chat has
+  a message marked so: "<First Last> is out of reach. Messages marked "Not
+  confirmed" may not have arrived." Without such a message, the usual text
+  of a connection that is not active. It is shown instead of the
+  `relay_held` line when both apply.
+- The feed's "couldn't be delivered" items are never matched to messages
+  in the chat: they carry a count and an inner id, not a `message_id`.
 
 ### The release log check (0.1.151)
 
