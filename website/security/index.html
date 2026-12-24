@@ -102,18 +102,6 @@
       word-break: break-all;
     }
 
-    pre.pgp-block {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 16px;
-      overflow-x: auto;
-      font-family: 'JetBrains Mono', 'SF Mono', Monaco, monospace;
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      line-height: 1.4;
-      white-space: pre;
-    }
 
     .warn-banner {
       background: rgba(245, 158, 11, 0.08);
@@ -283,7 +271,7 @@
 
   <section>
     <h2>How to report</h2>
-    <p>Email us at the address below. Encrypt with the PGP key further down if your report contains exploit details, user identifiers, or anything you wouldn't want in a mailbox compromise.</p>
+    <p>Email us at the address below. Encrypt with one of the PGP keys further down if your report contains exploit details, user identifiers, or anything you wouldn't want in a mailbox compromise.</p>
 
     <div class="contact-box">
       <div class="label">Email</div>
@@ -352,44 +340,32 @@
   </section>
 
   <section>
-    <h2>PGP key</h2>
-    <p>The fingerprint and full ASCII-armored block are below. The same key is published to <a href="https://keys.openpgp.org/search?q=security%40vettid.org">keys.openpgp.org</a> for verification.</p>
+    <h2>PGP keys</h2>
+    <p>We have two keys for encrypted reports. Please use the post-quantum key if your software can read it. After downloading a key, check that its fingerprint matches the one here.</p>
 
+    <h3>Post-quantum key (preferred)</h3>
     <div class="contact-box">
       <div class="label">Fingerprint</div>
-      <div class="value">E23A 83D6 7828 2CD7 9E95 E5F7 1523 8C03 B404 DAEB</div>
+      <div class="value">E1BB EFE0 7633 20FA 361C 538B A26B E6AC<br>B1D7 9A16 A4E4 FF66 611B C247 BE87 FB4C</div>
     </div>
-
     <div class="contact-box">
       <div class="label">Algorithm</div>
-      <div class="value">Ed25519 (signing) + Curve25519 (encryption)</div>
+      <div class="value">ML-DSA-65 + Ed25519 (signing), ML-KEM-768 + X25519 (encryption)</div>
     </div>
+    <p class="mt-16"><a href="/security/vettid-security-e1bbefe0.asc" download>Download the post-quantum key</a> (19 KB). It uses version 6 of the OpenPGP format, which some programs can't read yet, including GnuPG 2.4.</p>
 
-    <p class="mt-16">Copy the block below and import with <code>gpg --import</code>. The same key is also published to the Proton key directory (auto-fetched by <code>gpg --auto-key-locate wkd security@vettid.org</code>) for cross-verification.</p>
+    <h3>Standard key, for GnuPG and other software</h3>
+    <div class="contact-box">
+      <div class="label">Fingerprint</div>
+      <div class="value">67DB 46EC 993B E74D F042 54DE E02B CE84 0A31 12F7</div>
+    </div>
+    <div class="contact-box">
+      <div class="label">Algorithm</div>
+      <div class="value">Ed25519 (signing), Curve25519 (encryption)</div>
+    </div>
+    <p class="mt-16"><a href="/security/vettid-security-67db46ec.asc" download>Download the standard key</a> (1 KB) and import it with <code>gpg --import</code>.</p>
 
-    <pre class="pgp-block">-----BEGIN PGP PUBLIC KEY BLOCK-----
-Version: ProtonMail
-
-xjMEahS+BxYJKwYBBAHaRw8BAQdABGU4csmGUZsEkB11Y3anH1Hnn0YoQsPC
-7J4F3VUKX2TNKVNlY3VyaXR5QHZldHRpZC5vcmcgPFNlY3VyaXR5QHZldHRp
-ZC5vcmc+wsARBBMWCgCDBYJqFL4HAwsJBwkQFSOMA7QE2utFFAAAAAAAHAAg
-c2FsdEBub3RhdGlvbnMub3BlbnBncGpzLm9yZ75OD21JsyGQ2ZExpa44dE+V
-TKTQnElEsbCdVhKRI4ziAxUKCAQWAAIBAhkBApsDAh4BFiEE4jqD1ngoLNee
-leX3FSOMA7QE2usAAJQ6AP9IdAUyA104D7TMmChgR6PyopWHjjnE5E7TA81P
-fkrLPAEArrnwYBLo75n5wvUZijDFotiQYtcqhEtfd2dW+/VktwjCwB4EEBYI
-AJAFgmoUvkMFgwDtTgAJENgGwa9ZeOjHNRQAAAAAABwAEHNhbHRAbm90YXRp
-b25zLm9wZW5wZ3Bqcy5vcmcOkqeC8y8+0pMk2wm0RnKSLBxvcGVucGdwLWNh
-QHByb3Rvbi5tZSA8b3BlbnBncC1jYUBwcm90b24ubWU+FiEECoZS/l1TOGBX
-iZ/p2AbBr1l46McAAGDEAQCtUWPkQVWsQrBRRGGyBICUr+6tSW11TcyVoJh1
-Ylyp8QD9EI5YT7Au2h0bcpkmWYFek4qVEiESqdtiDrHJObGqKgjOOARqFL4H
-EgorBgEEAZdVAQUBAQdAGmt3mrBESbspOJCVKm0wyU4iwPdO7YDBfr8wc9zE
-TjIDAQgHwr4EGBYKAHAFgmoUvgcJEBUjjAO0BNrrRRQAAAAAABwAIHNhbHRA
-bm90YXRpb25zLm9wZW5wZ3Bqcy5vcmcjbF1qe03HyUX8l5gXCaW+qZmA6HWp
-KyIuXBYJv9anCQKbDBYhBOI6g9Z4KCzXnpXl9xUjjAO0BNrrAABGcgD/Tm0K
-dfUPJp1chfcTSDeC7O4JCyaDLFrTpBgfNxobpSgBALaLBd69bz7GrelAbCQa
-4NmY7qOgnCF9OITO5oZgl98F
-=9vw7
------END PGP PUBLIC KEY BLOCK-----</pre>
+    <p>These keys replaced the one ending in 1523 8C03 B404 DAEB on December 24, 2026. Please don't use the old key anymore.</p>
   </section>
 
   <section id="trust-model" class="nitro">
