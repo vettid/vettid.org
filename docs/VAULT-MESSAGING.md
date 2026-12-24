@@ -9181,8 +9181,9 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
   `relay_held` is not an edit.
 - While `relay_held` is set, the apps never show as sent **any**
   message of the member's to that connection that has no `delivered`
-  receipt (`message.receipt`): (0.100.30) it shows "Not confirmed", and
-  while the chat has such a message it shows the line "Waiting to reach
+  receipt (`message.receipt`): (0.100.30) it shows "Not confirmed". The
+  chat shows this line, only while at least one outgoing message is
+  displayed as "Not confirmed": "Waiting to reach
   <First Last> at their vault's new address." (approved by the owner 2026-11-12). On a connection that
   is also `stale`, the line of §10.4 "Messages on a `stale` connection"
   is shown instead. Attachments, and messages the vault has already told
@@ -15371,9 +15372,9 @@ The same applies when the connection ends while the entry waits:
    kept, with nothing told.
    (0.100.30) The vault keeps the record of an issued token until 30 days
    after its `exp`. A connection already `stale` is judged before those
-   records go, also at the first pass after a long lock. One still active
-   at an unlock is first issued new tokens, so if it then becomes
-   `stale`, its bound runs from their `exp`. If no record remains when a
+   records go, also at the first pass after a long lock. On unlock, an
+   active connection renews issued tokens that are due before the check
+   for a reconnect. The bound uses the latest recorded `exp`. If no record remains when a
    `stale` connection is checked, the messages are kept without a notice
    of this case.
    (0.100.10) Residual: a relay that holds messages longer, against
@@ -16669,15 +16670,17 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
   not an edit). While it is set, the apps never show a message of the
   member's to it that has no `delivered` receipt as sent: (0.100.30) it
   shows "Not confirmed", as on a `stale` connection (next), attachments
-  included, and while the chat has such a message it shows the line
+  included. The chat shows this line, only while at least one outgoing
+  message is displayed as "Not confirmed":
   "Waiting to reach <First Last> at their vault's new
   address." (approved by the owner 2026-11-12). The rule is broader than
   the vault's hold on purpose (§3.4.2 RK14).
 - **Messages on a `stale` connection** (0.100.30; both texts approved by
   the owner 2026-12-24, GC #33605). While `state` is `stale`, the apps
   show every message of the member's to the connection that has no
-  `delivered` receipt as "Not confirmed", never as sent. While the chat
-  has such a message, it shows one line: "<First Last> is out of reach.
+  `delivered` receipt as "Not confirmed", never as sent. Only while at
+  least one outgoing message is displayed as "Not confirmed", the chat
+  shows one line: "<First Last> is out of reach.
   Messages marked "Not confirmed" may not have arrived."
   - **What it covers.** The message may still wait in the vault's outbox
     (§3.4.1 "Stale is not final"), or the relay may have accepted it

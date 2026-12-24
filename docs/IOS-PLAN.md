@@ -2250,11 +2250,12 @@ relay keys (VAULT-MESSAGING 0.90.0 §3.4.2).
 
 - **`relay_held`** (refetched at `connection.changed`) on a connection that
   is not `stale`: (0.1.99) a message of the member's to it with no
-  `delivered` receipt shows "Not confirmed", never as sent, and while the
-  chat has such a message it shows the line "Waiting to reach <First Last>
+  `delivered` receipt shows "Not confirmed", never as sent, and only while at
+  least one outgoing message is displayed as "Not confirmed" the chat
+  shows the line "Waiting to reach <First Last>
   at their vault's new address." above the composer.
 - **A `stale` connection** (0.1.99, approved by the owner 2026-12-24, GC
-  #33605): as ANDROID-PLAN §4 "Messages on a connection out of reach":
+  #33605), whatever made it `stale`, so with any vault release: as ANDROID-PLAN §4 "Messages on a connection out of reach":
   "Not confirmed" on the message, and in the chat "<First Last> is out of
   reach. Messages marked "Not confirmed" may not have arrived."
 - **`connection.stale` with `reason: "relay_moved"`:** "<First Last> and

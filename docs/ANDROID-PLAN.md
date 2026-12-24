@@ -8654,13 +8654,14 @@ elsewhere (§4 Notifications).
 
 | Where | When | Text |
 |---|---|---|
-| The conversation | The connection carries `relay_held` (refetched at `connection.changed`, whose `version` does not change) and is not `stale`. (0.1.157) While it is set, a message of the member's to it with no `delivered` receipt shows "Not confirmed" (below), never as sent, and while the chat has such a message it shows this line above the composer | "Waiting to reach <First Last> at their vault's new address." |
+| The conversation | The connection carries `relay_held` (refetched at `connection.changed`, whose `version` does not change) and is not `stale`. (0.1.157) While it is set, a message of the member's to it with no `delivered` receipt shows "Not confirmed" (below), never as sent, and only while at least one outgoing message is displayed as "Not confirmed" the chat shows this line above the composer | "Waiting to reach <First Last> at their vault's new address." |
 | Notifications, History | `connection.stale` (and `connection.event` `stale`) with `reason: "relay_moved"` (VAULT-MESSAGING §3.4.2 RK14) | "<First Last> and your vault both moved to new addresses and couldn't reach each other. Connect again with a new invitation." |
 | Notifications, History | `connection.fork_suspected` with `ref` = `relay_revoked` (S9, judged at S1's end, §3.4.2 RK9) | "<connection name> may have connected to an old copy of your vault. Contact <connection name>." |
 | Notifications | The hold's 60-day limit (§3.4.2 RK14): `message.not_delivered` | The approved text of VAULT-MESSAGING §8.3, unchanged |
 | Notifications | The telling's limit (§3.4.2 RK14): no `relay.mailbox.closed` within 60 days of the vault's follow, `message.delivery_unconfirmed` | The approved text of VAULT-MESSAGING §8.3, unchanged |
 
-When `relay_held` goes, the messages show their usual state again.
+When `relay_held` goes and the connection is not `stale`, the messages
+show their usual state again.
 
 ### Messages on a connection out of reach (0.1.157)
 
@@ -8673,8 +8674,8 @@ go. Both apps are the same.
   confirmed". A photo goes by its attachment's state: `preparing` and
   `sending` show it, also with a receipt; `delivered` and `failed` keep
   their own text.
-- **In the chat on `stale`**, in place of the composer, while the chat has
-  a message marked so: "<First Last> is out of reach. Messages marked "Not
+- **In the chat on `stale`**, in place of the composer, only while at
+  least one outgoing message is displayed as "Not confirmed": "<First Last> is out of reach. Messages marked "Not
   confirmed" may not have arrived." Without such a message, the usual text
   of a connection that is not active. It is shown instead of the
   `relay_held` line when both apply.
