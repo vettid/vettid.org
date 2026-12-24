@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.29
-date: 2026-12-23
+version: 0.100.30
+date: 2026-12-24
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,23 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.30: erratum, 2026-12-24 (owner-approved card GC #33572, texts
+    GC #33605, from al-cal's trace on #24791). §10.4: on a connection that
+    is `stale` the apps show a message of the member's with no `delivered`
+    receipt as "Not confirmed", never as sent, with one line in that chat.
+    Until now only `relay_held` had such a rule, so such a message showed
+    "Sent". `relay_held` uses the same "Not confirmed" beside its own
+    line; on a `stale` connection the `stale` line is shown. The sentence
+    that a message already told as not delivered "keeps that state" goes,
+    in §10.4 and in §3.4.2 RK14: the notices name no message an app can
+    find, so no app could follow it. An attachment that is `delivered` or
+    `failed` keeps its own state. §8.3 "Not delivered", case 6, loses its
+    "proposed" mark (the lead confirms it as built), also in §10.9, and
+    says how long the vault keeps token records. ANDROID-PLAN 0.1.157 and
+    IOS-PLAN 0.1.99 follow. No vault change; a state per message is a
+    card of its own.
+    Sections: §3.4.1 "Stale is not final"; §3.4.2 RK14 "What the member
+    sees while deposits are held"; §8.3; §10.4; §10.9.
   - 0.100.29: erratum, 2026-12-23 (card GC #32922, part 1, from #32911:
     the call that found the TURN pool empty went without TURN). §10.10
     "Placing a call": a `call.start` that waits (the 2 s of "Never
@@ -7190,11 +7207,12 @@ rotation between two vaults (§3.4.2), three exceptions apply:
 ends Q's own handshakes with P and its pending epoch (as before), but
 not the connection's outbox: Q keeps every entry to P, held ones
 included, until it can no longer come back (§8.3 "Not delivered", case
-6, proposed). When a rekey or reconnect then brings the connection to a new
-epoch (most often P's, which Q answers as usual, §6.5, §6.6), the
-connection is active again in the write that activates that epoch. Q
-seals the waiting entries under it (§8.3 "Re-sealed at a key change")
-and audits `connection.active_again` with its feed item (§10.9), which,
+6). (0.100.30) Meanwhile the apps show the member's messages that have
+no `delivered` receipt as §10.4 "Messages on a `stale` connection" says.
+When a rekey or reconnect then brings the connection to a new epoch
+(most often P's, which Q answers as usual, §6.5, §6.6), the connection
+is active again in the write that activates that epoch. Q seals
+the waiting entries under it (§8.3 "Re-sealed at a key change") and audits `connection.active_again` with its feed item (§10.9), which,
 after a restore reconnect (§6.6), is a feed item only: that reconnect's
 `connection.restored_reconnect` is the one History line, since it names
 the restored epoch. Owner devices get that epoch's `connection.event`
@@ -7970,8 +7988,9 @@ each recipient Q).
     - if it is dropped at the keep's cap, the record may tell it (RK14
       step 3, "When it tells");
     - if Q has not followed P away from K before the entry's keep
-      expires, it is lost silently and stays shown as sent (or as held
-      while `relay_held` is set) to Q's member, as with §8.3's relay
+      expires, it is lost silently and stays shown as sent (or "Not
+      confirmed" while the connection is `stale` or `relay_held` is set,
+      §10.4) to Q's member, as with §8.3's relay
       hold (the residual "A sender that never follows");
     - with the connection's removal or a block (RK14 step 3).
   - (0.100.2) **A demoted Q whose reconnect token P revoked** (the
@@ -9160,14 +9179,17 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
 - Its appearance and its end send `sync.event{kind:
   "connection.changed"}`, with the connection's `version` unchanged:
   `relay_held` is not an edit.
-- While `relay_held` is set, the apps show as held, never as sent,
-  **every** message of the member's to that connection that has no
-  `delivered` receipt (`message.receipt`): "Waiting to reach <First
-  Last> at their vault's new address." (approved by the owner
-  2026-11-12). A message already told `message.not_delivered` or
-  `message.delivery_unconfirmed` keeps that state.
+- While `relay_held` is set, the apps never show as sent **any**
+  message of the member's to that connection that has no `delivered`
+  receipt (`message.receipt`): (0.100.30) it shows "Not confirmed". The
+  chat shows this line, only while at least one outgoing message is
+  displayed as "Not confirmed": "Waiting to reach
+  <First Last> at their vault's new address." (approved by the owner 2026-11-12). On a connection that
+  is also `stale`, the line of §10.4 "Messages on a `stale` connection"
+  is shown instead. Attachments, and messages the vault has already told
+  the member about, are as §10.4 says there.
 - This app rule is intentionally broader than the vault's hold: the app
-  sees neither the outbox nor the pin, so it also shows held a message
+  sees neither the outbox nor the pin, so it also covers a message
   the relay accepted that is waiting for P to collect it, or for the
   telling.
 
@@ -15331,8 +15353,8 @@ The same applies when the connection ends while the entry waits:
    relay accepted into a mailbox that then ended is deposited again on
    the peer's `relay.mailbox.closed`, or, pinned 60 days after the
    follow with no such message, told `message.delivery_unconfirmed`;
-6. (proposed, for the lead's confirmation) the connection is `stale`
-   and can no longer come back. The peer reaches the vault only with a
+6. the connection is `stale` and can no longer come back ((0.100.30)
+   confirmed as built). The peer reaches the vault only with a
    token the vault issued to it (standing for a rekey, reconnect for a
    reconnect): one adopted, or one in a handshake still in flight (an
    `hs.resp` or `hs.init` of the vault's not yet activated), revoked or
@@ -15347,7 +15369,15 @@ The same applies when the connection ends while the entry waits:
    record, case 4). Each of its waiting durable messages, held or sealed,
    is then audited `drop.undelivered_stale`. With no token recorded for
    the peer at all, the bound cannot be judged and the messages are
-   kept. (0.100.10) Residual: a relay that holds messages longer, against
+   kept, with nothing told.
+   (0.100.30) The vault keeps the record of an issued token until 30 days
+   after its `exp`. A connection already `stale` is judged before those
+   records go, also at the first pass after a long lock. On unlock, an
+   active connection renews issued tokens that are due before the check
+   for a reconnect. The bound uses the latest recorded `exp`. If no record remains when a
+   `stale` connection is checked, the messages are kept without a notice
+   of this case.
+   (0.100.10) Residual: a relay that holds messages longer, against
    RELAY-PROTOCOL §6.1, can still deliver a late rekey or reconnect
    after this end;
 7. the connection is suspended on fork evidence (§6.6): nothing is sent
@@ -16637,13 +16667,49 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
   `mailbox_unknown` (§3.4.2 RK14), and absent otherwise; `since` is the
   time of the first such refusal. Its appearance and its end send
   `sync.event{kind: "connection.changed"}` with `version` unchanged (it is
-  not an edit). While it is set, the apps show every message of the
-  member's to it that has no `delivered` receipt as held, never as sent:
-  "Waiting to reach <First Last> at their vault's new address." (approved
-  by the owner 2026-11-12). A message already told
-  `message.not_delivered` or `message.delivery_unconfirmed` keeps that
-  state. The rule is broader than the vault's hold on purpose (§3.4.2
-  RK14).
+  not an edit). While it is set, the apps never show a message of the
+  member's to it that has no `delivered` receipt as sent: (0.100.30) it
+  shows "Not confirmed", as on a `stale` connection (next), attachments
+  included. The chat shows this line, only while at least one outgoing
+  message is displayed as "Not confirmed":
+  "Waiting to reach <First Last> at their vault's new
+  address." (approved by the owner 2026-11-12). The rule is broader than
+  the vault's hold on purpose (§3.4.2 RK14).
+- **Messages on a `stale` connection** (0.100.30; both texts approved by
+  the owner 2026-12-24, GC #33605). While `state` is `stale`, the apps
+  show every message of the member's to the connection that has no
+  `delivered` receipt as "Not confirmed", never as sent. Only while at
+  least one outgoing message is displayed as "Not confirmed", the chat
+  shows one line: "<First Last> is out of reach.
+  Messages marked "Not confirmed" may not have arrived."
+  - **What it covers.** The message may still wait in the vault's outbox
+    (§3.4.1 "Stale is not final"), or the relay may have accepted it
+    already; the relay drops it after 14 days if the peer has not
+    collected it (§8.3 Residuals, "Relay hold"). The app can't tell which,
+    and the connection being active again does not show that a message
+    arrived: a waiting one can still end undelivered or unconfirmed (§8.3
+    "Not delivered"). So no text may say that a message will be sent.
+  - **Receipts.** For a message without an attachment, a `delivered` or
+    `read` receipt changes it to delivered or read, also while the
+    connection is `stale`.
+  - **Attachments.** A message with an attachment goes by the attachment's
+    state (§10.5.1), not by its receipts: the peer's vault sends a receipt
+    before it has the attachment. `delivered` and `failed` keep their own
+    text and reason; `preparing` and `sending` show "Not confirmed", also
+    with a receipt.
+  - **Messages already told.** `message.not_delivered` and
+    `message.delivery_unconfirmed` give a count and the first message's
+    inner `id`, not a `message_id`, so the app MUST NOT infer from them
+    which messages in the chat they mean. The feed item tells the member;
+    the messages stay "Not confirmed", which is true of them too.
+  - **Afterwards.** When the connection is active again and `relay_held`
+    is not set, the usual state is shown. Residual: a message that was
+    lost then shows as sent again.
+    A new invitation makes a new connection: what still waits is not sent
+    on it, and ends as §8.3 "Not delivered", case 4, says.
+  - **With `relay_held` set too,** this line is shown, not
+    `relay_held`'s.
+  - A service connection has no chat (§10.5), so nothing is shown there.
 
 - **`peer_kind`** (0.69.0) is `"service"` for a connection the inviter
   declared a service in its invitation (§6.4 "Service connections"),
@@ -20085,7 +20151,7 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `relay.deposit.unopened`, §8.3 "Told when it cannot be opened"), (0.88.7) `drop.undelivered_unreadable`,
   `drop.undelivered_window` (may or may not have been delivered),
   `drop.undelivered_removed`, `drop.undelivered_mailbox_unknown` and
-  (proposed) `drop.undelivered_stale`, `drop.undelivered_suspended`,
+  `drop.undelivered_stale`, `drop.undelivered_suspended`,
   `drop.undelivered_refused`, (0.97.1) `drop.undelivered_key_gone`,
   (0.100.4) `drop.undelivered_unopened`
   (`connection_id`, `ref` = the message's inner `id`; one per waiting message the vault did not
