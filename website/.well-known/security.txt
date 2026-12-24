@@ -8,8 +8,9 @@ Preferred-Languages: en
 Canonical: https://vettid.org/.well-known/security.txt
 Expires: 2027-05-25T00:00:00Z
 
-# PGP fingerprint (cross-reference; full armored key on /security):
-# E23A 83D6 7828 2CD7 9E95 E5F7 1523 8C03 B404 DAEB
+# PGP fingerprint (post-quantum key, OpenPGP v6; download it on /security):
+# E1BB EFE0 7633 20FA 361C 538B A26B E6AC
+# B1D7 9A16 A4E4 FF66 611B C247 BE87 FB4C
 #
 # In scope: vault enclave (vettid-vault), mobile apps (Android/iOS; in
 # alpha testing), desktop app (in alpha testing), agent connector (in

@@ -2,10 +2,15 @@
 
 **Please do not file public GitHub issues for security findings.**
 
-Report vulnerabilities to **security@vettid.org** — encrypt with the PGP key
-published at [vettid.org/security](https://vettid.org/security) (fingerprint
-`E23A 83D6 7828 2CD7 9E95 E5F7 1523 8C03 B404 DAEB`) if your report contains
-exploit details.
+Report vulnerabilities to **security@vettid.org**. If your report contains
+exploit details, encrypt it with the PGP key published at
+[vettid.org/security](https://vettid.org/security). It is a post-quantum key
+(OpenPGP version 6) with this fingerprint:
+
+```
+E1BB EFE0 7633 20FA 361C 538B A26B E6AC
+B1D7 9A16 A4E4 FF66 611B C247 BE87 FB4C
+```
 
 The full disclosure policy — scope, severity targets, response timelines, and
 safe harbor — lives at [vettid.org/security](https://vettid.org/security) and
