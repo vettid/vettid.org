@@ -39,7 +39,9 @@ changelog:
     another `call.start` from the device is `busy`, one with the same
     `call_id` is `exists`; a `call.end` for that `call_id` from its
     device ends it: no offer, no record, the `call.start` answered
-    `exists`, and the `call_id` stays used, while the device stays
+    `exists` unless dispatch's checks refuse it first (a hold,
+    `owner_check_required`; a desktop with no session,
+    `session_required`), and the `call_id` stays used, while the device stays
     `busy` until the wait ends; a lock, or the device's removal or
     suspension, answers nothing; a hold begun meanwhile is
     `owner_check_required`. "Never waiting,
@@ -20647,7 +20649,9 @@ new one on the other device.
   - A `call.end` for that `call_id` from the device that sent the
     `call.start` ends it: the vault sends no offer, records no call
     (nothing in `call.list`, the feed or the audit) and answers the
-    `call.start` `exists`. The `call_id` stays used: a later
+    `call.start` `exists`, unless dispatch's checks refuse it first: a
+    hold begun during the wait is `owner_check_required`, a desktop
+    with no session `session_required`. The `call_id` stays used: a later
     `call.start` with it is refused `exists` for as long as the vault
     remembers it (the last 200 such ids, as many as the call history,
     in its state). A `call.end{not_encrypted}` from that device is
