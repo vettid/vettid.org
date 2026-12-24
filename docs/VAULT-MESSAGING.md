@@ -43,7 +43,8 @@ changelog:
     `failed` keeps its own state. §8.3 "Not delivered", case 6, loses its
     "proposed" mark (the lead confirms it as built), also in §10.9, and
     says how long the vault keeps token records. ANDROID-PLAN 0.1.157 and
-    IOS-PLAN 0.1.99 follow. No vault change; a state per message is a card of its own.
+    IOS-PLAN 0.1.99 follow. No vault change; a state per message is a
+    card of its own.
     Sections: §3.4.1 "Stale is not final"; §3.4.2 RK14 "What the member
     sees while deposits are held"; §8.3; §10.4; §10.9.
   - 0.100.29: erratum, 2026-12-23 (card GC #32922, part 1, from #32911:
@@ -7210,8 +7211,8 @@ included, until it can no longer come back (§8.3 "Not delivered", case
 no `delivered` receipt as §10.4 "Messages on a `stale` connection" says.
 When a rekey or reconnect then brings the connection to a new epoch
 (most often P's, which Q answers as usual, §6.5, §6.6), the connection
-is active again in the write that activates that epoch. Q seals the waiting entries under it (§8.3 "Re-sealed at a key change")
-and audits `connection.active_again` with its feed item (§10.9), which,
+is active again in the write that activates that epoch. Q seals
+the waiting entries under it (§8.3 "Re-sealed at a key change") and audits `connection.active_again` with its feed item (§10.9), which,
 after a restore reconnect (§6.6), is a feed item only: that reconnect's
 `connection.restored_reconnect` is the one History line, since it names
 the restored epoch. Owner devices get that epoch's `connection.event`
@@ -9181,8 +9182,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
 - While `relay_held` is set, the apps never show as sent **any**
   message of the member's to that connection that has no `delivered`
   receipt (`message.receipt`): (0.100.30) it shows "Not confirmed", and
-  while the chat has such a message it shows the line "Waiting to reach <First Last> at their vault's
-  new address." (approved by the owner 2026-11-12). On a connection that
+  while the chat has such a message it shows the line "Waiting to reach
+  <First Last> at their vault's new address." (approved by the owner 2026-11-12). On a connection that
   is also `stale`, the line of §10.4 "Messages on a `stale` connection"
   is shown instead. Attachments, and messages the vault has already told
   the member about, are as §10.4 says there.
@@ -16668,7 +16669,8 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
   not an edit). While it is set, the apps never show a message of the
   member's to it that has no `delivered` receipt as sent: (0.100.30) it
   shows "Not confirmed", as on a `stale` connection (next), attachments
-  included, and while the chat has such a message it shows the line "Waiting to reach <First Last> at their vault's new
+  included, and while the chat has such a message it shows the line
+  "Waiting to reach <First Last> at their vault's new
   address." (approved by the owner 2026-11-12). The rule is broader than
   the vault's hold on purpose (§3.4.2 RK14).
 - **Messages on a `stale` connection** (0.100.30; both texts approved by
