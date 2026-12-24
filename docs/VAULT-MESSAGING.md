@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.29
-date: 2026-12-23
+version: 0.100.30
+date: 2026-12-24
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,16 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.30: erratum, 2026-12-24 (owner-approved card GC #33572, from
+    al-cal's trace on #24791). §10.4: on a connection that is `stale`
+    the apps show a message of the member's with no `delivered` receipt
+    as "Waiting", never as sent, with one line in that chat. Until now
+    only `relay_held` had such a rule, so a message still in the
+    outbox of a `stale` connection showed "Sent" until §8.3 "Not
+    delivered", case 6, about a year with a 365-day reconnect token.
+    §8.3 "Not delivered", case 6, loses its "proposed" mark: the lead
+    confirms it as built. No vault change.
+    Sections: §3.4.1 "Stale is not final"; §8.3; §10.4.
   - 0.100.29: erratum, 2026-12-23 (card GC #32922, part 1, from #32911:
     the call that found the TURN pool empty went without TURN). §10.10
     "Placing a call": a `call.start` that waits (the 2 s of "Never
@@ -7190,7 +7200,8 @@ rotation between two vaults (§3.4.2), three exceptions apply:
 ends Q's own handshakes with P and its pending epoch (as before), but
 not the connection's outbox: Q keeps every entry to P, held ones
 included, until it can no longer come back (§8.3 "Not delivered", case
-6, proposed). When a rekey or reconnect then brings the connection to a new
+6); (0.100.30) the apps show them as waiting meanwhile
+(§10.4). When a rekey or reconnect then brings the connection to a new
 epoch (most often P's, which Q answers as usual, §6.5, §6.6), the
 connection is active again in the write that activates that epoch. Q
 seals the waiting entries under it (§8.3 "Re-sealed at a key change")
@@ -15331,8 +15342,8 @@ The same applies when the connection ends while the entry waits:
    relay accepted into a mailbox that then ended is deposited again on
    the peer's `relay.mailbox.closed`, or, pinned 60 days after the
    follow with no such message, told `message.delivery_unconfirmed`;
-6. (proposed, for the lead's confirmation) the connection is `stale`
-   and can no longer come back. The peer reaches the vault only with a
+6. the connection is `stale` and can no longer come back ((0.100.30)
+   confirmed as built). The peer reaches the vault only with a
    token the vault issued to it (standing for a rekey, reconnect for a
    reconnect): one adopted, or one in a handshake still in flight (an
    `hs.resp` or `hs.init` of the vault's not yet activated), revoked or
@@ -16644,6 +16655,21 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
   `message.not_delivered` or `message.delivery_unconfirmed` keeps that
   state. The rule is broader than the vault's hold on purpose (§3.4.2
   RK14).
+- **Messages on a `stale` connection** (0.100.30). While `state` is
+  `stale`, the apps show every message of the member's to the connection
+  that has no `delivered` receipt as "Waiting", never as sent, and one
+  line in that chat: "<First Last> is out of reach. Messages that haven't
+  arrived are waiting and will be sent if the connection works again."
+  (both approved by the owner 2026-12-24, GC #33579). It may still be in
+  the vault's outbox (§3.4.1 "Stale is not final") or already at the
+  relay; the app can't tell which, and the member needs no difference. A
+  receipt changes it to delivered, also while the connection is `stale`.
+  When the connection is active again, the state shown is the usual one.
+  A message already told `message.not_delivered` or
+  `message.delivery_unconfirmed` keeps that state. With `relay_held` set
+  too, this line is shown, not `relay_held`'s. While `relay_held` is set
+  on a connection that is not `stale`, its messages show the same
+  "Waiting" with `relay_held`'s line.
 
 - **`peer_kind`** (0.69.0) is `"service"` for a connection the inviter
   declared a service in its invitation (§6.4 "Service connections"),
