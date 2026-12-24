@@ -39,8 +39,10 @@ changelog:
     another `call.start` from the device is `busy`, one with the same
     `call_id` is `exists`; a `call.end` for that `call_id` from its
     device ends it: no offer, no record, the `call.start` answered
-    `exists`, and the `call_id` stays used; a lock answers nothing; a
-    hold begun meanwhile is `owner_check_required`. "Never waiting,
+    `exists`, and the `call_id` stays used, while the device stays
+    `busy` until the wait ends; a lock, or the device's removal or
+    suspension, answers nothing; a hold begun meanwhile is
+    `owner_check_required`. "Never waiting,
     almost": the configuration made after the wait starts no second
     request past the waits for that call (one request per call in an
     outage).
@@ -20638,8 +20640,10 @@ new one on the other device.
   the wait:
   - The request has been seen: a retransmission is dropped, as one
     whose answer is not yet cached (§8.2).
-  - Another `call.start` from the same device is refused `busy`; one
-    with the waiting `call_id` from any device is refused `exists`.
+  - Another `call.start` from the same device is refused `busy`, also
+    after a `call.end` that ended the waiting one, until its wait has
+    ended (a redial within the 2 s is `busy`); one with the waiting
+    `call_id` from any device is refused `exists`.
   - A `call.end` for that `call_id` from the device that sent the
     `call.start` ends it: the vault sends no offer, records no call
     (nothing in `call.list`, the feed or the audit) and answers the
@@ -20652,7 +20656,8 @@ new one on the other device.
     nothing.
   - A vault that locks answers nothing, sends no offer and records
     nothing; the device's retransmissions are then dropped as seen,
-    and it gives up at 30 s as above.
+    and it gives up at 30 s as above. A device removed or suspended
+    during the wait is answered nothing either, and nothing is placed.
 - **Ringing.** The callee's vault drops an offer without `exp` or with an
   `exp` more than 90 s ahead, and treats a repeated `call_id` as a
   duplicate. A **held** vault (§3.6.3, 0.13.0) rings no device and does
