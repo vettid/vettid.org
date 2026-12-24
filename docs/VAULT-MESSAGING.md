@@ -7207,8 +7207,8 @@ not the connection's outbox: Q keeps every entry to P, held ones
 included, until it can no longer come back (§8.3 "Not delivered", case
 6). (0.100.30) Meanwhile the apps show the member's messages that have
 no `delivered` receipt as §10.4 "Messages on a `stale` connection" says.
-When a rekey or reconnect then brings the connection to a new epoch (most often P's, which Q answers as usual, §6.5, §6.6), the
-connection is active again in the write that activates that epoch. Q
+When a rekey or reconnect then brings the connection to a new epoch
+(most often P's, which Q answers as usual, §6.5, §6.6), the connection is active again in the write that activates that epoch. Q
 seals the waiting entries under it (§8.3 "Re-sealed at a key change")
 and audits `connection.active_again` with its feed item (§10.9), which,
 after a restore reconnect (§6.6), is a feed item only: that reconnect's
