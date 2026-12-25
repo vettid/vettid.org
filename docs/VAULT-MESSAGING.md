@@ -38,7 +38,12 @@ changelog:
     The feed's two notices follow the same rule, one item per connection.
     A vault that drops a message for room names it to the sender
     (`message.refused`, new; at most 32 ids a message, from memory, never
-    answered), which marks it `not_delivered`.
+    answered, only drops for room), which marks it `not_delivered` and
+    ends every copy still waiting. Tests named: a kept copy after a
+    refusal is never deposited; a `201` takes back only the timer's
+    outcome; a drop for another reason is never named; an ended
+    connection marks only messages with a `confirm_by` or a waiting
+    entry. Merges after card GC #34225's §7.5.
     `message.new`, `.list`, `.get`: `outcome?`; `sync.event` kind
     `message.outcome`; §10.5.1: `failed(undelivered)`. Why: in 10,000
     random runs with relay rotation off (card GC #33935), 1,591 messages
@@ -16071,10 +16076,13 @@ an `outcome` once the vault knows something went wrong:
     and the keep's cap;
   - **no receipt in time**: each `201` for a copy of the message (a
     re-deposit or a resend by the vault included) sets `confirm_by` to
-    that answer's time on the vault's clock plus 16 days: the 14 days a
-    relay that serves vaults keeps a message at most (RELAY-PROTOCOL
-    §6.1), and 2 days for the receipt's way back and clock skew. A later
-    `201` moves it and takes back a `not_confirmed` it had set.
+    that answer's time on the vault's clock plus `confirm_window`,
+    16 days: the 14 days a relay that serves vaults keeps a message at
+    most (RELAY-PROTOCOL §6.1), and 2 days for the receipt's way back
+    and clock skew. Not scaled on staging (STAGING-TIME-SCALE N19).
+- **A later `201`** moves `confirm_by` and takes back only a
+  `not_confirmed` that the timer set. An outcome a notice set (above) or
+  a refusal set (below) stays until a receipt comes.
 - **A receipt always wins.** A `delivered` or `read` receipt, however
   late, clears either outcome; the message shows delivered or read.
 - **Judged only after a drain that succeeded.** `confirm_by` is judged
@@ -16101,8 +16109,9 @@ an `outcome` once the vault knows something went wrong:
   `connection_id`) and how many messages it covers (`count`); the chat
   shows which.
 - **Ended connections.** When a connection is removed (by either side)
-  or blocked, every message to it still waiting for a receipt gets
-  `not_confirmed` at once: none can come now. Its conversation stays
+  or blocked, every message to it that has a `confirm_by` or a waiting
+  outbox entry, and no receipt, gets `not_confirmed` at once: none can
+  come now. Older messages without either stay as they are. Its conversation stays
   (§7.5). The member's own removal makes no feed item.
 - **Storage.** `outcome` adds at most 26 bytes to the stored message and
   `confirm_by` 38; `confirm_by` is dropped once a receipt or an outcome
@@ -16127,7 +16136,10 @@ an `outcome` once the vault knows something went wrong:
 (0.101.3) **A message refused for room.** A vault that drops a
 connection's `message.deliver` or `message.attachment.deliver` past its
 state's limit or that connection's quarter (§7.5) tells the sender which
-one, so that the sender sees it on that message within moments:
+one, so that the sender sees it on that message within moments. Only
+a drop **for room** is named: a message dropped for any other reason (a
+block, a malformed body, a type not allowed, a rate) is never named, so
+that a contact does not learn of a block.
 - **`message.refused`** (new, V↔V, an event): `{message_ids: [...]}`,
   the `message_id`s of the messages it dropped, at most 32 a message,
   one message a batch to that connection, sent once from memory (never
@@ -16138,15 +16150,22 @@ one, so that the sender sees it on that message within moments:
   does not store that message: a second copy of a message it already
   holds, dropped, is never named.
 - **The sender** sets `not_delivered` on each named message it sent on
-  that connection that has no receipt (the other vault says it dropped
-  it, so the member can safely send it again); ids of messages it did not
-  send on that connection are ignored. A receipt still wins. The feed
-  gets one `message.not_delivered` item per connection and batch, as
-  above.
+  that connection that has no receipt; ids of messages it did not send
+  on that connection are ignored. It **ends every waiting and kept copy**
+  of that message (its outbox entry, its §3.4.2 RK14 keep) and never
+  deposits it again, so that the member's resend does not reach the
+  contact twice. A copy already at the relay can still arrive; then its
+  receipt wins and the message shows delivered.
+- **The feed:** a refusal is counted into that connection's open
+  `message.not_delivered` item (its `count` raised), at most one new item
+  a day per connection, as the other notices: someone writing to a full
+  vault does not get dozens.
 - **Never answered.** A `message.refused` is never answered, and one
   dropped at a full sender is dropped silently: two full vaults cannot
-  keep each other busy. At the gate (§7.5) it is on the reserve, and it
-  stores only the outcomes it sets.
+  keep each other busy. At the gate (§7.5) it is on the reserve: its
+  marks are held by that connection's reserve (256 KiB past its quarter,
+  within the shared 2 MiB past the limit), bounded by one a batch of
+  the other vault's; it stores only the outcomes it sets.
 - **What a contact learns:** that this message of the member's did not
   fit, and nothing else (the owner's decision; proposed).
 - **A lost one** (its deposit failed, or the sender was away longer than
