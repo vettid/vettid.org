@@ -15427,7 +15427,7 @@ The entries:
   - the owner check, PIN and password changes, `credential.unlock`,
     `credential.reset` and `vault.delete` spend a UTK, so a second run is
     refused `utk_invalid`; `credential.recover` is always refused here
-    (recovery completes in the open, §11.14).
+    (recovery completes in the open, §11.11).
 
   What such a step sends the contact (a stop, a revoke, a removal) is
   queued and counted with it, one entry for each share, grant or block,
