@@ -335,7 +335,7 @@ type verifyResult struct {
 // runVerify checks every document of the request offline, as an app does
 // (VAULT-MESSAGING §11.10.1 "The check"), against every root (VAULT-RELEASES
 // §7.1 "The trusted roots"), and writes one result per pair. The caller
-// (scripts/vault/release-log-verify.ts) refuses an answer that lacks a pair.
+// (scripts/vault/release-record.ts) refuses an answer that lacks a pair.
 func runVerify(in io.Reader, out io.Writer) error {
 	b, err := io.ReadAll(in)
 	if err != nil {
