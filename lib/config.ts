@@ -238,6 +238,16 @@ const STAGE_ACCOUNTS: Record<string, { main?: string; vault?: Omit<VaultConfig, 
   },
 };
 
+/**
+ * Manifest keys that left `manifestKeys` (SubjectPublicKeyInfo, base64 DER;
+ * public values): the ones that signed committed served documents, so that
+ * `check:manifest` can still verify those (VAULT-RELEASES §7.1, erratum
+ * 0.1.44). Append only: a key moves here from `manifestKeys` and stays. It
+ * is trusted for nothing else, and no stack, Lambda or app reads it (a
+ * test checks that), which is why it is not a member of VaultConfig.
+ */
+export const RETIRED_MANIFEST_KEYS: Readonly<Record<'prod' | 'staging', readonly string[]>> = { prod: [], staging: [] };
+
 export type PushChannel = 'prod' | 'staging';
 export type PushPlatform = 'fcm' | 'apns';
 

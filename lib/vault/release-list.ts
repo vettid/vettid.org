@@ -10,8 +10,8 @@
  * The file is also a valid `vaultctl manifest render -releases` input: that
  * parser reads `releases[].{release, pcr0, pcr1, pcr2, seal_key, status,
  * published_at, ends_at, notes}`, ignores every other member (`host`,
- * `log`, `admitted_pcr0s`, `ends_after_days`, `rescue`) and leaves
- * `candidate` entries out.
+ * `log`, `admitted_pcr0s`, `ends_after_days`, `rescue`, `signed`,
+ * `failed_releases`) and leaves `candidate` entries out.
  *
  * Plain Node (fs, crypto) only: imported by the CDK app, the scripts and
  * the tests, never by a Lambda.
@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReleaseKeySpec } from '../constructs/release-key';
+import { duplicateMembers } from './release-log-synthetic';
 import { VaultReleaseSpec, validateReleaseList } from './releases';
 
 export type Channel = 'prod' | 'staging';
@@ -231,6 +232,18 @@ export function admittedExtraProblems(file: ReleaseFile, now: Date = new Date())
 }
 
 /**
+ * At most one `candidate` per channel (VAULT-RELEASES §7.1), before the
+ * cutover too: no key is ever created while another release is a candidate
+ * it would have to admit. `check:manifest` and `vault:manifest sign` report
+ * it; it is not part of the file validation, so CDK synth never fails over
+ * it.
+ */
+export function candidateProblems(file: Pick<ReleaseFile, 'releases'>): string[] {
+  const c = file.releases.filter((e) => e.status === 'candidate').map((e) => e.release);
+  return c.length > 1 ? [`releases ${c.join(' and ')} are both candidates: a channel has at most one candidate (VAULT-RELEASES §7.1)`] : [];
+}
+
+/**
  * The time-dependent rule of a rescue in progress (an entry with
  * `rescue: true`): its window is not over. Not part of the file
  * validation, which CDK synth runs: a rescue that outlasts its window
@@ -252,7 +265,80 @@ export interface ReleaseFile {
    */
   readonly signed_serial: number;
   readonly releases: readonly ReleaseEntry[];
+  /**
+   * The record of signed manifests (VAULT-RELEASES §7.1): one row per serial
+   * signed from the channel's cutover on, in serial order. Absent until the
+   * cutover; its first row is the cutover serial.
+   */
+  readonly signed?: readonly SignedRow[];
+  /** The failed releases whose entries were deleted (§7.1, §10.1 "If the canary fails"). */
+  readonly failed_releases?: readonly FailedRelease[];
 }
+
+// ---- the record of signed manifests (VAULT-RELEASES §7.1) ---------------------------
+
+export const ROW_STATES = ['pending', 'logged', 'abandoned'] as const;
+export type RowState = (typeof ROW_STATES)[number];
+
+/** The new values a publication gives one release's entry; null drops a `removed` entry (§10.3 step 5). */
+export interface ReleasePatchValue {
+  readonly status?: ManifestStatus;
+  readonly ends_at?: string;
+  readonly published_at?: string;
+}
+/** The change to `releases` a serial's publication makes, by release number (a decimal string). */
+export type ReleasePatch = Readonly<Record<string, ReleasePatchValue | null>>;
+
+/** One signed serial. A `pending` or `abandoned` row has the first six members only; a `logged` one all but `sig` and `unserved`, and later one of those. */
+export interface SignedRow {
+  readonly serial: number;
+  readonly state: RowState;
+  readonly key_id: string;
+  readonly manifest_sha256: string;
+  /** The render's `issued_at`. */
+  readonly issued_at: string;
+  readonly release_patch: ReleasePatch;
+  /** SHA-256 of the 64-byte `sig`. */
+  readonly sig_sha256?: string;
+  /** The served document's `sig`: only from the serial's publication. */
+  readonly sig?: string;
+  /** The DSSE envelope's signature (DER, base64). */
+  readonly dsse_sig?: string;
+  /** The log's baseUrl (RELEASE_TLOG_URLS). */
+  readonly log?: string;
+  /** Rekor v1's entry ID: the tree ID (16 hex) and the entry's leaf hash (64 hex). */
+  readonly entry_id?: string;
+  /** The entry's global index. */
+  readonly log_index?: number;
+  readonly integrated_time?: string;
+  /** Only on a serial that is never published. */
+  readonly unserved?: true;
+}
+
+/** A failed release whose entry was deleted; `serial` is the row whose patch made it `active`, when one exists. */
+export interface FailedRelease {
+  readonly release: number;
+  readonly pcr0: string;
+  readonly serial?: number;
+}
+
+/** Each channel's transparency log: the one Rekor v1 host its apps accept (§7.1 "Which logs"). */
+export const RELEASE_TLOG_URLS: Record<Channel, string> = {
+  prod: 'https://rekor.sigstore.dev',
+  staging: 'https://rekor.sigstage.dev',
+};
+
+/** The TrustedRoots each channel's supported app builds pin (§7.1 "The trusted roots"): every file here must verify the served `tlog`. */
+export const RELEASE_ROOT_DIRS: Record<Channel, string> = {
+  prod: 'vault/release-log/production',
+  staging: 'vault/release-log/staging',
+};
+
+/** The size limits from the cutover on, in bytes (§7.1 "`tlog` and size"); the served document's is MAX_SERVED (lambda/shared/manifest.ts). */
+export const RECORD_LIMITS = { manifest: 49_152, tlog: 16_384 } as const;
+
+/** True for the row of a serial that is neither published nor spent: `pending`, or `logged` with neither `sig` nor `unserved`. */
+export const isUnpublished = (r: SignedRow) => r.state === 'pending' || (r.state === 'logged' && r.sig === undefined && r.unserved === undefined);
 
 /** Where each channel's list lives. */
 export const releaseFilePath = (root: string, channel: Channel) => join(root, 'vault', 'releases', `${channel}.json`);
@@ -305,6 +391,8 @@ export const legacyStagingNotes = (n: number) => `https://github.com/vettid/vett
 /** The release log text limits (VAULT-RELEASES §7 "Text limits"). */
 export const LOG_LIMITS = { summary: 160, changes: 20, change: 280, securityText: 1000 } as const;
 
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
 const HEX = (n: number) => new RegExp(`^[0-9a-f]{${n}}$`);
 const PCR = HEX(96);
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -320,6 +408,183 @@ export const isTime = (s: unknown): s is string => {
 const isPcr = (s: unknown): s is string => typeof s === 'string' && PCR.test(s) && !/^0+$/.test(s);
 
 const sealKeyRe = (account: string) => new RegExp(`^arn:aws:kms:us-east-1:${account}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`);
+
+/** The bytes of a base64 string in its one standard form (padded, no other characters, no stray bits), or null. */
+export function strictBase64(s: unknown): Buffer | null {
+  if (typeof s !== 'string' || !s) return null;
+  const b = Buffer.from(s, 'base64');
+  return b.toString('base64') === s ? b : null;
+}
+
+const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+
+/** r and s of a P-256 signature: 1 ≤ r < n, and a low s, 1 ≤ s ≤ n/2. */
+const lowS = (r: Buffer, s: Buffer) => {
+  const [a, b] = [r, s].map((x) => BigInt(`0x0${x.toString('hex')}`));
+  return a >= 1n && a < P256_N && b >= 1n && b <= P256_N / 2n;
+};
+
+/** A served `sig`: base64 of r || s, 32 bytes each, low s. */
+export function isServedSig(v: unknown): v is string {
+  const b = strictBase64(v);
+  return b !== null && b.length === 64 && lowS(b.subarray(0, 32), b.subarray(32));
+}
+
+/** An envelope signature: base64 of a strict ASN.1 DER ECDSA P-256 signature, low s. */
+export function isDsseSig(v: unknown): v is string {
+  const b = strictBase64(v);
+  if (!b || b.length < 8 || b[0] !== 0x30 || b[1] !== b.length - 2) return false;
+  const ints: Buffer[] = [];
+  let at = 2;
+  while (at < b.length) {
+    const len = b[at + 1];
+    const i = b.subarray(at + 2, at + 2 + len);
+    // One INTEGER in its shortest form, not negative, at most 33 bytes.
+    if (b[at] !== 2 || !len || len > 33 || i.length !== len || i[0] & 0x80 || (len > 1 && i[0] === 0 && !(i[1] & 0x80))) return false;
+    ints.push(i);
+    at += 2 + len;
+  }
+  return ints.length === 2 && lowS(ints[0], ints[1]);
+}
+
+const PENDING_MEMBERS = ['serial', 'state', 'key_id', 'manifest_sha256', 'issued_at', 'release_patch'];
+const ENTRY_MEMBERS = ['sig_sha256', 'dsse_sig', 'log', 'entry_id', 'log_index', 'integrated_time'];
+const LIST_MEMBERS = ['channel', 'signed_serial', 'releases', 'signed', 'failed_releases'];
+
+/** Refuses a `release_patch` that is not scoped (§7.1 "Signing", step 2): release numbers, each with new values of `status`, `ends_at` and `published_at` only, or null. */
+function validatePatch(raw: unknown, at: (what: string) => never): void {
+  if (!isObject(raw)) at('release_patch must be an object keyed by release number');
+  for (const [n, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[1-9][0-9]{0,3}$/.test(n)) at(`release_patch: ${JSON.stringify(n)} is not a release number`);
+    if (v === null) continue;
+    if (!isObject(v) || !Object.keys(v).length) at(`release_patch ${n}: must be an object of new values, or null`);
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (k === 'status') {
+        if (x === 'candidate' || !LIST_STATUSES.includes(x as ListStatus)) at(`release_patch ${n}: status must be a manifest status`);
+      } else if (k === 'ends_at' || k === 'published_at') {
+        if (!isTime(x)) at(`release_patch ${n}: ${k} must be RFC 3339 in whole seconds UTC`);
+      } else at(`release_patch ${n}: may not change ${JSON.stringify(k)} (only status, ends_at and published_at)`);
+    }
+  }
+}
+
+function validateRow(raw: unknown, channel: Channel, bad: (what: string) => never): SignedRow {
+  if (!isObject(raw)) return bad('signed: a row is not an object');
+  const r = raw;
+  const at = (what: string): never => bad(`signed serial ${JSON.stringify(r.serial)}: ${what}`);
+  if (!Number.isSafeInteger(r.serial) || (r.serial as number) < 1) at('serial must be a positive integer');
+  if (!ROW_STATES.includes(r.state as RowState)) at(`unknown state ${JSON.stringify(r.state)}`);
+  const logged = r.state === 'logged';
+  const need = logged ? [...PENDING_MEMBERS, ...ENTRY_MEMBERS] : PENDING_MEMBERS;
+  for (const k of need) if (r[k] === undefined) at(`a ${String(r.state)} row needs ${k}`);
+  for (const k of Object.keys(r)) if (!need.includes(k) && !(logged && (k === 'sig' || k === 'unserved'))) at(`a ${String(r.state)} row has no member ${JSON.stringify(k)}`);
+  const hex = (k: string, re: RegExp, form: string) => {
+    if (typeof r[k] !== 'string' || !re.test(r[k] as string)) at(`${k} must be ${form}`);
+  };
+  hex('key_id', HEX(16), '16 lowercase hex');
+  hex('manifest_sha256', HEX(64), '64 lowercase hex');
+  if (!isTime(r.issued_at)) at('issued_at must be RFC 3339 in whole seconds UTC');
+  validatePatch(r.release_patch, at);
+  if (logged) {
+    hex('sig_sha256', HEX(64), '64 lowercase hex');
+    if (!isDsseSig(r.dsse_sig)) at('dsse_sig must be base64 of a DER ECDSA P-256 signature with a low s');
+    if (r.log !== RELEASE_TLOG_URLS[channel]) at(`log must be ${RELEASE_TLOG_URLS[channel]}`);
+    hex('entry_id', HEX(80), 'Rekor\'s entry ID, 80 lowercase hex (tree ID and leaf hash)');
+    if (!Number.isSafeInteger(r.log_index) || (r.log_index as number) < 0) at('log_index must be a non-negative integer');
+    if (!isTime(r.integrated_time)) at('integrated_time must be RFC 3339 in whole seconds UTC');
+    if ('unserved' in r && r.unserved !== true) at('unserved must be true or absent');
+    if ('sig' in r) {
+      if ('unserved' in r) at('a row never has both sig and unserved');
+      if (!isServedSig(r.sig)) at('sig must be base64 of 64 bytes, r || s, with a low s');
+      if (sha256Hex(Buffer.from(r.sig as string, 'base64')) !== r.sig_sha256) at('sig does not hash to sig_sha256');
+    }
+  }
+  return r as unknown as SignedRow;
+}
+
+/** True once a list carries the record (either array): the cutover, or an earlier failed release. */
+export const hasRecord = (raw: unknown) => isObject(raw) && ('signed' in raw || 'failed_releases' in raw);
+
+/**
+ * Checks a list's `signed` and `failed_releases` (VAULT-RELEASES §7.1 "The
+ * record of signed manifests"), as far as one version of the file shows:
+ * every member's form, serials strictly increasing, the last one
+ * `signed_serial`, at most one unpublished row, and failed releases that
+ * name no listed entry and only a row that is spent. How the record may
+ * change, and production's first serial, is lib/vault/release-record.ts. A
+ * list with neither array passes.
+ */
+export function validateRecord(raw: unknown, channel: Channel): void {
+  const bad = (what: string): never => {
+    throw new Error(`vault/releases/${channel}.json: ${what}`);
+  };
+  if (!hasRecord(raw)) return;
+  const f = raw as Record<string, unknown>;
+  for (const k of Object.keys(f)) if (!LIST_MEMBERS.includes(k)) bad(`unknown member ${JSON.stringify(k)}`);
+  if (!Number.isSafeInteger(f.signed_serial) || (f.signed_serial as number) < 0) bad('signed_serial must be a non-negative integer');
+  if (!Array.isArray(f.releases) || !f.releases.every(isObject)) bad('releases must be an array of entries');
+  if ('signed' in f && !Array.isArray(f.signed)) bad('signed must be an array');
+  if ('failed_releases' in f && !Array.isArray(f.failed_releases)) bad('failed_releases must be an array');
+  const rows = ((f.signed ?? []) as unknown[]).map((r) => validateRow(r, channel, bad));
+  rows.forEach((r, i) => {
+    if (i && r.serial <= rows[i - 1].serial) bad(`signed: serial ${r.serial} does not increase from ${rows[i - 1].serial}`);
+  });
+  const last = rows[rows.length - 1];
+  if (last && last.serial !== f.signed_serial) bad(`signed: signed_serial is ${String(f.signed_serial)}, but the last row's serial is ${last.serial}: from the cutover on they are the same`);
+  const open = rows.filter(isUnpublished);
+  if (open.length > 1) bad(`signed: serials ${open.map((r) => r.serial).join(' and ')} are both unpublished: a channel has at most one unpublished row`);
+
+  const entries = f.releases as Record<string, unknown>[];
+  const failed = new Set<unknown>();
+  for (const x of (f.failed_releases ?? []) as unknown[]) {
+    if (!isObject(x)) return bad('failed_releases: a record is not an object');
+    const at = (what: string) => bad(`failed release ${JSON.stringify(x.release)}: ${what}`);
+    for (const k of Object.keys(x)) if (!['release', 'pcr0', 'serial'].includes(k)) at(`unknown member ${JSON.stringify(k)}`);
+    if (!Number.isSafeInteger(x.release) || (x.release as number) < 1 || (x.release as number) > 9999) at('release must be 1..9999');
+    if (!isPcr(x.pcr0)) at('pcr0 must be 96 lowercase hex, not a debug PCR');
+    if (failed.has(x.release) || failed.has(x.pcr0)) at('recorded twice');
+    failed.add(x.release).add(x.pcr0);
+    if (entries.some((e) => e.release === x.release)) at('an entry has its number, which is never used again');
+    if (entries.some((e) => e.pcr0 === x.pcr0)) at('an entry has its PCR0');
+    const activates = (r: SignedRow) => r.release_patch[String(x.release)]?.status === 'active';
+    if ('serial' in x) {
+      const row = rows.find((r) => r.serial === x.serial);
+      if (!row || !(row.state === 'abandoned' || row.unserved)) at(`serial ${JSON.stringify(x.serial)} is not an unserved or abandoned row`);
+      if (!activates(row!)) at(`the release_patch of serial ${JSON.stringify(x.serial)} did not make it active`);
+    } else if (rows.some(activates)) at('needs the serial of the row whose release_patch made it active');
+  }
+}
+
+/** The list as a serial's publication leaves it: `releases` with the row's `release_patch` applied (§7.1 "Signing", step 2). */
+export function applyReleasePatch(file: ReleaseFile, patch: ReleasePatch): ReleaseFile {
+  for (const [n, v] of Object.entries(patch)) {
+    const e = file.releases.find((r) => String(r.release) === n);
+    if (!e) throw new Error(`release_patch names release ${n}, which is not in the list`);
+    if (v === null && e.status !== 'removed') throw new Error(`release_patch drops release ${n}, which is ${e.status}: only a removed release may be dropped (VAULT-RELEASES §10.3 step 5)`);
+  }
+  return {
+    ...file,
+    releases: file.releases.filter((e) => patch[String(e.release)] !== null).map((e) => ({ ...e, ...patch[String(e.release)] })),
+  };
+}
+
+type RowRender = Pick<SignedRow, 'serial' | 'issued_at' | 'release_patch'>;
+
+/**
+ * The manifest a row stands for: the list with the row's `release_patch`
+ * applied, rendered with the row's serial and `issued_at`. `file` is the
+ * list while the row is unpublished. Nothing here depends on rules that may
+ * become stricter: a past commit is judged by it for ever.
+ */
+export const renderPatched = (file: ReleaseFile, row: RowRender): Buffer => renderManifest(row.serial, row.issued_at, manifestEntries(applyReleasePatch(file, row.release_patch)));
+
+/** renderPatched, and the patched list must be valid as a release list and its manifest within the size limit; throws otherwise. */
+export function renderRow(file: ReleaseFile, row: RowRender, account: string, now: Date = new Date()): Buffer {
+  validateReleaseFile(applyReleasePatch(file, row.release_patch), file.channel, account, now);
+  const bytes = renderPatched(file, row);
+  if (bytes.length > RECORD_LIMITS.manifest) throw new Error(`the manifest is ${bytes.length} bytes, over ${RECORD_LIMITS.manifest}`);
+  return bytes;
+}
 
 /**
  * Checks a release file against the plan's rules. `account` is the
@@ -338,6 +603,7 @@ export function validateReleaseFile(raw: unknown, channel: Channel, account: str
   if (f.channel !== channel) bad(`channel must be "${channel}"`);
   if (!Number.isSafeInteger(f.signed_serial) || (f.signed_serial as number) < 0) bad('signed_serial must be a non-negative integer');
   if (!Array.isArray(f.releases)) bad('releases must be an array');
+  validateRecord(raw, channel);
   const entries = f.releases as Record<string, unknown>[];
   const pcr0s = new Map<string, number>();
   const seen: ReleaseEntry[] = [];
@@ -479,8 +745,16 @@ export function notesToSwitch(file: ReleaseFile): number[] {
   return file.releases.filter((e) => e.notes !== releaseLogUrl(file.channel, e.release)).map((e) => e.release);
 }
 
+/** Parses a release list's text. One that carries the record repeats no member name: JSON.parse would hide the first. */
+export function parseReleaseList(text: string, channel: Channel): unknown {
+  const raw: unknown = JSON.parse(text);
+  const dups = hasRecord(raw) ? duplicateMembers(text) : [];
+  if (dups.length) throw new Error(`vault/releases/${channel}.json: repeats the member ${dups.map((d) => JSON.stringify(d)).join(', ')} in one object`);
+  return raw;
+}
+
 export function readReleaseFile(root: string, channel: Channel, account: string, now: Date = new Date()): ReleaseFile {
-  return validateReleaseFile(JSON.parse(readFileSync(releaseFilePath(root, channel), 'utf8')), channel, account, now);
+  return validateReleaseFile(parseReleaseList(readFileSync(releaseFilePath(root, channel), 'utf8'), channel), channel, account, now);
 }
 
 /** The release stacks (entries with a `host`). */
@@ -533,7 +807,7 @@ export interface ManifestEntry {
  * The entries a manifest of this list carries: every non-candidate, in
  * release order. Only the manifest members (§11.10.1) are copied: the
  * list's own (`host`, `log`, `admitted_pcr0s`, `ends_after_days`,
- * `rescue`) never reach the signed bytes.
+ * `rescue`) and the record never reach the signed bytes.
  */
 export function manifestEntries(file: ReleaseFile): ManifestEntry[] {
   return file.releases
