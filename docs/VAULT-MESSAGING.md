@@ -15364,11 +15364,11 @@ bytes, is its headroom. What can pass the limit at once, at most:
 | The member's app's own reserve (256 KiB) | 262,144 |
 | One admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each) | 5,256,576 |
 | The unlock's own write (256 KiB) | 262,144 |
-| Strangers' pending connection requests (192 at most 5.5 KiB each: at worst 5,165 bytes measured while one waits for `hs.fin`, its queued `hs.resp` included, and 4,793 as a request) | 1,081,344 |
+| Strangers' pending connection requests (192 at most 6.5 KiB each: at worst 6,272 bytes measured while one waits for `hs.fin`, its queued `hs.resp` included, and 5,900 as a request, with the most features of the longest names) | 1,277,952 |
 | One housekeeping run's own records (64 KiB; past the limit its notices to devices go from memory, below) | 65,536 |
-| **Sum** | **9,024,896** |
+| **Sum** | **9,221,504** |
 
-That leaves 411,950 bytes to spare. The vault's code holds the sum as
+That leaves 215,342 bytes to spare. The vault's code holds the sum as
 named constants in one place, and a test of the parent fails if the
 parts no longer fit.
 
@@ -15556,16 +15556,21 @@ takes no further one. Agents are not counted; they get no copies.
 **A stranger's request.** Until the member approves it, a connection
 request from a stranger keeps only the names of the profile its
 `hs.init` carried, each cut to its first 64 characters (so at most 384
-bytes as stored, escaped); the full profile comes with the peer's first
-`profile.update`, which its vault sends by itself once the connection
-stands. A deposit token in a handshake is at most 1 KiB (a relay's is
-about 450 bytes, and about 850 with a relay URL of 256 bytes and every
-claim). So one waiting stranger, at worst, holds 5,165 bytes, and the
-vault holds at most 192 of them (`request_limit` past it).
+bytes a name as stored, escaped, 768 for both); the full profile comes
+with the peer's first `profile.update`, which its vault sends by itself
+once the connection stands. A deposit token is at most 1 KiB wherever
+the vault takes one: in a handshake, an invitation link and a relay
+address update (a relay's is about 450 bytes, and 850 with a relay URL
+of 256 bytes and every claim). So one waiting stranger, at worst, holds
+6,272 bytes, and the vault holds at most 192 of them (`request_limit`
+past it). Requests kept from before 0.101.2 keep what they had until
+they expire; no vault outside the test vaults holds any.
 
 **Housekeeping past the limit.** Below the limit nothing changes. Past
-it, what housekeeping tells the member's devices (a request expired, an
-invitation ended) goes from memory, deposited at once and never queued:
+it, what housekeeping tells the member's devices (`sync.event` and
+`connection.event`: a request expired, an invitation ended) goes from
+memory, deposited at once and never queued (its token upkeep to them is
+queued as always):
 a device that misses one reads its lists again at its next opening, as
 the apps do. Expiries free more than they add: 192 requests expiring at
 once past the limit, with 16 devices, leave the state smaller.
