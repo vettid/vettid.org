@@ -37,7 +37,7 @@ changelog:
     state object had no bound below the parent's limit: a busy or
     hostile connection could make every write fail, and a state too
     large for the unlock's own write did not open. Now:
-    - the whole state, as stored, may hold at most 56 MiB, measured at
+    - the whole state, as stored, may hold at most 55 MiB, measured at
       each write and counted from above where things are made between
       writes; nothing is dropped or refused on that estimate alone, and
       kept answers are evicted first;
@@ -60,7 +60,7 @@ changelog:
     - a refused write backs off on its own deadline while collecting goes
       on, a lock goes at once, and the host is alarmed
       (`alarm.state_unsaved`, §11.5, §13.7).
-    The numbers (56 MiB, a quarter, 80% and 70%, the reserves, 16
+    The numbers (55 MiB, a quarter, 80% and 70%, the reserves, 16
     devices) and the texts are proposed, for the owner. **For vaults,
     apps and the parent.** Sections: §7.5 (new), §10.1 (`storage`,
     `devices`), §10.4 (`message.delete`), §10.9 (the feed kinds,
@@ -15352,10 +15352,22 @@ escapes, the capped parts alone hold several hundred MiB.
 
 **One limit.** The whole state, as stored (the bytes the vault's JSON
 encoder writes, escapes included), may hold at most `state_limit`,
-56 MiB (proposed). The rest of the object, about 8 MiB, is its
-headroom. What can pass the limit at once (the reserve below, one
-message's copies to 16 devices, the unlock's own write) is at most about
-7.3 MiB, so it fits; a test of the parent checks the sum.
+55 MiB (57,671,680 bytes; proposed). The rest of the object, 9,436,846
+bytes, is its headroom. What can pass the limit at once, at most:
+
+| Part | Bytes |
+|---|---|
+| The shared reserve (2 MiB) | 2,097,152 |
+| The member's app's own reserve (256 KiB) | 262,144 |
+| One admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each) | 5,256,576 |
+| The unlock's own write (256 KiB) | 262,144 |
+| Strangers' pending connection requests (256 at most 4 KiB each, about 3.4 KB measured) | 1,048,576 |
+| One housekeeping run's notices (64 KiB) | 65,536 |
+| **Sum** | **8,992,128** |
+
+That leaves 444,718 bytes to spare. The vault's code holds the sum as
+named constants in one place, and a test of the parent fails if the
+parts no longer fit.
 
 **How it is counted.**
 - **Measured exactly at each write.** Between two writes, what is taken
@@ -15399,33 +15411,43 @@ kind of sender that may send it, has an entry in a table the vault's
 code holds, and a test over the registry fails on a type without one.
 The entries:
 - **read**: a pure read (a list, a get, a status that changes nothing;
-  not `item.get`, `item.reveal`, `credential.get`, `credential.utk.get`
-  or `audit.export`). It is always volatile (§8.2): no mark and no kept
+  not `item.get`, `item.reveal` or `audit.export`, and not the
+  credential's reads, which are keep). It is always volatile (§8.2): no mark and no kept
   answer, at any fill; a copy runs it again, which changes nothing. Past
   the limit its answer is sent from memory.
 - **keep**: what keeps the member in charge, from an app or a desktop:
-  every kind of delete, a lock, the owner check, a changed PIN or
-  password, a credential lock or unlock, recovery, a reset, deleting the
-  vault, removing a device, an agent or a contact, blocking, stopping a
-  location share, revoking a grant, ending or denying a session,
-  declining a connection request, deciding an approval; an agent's
-  `device.session.end`; and a connection's `connection.removed`. Always
-  admitted. Past the sender's quarter or the limit its dedupe marks are
+  the deletes (`message.delete`, `item.delete`, `feed.delete`,
+  `location.history.delete`), a lock, the owner check, a changed PIN or
+  password, a credential lock or unlock, the UTK steps
+  (`credential.utk.get`, `credential.get`, `credential.ack`), recovery, a
+  reset, deleting the vault, removing a device, an agent or a contact,
+  blocking, stopping a location share, revoking a grant, ending or
+  denying a session, declining a connection request, deciding an
+  approval; an agent's `device.session.end`; and a connection's
+  `connection.removed`. Always admitted, so that the owner check, a PIN
+  change and an unlock never depend on a reserve. Past the sender's quarter or the limit its dedupe marks are
   bounded: at most 32 a sender, the oldest going first, so that a copy of
   one long done may run again. Each of these is safe to run twice:
   - a delete or a removal of what is gone answers `not_found`, and so do
     a denied session request, a declined connection request and a
     decided approval;
-  - a whole conversation's delete reaches only the messages the vault
-    had stored by the request's own `ts`, by the vault's clock (not the
-    contact's `sent_at`), and `location.history.delete` only the points
-    recorded by it (their times are the member's own devices'), so that
-    a copy run again later deletes nothing newer;
+  - a whole conversation's delete names `through`, the newest message
+    the member saw, and deletes up to and including it in the vault's
+    own order (no clock); with that message gone it deletes nothing and
+    answers `not_found`, so a late copy does nothing and nothing unseen
+    goes. `location.history.delete` names `through`, the newest sample's
+    time as the vault listed it, and deletes only samples up to it; a
+    late copy can take a sample that arrived late with an older time;
   - a revoked grant stays revoked; a blocked identity answers `exists`;
-  - a locked vault does not take a lock; `credential.lock` ends the
-    unlock window, which a second run finds ended; ending a session is
-    the safe side: a second run at most ends a later one, which the
-    device asks for again;
+  - a lock is the safe side: a late copy at most locks the vault again
+    (after the member unlocked it), and `credential.lock` ends the unlock
+    window again; an untargeted session end at most ends a later
+    session, which the device asks for again. Each costs the member a
+    step, never a loss;
+  - `credential.utk.get` tops the device's pool up to 20 (a second run
+    issues only what is missing; a resync at most once in its window);
+    `credential.get` reads again; `credential.ack` acks a named version
+    again or answers stale;
   - the owner check, PIN and password changes, `credential.unlock`,
     `credential.reset` and `vault.delete` spend a UTK, so a second run is
     refused `utk_invalid`; `credential.recover` is always refused here
@@ -15448,9 +15470,10 @@ The entries:
   was held back in that batch, it waits behind it instead: what it
   withdraws may be that message.
 - **reserve**: admitted past the sender's quarter and the limit within
-  a reserve: 256 KiB past its quarter for one sender, and 2 MiB past the
-  limit for all senders together (proposed), inside the headroom. Past it,
-  as normal. On it: a connection's calls (durable `call.*`), receipts,
+  a reserve: 256 KiB past its quarter for one sender; past the limit,
+  2 MiB shared by all senders, and 256 KiB more for the member's own app
+  alone, so that no other sender can use up what the member needs
+  (proposed), inside the headroom. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
   identity rotations and the rest of its upkeep (relay token messages,
   an address change, `connection.approved`, presence); an answer to one
   of the vault's own requests (one whose `re` names a request the vault
@@ -15477,38 +15500,51 @@ The entries:
   the contact's next change.
 
 **What counts in a sender's part.** Everything it leaves: its dedupe
-marks, the answers kept for it, its held requests and its audit rows;
+marks (a device's or an agent's relay `msg_id` marks are kept with it,
+and go when it is removed; a message of theirs that leaves no inner mark
+leaves no relay mark either), the answers kept for it, its held requests
+and its audit rows;
 for a connection also its conversation, its record and the outbox entries
 to it not yet delivered; for an agent its record and the answers to it
 not yet delivered. An app's or a desktop's part holds only that
 bookkeeping: never the member's own items or messages, and not the
 copies queued to it, so that a device away for long still gets its
-token and its copies when it comes back. Each
-sender may hold at most a quarter of `state_limit`.
+token and its copies when it comes back. Each sender may hold at most a
+quarter of `state_limit`. Before a sender is refused at its quarter, the
+answers kept for it go, oldest first.
 
 **A connection at its quarter.** No receipts are queued to it (a read
 receipt not sent is not sent later). The member's `message.send` to it is
-refused `limit` before anything is queued, and leaves no mark; a refused
-send with an attachment deletes its blob, as every refusal does
-(§10.5.1), and a retry uploads it again.
+refused `limit` before anything is queued, and leaves no mark and no kept
+answer. A refused send with an attachment deletes its blob, as every
+final refusal does, at the gate too (§10.5.1), and a retry uploads it
+again; one held back on the estimate keeps it, since it comes again.
 
-**Held approvals.** A request held for an approval passes the gate when
-it comes in, and counts when it is held. When it runs it is checked
-again, on the measured size: past the limit an approved request that is
-not on the list is answered `limit` instead of running.
+**Held approvals.** A request to be held for an approval is admitted on
+the sender's reserve at its held size, whatever its type's class. With
+no room, or with 8 of that device's held already, it is answered `limit`
+from memory and leaves nothing, no mark either; the member can still do
+the step on the phone. The member's approve or deny always passes. What
+an approval starts goes through the gate anew: its class, its sender,
+the measured size, the held copy counted as released. If it does not
+fit, it is answered `limit`, and the decision's answer says so
+(`{result: "limit"}`).
 
 **Order.** A message held back on the estimate keeps its place: the
-same sender's later durable messages in that batch wait behind it,
-except keep requests and reads, which go at once, and ephemeral ones.
+same sender's later durable messages wait behind it, also in later
+batches, until it is in or refused, or its lease and a margin have
+passed (90 s; kept in memory). Keep requests and reads go at once, and so
+do ephemeral messages; a withdrawal that names nothing waits too.
 
 **At most 16 apps and desktops** (proposed), counting the open pairing
 invitations. Each gets a copy of every message (sealed, in base64: about
 330 KB for one of the largest), so that one admitted message's copies
 stay within the headroom. A pairing for a 17th is refused `limit`
 (`{limit: "devices", max}`) at `device.pair.create`, and checked again
-when the app approves it; an invitation frees its place once it is used
-or has expired. A recovery or a transfer, which replaces a phone, always works
-and is not counted twice. A vault that already has more keeps them and
+at `device.pair.approve`. An open invitation counts until it expires; a
+used one counts, once, while its pairing waits, until the app approves
+(then it is a paired device), declines it or it expires. A recovery or
+a transfer, which replaces a phone, is not counted among the 16. A vault that already has more keeps them and
 takes no further one. Agents are not counted; they get no copies.
 
 **What grows past the limit by itself** is bounded and held by the
@@ -15549,9 +15585,10 @@ headroom:
   back.)
 
 **Deleting.**
-- `message.delete` with `{connection_id}` and no `message_id` deletes a
-  whole conversation in one request (new), its stored attachments too
-  (§10.5.1). It keeps the conversation's dedupe marks, so that a copy of
+- `message.delete` with `{connection_id, through}` and no `message_id`
+  deletes a whole conversation in one request (new), up to and including
+  `through`, the newest message the member saw, its stored attachments
+  too (§10.5.1). It keeps the conversation's dedupe marks, so that a copy of
   a deleted message does not come back. It also takes the
   `connection_id` of a connection already removed. Not for an agent,
   which gets `bad_request`.
@@ -15576,9 +15613,12 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   jitter. A batch within the wait is not written, and its messages are
   not acked (they come again), unless it holds a request that keeps the
   member in charge (a delete, a removal, a lock, the owner check, PIN,
-  recovery) or another that may make room: its write is tried at once. A
-  write that succeeds ends the wait. Answers to reads, sent from memory,
-  go out at once, not tied to the write.
+  recovery) or another that may make room: its write is tried at once,
+  for the member's own app or desktop; for another sender (a contact, an
+  agent) at most every 15 s. A write that succeeds ends the wait. Answers
+  to reads, sent from memory, go out at once, not tied to the write,
+  unless an answer queued before it to the same device waits for the
+  write: it never overtakes one.
 - **Collecting goes on** at most 15 s apart (unless the relay asks for a
   longer wait), so that a lock or a deletion from a device gets in. A
   lock goes at once, write or not.
@@ -15604,6 +15644,14 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   contact can pass its quarter with them, and take a large part of the
   whole limit. Counting them per contact changes their stored form; it
   comes with card GC #34239, with dedupe marks per contact.
+- A late copy of a `block.add` after the member unblocked: the
+  connection or request it named is gone, so it answers `not_found`; it
+  does not block again. A late `credential.lock` or untargeted session
+  end costs the member an unlock or a new session (above).
+- An answer to a request of the vault's after a restart, other than a
+  quota refresh (which is kept), names a request the vault no longer
+  waits on: it is normal, and past the limit dropped; the request is
+  asked again.
 - One sender's refusals before the gate (`rate_limited`,
   `stale_or_future`, `unknown_kid`) and its drops (`drop.full`) write
   audit rows, and the audit keeps the newest 1,000 for all senders
@@ -16831,7 +16879,7 @@ an answer to an unknown or expired id is dropped.
     | `attachments` (0.32.0, release A) | 4,096 stored attachments | `message.send` with an attachment |
     | `attachment_fetches` (0.32.0, release A) | 2 `content` fetches in progress per device | `message.attachment.get` |
     | `storage` (0.101.2) | `state_limit` bytes of the vault's state, as stored (§7.5) | a request that adds, past the limit; a message to a connection at its quarter |
-    | `devices` (0.101.2) | 16 apps and desktops | `device.pair.create` (§7.5) |
+    | `devices` (0.101.2) | 16 apps and desktops | `device.pair.create`, `device.pair.approve` (§7.5) |
 
     A count that is part of a request's shape is `bad_request`, not a
     `limit`, and has no name: more than 64 fields in an item, for every
@@ -18597,7 +18645,7 @@ which are not asks). Five kinds arrived only as events and were lost;
 | `message.list` | `{connection_id, limit?}` (1–500, default 100); (0.32.0) also `before?` (§10.5.2) | `{messages: [<message.new body>, ...]}`, oldest first; (0.32.0) at most 131,072 bytes, with `next_before?` (§10.5.2); attachments without `thumb`; volatile (§8.2) |
 | `message.get` | `{connection_id, message_id}` | `<message.new body>`; (0.32.0) an attachment without `thumb`; volatile (§8.2) |
 | `message.read` | `{connection_id, message_id}` | `{}`; the vault sends a read receipt |
-| `message.delete` | `{connection_id, message_id?}` | `{}`; local only; (0.32.0, release A) erases the message's stored attachment (§10.5.1 "Deletion"); (0.101.2) without `message_id`, the whole conversation with that connection, also one already removed, its dedupe marks kept (§7.5) |
+| `message.delete` | `{connection_id, message_id?, through?}` | `{}`; local only; (0.32.0, release A) erases the message's stored attachment (§10.5.1 "Deletion"); (0.101.2) without `message_id`, the whole conversation with that connection, also one already removed, its dedupe marks kept, up to and including `through` (required then: the newest message the member saw), in the vault's order; `not_found` and nothing deleted when that message is gone (§7.5) |
 | `message.attachment.get` (app; 0.32.0, release A) | `{connection_id, message_id, part?: "content" \| "thumb"}` (default `content`) | `content`: `{blob: {id, key, sha256, size, mime, name?}, expires_at}`, a blob the vault uploaded to the requesting device's mailbox; `thumb`: `{thumb}` inline. §10.5.1 "Fetching". Volatile (§8.2) |
 | `message.attachment.discard` (app; 0.32.0, release A) | `{blob_id}` | `{}`: the vault deletes a blob its device uploaded and will not send, unless an attachment names it (§10.5.1 "Sending") |
 | `message.attachment.deliver` (V↔V; 0.32.0, release A) | — | `{message_id (ULID), text?, sent_at, attachment: <peer view>}`: a message with an attachment, and a fresh upload of the same attachment after `missing`; idempotent by `message_id` and blob `id` (§10.5.1) |
@@ -25809,7 +25857,7 @@ never a position.
 | Type | Request body | Response / event body |
 |---|---|---|
 | `location.history.list` (app; desktop: step-up) | `{from?, to?, after?, limit?}` | `{enabled, retention_days, interval_seconds, count, points: [{lat, lon, accuracy_m, at}], next?}`, oldest first |
-| `location.history.delete` (app; desktop: step-up) | `{from?, to?}` (neither: everything) | `{deleted}` |
+| `location.history.delete` (app; desktop: step-up) | `{from?, to?, through}` (neither `from` nor `to`: everything up to `through`); (0.101.2) `through`, required, is the newest sample's time as the vault listed it: nothing recorded after it is deleted (§7.5) | `{deleted}` |
 | `location.history.share` (app; desktop: step-up) | `{share_id, from, to}` | `{sent}`; `not_found` (no such active outgoing share), `connection_unavailable` |
 | `location.snapshot` (V↔V) | — | `{share_id, points: [{lat, lon, accuracy_m, at}]}` (at most 500) |
 | `location.event` (V→D) | — | also `{event: "snapshot", direction: "in", connection_id, share_id, points}` |
@@ -25835,7 +25883,7 @@ never a position.
   and pages by `after` (the `at` of the last position returned, `next`);
   `limit` 1–1,000 (default 500).
 - **Deleting.** `location.history.delete` removes the positions in a
-  range, or all of them. Turning `location.history.enabled` off deletes
+  range, or all of them, up to `through` (0.101.2, §7.5). Turning `location.history.enabled` off deletes
   the whole log at once (apps warn first). Deletions are audited
   (`location.history.deleted`, `ref` = the number deleted) and send
   `sync.event{kind: "location.history.changed", count}`.
