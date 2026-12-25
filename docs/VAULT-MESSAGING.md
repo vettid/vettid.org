@@ -15367,7 +15367,8 @@ of these estimates.
   whole conversation in one request (new), its stored attachments too
   (§10.5.1). It keeps the conversation's dedupe marks, so that a copy of
   a deleted message does not come back. It also takes the
-  `connection_id` of a connection already removed.
+  `connection_id` of a connection already removed. Not for an agent,
+  which gets `bad_request`.
 - `connection.remove` also deletes the connection's dedupe marks and
   kept answers: a removed connection's later copies are refused anyway,
   and a new connection has a new `connection_id`. Its conversation
