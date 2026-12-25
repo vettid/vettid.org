@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.32
+version: 0.100.33
 date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,23 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.10, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.33: 2026-12-25, **proposed, for the owner's decision** with
+    relay-key rotation (card GC #33560, from al-cal's traces on GC
+    #24791; GC #31344). §3.4.2 RK18, new: P's `relay.address.update`
+    sent during S1 carries `followed_sigs`, signatures by each of its
+    relay keys announced to Q later than P's key for Q, over the exact
+    body, the connection, both vaults' ids, the inner id and the `ts`.
+    Q takes such an update whole after the sender key's cut-off when one
+    signature is by Q's current key for P, its links run on from that
+    key, and every other check passes. It recovers a connection whose
+    acknowledgment of P's first rotation was lost to a lock (7 of the
+    12 note-lost runs left after GC #33550's harness fixes), without
+    taking anything new from a copy that holds only the older key. P
+    keeps the announced keys' seeds for this signature only, until
+    Q's S1 ends. A new residual: an acknowledgment after S1's end.
+    §3.4.1 Table A's row "Earlier, after its cut-off" points to it. For
+    vaults (vettid-vault); no change for an app or the relay.
+    Sections: §3.4.1 Table A; §3.4.2 RK18, Residuals; §6.3.2.
   - 0.100.32: erratum, 2026-12-25, for the owner's approval
     (owner-approved card GC #33805, from al-cal's tests there). §3.4.2
     RK14 step 2 and §8.2 item 2: a vault's dedupe after a telling
@@ -6822,7 +6839,7 @@ reconnect `hs.init` or `hs.resp` whose `relay_links` connect its
 | Foreign | refuse (`foreign_sender`) | refuse (`foreign_sender`) | refuse (`foreign_sender`) | refuse (`foreign_sender`) | refuse (`foreign_sender`) | refuse (`foreign_sender`), handshake kept |
 | Current | accept | rule U | accept, tokens by rule T | Table B | Table B | Table B |
 | Earlier, before its cut-off | accept | rule U | accept, tokens by rule T | Table B | Table B | Table B |
-| Earlier, after its cut-off | refuse (`superseded_relay`) | rule U; (0.90.6) its identity links as this row's `identity.rotate` column | tokens by rule T only | every link already followed: ignore ((0.87.1) R29-K9 is still judged); else refuse (`superseded_relay`) | refuse (`superseded_relay`) | refuse (`superseded_relay`), handshake kept (S2) |
+| Earlier, after its cut-off | refuse (`superseded_relay`) | rule U; (0.90.6) its identity links as this row's `identity.rotate` column, (0.100.33) or whole when co-signed by Q's current key for P (§3.4.2 RK18) | tokens by rule T only | every link already followed: ignore ((0.87.1) R29-K9 is still judged); else refuse (`superseded_relay`) | refuse (`superseded_relay`) | refuse (`superseded_relay`), handshake kept (S2) |
 
 (0.90.6) In the row "Earlier, after its cut-off", as built (RK7's and
 RK8's passes aside): the refusal `superseded_relay` comes before the
@@ -8287,6 +8304,11 @@ each recipient Q).
     of which costs little. If Q still keeps the entry of one dropped
     and deposits it again after a telling, P runs it a second time.
     Each such drop is audited `dedupe_cap_dropped`.
+  - (0.100.33) **An acknowledgment after S1's end** (§3.4.2 RK18). A
+    co-signed update that reaches Q only after P's S1 toward Q has
+    ended, or a resend refused `token_expired` because P's standing
+    token for K0 expired during a lock, leaves the connection `stale`,
+    as before RK18.
   - **Rapid rotations.** "Rapid rotations exhaust the reconnect token"
     applies with relay-key rotation too. RK6 and RK8 restart reconnects
     on fresh tokens. The residual's rate is to be measured again with
@@ -10023,6 +10045,76 @@ holder: the tokens are P's, minted for Q's relay keys.
   `mailbox_unknown` once K1's grace was over, and both sides ended
   `stale`. Holding Q's second rotation until P confirms the first would
   also close it, but would delay the member's rotations.
+
+**RK18. An update co-signed by the receiver's current key** (0.100.33;
+proposed, for the owner's decision with relay-key rotation, GC #31344).
+- **The case.** P rotates its relay key K0 to K1, then K1 to K2, and Q
+  follows K1. Q's `relay.token.issued` for K1 goes to K1's mailbox, and
+  P loses it: P is locked, or does not collect it, until K1's collects
+  stop (RK14 step 1) and the relay ends K1. P's key for Q (§3.4.1 S1)
+  stays K0, so P's update toward K2 is deposited with K0, past Q's
+  cut-off for K0, and Table A refuses its identity links with it.
+  P's reconnect token for Q went with Q's follow of K1 (RK9), and the
+  new one was in the lost message, so no reconnect (RK8) recovers it
+  either. Without this rule the connection ends `stale` at S1's end.
+- **What P adds.** While P is in S1 toward Q, every sending of its
+  `relay.address.update` to Q (the first deposit and each resend)
+  carries `followed_sigs`: 1 to 32 entries `{key, sig}`, one for each
+  of P's relay keys announced to Q that is later than P's key for Q,
+  newest first. P does not know which of them Q has followed.
+
+  ```
+  B   = the update's body bytes as sent, without `followed_sigs`
+  m   = "vettid/vms/2/relay-followed" || own_id(P) (16) ||
+        own_id(Q) (16) || connection_id || inner id || ts ||
+        SHA-256(B) (32)
+  sig = Ed25519(key, m)
+  ```
+  `followed_sigs` MUST be the body's last member; B is the body's
+  bytes with that member and the comma before it removed. `own_id` is
+  each vault's id (§11.1), `connection_id` the connection's id at P,
+  inner id and `ts` those of the inner message, as text, each preceded
+  by its length in two bytes. The label is this signature's own: no
+  other message is signed under it. The key is an existing relay key,
+  with the existing Ed25519 suite (§3.4); nothing new is constructed.
+- **When Q accepts it.** Q handles the update by Table A's row
+  "Earlier, after its cut-off" (§3.4.1) as before, except that it is
+  taken whole, its identity links included, when all of these hold,
+  judged when Q handles it:
+  - one entry's `key` is Q's current key for P, and its `sig` verifies
+    over m. An entry for any other key, an earlier one Q once followed
+    included, is ignored;
+  - its `relay_links` run on from that key to the key the update
+    announces; links before that key are ignored;
+  - every other check of rule U and RK5 passes (the links' form, rule
+    C, the `ik` requirement), as for an update from Q's current key.
+
+  Otherwise it is handled as before: refused `superseded_relay` with
+  its identity links. Nothing else in that row changes: a session
+  message, an `identity.rotate`, an `hs.init` and the rest stay refused.
+- **Why a copy gains nothing.** Only P's current key for Q can make the
+  signature. A copy that holds it can already deposit to Q with it and
+  send this update from it today. A copy that holds only K0 cannot sign
+  as K1, and m binds the whole body, the connection, both vaults, the
+  inner id and the `ts`: it can neither put its own links under P's
+  signature nor send P's update to another connection. A replay of P's
+  own update is refused by §8.2's dedupe and the `ts` window (§8.4).
+- **The seeds.** P keeps the seed of each relay key it announced to Q,
+  after that key's collects end (RK14), for this signature only: never
+  for a collect, a deposit or a token. It wipes the seed at Q's S1 end
+  (RK13), and at the connection's removal or a block (§7.4); a key
+  announced to several recipients is wiped at the last of these.
+  Someone who gets the vault's state already holds its current key,
+  `ik` and epochs; a kept seed lets them sign only as a key Q already
+  treats as P's, until S1 ends.
+- **At an unlock past S1's 30 days.** The unlock's resend of the update
+  (§12.2) goes before S1's end is judged, at the end of the unlock's
+  first drained batch (RK13), so it is co-signed. If Q's acknowledgment
+  then arrives after S1 has ended, P is `stale` toward Q as RK13 says.
+  See the residual "An acknowledgment after S1's end".
+- **Not covered.** P's standing token from Q names K0 and lasts at most
+  30 days (§7.2). A resend after it expires is refused `token_expired`
+  and cannot be co-signed into Q; see the same residual.
 
 ### 3.5 The Protean Credential
 
@@ -12739,6 +12831,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | (0.90.6) relay.address.update refused until rule U | §3.4.1 rule U, A5; §10.2 | relayupdate_refused_test.go: TestRelayAddressUpdateRefusedFromEveryPeer, TestRelayAddressUpdateResendAuditedOnce, TestRelayAddressUpdateFromOldCopyRedirectsNothing (tests with vettid-vault #246, #247) |
 | (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged from the unlock's drain on ((0.100.6) §12.2); at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
 | (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
+| (0.100.33) RK18, an update co-signed by Q's current key for P: accepted whole after the cut-off; an entry by any other key ignored; links run on from that key; a K0 copy that puts its own links under P's signature refused; a K0 copy replaying an old update refused; a K1 copy gains nothing it lacks; the 7 lock-route seeds of GC #24791 reach S2; seeds wiped at S1's end, a removal and a block | §3.4.2 RK18; §3.4.1 Table A, rule U | gap |
 | (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s held at the last settled collect and since, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, `mailbox_unknown` after a lost answer, and a retry dropped unseen before an empty collect each run a re-deposit once; a tried entry keeps its `ts` through `mailbox_unknown` and its re-address; more than 256 tracked `id`s; the drops and `dedupe_kept` | §3.4.2 RK14 steps 1 and 2; §8.2; §7.3 | gap |
 
 ### 6.4 Connections and invitations
