@@ -15366,7 +15366,7 @@ bytes, is its headroom. What can pass the limit at once, at most:
 | The unlock's own write (256 KiB) | 262,144 |
 | Strangers' pending connection requests (128 at most 8.5 KiB each: at worst 8,281 bytes measured while one waits for `hs.fin`, with what it adds: its queued `hs.resp`, its tokens' records, a feed item, the most features of the longest names; 7,909 as a request) | 1,114,112 |
 | What one write may store outside a member's own step past the limit (8 contacts' upkeep at 24 KiB each: a reconnect 22,866 bytes measured, a rekey with its tokens 20,993; and 32 KiB of answers, notices, feed items and what keep requests send: below) | 229,376 |
-| **Sum** | **9,171,456** |
+| **Sum** | **9,221,504** |
 
 That leaves 215,342 bytes to spare (TestStateLimitFitsMaxObject). The reserves are levels, not
 accounts: the waiting copies of a large message can use the app's, while
