@@ -445,8 +445,9 @@ changelog:
     every root file of its own commit and a pinned or retired key; a commit
     that changes the served file leaves the root files alone; a commit that
     can never pass is acknowledged in
-    `vault/releases/<channel>.acknowledged.json`, and is then passed over:
-    the next one is judged against the last version before it; production's
+    `vault/releases/<channel>.acknowledged.json`, and the last good version
+    then comes back byte for byte, what the commit used being burned;
+    production's
     rules hold from its first commit on; no merge commit on `master`, from
     the cutover on in staging and from the list's first commit on in
     production; `signed_serial` equals the last row's serial; the commit
@@ -1835,8 +1836,7 @@ never has both.)
     a key of `manifestKeys` or of `RETIRED_MANIFEST_KEYS` (`lib/config.ts`:
     the public keys that left `manifestKeys`, append-only, read by
     `check:manifest` alone). A commit that changes the served document
-    leaves the channel's root files as its first parent, or the version it
-    is judged against, has them. What remains: whoever holds the manifest
+    leaves the channel's root files as its first parent has them. What remains: whoever holds the manifest
     key and can push to an unguarded `master` can first replace a root
     file, then publish a document logged only in a log of their own, and
     then put the root back; the history passes afterwards. No app with a
@@ -1893,34 +1893,28 @@ never has both.)
     merge. `vault/releases/<channel>.acknowledged.json`, an array of
     `{"commit": "<40 hex>", "reason": "<text>"}`, names such commits, each
     added by PR with the owner's approval:
-    - an acknowledged commit is **passed over**: it never becomes the
-      state the next commit is compared with, for the list and for the
-      served file. The next commit is judged as the step from the last
-      version before it, also when several in a row are acknowledged. So
-      what the commit lost must be back, restoring the last good version
-      passes, and the entry and the restoration go into one pull request;
-    - later commits that leave the list and the served file as the
-      acknowledged commit left them are judged the same way. If the first
-      of them passes, nothing needed restoring, and it is the next
-      version. If not, they are passed over with it and need no entry of
-      their own (a merge commit does);
-    - **the last commit's state is always judged**, so an entry alone is
-      refused while something needs restoring;
-    - an acknowledged **merge commit** has more than one version before
-      it. If its other parent holds a record that its first parent lacks,
-      and lacks nothing of the first parent's (a `git pull` pushed to
-      `master`), the next commit is judged against that parent. That
-      parent's history is judged in full, and its problems are not
-      silenced by the merge's entry. In any case the next version loses
-      nothing of any parent;
-    - a serial that an acknowledged commit held, in a row or by its served
-      document, comes back only with the same filled members (one of
-      theirs, where several held it differently), and neither
-      `abandoned` once its key had signed it, nor `unserved` if it was
-      published, nor published if it was `unserved`. If its row is not
-      restored, a new row's serial is higher. The members that a
-      completion fills do not count if the row's key did not make its
-      signatures, so a completion with a wrong `dsse_sig` can be corrected;
+    - after an acknowledged commit, or several in a row, the next commit
+      that changes the list or the served file must bring **both back byte
+      for byte** as the last good version had them, and change nothing else
+      in them. From there the history goes on by the normal rules. Commits
+      that leave both as the acknowledged commit left them need no entry,
+      but the state checked in now is always judged, so an entry alone is
+      refused: the entry and the return go into one pull request;
+    - what an acknowledged commit used is **burned**: with the serials (its
+      rows' and `signed_serial`) and the release numbers (its entries' and
+      `failed_releases`') that are in its list or its served document, and
+      not in the last good version, a new serial and a new entry's number
+      are above the highest of them. If the list cannot be read as JSON,
+      they are looked for in the served document only;
+    - so a manifest that was signed or published in such a commit has no
+      row. Its serial is spent, the entry's `reason` names it with its log
+      entry, and the monitor reads this file for that. Until the next
+      publication the site serves the older document, which an app that has
+      seen the newer one ignores;
+    - a **merge commit cannot be acknowledged**: what its other parent held
+      is not judged here. If one lands on `master` that these rules refuse,
+      `master` is reset to the commit before it, with the owner's approval,
+      before anything else is merged. With the ruleset on, none can land;
     - an entry for a commit without a problem is itself a problem;
   - no file under `vault/release-log/` and no key in `lib/config.ts`
     `manifestKeys` is, or contains, the synthetic test TrustedRoot, test
