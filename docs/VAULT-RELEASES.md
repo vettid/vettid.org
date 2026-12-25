@@ -443,7 +443,8 @@ changelog:
     `check:manifest` checks: only the document served now must verify
     under every root file on `master` and a pinned key, an older one under
     every root file of its own commit and a pinned or retired key; a commit
-    that changes the served file leaves the root files alone; a commit that
+    that changes the served file to a document with a `tlog` leaves the root
+    files alone; a commit that
     can never pass is acknowledged in
     `vault/releases/<channel>.acknowledged.json`, and the last good version
     then comes back byte for byte, what the commit used being burned;
@@ -1711,8 +1712,9 @@ staging: its staging instance):
   document, which no app needs to accept any more, verifies under every
   root file **of the commit that added it**, which is what that commit's
   own run required, so a root or a key that is replaced or dropped later
-  never fails the history. A commit that changes the served file does not
-  change the channel's root files (erratum 0.1.44);
+  never fails the history. A commit that changes the served file to a
+  document with a `tlog` does not change the channel's root files (erratum
+  0.1.44);
 - **adoption order** for a new log key or shard: (1) the root file is
   added by PR first, because each app's CI requires the root it bundles
   to be a file on `master` (below); it passes `check:manifest` because
@@ -1835,10 +1837,10 @@ never has both.)
     verifies under every root file of the commit that added it, and
     a key of `manifestKeys` or of `RETIRED_MANIFEST_KEYS` (`lib/config.ts`:
     the public keys that left `manifestKeys`, append-only, read by
-    `check:manifest` alone). A commit that changes the served document
-    leaves the channel's root files as its first parent has them. What remains: whoever holds the manifest
-    key and can push to an unguarded `master` can first replace a root
-    file, then publish a document logged only in a log of their own, and
+    `check:manifest` alone). A commit that changes the served file to a
+    document with a `tlog` leaves the channel's root files as its first
+    parent has them. What remains: whoever holds the manifest key and can
+    push to an unguarded `master` can first replace a root file, then publish a document logged only in a log of their own, and
     then put the root back; the history passes afterwards. No app with a
     real root accepts that document, the monitor looks for its entry, and
     the ruleset (**The record's approval**, below) closes it (erratum
@@ -1849,8 +1851,10 @@ never has both.)
     that cannot be used is a result, for the documents under it (erratum
     0.1.44);
   - production's rules hold from its first commit on, before any row
-    (erratum 0.1.44): its first row is serial 1; without a row there is no
-    served document, no `signed_serial` above 0 and no entry that is not a
+    (erratum 0.1.44): its first row is serial 1, or, where acknowledged
+    commits burned serials (**a way back**, below), the next one above
+    them, its cutover serial staying 1; without a row there is no served
+    document, no `signed_serial` above 0 and no entry that is not a
     `candidate`; and a deleted `candidate` always has its record in
     `failed_releases`. In staging that record is required from the first
     row on;
@@ -1896,8 +1900,9 @@ never has both.)
     - after an acknowledged commit, or several in a row, the next commit
       that changes the list or the served file must bring **both back byte
       for byte** as the last good version had them, and change nothing else
-      in them. From there the history goes on by the normal rules. Commits
-      that leave both as the acknowledged commit left them need no entry,
+      in them. A folder or a submodule in the place of either file is a
+      version that cannot be read, and is undone the same way. From there
+      the history goes on by the normal rules. Commits that leave both as the acknowledged commit left them need no entry,
       but the state checked in now is always judged, so an entry alone is
       refused: the entry and the return go into one pull request;
     - what an acknowledged commit used is **burned**: with the serials (its
@@ -1906,9 +1911,17 @@ never has both.)
       not in the last good version, a new serial and a new entry's number
       are above the highest of them. If the list cannot be read as JSON,
       they are looked for in the served document only;
+    - a release number stands for one image there too: a `candidate` whose
+      number an acknowledged commit has with another PCR0 (in the same
+      places) is in no new row's `release_patch`. It is deleted with its
+      record in `failed_releases`, and its replacement has a higher number;
+    - an absurd number (a release 9999, a serial near 2^53) leaves no
+      higher one. `master` is then reset as for a merge commit (below),
+      with the owner's approval;
     - so a manifest that was signed or published in such a commit has no
-      row. Its serial is spent, the entry's `reason` names it with its log
-      entry, and the monitor reads this file for that. Until the next
+      row, unless the last good version already had it: then the row comes
+      back with the list, and is completed as usual. Without a row, its
+      serial is spent, the entry's `reason` names it with its log entry, and the monitor reads this file for that. Until the next
       publication the site serves the older document, which an app that has
       seen the newer one ignores;
     - a **merge commit cannot be acknowledged**: what its other parent held
@@ -1916,6 +1929,13 @@ never has both.)
       `master` is reset to the commit before it, with the owner's approval,
       before anything else is merged. With the ruleset on, none can land;
     - an entry for a commit without a problem is itself a problem;
+    - if a rescue's window (§10.3 step 3) has ended since the last good
+      version, that version still carries `rescue: true`, and the return is
+      red for that alone: the owner decides on that merge, and the next
+      commit ends the rescue;
+  - (erratum 0.1.44) a rule that judges the history is only made stricter
+    **from a stated serial on**. Undoing a commit that is found bad late
+    would give up every publication after it;
   - no file under `vault/release-log/` and no key in `lib/config.ts`
     `manifestKeys` is, or contains, the synthetic test TrustedRoot, test
     log key or test manifest key of `testdata/release-log/` (each key

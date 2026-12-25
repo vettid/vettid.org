@@ -72,12 +72,12 @@ import { canonical, duplicateMembers } from './release-log-synthetic';
 export interface ListVersion {
   /** The commit, or "working tree". */
   readonly commit: string;
-  /** The list's text, or null where the file does not exist. */
-  readonly list: string | null;
+  /** The list's bytes, or null where the file does not exist. */
+  readonly list: Buffer | null;
   /** The served document, or null where the file does not exist. */
   readonly served: Buffer | null;
   /** A merge commit's other parents, where their list is not this commit's. */
-  readonly otherParents?: readonly { readonly commit: string; readonly list: string | null }[];
+  readonly otherParents?: readonly { readonly commit: string; readonly list: Buffer | null }[];
   readonly merge?: boolean;
   /** A merge commit that is not HEAD, with a row (in production: with the list) somewhere in its history, on whatever parent's side. */
   readonly pastMerge?: boolean;
@@ -107,9 +107,9 @@ interface Version {
 const NOTHING = (channel: Channel): Version => ({ file: { channel, signed_serial: 0, releases: [] }, rows: [], failed: [] });
 
 /** Parses one version of the list; throws if it is not JSON with entries, or if its record is malformed. */
-function parseVersion(text: string | null, channel: Channel): Version {
-  if (text === null) return NOTHING(channel);
-  const raw = parseReleaseList(text, channel);
+function parseVersion(list: Buffer | null, channel: Channel): Version {
+  if (list === null) return NOTHING(channel);
+  const raw = parseReleaseList(list.toString('utf8'), channel);
   validateRecord(raw, channel);
   const file = raw as ReleaseFile;
   if (!Array.isArray(file?.releases) || file.releases.some((e) => !e || typeof e !== 'object')) throw new Error(`vault/releases/${channel}.json: releases must be an array of entries`);
@@ -393,10 +393,11 @@ interface Base {
   readonly gone: boolean;
 }
 
-/** The highest serial and release number that acknowledged commits used beyond the last good version. */
+/** What acknowledged commits used: the highest serial and release number beyond the last good version, and the PCR0s each release number stood for. */
 interface Burned {
   serial: number;
   release: number;
+  readonly images: Map<number, Set<string>>;
 }
 
 /** Adds what an acknowledged version used: read leniently, as its list or its served document may be the accident. */
@@ -404,29 +405,45 @@ function burn(burned: Burned, v: ListVersion, good: Version): void {
   const known = new Set(good.file.releases.map((r) => r.release));
   const use = (serials: unknown[], releases: unknown[]) => {
     for (const n of serials) if (Number.isSafeInteger(n)) burned.serial = Math.max(burned.serial, n as number);
-    for (const n of releases) if (Number.isInteger(n) && (n as number) <= 9999 && !known.has(n as number)) burned.release = Math.max(burned.release, n as number);
+    for (const r of releases) {
+      const [n, pcr0] = [at(r, 'release') as number, at(r, 'pcr0')];
+      if (!Number.isInteger(n) || n > 9999) continue;
+      if (!known.has(n)) burned.release = Math.max(burned.release, n);
+      if (typeof pcr0 === 'string') burned.images.set(n, (burned.images.get(n) ?? new Set()).add(pcr0));
+    }
   };
-  const members = (list: unknown, name: string) => (Array.isArray(list) ? list.map((x) => at(x, name)) : []);
+  const array = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
   try {
-    const raw: unknown = JSON.parse(v.list ?? 'null');
-    use([at(raw, 'signed_serial'), ...members(at(raw, 'signed'), 'serial')], [...members(at(raw, 'releases'), 'release'), ...members(at(raw, 'failed_releases'), 'release')]);
+    const raw: unknown = JSON.parse(v.list?.toString('utf8') ?? 'null');
+    use([at(raw, 'signed_serial'), ...array(at(raw, 'signed')).map((r) => at(r, 'serial'))], [...array(at(raw, 'releases')), ...array(at(raw, 'failed_releases'))]);
   } catch {
     // not readable: what its served document says is all there is
   }
   try {
     const m = servedManifest(v.served!);
-    use([m.serial], m.releases.map((r) => r.release));
+    use([m.serial], m.releases);
   } catch {
     // no manifest
   }
 }
 
 /** What an acknowledged commit used is spent. (From the cutover on, `signed_serial` is the last row's.) */
-function burnedProblems(prev: Version, next: Version, burned: Burned): string[] {
+function burnedProblems(channel: Channel, prev: Version, next: Version, burned: Burned): string[] {
   const out: string[] = [];
+  if (channel === 'prod' && !prev.rows.length && next.rows.length && next.rows[0].serial !== burned.serial + 1) {
+    out.push(`the first row is serial ${next.rows[0].serial}, not ${burned.serial + 1}: production's cutover serial is 1, and its first row is serial 1 or, where acknowledged commits used serials, the next one above them`);
+  }
   if (next.file.signed_serial > prev.file.signed_serial && next.file.signed_serial <= burned.serial) out.push(`serial ${next.file.signed_serial}: an acknowledged commit used serial ${burned.serial}: the next one is above it`);
   for (const e of next.file.releases) {
     if (e.release <= burned.release && !prev.file.releases.some((x) => x.release === e.release)) out.push(`release ${e.release}: an acknowledged commit used release number ${burned.release}: a new entry is numbered above it`);
+  }
+  // A release number stands for one image, whatever used it.
+  for (const r of next.rows.filter((x) => !rowOf(prev, x.serial))) {
+    for (const e of prev.file.releases.filter((x) => x.status === 'candidate' && r.release_patch[String(x.release)])) {
+      if ([...(burned.images.get(e.release) ?? [])].some((pcr0) => pcr0 !== e.pcr0)) {
+        out.push(`signed serial ${r.serial}: an acknowledged commit used release number ${e.release} with another PCR0: delete the candidate with its record in failed_releases, and use a higher number`);
+      }
+    }
   }
   return out;
 }
@@ -448,7 +465,7 @@ function versionStepProblems(channel: Channel, v: ListVersion, next: Version | s
     ...stepProblems(channel, base.version, next, rules),
     ...servedStepProblems(channel, base.version, next, base.served, v.served),
     ...versionProblems(channel, next),
-    ...burnedProblems(base.version, next, burned),
+    ...burnedProblems(channel, base.version, next, burned),
     ...mergeProblems(channel, v, next),
   ];
   if (base.served && !base.gone && !v.served) out.push('the served document was deleted: it must stay served');
@@ -458,8 +475,9 @@ function versionStepProblems(channel: Channel, v: ListVersion, next: Version | s
   return [...out, ...(rules.documents?.get(v.commit) ?? [])];
 }
 
-const sameState = (a: Pick<ListVersion, 'list' | 'served'>, b: Pick<ListVersion, 'list' | 'served'>) =>
-  a.list === b.list && (a.served && b.served ? a.served.equals(b.served) : a.served === b.served);
+const sameBytes = (a: Buffer | null, b: Buffer | null) => (a && b ? a.equals(b) : a === b);
+export const sameState = (a: Pick<ListVersion, 'list' | 'served'>, b: Pick<ListVersion, 'list' | 'served'>) =>
+  sameBytes(a.list, b.list) && sameBytes(a.served, b.served);
 
 export interface Judged {
   readonly problems: string[];
@@ -481,7 +499,7 @@ export interface Judged {
 export function judgeHistory(channel: Channel, versions: readonly ListVersion[], rules: RecordRules): Judged {
   const out: string[] = [];
   const kept: ListVersion[] = [];
-  const burned: Burned = { serial: 0, release: 0 };
+  const burned: Burned = { serial: 0, release: 0, images: new Map() };
   let base: Base = { version: NOTHING(channel), served: null, gone: false };
   /** The acknowledged state that is not undone yet, if any. */
   let spoiled: ListVersion | null = null;
@@ -502,6 +520,8 @@ export function judgeHistory(channel: Channel, versions: readonly ListVersion[],
 
     const back = !!spoiled && sameState(v, good());
     if (spoiled && !back) {
+      // The last good version is what comes back.
+      report(mergeProblems(channel, v, base.version));
       if (sameState(v, spoiled)) return;
       if (!v.merge && rules.acknowledged?.silences(v.commit)) burn(burned, v, base.version);
       else report([comeBack()]);
@@ -564,12 +584,12 @@ export function loggedDocuments(versions: readonly ListVersion[], acknowledged?:
   return { current, older: [...docs.filter((d) => d !== current), ...passed] };
 }
 
-/** The channel's cutover serial `C`: the first row's, or null before the cutover. */
+/** The channel's cutover serial `C`, or null before the cutover: in staging the first row's; in production 1, also when acknowledged commits burned it. */
 export function cutoverSerial(versions: readonly ListVersion[], channel: Channel, acknowledged?: Acknowledged): number | null {
   for (const v of versions.filter((x) => !acknowledged?.has(x.commit))) {
     try {
       const first = parseVersion(v.list, channel).rows[0];
-      if (first) return first.serial;
+      if (first) return channel === 'prod' ? 1 : first.serial;
     } catch {
       // judgeHistory reports it
     }

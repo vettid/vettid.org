@@ -509,9 +509,10 @@ export const hasRecord = (raw: unknown) => isObject(raw) && ('signed' in raw || 
  * Checks a list's `signed` and `failed_releases` (VAULT-RELEASES §7.1 "The
  * record of signed manifests"), as far as one version of the file shows:
  * every member's form, serials strictly increasing, the last one
- * `signed_serial` (production's first is 1), at most one unpublished row, and failed releases that
+ * `signed_serial`, at most one unpublished row, and failed releases that
  * name no listed entry and only a row that is spent. How the record may
- * change is lib/vault/release-record.ts. A list with neither array passes.
+ * change, and production's first serial, is lib/vault/release-record.ts. A
+ * list with neither array passes.
  */
 export function validateRecord(raw: unknown, channel: Channel): void {
   const bad = (what: string): never => {
@@ -530,7 +531,6 @@ export function validateRecord(raw: unknown, channel: Channel): void {
   });
   const last = rows[rows.length - 1];
   if (last && last.serial !== f.signed_serial) bad(`signed: signed_serial is ${String(f.signed_serial)}, but the last row's serial is ${last.serial}: from the cutover on they are the same`);
-  if (channel === 'prod' && rows.length && rows[0].serial !== 1) bad(`signed: the first row is serial ${rows[0].serial}: production's cutover serial is 1 (VAULT-RELEASES §7.1 "Cutover")`);
   const open = rows.filter(isUnpublished);
   if (open.length > 1) bad(`signed: serials ${open.map((r) => r.serial).join(' and ')} are both unpublished: a channel has at most one unpublished row`);
 

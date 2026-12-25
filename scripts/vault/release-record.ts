@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { RETIRED_MANIFEST_KEYS, channelVault } from '../../lib/config';
 import type { Acknowledged } from '../../lib/vault/acknowledged-commits';
 import { Channel, RELEASE_ROOT_DIRS, RELEASE_TLOG_URLS, SERVED_PATHS, releaseFilePath } from '../../lib/vault/release-list';
-import { Judged, ListVersion, cutoverSerial, judgeHistory, loggedDocuments } from '../../lib/vault/release-record';
+import { Judged, ListVersion, cutoverSerial, judgeHistory, loggedDocuments, sameState } from '../../lib/vault/release-record';
 import { filesUnder } from '../../lib/vault/release-log-synthetic';
 
 /** git on `root`, seeing the commits as they are (no `git replace`). */
@@ -60,8 +60,8 @@ export function listVersions(root: string, channel: Channel): ListVersion[] {
   requireFullHistory(root);
   const listPath = releaseFilePath('', channel).replace(/^\//, '');
   const servedPath = SERVED_PATHS[channel];
-  const read = (id: string | null) => (id === null ? null : blob(root, id));
-  const text = (id: string | null) => read(id)?.toString('utf8') ?? null;
+  // What is no file (`tree <id>`, `submodule <id>`) is read as a text that parses as nothing, so that its commit can be acknowledged.
+  const read = (id: string | null) => (id === null ? null : id.includes(' ') ? Buffer.from(`not a file: ${id}`) : blob(root, id));
   const identity = (files: { mode: string; id: string; path: string }[]) => files.map((f) => `${f.path} ${isBlob(f.mode) ? f.id : f.mode}`).sort().join('\n');
   const rootsAt = (commit: string) => () => identity(rootFiles(root, commit, channel));
 
@@ -92,22 +92,26 @@ export function listVersions(root: string, channel: Channel): ListVersion[] {
   const found = git(root, ['cat-file', '--batch-check=%(objecttype) %(objectname)'], `${names.join('\n')}\n`).toString().trim().split('\n');
   if (found.length !== names.length) throw new Error('git cat-file did not answer for every commit');
   const blobs = new Map(names.map((n, i): [string, string | null] => {
-    if (found[i] === `${n} missing`) return [n, null];
+    if (/ (missing|submodule)$/.test(found[i])) return [n, null];
     const [type, id] = found[i].split(' ');
-    if (type !== 'blob') throw new Error(`${n} is not a file (${found[i]})`);
-    return [n, id];
+    return [n, type === 'blob' ? id : found[i]];
   }));
+  /** What git cat-file did not find where a file was: gone, or a submodule, whose commit is not in this repository. */
+  const gone = (commit: string, path: string) => {
+    const [mode, , id] = git(root, ['ls-tree', commit, '--', path]).toString().split(/\s/);
+    return mode === '160000' ? `submodule ${id}` : null;
+  };
 
   const out: ListVersion[] = [];
   let was: (string | null)[] = [null, null];
   for (const [commit, parent, ...others] of chain) {
-    const is = [blobs.get(`${commit}:${listPath}`)!, blobs.get(`${commit}:${servedPath}`)!];
+    const is = [listPath, servedPath].map((p, i) => blobs.get(`${commit}:${p}`) ?? (was[i] === null ? null : gone(commit, p)));
     const merge = others.length > 0;
     if (is[0] !== was[0] || is[1] !== was[1] || merge) {
       out.push({
-        commit, merge, list: text(is[0]), served: read(is[1]),
+        commit, merge, list: read(is[0]), served: read(is[1]),
         pastMerge: merge && commit !== head && noMerge(commit),
-        otherParents: others.filter((o) => blobs.get(`${o}:${listPath}`) !== is[0]).map((o) => ({ commit: o, list: text(blobs.get(`${o}:${listPath}`)!) })),
+        otherParents: others.filter((o) => blobs.get(`${o}:${listPath}`) !== is[0]).map((o) => ({ commit: o, list: read(blobs.get(`${o}:${listPath}`)!) })),
         roots: rootsAt(commit), rootsBefore: parent ? rootsAt(parent) : () => '',
       });
     }
@@ -122,10 +126,8 @@ export function listVersions(root: string, channel: Channel): ListVersion[] {
     if (!existsSync(full) || realpathSync(full) !== full || !lstatSync(full).isFile()) throw new Error(`${p} is not a regular file in the working tree (a symlink?)`);
     return readFileSync(full);
   };
-  const now = { list: file(listPath)?.toString('utf8') ?? null, served: file(servedPath) };
-  const last = out[out.length - 1] ?? { list: null, served: null };
-  const same = now.list === last.list && (now.served && last.served ? now.served.equals(last.served) : now.served === last.served);
-  if (!same) {
+  const now = { list: file(listPath), served: file(servedPath) };
+  if (!sameState(now, out[out.length - 1] ?? { list: null, served: null })) {
     const roots = () => identity(filesUnder(root, RELEASE_ROOT_DIRS[channel]).map((f) => ('bytes' in f ? { mode: '100644', id: blobId(f.bytes), path: f.path } : { mode: f.other, id: '', path: f.path })));
     out.push({ commit: 'working tree', ...now, roots, rootsBefore: rootsAt(head) });
   }

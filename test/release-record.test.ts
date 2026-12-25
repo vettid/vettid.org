@@ -170,10 +170,12 @@ const unlogged = (list: any, serial: number) => {
   return Buffer.from(JSON.stringify({ manifest: b64(manifest), sig: b64(rs(manifestKey, Buffer.concat([Buffer.from(LABEL), Buffer.from([0]), manifest]))), key_id: keyId(SPKI) }));
 };
 
+/** `list`: the value, its text or its bytes. */
 type V = { list: any; served: Buffer | null; merge?: boolean; pastMerge?: boolean; otherParents?: { commit: string; list: any }[] };
 const text = (l: any) => (l === null || typeof l === 'string' ? l : JSON.stringify(l, null, 2));
+const bytes = (l: any): Buffer | null => (l === null || Buffer.isBuffer(l) ? l : Buffer.from(text(l)));
 const versions = (vs: V[]): ListVersion[] => vs.map((v, i) => ({
-  commit: `v${i}`, list: text(v.list), served: v.served, merge: v.merge, pastMerge: v.pastMerge, otherParents: v.otherParents?.map((o) => ({ commit: o.commit, list: text(o.list) })),
+  commit: `v${i}`, list: bytes(v.list), served: v.served, merge: v.merge, pastMerge: v.pastMerge, otherParents: v.otherParents?.map((o) => ({ commit: o.commit, list: bytes(o.list) })),
 }));
 const RULES: RecordRules = { account: ACCOUNT, manifestKeys: [SPKI], retiredKeys: [], now: NOW };
 const problems = (vs: V[], rules: Partial<RecordRules> = {}, channel: Channel = 'staging') => recordHistoryProblems(channel, versions(vs), { ...RULES, ...rules });
@@ -569,13 +571,37 @@ describe('production, from its first commit on (cutover serial 1)', () => {
   });
 
   test.each<[string, V[], RegExp]>([
-    ['a first row that is not serial 1', [flow[0], { list: intent({ ...P0, signed_serial: 1 }, lastRow(p1).release_patch), served: null }], /first row is serial 2: production's cutover serial is 1/],
+    ['a first row that is not serial 1', [flow[0], { list: intent({ ...P0, signed_serial: 1 }, lastRow(p1).release_patch), served: null }], /the first row is serial 2, not 1: production's cutover serial is 1/],
     ['a signed_serial without a row', [{ list: { ...P0, signed_serial: 1 }, served: null }], /signed_serial is 1, but signed has no row/],
     ['a published entry without a row', [flow[0], { list: edited(P0, (f) => (f.releases = [entry(1, 'active', {}, 'prod')])), served: null }], /changed outside a publication/],
     ['a served document without a row', [flow[0], { list: P0, served: d1.served }, flow[0]], /at v1: served serial 1: no row in signed/],
     ['a candidate deleted without a record', [flow[0], { list: { ...P0, releases: [] }, served: null }], /candidate 1 was deleted without a record/],
   ])('refuses %s', (_n, vs, re) => {
     expect(prod(vs).join('\n')).toMatch(re);
+  });
+
+  test('a first serial that an acknowledged commit burned: the next one, to the publication after the first', () => {
+    const vs = (burnt: number, first: number): V[] => {
+      const p = intent({ ...P0, signed_serial: first - 1 }, lastRow(p1).release_patch);
+      const d = complete(p);
+      const l = published(d.list, d.sig);
+      const more = edited(l, (f) => f.releases.push(entry(2, 'candidate', { admitted_pcr0s: [pcr(1)] }, 'prod')));
+      const p2 = intent(more, { 1: { status: 'deprecated' }, 2: { status: 'active', published_at: '2027-03-05T00:00:00Z' } }, '2027-03-05T00:00:00Z', SPKI, renderPatched);
+      const d2 = complete(p2);
+      return [flow[0], { list: { ...P0, signed_serial: burnt }, served: null }, flow[0], { list: p, served: null }, { list: d.list, served: null }, { list: l, served: d.served },
+        { list: more, served: d.served }, { list: p2, served: d.served }, { list: d2.list, served: d.served }, { list: published(d2.list, d2.sig), served: d2.served }];
+    };
+    const judged = (v: V[]) => {
+      const history = versions(v).map((x, i) => ({ ...x, commit: String(i).repeat(40) }));
+      const acknowledged = Acknowledged.parse(JSON.stringify([{ commit: '1'.repeat(40), reason: 'an accident' }]), 'prod');
+      const got = recordHistoryProblems('prod', history, { ...RULES, acknowledged }).join('\n');
+      return [got, cutoverSerial(history, 'prod', acknowledged)];
+    };
+    for (const [burnt, first] of [[1, 2], [3, 4]]) {
+      for (let n = 3; n <= 10; n++) expect(judged(vs(burnt, first).slice(0, n))).toEqual(['', n > 3 ? 1 : null]);
+    }
+    expect(judged(vs(1, 1))[0]).toMatch(/the first row is serial 1, not 2/);
+    expect(judged(vs(1, 3))[0]).toMatch(/the first row is serial 3, not 2/);
   });
 
   test('on staging a candidate deleted before the first row needs no record', () => {
@@ -587,7 +613,7 @@ describe('acknowledged commits (erratum 0.1.44)', () => {
   const id = (c: string) => c.repeat(40);
   const ack = (...commits: string[]) => Acknowledged.parse(JSON.stringify(commits.map((commit) => ({ commit, reason: 'an accident' }))), 'staging');
   const judged = (vs: V[], acknowledged: Acknowledged) =>
-    recordHistoryProblems('staging', versions(vs).map((v, i) => ({ ...v, commit: id('abcdef789'[i]) })), { ...RULES, acknowledged }).join('\n');
+    recordHistoryProblems('staging', versions(vs).map((v, i) => ({ ...v, commit: id('abcdef789012'[i]) })), { ...RULES, acknowledged }).join('\n');
   const GOOD = cutover()[3];
   const bad: V = { list: edited(L3, (f) => (lastRow(f).log_index = 78)), served: DONE.served };
   const BACK = /must come back byte for byte as they were at d{12}/;
@@ -642,6 +668,36 @@ describe('acknowledged commits (erratum 0.1.44)', () => {
       expect(after_(accident, plus(8), 4)).toBe('');
     });
 
+    describe('a listed candidate\'s number stands for one image', () => {
+      const four = (p = pcr(4)) => entry(4, 'candidate', { pcr0: p, admitted_pcr0s: [pcr(2), pcr(3)] });
+      const good: V = { list: edited(L3, (f) => f.releases.push(four())), served: DONE.served };
+      const next = (list: any, n_ = 4) => intent({ ...list, signed_serial: 5 }, { [n_]: { status: 'active', published_at: '2027-03-05T00:00:00Z' }, 3: { status: 'deprecated' } }, '2027-03-05T00:00:00Z', SPKI, renderPatched);
+      const walk = (accident: V, ...then: any[]) => judged([cutover()[0], cutover()[1], cutover()[2], cutover()[3], good, accident, good, ...then.map((list) => ({ list, served: DONE.served }))], ack(id('f')));
+      const publishes = (p: string): V => ({ list: '{', served: unlogged({ ...good.list, releases: [...L3.releases, { ...four(p), status: 'active', published_at: '2027-01-01T00:00:00Z' }] }, 5) });
+
+      test.each<[string, (p: string) => V]>([
+        ['in its list', (p) => ({ list: { ...good.list, signed_serial: 5, releases: [...L3.releases, four(p)] }, served: null })],
+        ['as a failed release', (p) => ({ list: { signed_serial: 5, failed_releases: [{ release: 4, pcr0: p }] }, served: null })],
+        ['in its served document', publishes],
+      ])('used %s with another PCR0, it gets no row; with the same one it does', (_n, accident) => {
+        expect(walk(accident(pcr(7)), next(good.list))).toMatch(/signed serial 6: an acknowledged commit used release number 4 with another PCR0/);
+        expect(walk(accident(pcr(4)), next(good.list))).toBe('');
+      });
+      test('nor when the candidate changes after the accident', () => {
+        const changed = edited(good.list, (f) => (f.releases[3].pcr0 = pcr(7)));
+        expect(walk(publishes(pcr(4)), changed, next(changed))).toMatch(/used release number 4 with another PCR0/);
+      });
+      test('the way out: deleted with its record, and the next number', () => {
+        const failed = fail(good.list, 4);
+        const five = edited(failed, (f) => f.releases.push({ ...four(pcr(5)), release: 5, notes: releaseLogUrl('staging', 5) }));
+        expect(walk(publishes(pcr(7)), failed, five, next(five, 5))).toBe('');
+      });
+      test('a published entry of that number may still be named', () => {
+        const accident: V = { list: { ...good.list, signed_serial: 5, releases: [entry(3, 'active', { pcr0: pcr(8) })] }, served: null };
+        expect(walk(accident, next(good.list))).toBe('');
+      });
+    });
+
     test('what the last good version had is not', () => {
       expect(judged([...cutover().slice(0, 2), { list: edited(L2, (f) => (lastRow(f).dsse_sig = b64(der(rs(manifestKey, Buffer.from('x')))))), served: S3 }, ...cutover().slice(1)], ack(id('c')))).toBe('');
       // Nor does a number in it push the next one up: 4 is free below an old candidate 5.
@@ -668,6 +724,15 @@ describe('acknowledged commits (erratum 0.1.44)', () => {
   test('an unrelated merge on top of the accident, before the cutover, needs no entry', () => {
     const lost: V = { list: L0, served: null };
     expect(judged([cutover()[0], lost, { ...lost, merge: true }, cutover()[0]], ack(id('b')))).toBe('');
+  });
+
+  test('a merge on top of an accident that is not undone loses nothing of its other parent', () => {
+    const lost: V = { list: L0, served: null };
+    const merged = (v: V, list: any) => judged([cutover()[0], v, { ...v, merge: true, otherParents: [{ commit: 'other', list }] }, cutover()[0]], ack(id('b')));
+    for (const v of [lost, { list: '{', served: S3 }]) {
+      expect(merged(v, L1)).toMatch(/at c{12}: against its merged parent other: signed serial 4: its row was removed/);
+      expect(merged(v, L0)).toBe(''); // a branch from before the accident
+    }
   });
 
   test('a merge that brings the good version back still loses nothing of its other parent', () => {
@@ -835,7 +900,7 @@ class Repo {
     fs.writeFileSync(f, b);
   }
   put(v: V): this {
-    this.write(`vault/releases/${this.channel}.json`, text(v.list));
+    this.write(`vault/releases/${this.channel}.json`, bytes(v.list));
     this.write(SERVED_PATHS[this.channel], v.served);
     return this;
   }
@@ -890,7 +955,29 @@ describe('from git', () => {
     const r = new Repo();
     r.write(`${LIST}/x`, 'x');
     r.commit();
-    expect(() => listVersions(r.dir, 'staging')).toThrow(/staging.json is not a file/);
+    expect(() => listVersions(r.dir, 'staging')).toThrow(/staging.json is not a regular file in the working tree/);
+  });
+
+  test('the list is compared by its bytes, also where two texts decode the same', () => {
+    const r = new Repo();
+    const of = (byte: number): Buffer => {
+      const b = bytes(L0)!;
+      b[b.indexOf('A release.')] = byte;
+      return b;
+    };
+    expect(of(0x80).toString('utf8')).toBe(of(0x81).toString('utf8'));
+    const id = r.commit({ list: of(0x80), served: S3 });
+    r.write(LIST, of(0x81));
+    expect(listVersions(r.dir, 'staging').map((v) => v.commit)).toEqual([id, 'working tree']);
+    r.commit();
+    const bad = r.commit({ list: '{', served: S3 });
+    const acknowledged = () => Acknowledged.parse(JSON.stringify([{ commit: bad, reason: 'an accident' }]), 'staging');
+    const judged = () => recordHistoryProblems('staging', listVersions(r.dir, 'staging'), { ...RULES, acknowledged: acknowledged() }).join('\n');
+    r.commit({ list: of(0x80), served: S3 });
+    expect(judged()).toMatch(/must come back byte for byte/);
+    r.git('reset', '-q', '--hard', 'HEAD^');
+    r.commit({ list: of(0x81), served: S3 });
+    expect(judged()).toBe('');
   });
 
   test('a row removed and put back in a later commit is still refused', () => {
@@ -1037,7 +1124,7 @@ describe('from git', () => {
     expect(r.history().join()).toMatch(/its row was removed/);
     r.git('replace', bad, r.git('commit-tree', '-p', good, '-m', 'x', `${good}^{tree}`));
     r.git('checkout', '-q', '-f', bad);
-    expect(listVersions(r.dir, 'staging')[1].list).toBe(text(cutover()[0].list));
+    expect(listVersions(r.dir, 'staging')[1].list).toEqual(bytes(cutover()[0].list));
   });
 
   test('a symlinked list or served file in the working tree is refused', () => {
@@ -1316,6 +1403,34 @@ describe('the way back from an accident, on a real repository (erratum 0.1.44)',
       for (const got of stages(r, from, () => acknowledge(r, [id]))) expect(got.join('\n')).toMatch(/now: the list and the served file must come back/);
       expect(stages(r, from, () => { acknowledge(r, [id]); r.put(vs.at(-1)!); })).toEqual([[], [], []]);
     }
+  }, 600_000);
+
+  test.each<[string, string, (r: Repo, p: string) => void]>([
+    ['a folder', 'vault/releases/staging.json', (r, p) => r.write(`${p}/x`, 'x')],
+    ['a folder', SERVED_PATHS.staging, (r, p) => r.write(`${p}/x`, 'x')],
+    ['a submodule', 'vault/releases/staging.json', (r, p) => fs.mkdirSync(path.join(r.dir, p))],
+    ['a submodule', SERVED_PATHS.staging, (r, p) => fs.mkdirSync(path.join(r.dir, p))],
+  ])('%s in the place of %s, for one commit', (what, p, put) => {
+    const r = start(cutover());
+    r.write(p, null);
+    put(r, p);
+    if (what === 'a submodule') {
+      r.git('update-index', '--force-remove', p);
+      r.git('update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},${p}`);
+      r.git('commit', '-q', '-m', 'accident');
+    } else r.commit();
+    const id = r.git('rev-parse', 'HEAD');
+    expect(r.git('ls-tree', 'HEAD', '--', p)).toMatch(what === 'a folder' ? /^040000/ : /^160000/);
+    expect(() => at(r)).toThrow(/is not a regular file in the working tree/);
+    const back = () => {
+      fs.rmSync(path.join(r.dir, p), { recursive: true });
+      r.put(GOOD);
+    };
+    // The file put back: refused at that commit, not by a throw.
+    back();
+    const undone = r.commit();
+    expect(at(r).join('\n')).toMatch(new RegExp(`at ${id.slice(0, 12)}: (.*not a file|the served document: served document is not JSON)`));
+    expect(stages(r, undone, () => acknowledge(r, [id]))).toEqual([[], [], []]);
   }, 600_000);
 
   test('two in a row, each with its entry; the next release, above what they used', () => {
