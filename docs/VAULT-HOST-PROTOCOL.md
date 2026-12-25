@@ -966,9 +966,9 @@ a vault; `locked` and `deleted` remove it), renews the leases of that
 set, and writes each event to the vault table in the order received
 (VAULT-MESSAGING §11.5). (0.1.15: `app_key_assert` is the exception, below.)
 
-**`alarm.state_unsaved` (0.1.17).** The vault sends it at once when a
-write of its state is refused, not after a write (VAULT-MESSAGING
-§7.5); it carries no app key. The parent writes nothing to the vault
+**`alarm.state_unsaved` (0.1.17).** The vault sends it at once, not
+after a write, at the first refused write of its state since its last
+stored one (VAULT-MESSAGING §7.5); it carries no app key. The parent writes nothing to the vault
 table for it and emails nobody: it logs `vault state write refused`
 with the `vault_id`, and counts it in `VaultStateUnsaved`
 (VAULT-RELEASES §8.7). Like every lifecycle frame it never names a
