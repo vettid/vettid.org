@@ -446,7 +446,9 @@ changelog:
     never pass is acknowledged in `vault/releases/<channel>.acknowledged.json`;
     production's rules hold from its first commit on; from the cutover on,
     no merge commit on `master`; `signed_serial` equals the last row's
-    serial.
+    serial; the commit that adds a row does nothing else; a completed row's
+    `dsse_sig` is verified; a candidate that a row names does not change;
+    the full validation is judged for the last commit only.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -1836,6 +1838,24 @@ never has both.)
     request's CI run judges GitHub's merge of it into `master`. At any
     time, a merge commit loses nothing of the record, and lowers no
     `signed_serial`, of any of its parents (erratum 0.1.44);
+  - (erratum 0.1.44) the commit that adds a row neither changes `releases`
+    nor spends or publishes another row: the list before it, with the
+    row's patch applied, already renders to the row's `manifest_sha256`;
+  - (erratum 0.1.44) when a row is completed, its `dsse_sig` verifies over
+    the envelope of the rendered manifest under the key of its `key_id`,
+    since a filled member can never be corrected;
+  - (erratum 0.1.44) a `candidate` that any row's `release_patch` names
+    keeps its number, PCRs and `seal_key`: it is published, deleted with
+    its record in `failed_releases`, or left as it is for another serial;
+  - (erratum 0.1.44) the document served now is the newest published row's;
+  - (erratum 0.1.44) **what is judged for good, and what only now.** A past
+    commit is judged by the form of its record, the step from its first
+    parent, and the hash of its unpublished row's render. That the patched
+    list passes the release-list validation and the size limit, that it may
+    be signed after the served manifest (as `vault:manifest sign` checks),
+    and that the unpublished row's `key_id` is in `manifestKeys`, is judged
+    for the last commit only. Every commit was the last one in its own CI
+    run, and a rule made stricter later does not fail the history;
   - **a way back** (erratum 0.1.44): these rules judge every commit of
     `master` for good, so one that broke a rule would block every later
     merge. `vault/releases/<channel>.acknowledged.json`, an array of
