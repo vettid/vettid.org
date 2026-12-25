@@ -375,7 +375,8 @@ What the owner's position changes:
    STUN (§1), and the app may use only servers its vault signs.
 
 **Annoyance.** Today any active connection may ring, and the only limit
-is 60 durable messages a minute per connection (VAULT-MESSAGING §7.3).
+is a connection's bucket of durable messages, 2,000 at once and 60 a
+minute after that (VAULT-MESSAGING §7.3, 0.100.33).
 Calls are not "asks", so the cooldown and pause machinery of §10.4.1 does
 not cover them, and muting a connection's asks does not mute its calls.
 A connection could ring every 45 s without end, and while one call rings
@@ -741,7 +742,7 @@ Read 2026-10-11, at the commits in the changelog.
 | No timers; glare ends `busy` | nothing time-driven in `features/calls`; `start` then `offer` → `busyExcept`. `housekeeping` (`vault/outbox.go:327`) runs per batch; long-poll wait 25 s (`vault/relay.go:151`) |
 | ICE issuer not wired | `cmd/vault-enclave/release.go:102`; `features/all/all.go` (`ICE` nil → `calls.NoServers`); `docs/V4-NOTES.md` "Not in batch 2" |
 | Calls wake nothing | `vault/push.go` `wakeClass`; VAULT-MESSAGING §14.2 |
-| 60 durable messages a minute per connection; ephemeral not counted | `vault/inbound.go` `PeerRateLimit`, `dispatch` |
+| A connection's buckets of durable messages (2,000, refilled at 60 a minute); ephemeral not counted | `vault/ratebucket.go`, `vault/inbound.go` `dispatch` |
 | A locked vault does not collect | VAULT-MESSAGING §1.1 rule 4 |
 | The vault collects by long-poll | `enclave/vaultproc/vaultproc.go:196` |
 | Relay limits (payload 262,144 bytes; per IP 20/s burst 40; per sender 5/s burst 20), none overridden in deployment; wake-on-deposit | vettid-relay `internal/config/config.go`, `internal/api/hub.go`, `internal/coord/wake.go`; `lib/stacks/relay-stack.ts` here |

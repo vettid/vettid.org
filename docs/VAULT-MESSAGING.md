@@ -37,14 +37,16 @@ changelog:
     member messages, one for receipts and attachment statuses and one
     for upkeep, instead of 60 a minute in all. The check comes after
     §8.2's dedupe check and §8.4's `ts` window and before the inner `id`
-    is recorded. Until now a backlog drained after a lock lost every durable
+    is recorded; an answer sent again to a copy takes from the bucket.
+    Until now a backlog drained after a lock lost every durable
     message past the 60th of a minute, acked, with neither member told
     (reproduced in the two-vault harness: 70 notes, 10 lost). Past the
     bucket a message is still dropped untold: the residual "Past a
-    connection's bucket" says when, and a later card owes such messages
-    to their sender. **For vaults** (vettid-vault); no change for an app,
+    connection's bucket" says when, and a later card tells the
+    receiving member; a new residual says what a burst does to the
+    feed. **For vaults** (vettid-vault); no change for an app,
     a device or the relay.
-    Sections: §7.3; §8.3 Residuals.
+    Sections: §7.3; §8.3 Residuals; §10.10; CALLS-PLAN.
   - 0.100.32: erratum, 2026-12-25, for the owner's approval
     (owner-approved card GC #33805, from al-cal's tests there). §3.4.2
     RK14 step 2 and §8.2 item 2: a vault's dedupe after a telling
@@ -10337,8 +10339,8 @@ nothing an app must ever put back:
 - A body that does not parse, or whose `utk_id` is absent or not a UTK
   id, spends nothing. Nor does a request the vault does not take up: a
   retransmission answered from the cache (§8.2: its first delivery
-  already spent the UTK) or a message dropped by the rate limit (§7.3,
-  which the app sends again unchanged).
+  already spent the UTK) or a message dropped past a connection's
+  bucket (§7.3, which is sent again unchanged).
 - A `utk_id` that names no UTK of the sender's pool (unknown, spent,
   expired or another device's) removes nothing, and is answered
   `utk_invalid` where the operation opens the payload, unless an earlier
@@ -15222,30 +15224,42 @@ The relay enforces each token's `quota` and its own per-sender limits. On
 top of that, the vault limits each peer to:
 
 - (0.100.33) a connection's durable messages, by three **buckets**
-  (`peer_bucket`), each holding 2,000 and refilled at 60 a minute at
-  each batch's time: one for the peer's member messages (and any type
-  the vault does not know); one for its `message.receipt` and
-  `message.attachment.status`, so that receipts never use up the room
-  for messages; and one for its vault's upkeep (§8.3 "The member's
-  notice": `relay.token.issued` and the other relay token messages,
-  `relay.address.update`, `relay.mailbox.closed`,
-  `relay.deposit.unopened`, `profile.update`, `identity.rotate`,
-  `vault.held`, `call.update`), so that a flood of member messages
-  cannot push it out. All are full whenever the vault starts (an unlock
-  or a restart). Each durable message the vault handles from the peer
-  takes one from its bucket, after §8.2's dedupe check and §8.4's `ts`
-  window and before its inner `id` is recorded (§8.2 item 2; §3.4.2 RK14
-  step 2): a copy, or a message refused for its `ts`, takes nothing, and
-  a message dropped here is not recorded as seen by its inner `id`. Not
-  scaled on staging. So an honest backlog of up to 2,000 of each kind,
-  held while the vault was locked or the peer offline, passes at once,
-  and a flood is cut to 60 a minute after its first 2,000. At most a
-  peer can make the vault handle 2,000 of each kind at once after each
-  start, and 60 of each a minute after that, within its standing
-  token's quota (§7.1, 20,000 messages and 512 MiB a token). (Before
-  0.100.33 every peer had 60 a minute, counted on the vault's batch
-  clock, so a backlog drained after a lock lost all but 60 of a
-  minute's messages.)
+  (`peer_bucket`), each holding 2,000 and refilled continuously at 60 a
+  minute, at each batch's time:
+  - upkeep: the peer vault's messages that keep the connection working
+    or end it (`relay.token.issued` and the other relay token messages,
+    `relay.address.update`, `relay.mailbox.closed`,
+    `relay.deposit.unopened`, `profile.update`, `identity.rotate`,
+    `call.update`, `connection.removed`), so that a flood of member
+    messages cannot push them out;
+  - `message.receipt` and `message.attachment.status`, so that receipts
+    never use up the room for messages;
+  - every other type, and any the vault does not know: the member
+    messages.
+
+  Handshake messages (§6.3) take nothing. All the buckets are full
+  whenever the vault starts (an unlock or a restart). Each durable
+  message the vault handles from the peer takes one from its bucket,
+  after §8.2's dedupe check and §8.4's `ts` window and before its inner
+  `id` is recorded (§8.2 item 2; §3.4.2 RK14 step 2): a message refused
+  for its `ts` takes nothing, and a message dropped here is not recorded
+  as seen by its inner `id`, so it is handled when sent again with room.
+  A copy (§8.2) takes nothing, except that the answer sent again to it
+  takes one from the bucket of the copy's class; with none left, the
+  copy is acked and audited `rate_limited` and nothing is sent (it was
+  handled already, so nothing is lost). Not scaled on staging.
+
+  So an honest backlog passes at once up to what is left in the bucket:
+  2,000 of each kind after a start of the receiving vault (an unlock
+  ends a lock with full buckets), less if the peer's messages have used
+  some since. A flood is cut to 60 a minute once its bucket is empty.
+  At most a peer can make the vault handle 2,000 of each kind at once
+  after each start, and 60 of each a minute after that, within its
+  standing token's quota (§7.1, 20,000 messages and 512 MiB a token).
+  Copies and messages refused for their `ts` take nothing, but each is
+  still opened. (Before 0.100.33 every peer had 60 a minute, counted on
+  the vault's batch clock, so a backlog drained after a lock lost all
+  but 60 of a minute's messages.)
 - 1 `presence.ping` answered per minute (§10.17);
 - (0.32.0, release A) 64 attachments and 256 MiB of
   attachments (`size` plus the thumbnail) accepted per rolling 24
@@ -16024,14 +16038,23 @@ decision #8099 a).
 **Residuals** (0.88.10):
 - (0.100.33) **Past a connection's bucket** (§7.3). A durable message
   from a connection that finds its bucket empty is acked and dropped,
-  audited `rate_limited`; neither member is told,
-  and the sender's member sees it as sent (on a connection that is not
-  `stale`). It takes more than 2,000 such messages from one connection
-  handled at once (a backlog sent while the vault was locked or offline,
-  or the peer's own backlog sent in one go), or more than 60 a minute
-  for longer than the bucket lasts. Before 0.100.33 it took 61 in a
-  minute of the vault's batch clock. A later card owes them to the
-  sender and has them sent again.
+  audited `rate_limited`. The sender's member is not told: it sees the
+  message as sent (on a connection that is not `stale`), and a receipt
+  dropped here leaves the sender's message at "sent" for good. The
+  receiving member is not told either; its History (§10.9) shows
+  `drop.rate_limited` for each, kept as the other entries are (730 days
+  or 10,000 entries, so a long flood pushes older entries out). It takes more than what is left in the bucket from one
+  connection at once: more than 2,000 after a start of the receiving
+  vault (a backlog sent while it was locked or offline, or the peer's
+  own backlog sent in one go), fewer if the bucket was not full; or
+  more than 60 a minute for longer than the bucket lasts. Before
+  0.100.33 it took 61 in a minute of the vault's batch clock. A later
+  card tells the receiving member.
+- (0.100.33) **A burst pushes the feed** (§7.3, §10.9). A connection's
+  backlog of up to 2,000 messages handled at once adds a feed item for
+  each, and the feed keeps the last 1,000: a burst of about 1,000 or
+  more pushes other connections' items out of it before the member has
+  read them. The messages themselves are kept.
 - A tried entry, or one that could not be sealed again and was
   deposited as it is (above), deposited within 16 days of its `ts` but
   collected by the peer after them is refused `stale_or_future` by the
@@ -21331,8 +21354,8 @@ other at once, one call connects.
   missed calls it stands for. Once the member has read, archived or
   deleted the item, the next missed call creates a new one. As for any
   `count` update, it does not wake the app (§14.2).
-- Blocking a connection is unchanged, and so is the limit of 60 durable
-  messages a minute per connection (§7.3). Calls are not asks: muting
+- Blocking a connection is unchanged, and so are a connection's buckets
+  (§7.3): calls take from its member messages' bucket. Calls are not asks: muting
   a connection's asks (§10.4.1) does not change its calls.
 
 **Signed key-exchange shares.** The device that makes a share (the
