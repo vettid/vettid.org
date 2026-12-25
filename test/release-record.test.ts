@@ -35,7 +35,7 @@ import {
   validateReleaseFile,
 } from '../lib/vault/release-list';
 import { ListVersion, RecordRules, cutoverSerial, loggedDocuments, recordHistoryProblems, rowMoveProblem, servedRowProblems } from '../lib/vault/release-record';
-import { checkRecord, listVersions, recordConfig, requireFullHistory, verifyTlogs } from '../scripts/vault/release-record';
+import { checkRecord, listVersions, recordConfig, requireFullHistory, runGoVerify, verifyTlogs } from '../scripts/vault/release-record';
 
 const ROOT = path.join(__dirname, '..');
 const ACCOUNT = '347272280361';
@@ -369,6 +369,13 @@ describe('the record over the list\'s history', () => {
     expect(problems([...after(3, failed), { list: fix, served: S3 }, { list: next, served: S3 }])).toEqual([]);
   });
 
+  test('the replacement candidate may come in the commit that deletes the failed one; its intent may not', () => {
+    const fix = edited(fail(L2, 3, 4), (f) => f.releases.push(entry(4, 'candidate', { admitted_pcr0s: [pcr(2)] })));
+    const next = intent(fix, { 4: PATCH[3], 2: PATCH[2] });
+    expect(problems([...after(3, fix), { list: next, served: S3 }])).toEqual([]);
+    expect(problems(after(3, next)).join('\n')).toMatch(/a row is spent in a commit of its own/);
+  });
+
   test('members that are not rendered may change while a row is unpublished', () => {
     expect(problems(after(3, edited(L2, (f) => (f.releases[1].log.summary = 'Better words.'))))).toEqual([]);
   });
@@ -577,6 +584,7 @@ describe('production, from its first commit on (cutover serial 1)', () => {
 });
 
 describe('acknowledged commits (erratum 0.1.44)', () => {
+  const ended0 = edited(L3, (f) => (f.releases[0].ends_at = '2027-01-11T00:00:00Z'));
   const id = (c: string) => c.repeat(40);
   const ack = (...commits: string[]) => Acknowledged.parse(JSON.stringify(commits.map((commit) => ({ commit, reason: 'an accident' }))), 'staging');
   const judged = (vs: V[], acknowledged: Acknowledged) =>
@@ -587,24 +595,79 @@ describe('acknowledged commits (erratum 0.1.44)', () => {
     const vs: V[] = [...after(3, spoiled), { list: { ...base(), signed_serial: 4 }, served: S3 }];
     const a = ack(id('d'));
     const got = judged(vs, a);
-    expect(got.join('\n')).toMatch(/at eeeeeeeeeeee: signed serial 4: its row was removed/);
+    expect(got.join('\n')).toMatch(/at eeeeeeeeeeee: signed serial 4: its row was removed/); // against the version before the acknowledged one
     expect(got.join('\n')).not.toMatch(/dddddddddddd/);
     expect(a.unusedProblems()).toEqual([]);
-    expect(judged(vs.slice(0, 4), ack(id('d')))).toEqual([]);
+    expect(judged([...vs.slice(0, 4), cutover()[2]], ack(id('d')))).toEqual([]);
+    expect(judged(vs.slice(0, 4), ack(id('d'))).join()).toMatch(/at dddddddddddd: .*log_index changed/); // still what is checked in
   });
 
   test('never the last version\'s state', () => {
     const bad = rawIntent(L0, { 3: PATCH[3] });
     const lost = edited(bad, (f) => (lastRow(f).manifest_sha256 = '0'.repeat(64)));
-    expect(judged([cutover()[0], { list: lost, served: S3 }], ack(id('b'))).join('\n')).toMatch(/now: .*not to its manifest_sha256/);
-    expect(judged([cutover()[0], { list: '{', served: S3 }], ack(id('b'))).join('\n')).toMatch(/now: .*JSON/);
+    expect(judged([cutover()[0], { list: lost, served: S3 }], ack(id('b'))).join('\n')).toMatch(/not to its manifest_sha256/);
+    expect(judged([cutover()[0], { list: '{', served: S3 }], ack(id('b'))).join('\n')).toMatch(/JSON/);
     expect(judged([...cutover(), { list: L3, served: S3 }], ack(id('e'))).join('\n')).toMatch(/now: the served document is serial 3, but the newest published row is serial 4/);
   });
 
   test('a served document that is not its row\'s stays refused', () => {
     const odd = complete(L1, (b: any) => (b.dsseEnvelope.payload = 'eA=='));
     const vs: V[] = [...cutover().slice(0, 2), { list: odd.list, served: S3 }, { list: published(odd.list, odd.sig), served: odd.served }];
-    expectOnly(judged(vs, ack(id('d'))), /now: served serial 4: tlog: the envelope's payload must be left empty/);
+    expect(judged(vs, ack(id('d'))).join('\n')).toMatch(/served serial 4: tlog: the envelope's payload must be left empty/);
+  });
+
+  test('after an acknowledged merge the next version loses nothing of either parent, even where neither has it all', () => {
+    const v = (list: any, commit: string): ListVersion => ({ commit: id(commit), list: text(list), served: S3 });
+    const five = edited(L0, (f) => f.releases.push(entry(5, 'candidate')));
+    const mine = fail(five, 5); // this side recorded a failed release, the other one the row
+    const judge = (next: any) => recordHistoryProblems('staging', [v(five, 'a'), v(mine, 'b'),
+      { ...v(mine, 'c'), merge: true, pastMerge: true, parentHistories: [[v(five, 'a'), v(intent(five), 'd')]] }, v(next, 'e')], { ...RULES, acknowledged: ack(id('c')) }).join('\n');
+    expect(judge(mine)).toMatch(/at eeeeeeeeeeee: against a parent of the acknowledged merge before it: signed serial 4: its row was removed/);
+    expect(judge(intent(five))).toMatch(/at eeeeeeeeeeee: failed release 5: its record was removed/);
+    expect(judge(intent(mine))).toBe('');
+  });
+
+  test('a candidate that only the first parent\'s side has is not lost either', () => {
+    const v = (list: any, commit: string): ListVersion => ({ commit: id(commit), list: text(list), served: S3 });
+    const five = (l: any) => edited(l, (f) => f.releases.push(entry(5, 'candidate')));
+    const judge = (next: any) => recordHistoryProblems('staging', [v(L0, 'a'), v(five(L0), 'b'),
+      { ...v(L1, 'c'), merge: true, pastMerge: true, parentHistories: [[v(L0, 'a'), v(L1, 'd'), v(L2, 'e')]] }, v(next, 'f')], { ...RULES, acknowledged: ack(id('c')) }).join('\n');
+    expect(judge(L2)).toMatch(/against a parent of the acknowledged merge before it: candidate 5 was deleted without a record/);
+    expect(judge(five(L2))).toBe('');
+  });
+
+  test('a merge that joins two sides is judged against its first parent, and what the other side acknowledged stays held', () => {
+    const v = (list: any, commit: string, served = S3): ListVersion => ({ commit: id(commit), list: text(list), served });
+    const five = edited(L0, (f) => f.releases.push(entry(5, 'candidate')));
+    const signed = complete(intent(five)).list;
+    const join = (other: ListVersion[], ...next: any[]) => recordHistoryProblems('staging', [v(five, 'a'), v(intent(five), 'b'), v(signed, 'c'),
+      { ...v(signed, 'd'), merge: true, pastMerge: true, parentHistories: [[v(five, 'a'), ...other]] }, ...next.map((n_, i) => v(n_, '789'[i]))],
+    { ...RULES, acknowledged: ack(id('d'), id('f')) }).join('\n');
+    expect(join([v(fail(five, 5), 'e')], fail(signed, 5))).toBe('');
+    // On the other side an acknowledged commit held serial 6.
+    const six = { ...v(intent({ ...five, signed_serial: 5 }), 'f'), served: null };
+    const spent = edited(signed, (f) => (lastRow(f).unserved = true));
+    expect(join([six, v(five, 'e')], signed, spent, intent(spent))).toMatch(/at 9{12}: signed serial 5: an acknowledged commit held serial 6/);
+  });
+
+  test('a commit after an acknowledged one that breaks something else, or is a merge, needs its own entry', () => {
+    const bad = { list: '{', served: DONE.served };
+    expect(judged([...cutover(), bad, { list: ended0, served: DONE.served }, cutover()[3]].slice(1), ack(id('d'))).join('\n')).toMatch(/at e{12}: the rendered members/);
+    const got = recordHistoryProblems('staging', [...versions([...cutover(), bad]), { ...versions([bad])[0], commit: id('f'), merge: true, pastMerge: true }, { ...versions([cutover()[3]])[0], commit: id('9') }]
+      .map((v, i) => (i === 4 ? { ...v, commit: id('e') } : v)), { ...RULES, acknowledged: ack(id('e')) });
+    expect(got.join('\n')).toMatch(/at f{12}: a merge commit/);
+  });
+
+  test('what the offline check is given: an acknowledged commit\'s document stands for itself, and the other parents\' are there', () => {
+    const vs = versions([...cutover(), cutover()[2], cutover()[3]]).map((v, i) => ({ ...v, commit: id('abcdef'[i]) }));
+    const names = (d: ReturnType<typeof loggedDocuments>) => [d.current?.commit[0], d.older.map((x) => x.commit[0])];
+    expect(names(loggedDocuments(vs, ack(id('d'))))).toEqual(['f', ['d']]);
+    expect(names(loggedDocuments(vs))).toEqual(['d', []]);
+    const merged = [vs[0], { ...vs[0], commit: id('9'), merge: true, parentHistories: [vs.slice(0, 4)] }];
+    expect(names(loggedDocuments(merged))).toEqual([undefined, ['d']]);
+    // The cutover serial is no acknowledged commit's.
+    const odd = versions([cutover()[0], { list: intent({ ...L0, signed_serial: 1 }), served: S3 }, ...cutover()]).map((v, i) => ({ ...v, commit: id('abcdef'[i]) }));
+    expect(cutoverSerial(odd, 'staging', ack(id('b')))).toBe(4);
   });
 
   test('an entry for a commit without a problem is a problem', () => {
@@ -613,13 +676,65 @@ describe('acknowledged commits (erratum 0.1.44)', () => {
     expect(a.unusedProblems()).toEqual([expect.stringMatching(/b{40} has no problem/), expect.stringMatching(/9{40} has no problem/)]);
   });
 
-  test('the served file\'s own history rules (checkChannel) take it too', () => {
-    const file = validateReleaseFile(base(), 'staging', ACCOUNT, NOW);
-    const check = (acknowledged?: Acknowledged) => checkChannel({ channel: 'staging', file, served: S3, now: NOW, pinnedKeys: [SPKI], acknowledged, servedAt: id('c'),
-      history: [{ commit: id('a'), served: S3 }, { commit: id('b'), served: null }] });
-    expect(check()).toEqual([expect.stringMatching(/was deleted at b{12}/), expect.stringMatching(/now after a{12}/)]);
-    expect(check(ack(id('b')))).toEqual([expect.stringMatching(/now after a{12}/)]);
-    expect(check(ack(id('b'), id('c')))).toEqual([]);
+  describe('a serial an acknowledged commit held', () => {
+    // Accident: the whole of serial 4 in one commit, then taken back.
+    const back = (bad: V, ...then: V[]) => judged([cutover()[0], bad, cutover()[0], ...then], ack(id('b')));
+    const all = { list: L3, served: DONE.served };
+    const other = complete(L1); // another signature over the same manifest
+
+    test('comes back step by step with the same members', () => {
+      expect(back(all, ...cutover().slice(1, 3))).toEqual([]);
+      expect(judged([cutover()[0], all, ...cutover().slice(1)], ack(id('b')))).toEqual([]);
+    });
+    test('not with another manifest, signature or fate', () => {
+      expect(back(all, { list: intent(L0, PATCH, '2027-03-02T00:00:00Z'), served: S3 }).join('\n')).toMatch(/serial 4: an acknowledged commit held it with another manifest_sha256/);
+      expect(back(all, cutover()[1], { list: other.list, served: S3 }).join('\n')).toMatch(/serial 4: an acknowledged commit held it with another sig_sha256/);
+      expect(back(all, cutover()[1], { list: edited(L1, (f) => (lastRow(f).state = 'abandoned')), served: S3 }).join('\n')).toMatch(/serial 4: an acknowledged commit held its signature: it is completed, not abandoned/);
+      expect(back(all, ...cutover().slice(1, 3), { list: edited(L2, (f) => (lastRow(f).unserved = true)), served: S3 }).join('\n')).toMatch(/held it as published/);
+      const unserved = { list: edited(L2, (f) => (lastRow(f).unserved = true)), served: S3 };
+      expect(back(unserved, ...cutover().slice(1)).join('\n')).toMatch(/held it as unserved/);
+    });
+    test('its served document alone holds it too', () => {
+      const doc = { list: L0, served: DONE.served };
+      expect(back(doc, ...cutover().slice(1, 3))).toEqual([]);
+      expect(back(doc, cutover()[1], { list: other.list, served: S3 }).join('\n')).toMatch(/held it with another sig_sha256/);
+    });
+    test('its row alone holds it too, by either of its signatures', () => {
+      const abandoned = { list: edited(L1, (f) => (lastRow(f).state = 'abandoned')), served: S3 };
+      expect(back({ list: L2, served: S3 }, cutover()[1], abandoned).join('\n')).toMatch(/completed, not abandoned/);
+      const half = edited(L3, (f) => (lastRow(f).dsse_sig = b64(der(rs(manifestKey, Buffer.from('x'))))));
+      expect(back({ list: half, served: S3 }, cutover()[1], abandoned).join('\n')).toMatch(/completed, not abandoned/);
+    });
+    test('a document that its key did not sign holds nothing', () => {
+      const forged = Buffer.from(JSON.stringify({ ...JSON.parse(DONE.served.toString()), sig: b64(rs(manifestKey, Buffer.from('x'))) }));
+      expect(back({ list: L0, served: forged }, ...cutover().slice(1, 3))).toEqual([]);
+    });
+    test('a completion that also spoiled what the row said is corrected to what was signed', () => {
+      const spoiled = edited(L2, (f) => Object.assign(lastRow(f), { issued_at: '2027-03-01T00:00:01Z', manifest_sha256: '0'.repeat(64) }));
+      expect(judged([...cutover().slice(0, 2), { list: spoiled, served: S3 }, ...cutover().slice(1)], ack(id('c')))).toEqual([]);
+      expect(judged([...cutover().slice(0, 2), { list: spoiled, served: S3 }, cutover()[1], { list: other.list, served: S3 }], ack(id('c'))).join('\n')).toMatch(/held it with another/);
+      expect(judged([...cutover().slice(0, 2), { list: spoiled, served: S3 }, cutover()[1], { list: edited(L1, (f) => (lastRow(f).state = 'abandoned')), served: S3 }], ack(id('c'))).join('\n')).toMatch(/completed, not abandoned/);
+    });
+    test('also in a list that does not hold its form', () => {
+      const odd = { list: edited(L3, (f) => (f.note = 1)), served: DONE.served };
+      expect(back(odd, cutover()[1], { list: other.list, served: S3 }).join('\n')).toMatch(/held it with another sig_sha256/);
+    });
+    test('or a later one is used, never a lower one', () => {
+      const five = (signed_serial: number) => ({ list: intent({ ...L0, signed_serial }), served: S3 });
+      expect(back(all, five(4))).toEqual([]);
+      expect(back({ list: edited(five(4).list, (f) => (lastRow(f).state = 'abandoned')), served: S3 }, five(3)).join('\n')).toMatch(/serial 4: an acknowledged commit held serial 5: a new serial is above it/);
+    });
+    test('what its key never signed may be corrected', () => {
+      const wrong = edited(L2, (f) => (lastRow(f).dsse_sig = b64(der(rs(manifestKey, Buffer.from('x'))))));
+      const vs = [...cutover().slice(0, 2), { list: wrong, served: S3 }, ...cutover().slice(1)];
+      expect(judged(vs, ack(id('c')))).toEqual([]);
+    });
+    test('before the cutover, its served document says it', () => {
+      const four = { ...base(), signed_serial: 4 };
+      const vs = (last: Buffer): V[] => [cutover()[0], { list: edited(four, (f) => (f.signed_serial = 2)), served: unlogged(base(), 4) }, cutover()[0], { list: four, served: last }];
+      expect(judged(vs(unlogged(base(), 4)), ack(id('b'))).join('\n')).toMatch(/served serial 4: an acknowledged commit held it with another sig/);
+      expect(judged(vs(unlogged(base(), 5)), ack(id('b')))).toEqual([]);
+    });
   });
 
   test.each<[string, string, RegExp]>([
@@ -785,7 +900,7 @@ class Repo {
 describe('from git', () => {
   const LIST = 'vault/releases/staging.json';
   const SERVED = SERVED_PATHS.staging;
-  const run = (r: Repo, verify?: (q: string) => string, more: Partial<Parameters<typeof checkRecord>[0]> = {}) => checkRecord({ root: r.dir, channel: 'staging', ...RULES, ...more }, verify);
+  const run = (r: Repo, verify?: (q: string) => string, more: Partial<Parameters<typeof checkRecord>[0]> = {}) => checkRecord({ root: r.dir, channel: 'staging', ...RULES, ...more }, verify).problems;
 
   test('the versions along master, and the working tree when it differs', () => {
     const r = new Repo();
@@ -924,6 +1039,31 @@ describe('from git', () => {
     expect(r.history().join()).toMatch(/at [0-9a-f]{12}: served serial 3: no row/);
   });
 
+  test('production refuses a past merge from its list\'s first commit on', () => {
+    const r = new Repo('prod');
+    const prod = () => recordHistoryProblems('prod', listVersions(r.dir, 'prod'), RULES).join('\n');
+    const merge = () => {
+      r.git('checkout', '-q', '-B', 'side', 'HEAD~1');
+      r.write('other', `${n}`);
+      r.commit();
+      r.git('checkout', '-q', 'master');
+      r.git('merge', '-q', '--no-ff', '-m', 'm', 'side');
+      r.write('later', `${n}`);
+      r.commit();
+    };
+    r.write('a', 'x');
+    r.commit();
+    r.write('a', 'y');
+    r.commit();
+    merge();
+    expect(prod()).toBe('');
+    r.commit({ list: { ...P0, releases: [] }, served: null });
+    r.commit({ list: P0, served: null });
+    expect(prod()).toBe('');
+    merge();
+    expect(prod()).toMatch(/a merge commit/);
+  });
+
   test('git replace does not change what is judged', () => {
     const r = new Repo();
     const [good, bad] = [r.commit(cutover()[1]), r.commit(cutover()[0])];
@@ -1051,7 +1191,7 @@ describe('from git', () => {
         expect(run(r, undefined, keys([SPKI, SPKI_B]))).toEqual([]);
         expect(run(r, undefined, keys([SPKI_B], [SPKI]))).toEqual([]);
         const got = run(r, undefined, keys([SPKI_B])).join('\n');
-        expect(got).toMatch(/the served document at [0-9a-f]{12}: its tlog verifies under no root of its commit: .*line1/);
+        expect(got).toMatch(/the served document at [0-9a-f]{12}: its tlog does not verify under its commit's .*line1/);
         expect(got).toMatch(/no pinned or retired manifest key/);
         // The document served now needs a pinned key: a retired one does not do.
         expect(run(r, undefined, keys([SPKI], [SPKI_B])).join('\n')).toMatch(/now: the served document at [0-9a-f]{12}: its tlog does not verify .*line1/);
@@ -1072,35 +1212,258 @@ describe('from git', () => {
         expect(run(r)).toEqual([]);
       }, 300_000);
 
-      test('one root of its commit is enough, and a symlink there is none', () => {
-        const r = repo(cutover().slice(0, 3), { 'trusted_root.json': TRUSTED_ROOT, 'other.json': trustedRoot('staging', logB) });
+      test('it verifies under every root of its own commit, whatever is dropped later', () => {
+        const r = repo(cutover().slice(0, 3), { 'trusted_root.json': TRUSTED_ROOT, 'other.json': trustedRoot('staging', logB), 'broken.json': '{' });
         const dir = path.join(r.dir, RELEASE_ROOT_DIRS.staging);
         fs.symlinkSync('trusted_root.json', path.join(dir, 'link.json'));
+        r.commit();
         r.commit(cutover()[3]);
-        for (const f of ['link.json', 'other.json']) fs.rmSync(path.join(dir, f));
+        for (const f of ['link.json', 'other.json', 'broken.json']) fs.rmSync(path.join(dir, f));
+        r.commit();
         for (const v of second(manifestKey, logKey)) r.commit(v);
+        expect(run(r)).toEqual([
+          expect.stringMatching(/link.json is not a regular file in its commit/),
+          expect.stringMatching(/does not verify under its commit's \S*broken.json: root_unusable/),
+          expect.stringMatching(/does not verify under its commit's \S*other.json: log_unknown/)]);
+      }, 300_000);
+
+      test('no root file in its commit', () => {
+        const r = repo(cutover(), {});
+        r.write(`${RELEASE_ROOT_DIRS.staging}/trusted_root.json`, TRUSTED_ROOT);
+        r.commit();
+        for (const v of second(manifestKey, logKey)) r.commit(v);
+        expectOnly(run(r), /its commit has no TrustedRoot/);
+      }, 300_000);
+
+      test('a commit that changes the served file leaves the root files alone', () => {
+        const r = repo(cutover().slice(0, 3));
+        r.write(`${RELEASE_ROOT_DIRS.staging}/more.json`, `${TRUSTED_ROOT}\n`);
+        r.commit(cutover()[3]);
+        expectOnly(run(r), /it changes the served document and the channel's root files/);
+        // In the working tree too; and in commits of their own, both are fine.
+        r.git('reset', '-q', '--hard', 'HEAD~1');
+        r.write(`${RELEASE_ROOT_DIRS.staging}/more.json`, `${TRUSTED_ROOT}\n`);
+        expect(run(r)).toEqual([]);
+        r.put(cutover()[3]);
+        expectOnly(run(r), /at working tree: it changes the served document and the channel's root files/);
+        r.put(cutover()[2]).commit();
+        r.commit(cutover()[3]);
         expect(run(r)).toEqual([]);
       }, 300_000);
 
-      test('the roots are those of its own commit: one added later does not help it', () => {
+      test('a publication before its root file: acknowledged, taken back, and made again', () => {
         const r = repo(cutover(), { 'trusted_root.json': trustedRoot('staging', logB) });
+        const ack = Acknowledged.parse(JSON.stringify([{ commit: r.git('rev-parse', 'HEAD'), reason: 'a test' }]), 'staging');
         r.write(`${RELEASE_ROOT_DIRS.staging}/trusted_root.json`, trustedRoot('staging', logKey, logB));
-        for (const v of second(manifestKey, logKey)) r.commit(v);
-        const bad = r.git('rev-parse', 'HEAD~3');
-        expectOnly(run(r), /its tlog verifies under no root of its commit: .*log_unknown/);
-        // Acknowledged at that commit; the document served now never can be.
-        const ack = Acknowledged.parse(JSON.stringify([{ commit: bad, reason: 'a test' }]), 'staging');
+        r.commit(cutover()[2]);
+        expect(run(r, undefined, { acknowledged: ack })).toEqual([]);
+        for (const v of [cutover()[3], ...second(manifestKey, logKey)]) r.commit(v);
         expect(run(r, undefined, { acknowledged: ack })).toEqual([]);
         expect(ack.unusedProblems()).toEqual([]);
+        expect(run(r)[0]).toMatch(/does not verify under its commit's .*log_unknown/);
+      }, 300_000);
+
+      test('a publication that brought a root file along: acknowledged, and the root file taken out', () => {
+        const r = repo(cutover().slice(0, 3));
+        r.write(`${RELEASE_ROOT_DIRS.staging}/more.json`, `${TRUSTED_ROOT}\n`);
+        const ack = Acknowledged.parse(JSON.stringify([{ commit: r.commit(cutover()[3]), reason: 'a test' }]), 'staging');
+        r.write(`${RELEASE_ROOT_DIRS.staging}/more.json`, null);
+        r.commit();
+        expect(run(r, undefined, { acknowledged: ack })).toEqual([]);
+      }, 300_000);
+
+      test('a check that cannot run is reported once, and no acknowledgment silences it', () => {
+        const r = repo([...cutover(), ...second(manifestKey, logKey)]);
+        const ack = Acknowledged.parse(JSON.stringify([{ commit: r.git('rev-parse', 'HEAD~3'), reason: 'a test' }]), 'staging');
+        for (const verify of [() => { throw new Error('ENOENT'); }, () => '{}']) {
+          const got = run(r, verify, { acknowledged: ack });
+          expect(got.filter((x) => /offline check/.test(x))).toEqual([expect.stringMatching(/^staging: the offline check /)]);
+        }
+        // Without a result nothing was found at that commit.
+        expect(ack.unusedProblems()).toHaveLength(1);
       }, 300_000);
     });
   });
 });
 
+/** The real check, run once for each request: the walks below ask the same again and again. */
+const answers = new Map<string, string>();
+const verifyOnce = (q: string) => {
+  if (!answers.has(q)) answers.set(q, runGoVerify(q));
+  return answers.get(q)!;
+};
+
+/** Everything check:manifest asks of a channel's record and served file in a checkout. */
+function channelProblems(c: Parameters<typeof checkRecord>[0]): string[] {
+  const acknowledged = Acknowledged.read(c.root, c.channel);
+  const record = checkRecord({ ...c, acknowledged }, verifyOnce);
+  const read = (p: string) => (fs.existsSync(path.join(c.root, p)) ? fs.readFileSync(path.join(c.root, p)) : null);
+  const out = [...record.problems, ...acknowledged.unusedProblems()];
+  try {
+    const file = validateReleaseFile(JSON.parse(read(`vault/releases/${c.channel}.json`)!.toString()), c.channel, c.account, c.now);
+    out.push(...checkChannel({ channel: c.channel, file, served: read(SERVED_PATHS[c.channel]), now: c.now, pinnedKeys: c.manifestKeys, history: record.history }));
+  } catch (e) {
+    out.push((e as Error).message);
+  }
+  return out;
+}
+
+describe('an acknowledged commit is passed over, on a real repository (erratum 0.1.44)', () => {
+  const at = (r: Repo) => channelProblems({ root: r.dir, channel: 'staging', ...RULES });
+  const start = (vs: V[]) => {
+    const r = new Repo();
+    r.write(`${RELEASE_ROOT_DIRS.staging}/trusted_root.json`, TRUSTED_ROOT);
+    for (const v of vs) r.commit(v);
+    return r;
+  };
+  const acknowledge = (r: Repo, commits: string[]) => r.write(acknowledgedPath('staging'), JSON.stringify(commits.map((commit) => ({ commit, reason: 'an accident' }))));
+  /** The pull request `change`, as its own CI run (GitHub's merge), as the squash on master, and one commit later. */
+  const stages = (r: Repo, change: () => void): string[][] => {
+    r.git('checkout', '-q', '-b', 'pr');
+    change();
+    r.commit();
+    r.git('checkout', '-q', 'master');
+    r.git('merge', '-q', '--no-ff', '-m', 'pr', 'pr');
+    const run = at(r);
+    r.git('reset', '-q', '--hard', 'HEAD~1');
+    r.git('merge', '-q', '--squash', 'pr');
+    r.commit();
+    const squash = at(r);
+    r.write('later', 'x');
+    r.commit();
+    r.git('branch', '-q', '-D', 'pr');
+    return [run, squash, at(r)];
+  };
+  const GOOD = cutover()[3];
+  const ended = edited(L3, (f) => (f.releases[0].ends_at = '2027-01-11T00:00:00Z'));
+
+  test.each<[string, V[], V]>([
+    ['the served file deleted', cutover(), { list: L3, served: null }],
+    ['the served file garbage', cutover(), { list: L3, served: Buffer.from('{') }],
+    ['an older served file', cutover(), { list: L3, served: S3 }],
+    ['a rendered member edited', cutover(), { list: ended, served: DONE.served }],
+    ['the list and the served file from before the cutover', cutover(), { list: L0, served: S3 }],
+    ['a filled member changed', cutover(), { list: edited(L3, (f) => (lastRow(f).log_index = 78)), served: DONE.served }],
+    ['a list that does not parse', cutover(), { list: '{', served: DONE.served }],
+    ['a pending row dropped', cutover().slice(0, 2), cutover()[0]],
+    ['an older served file before the cutover', cutover().slice(0, 1), { list: L0, served: unlogged(base(), 2) }],
+    ['the served file deleted before the cutover', cutover().slice(0, 1), { list: L0, served: null }],
+  ])('%s: acknowledging alone is refused; with the restoration it passes, now and later', (_n, vs, bad) => {
+    const good = vs.at(-1)!;
+    for (const unrelated of [false, true]) {
+      const alone = start(vs);
+      const id = alone.commit(bad);
+      expect(at(alone)).not.toEqual([]);
+      if (unrelated) {
+        // Unrelated commits on top hold the same accident, and need no entry of their own.
+        for (const x of ['1', '2']) {
+          alone.write('other', x);
+          alone.commit();
+        }
+      }
+      for (const got of stages(alone, () => acknowledge(alone, [id]))) expect(got).not.toEqual([]);
+      // Also when the restoration only comes after that.
+      expect(stages(alone, () => alone.put(good))).toEqual([[], [], []]);
+      const both = start(vs);
+      const same = both.commit(bad);
+      expect(stages(both, () => {
+        acknowledge(both, [same]);
+        both.put(good);
+      })).toEqual([[], [], []]);
+    }
+  }, 600_000);
+
+  test('two in a row, each with its entry; and the next release after them', () => {
+    const r = start(cutover());
+    const ids = [{ list: '{', served: DONE.served }, { list: L0, served: null }].map((v) => r.commit(v));
+    for (const some of [[ids[0]], [ids[1]]]) {
+      const one = start(cutover());
+      one.commit({ list: '{', served: DONE.served });
+      one.commit({ list: L0, served: null });
+      const own = [one.git('rev-parse', 'HEAD~1'), one.git('rev-parse', 'HEAD')].filter((_x, i) => some.includes(ids[i]));
+      for (const got of stages(one, () => { acknowledge(one, own); one.put(GOOD); })) expect(got).not.toEqual([]);
+    }
+    expect(stages(r, () => { acknowledge(r, ids); r.put(GOOD); })).toEqual([[], [], []]);
+    const next = edited(L3, (f) => f.releases.push(entry(4, 'candidate', { admitted_pcr0s: [pcr(2), pcr(3)] })));
+    const p5 = intent(next, { 4: { status: 'active', published_at: '2027-03-05T00:00:00Z' }, 3: { status: 'deprecated' } }, '2027-03-05T00:00:00Z');
+    const d5 = complete(p5);
+    for (const v of [{ list: next, served: DONE.served }, { list: p5, served: DONE.served }, { list: published(d5.list, d5.sig), served: d5.served }]) {
+      r.commit(v);
+      expect(at(r)).toEqual([]);
+    }
+  }, 600_000);
+
+  test('a pull pushed to master: its other parent\'s history, judged in full, goes on', () => {
+    const pulled = (onMaster: V[], result: V) => {
+      const r = start(cutover().slice(0, 1));
+      r.git('branch', 'side');
+      for (const v of onMaster) r.commit(v);
+      const old = r.git('rev-parse', 'HEAD');
+      r.git('checkout', '-q', 'side');
+      r.write('mine', 'x');
+      r.commit();
+      const id = r.merge('master', result);
+      r.git('checkout', '-q', '-B', 'master', 'side');
+      return { r, id, old };
+    };
+    // Three steps at once against its first parent; nothing needs restoring.
+    const fine = pulled(cutover().slice(1), GOOD);
+    expect(at(fine.r).join('\n')).toMatch(/added as logged/);
+    expect(stages(fine.r, () => acknowledge(fine.r, [fine.id]))).toEqual([[], [], []]);
+    // It took the old list: what master held must be back.
+    const lost = pulled(cutover().slice(1), cutover()[0]);
+    for (const got of stages(lost.r, () => acknowledge(lost.r, [lost.id]))) expect(got.join('\n')).toMatch(/signed serial 4: its row was removed/);
+    expect(stages(lost.r, () => lost.r.put(GOOD))).toEqual([[], [], []]);
+    // What was wrong on that parent stays wrong, until it is acknowledged itself.
+    const wrong = pulled([cutover()[1], cutover()[0]], cutover()[0]);
+    for (const got of stages(wrong.r, () => acknowledge(wrong.r, [wrong.id]))) expect(got.join('\n')).toMatch(new RegExp(`at ${wrong.old.slice(0, 12)}: signed serial 4: its row was removed`));
+    expect(stages(wrong.r, () => { acknowledge(wrong.r, [wrong.id, wrong.old]); wrong.r.put(cutover()[1]); })).toEqual([[], [], []]);
+  }, 600_000);
+
+  test('a merged pull request, acknowledged: nothing needs restoring, and the next step follows it', () => {
+    const r = start(cutover().slice(0, 1));
+    r.git('checkout', '-q', '-b', 'x');
+    r.commit(cutover()[1]);
+    r.git('checkout', '-q', 'master');
+    r.write('other', 'x');
+    r.commit();
+    const id = r.merge('x', cutover()[1]);
+    acknowledge(r, [id]);
+    expect(at(r)).toEqual([]); // before the commit too
+    r.write(acknowledgedPath('staging'), null);
+    expect(stages(r, () => acknowledge(r, [id]))).toEqual([[], [], []]);
+    r.commit(cutover()[2]);
+    expect(at(r)).toEqual([]);
+  }, 600_000);
+
+  test('a pull request cut from the acknowledged commit is not held to its list', () => {
+    const r = start(cutover());
+    const id = r.commit({ list: '{', served: DONE.served });
+    r.git('checkout', '-q', '-b', 'old');
+    r.write('feature', 'x');
+    r.commit();
+    r.git('checkout', '-q', 'master');
+    acknowledge(r, [id]);
+    r.commit(GOOD);
+    r.git('merge', '-q', '--no-ff', '-m', 'old', 'old');
+    expect(at(r)).toEqual([]);
+  }, 600_000);
+
+  test('the maintainer sees the same before the commit', () => {
+    const r = start(cutover());
+    acknowledge(r, [r.commit({ list: ended, served: DONE.served })]);
+    expect(at(r).join('\n')).toMatch(/at working tree: the rendered members of releases changed/);
+    r.put(GOOD);
+    expect(at(r)).toEqual([]);
+  }, 600_000);
+});
+
 describe('the committed lists', () => {
   test.each(CHANNELS.map((c) => [c]))('%s has no problem over its whole history, with the real config', (channel) => {
+    const c = recordConfig(channel);
     const acknowledged = Acknowledged.read(ROOT, channel);
-    expect(checkRecord({ root: ROOT, ...recordConfig(channel), acknowledged })).toEqual([]);
+    expect(checkRecord({ root: ROOT, ...c, acknowledged }).problems).toEqual([]);
+    expect(acknowledged.unusedProblems()).toEqual([]);
   }, 300_000);
 
   test('the real config has manifest keys', () => {
@@ -1110,37 +1473,40 @@ describe('the committed lists', () => {
     }
   });
 
-  /** The channel as committed, without a record or a candidate, taken through its first publication under the record. */
-  test.each(CHANNELS.map((c) => [c]))('%s: a first publication from the committed list and config passes', (channel) => {
-    const config = recordConfig(channel);
-    const real = JSON.parse(fs.readFileSync(path.join(ROOT, `vault/releases/${channel}.json`), 'utf8'));
-    const servedPath = path.join(ROOT, SERVED_PATHS[channel]);
-    const before = fs.existsSync(servedPath) ? fs.readFileSync(servedPath) : null;
-    const day = (t: string) => new Date(Date.parse(t) + 86_400_000).toISOString().replace('.000Z', 'Z');
-    const at = before ? day(JSON.parse(Buffer.from(JSON.parse(before.toString()).manifest, 'base64').toString()).issued_at) : '2027-03-01T00:00:00Z';
-    const listed = real.releases.filter((r: any) => r.status !== 'candidate');
-    const active = listed.filter((r: any) => r.status === 'active').at(-1);
-    const number = Math.max(0, ...real.releases.map((r: any) => r.release), ...(real.failed_releases ?? []).map((r: any) => r.release)) + 1;
-    const e = entry(number, 'candidate', { admitted_pcr0s: active ? [...active.admitted_pcr0s, active.pcr0] : [],
-      seal_key: `arn:aws:kms:us-east-1:${config.account}:key/00000000-0000-4000-8000-000000000000`, ...(channel === 'prod' && number === 1 ? { ends_after_days: 90 } : {}) }, channel);
-    const L = { channel, signed_serial: channel === 'prod' ? 0 : real.signed_serial, releases: [...listed, e] };
-    const now = new Date(at);
-    const patch = { [number]: { status: 'active', published_at: at }, ...(active ? { [active.release]: { status: 'deprecated' } } : {}) };
-    const p = intent(L, patch, at, SPKI, (f, r) => renderRow(f, r, config.account, now));
-    const d = complete(p);
-    const done = { list: published(d.list, d.sig), served: d.served };
+  /** Fixed starting data, never the checkout's: the walk must not depend on what is published by then. */
+  const START: Record<Channel, V> = {
+    prod: { list: { channel: 'prod', signed_serial: 0, releases: [] }, served: null },
+    staging: { list: edited(base(), (f) => f.releases.pop()), served: unlogged(edited(base(), (f) => f.releases.pop()), 3) },
+  };
 
+  test.each(CHANNELS.map((c) => [c]))('%s: the first publication under the record, and the next one from that checkout, pass with the real config and the test key', (channel) => {
+    const config = recordConfig(channel);
     const r = new Repo(channel);
     r.write(`${RELEASE_ROOT_DIRS[channel]}/trusted_root.json`, trustedRoot(channel, logKey));
-    const steps = [{ list: L, served: before }, { list: p, served: before }, { list: d.list, served: before }, done];
-    const with_ = { ...config, root: r.dir, now, manifestKeys: [...config.manifestKeys, SPKI] };
-    for (const v of steps) {
-      r.commit(v);
-      expect(checkRecord(with_)).toEqual([]);
+    let { list, served } = START[channel];
+    for (const e of list.releases) e.seal_key = e.seal_key.replace(ACCOUNT, config.account);
+    if (served) served = unlogged(list, 3);
+    r.commit({ list, served });
+    for (const at of ['2027-03-01T00:00:00Z', '2027-03-05T00:00:00Z']) {
+      const now = new Date(at);
+      const c = { ...config, root: r.dir, now, manifestKeys: [...config.manifestKeys, SPKI] };
+      expect(channelProblems(c)).toEqual([]); // the second time, a checkout after a publication
+      const active = list.releases.filter((x: any) => x.status === 'active').at(-1);
+      const number = Math.max(0, ...list.releases.map((x: any) => x.release)) + 1;
+      const candidate = entry(number, 'candidate', { admitted_pcr0s: active ? [...active.admitted_pcr0s, active.pcr0] : [],
+        seal_key: `arn:aws:kms:us-east-1:${config.account}:key/${String(number).padStart(8, '0')}-0000-4000-8000-000000000000`, ...(channel === 'prod' && number === 1 ? { ends_after_days: 90 } : {}) }, channel);
+      const L = edited(list, (f) => f.releases.push(candidate));
+      const patch = { [number]: { status: 'active', published_at: at }, ...(active ? { [active.release]: { status: 'deprecated' } } : {}) };
+      const p = intent(L, patch, at, SPKI, (f, x) => renderRow(f, x, config.account, now));
+      const d = complete(p);
+      const done = { list: published(d.list, d.sig), served: d.served };
+      for (const v of [{ list: L, served }, { list: p, served }, { list: d.list, served }, done]) {
+        r.commit(v);
+        expect(channelProblems(c)).toEqual([]);
+      }
+      ({ list, served } = done);
+      // The real keys did not sign it.
+      expect(channelProblems({ ...c, manifestKeys: config.manifestKeys }).join('\n')).toMatch(/its tlog does not verify under .*line1/);
     }
-    expect(checkChannel({ channel, file: validateReleaseFile(clone(done.list), channel, config.account, now), served: done.served, now, pinnedKeys: with_.manifestKeys,
-      history: before ? [{ commit: 'before', served: before }] : [] })).toEqual([]);
-    // The real keys did not sign it.
-    expect(checkRecord({ ...with_, manifestKeys: config.manifestKeys }).join('\n')).toMatch(/its tlog does not verify under .*line1/);
   }, 300_000);
 });

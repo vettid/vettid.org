@@ -5,17 +5,20 @@
  * -verify`). Run by check:manifest.
  *
  * The document served now must verify under every TrustedRoot of its channel
- * and a pinned key: any supported app must accept it. An older one is only
- * shown to have been logged: under one TrustedRoot at least of the commit
- * that added it, and a pinned or a retired key (erratum 0.1.44).
+ * and a pinned key: any supported app must accept it. An older one is held to
+ * what its own commit's run required: every TrustedRoot of the commit that
+ * added it, and a key pinned then, so a pinned or a retired one (erratum
+ * 0.1.44).
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { RETIRED_MANIFEST_KEYS, channelVault } from '../../lib/config';
 import type { Acknowledged } from '../../lib/vault/acknowledged-commits';
+import type { HistoryVersion } from '../../lib/vault/manifest-check';
 import { Channel, RELEASE_ROOT_DIRS, RELEASE_TLOG_URLS, SERVED_PATHS, releaseFilePath } from '../../lib/vault/release-list';
-import { ListVersion, cutoverSerial, loggedDocuments, recordHistoryProblems } from '../../lib/vault/release-record';
+import { ListVersion, RecordRules, cutoverSerial, loggedDocuments, recordHistoryProblems, servedHistory } from '../../lib/vault/release-record';
 import { filesUnder } from '../../lib/vault/release-log-synthetic';
 
 /** git on `root`, seeing the commits as they are (no `git replace`). */
@@ -29,29 +32,29 @@ export function requireFullHistory(root: string): void {
   }
 }
 
+const isBlob = (mode: string) => mode.startsWith('100');
+
+/** The files of the channel's TrustedRoot folder in a commit. */
+function rootFiles(root: string, commit: string, channel: Channel): { mode: string; id: string; path: string }[] {
+  return git(root, ['ls-tree', '-r', '-z', commit, '--', RELEASE_ROOT_DIRS[channel]]).toString('utf8').split('\0').filter(Boolean).map((l) => {
+    const [meta, path] = l.split('\t');
+    const [mode, , id] = meta.split(' ');
+    return { mode, id, path };
+  });
+}
+
 /**
  * The versions of a channel's release list and served file along HEAD's
- * first parents, oldest first, one per commit that changed either (against
- * its first parent) or is a merge; then the
- * working tree, where it differs from HEAD. Every commit of the chain is
- * looked at (no path simplification, which could follow another parent).
+ * first parents, oldest first: one per commit that changed either (against
+ * its first parent), is a merge, or follows an acknowledged commit; then the
+ * working tree, where it differs from HEAD or HEAD is acknowledged. Every
+ * commit of the chain is looked at (no path simplification, which could
+ * follow another parent).
  */
-export function listVersions(root: string, channel: Channel): ListVersion[] {
+export function listVersions(root: string, channel: Channel, acknowledged?: Acknowledged): ListVersion[] {
   requireFullHistory(root);
   const listPath = releaseFilePath('', channel).replace(/^\//, '');
   const servedPath = SERVED_PATHS[channel];
-  const chain = git(root, ['rev-list', '--first-parent', '--reverse', '--parents', 'HEAD']).toString().trim().split('\n').map((l) => l.split(' '));
-
-  // The blob of each path at each commit of the chain, and at each merged parent.
-  const names = [...new Set(chain.flatMap(([c, , ...others]) => [`${c}:${listPath}`, `${c}:${servedPath}`, ...others.map((o) => `${o}:${listPath}`)]))];
-  const found = git(root, ['cat-file', '--batch-check=%(objecttype) %(objectname)'], `${names.join('\n')}\n`).toString().trim().split('\n');
-  if (found.length !== names.length) throw new Error('git cat-file did not answer for every commit');
-  const blobs = new Map(names.map((n, i): [string, string | null] => {
-    if (found[i] === `${n} missing`) return [n, null];
-    const [type, id] = found[i].split(' ');
-    if (type !== 'blob') throw new Error(`${n} is not a file (${found[i]})`);
-    return [n, id];
-  }));
   const contents = new Map<string, Buffer>();
   const read = (id: string | null) => {
     if (id === null) return null;
@@ -59,30 +62,67 @@ export function listVersions(root: string, channel: Channel): ListVersion[] {
     return contents.get(id)!;
   };
   const text = (id: string | null) => read(id)?.toString('utf8') ?? null;
-  /** True if the list held a row (or could not be read) in any commit up to this one, on any parent's side: a row may be gone from the parents themselves. */
-  const rowBefore = (commit: string) => git(root, ['rev-list', '--full-history', commit, '--', listPath]).toString().split('\n').filter(Boolean).some((c) => {
-    if (!git(root, ['ls-tree', c, '--', listPath]).length) return false;
-    try {
-      const { signed } = JSON.parse(git(root, ['cat-file', 'blob', `${c}:${listPath}`]).toString('utf8')) as { signed?: unknown };
-      return signed !== undefined && !(Array.isArray(signed) && !signed.length);
-    } catch {
-      return true;
-    }
-  });
+  const identity = (files: { mode: string; id: string; path: string }[]) => files.map((f) => `${f.path} ${isBlob(f.mode) ? f.id : f.mode}`).sort().join('\n');
+  const rootsAt = (commit: string) => () => identity(rootFiles(root, commit, channel));
 
-  const out: ListVersion[] = [];
-  let was: (string | null)[] = [null, null];
-  for (const [commit, , ...others] of chain) {
-    const is = [blobs.get(`${commit}:${listPath}`)!, blobs.get(`${commit}:${servedPath}`)!];
-    const merged = others.filter((o) => blobs.get(`${o}:${listPath}`) !== is[0]);
-    if (is[0] !== was[0] || is[1] !== was[1] || others.length) {
+  /**
+   * True if no merge may stand in this history any more: the list held a
+   * row (or could not be read) in any commit up to this one, on any parent's
+   * side, as a row may be gone from the parents themselves. Production's
+   * rules hold from its list's first commit on.
+   */
+  const noMerge = (commit: string) => {
+    const commits = git(root, ['rev-list', '--full-history', commit, '--', listPath]).toString().split('\n').filter(Boolean);
+    if (channel === 'prod') return commits.length > 0;
+    return commits.some((c) => {
+      if (!git(root, ['ls-tree', c, '--', listPath]).length) return false;
+      try {
+        const { signed } = JSON.parse(git(root, ['cat-file', 'blob', `${c}:${listPath}`]).toString('utf8')) as { signed?: unknown };
+        return signed !== undefined && !(Array.isArray(signed) && !signed.length);
+      } catch {
+        return true;
+      }
+    });
+  };
+
+  /** The versions along the first parents of `tip`; `past`: a merge at the tip itself is one that stands in the history. */
+  const walk = (tip: string, past: boolean): ListVersion[] => {
+    const chain = git(root, ['rev-list', '--first-parent', '--reverse', '--parents', tip]).toString().trim().split('\n').map((l) => l.split(' '));
+    // The blob of each path at each commit of the chain, and at each merged parent.
+    const names = [...new Set(chain.flatMap(([c, , ...others]) => [`${c}:${listPath}`, `${c}:${servedPath}`, ...others.map((o) => `${o}:${listPath}`)]))];
+    const found = git(root, ['cat-file', '--batch-check=%(objecttype) %(objectname)'], `${names.join('\n')}\n`).toString().trim().split('\n');
+    if (found.length !== names.length) throw new Error('git cat-file did not answer for every commit');
+    const blobs = new Map(names.map((n, i): [string, string | null] => {
+      if (found[i] === `${n} missing`) return [n, null];
+      const [type, id] = found[i].split(' ');
+      if (type !== 'blob') throw new Error(`${n} is not a file (${found[i]})`);
+      return [n, id];
+    }));
+
+    const out: ListVersion[] = [];
+    let was: (string | null)[] = [null, null];
+    let after = false; // the first parent is acknowledged
+    for (const [commit, parent, ...others] of chain) {
+      const is = [blobs.get(`${commit}:${listPath}`)!, blobs.get(`${commit}:${servedPath}`)!];
       const merge = others.length > 0;
-      const pastMerge = merge && commit !== chain[chain.length - 1][0] && rowBefore(commit);
-      out.push({ commit, merge, pastMerge, list: text(is[0]), served: read(is[1]), otherParents: merged.map((o) => ({ commit: o, list: text(blobs.get(`${o}:${listPath}`)!) })) });
+      const known = !!acknowledged?.has(commit);
+      if (is[0] !== was[0] || is[1] !== was[1] || merge || after || known) {
+        out.push({
+          commit, merge, list: text(is[0]), served: read(is[1]),
+          pastMerge: merge && (past || known || commit !== tip) && noMerge(commit),
+          otherParents: others.filter((o) => blobs.get(`${o}:${listPath}`) !== is[0]).map((o) => ({ commit: o, list: text(blobs.get(`${o}:${listPath}`)!) })),
+          parentHistories: known ? others.map((o) => walk(o, true)) : [],
+          roots: rootsAt(commit), rootsBefore: parent ? rootsAt(parent) : () => '',
+        });
+      }
+      was = is;
+      after = known;
     }
-    was = is;
-  }
+    return out;
+  };
 
+  const head = git(root, ['rev-parse', 'HEAD']).toString().trim();
+  const out = walk(head, false);
   const top = realpathSync(root);
   const file = (p: string) => {
     const full = join(top, p);
@@ -92,10 +132,17 @@ export function listVersions(root: string, channel: Channel): ListVersion[] {
     return readFileSync(full);
   };
   const now = { list: file(listPath)?.toString('utf8') ?? null, served: file(servedPath) };
-  const head = out[out.length - 1] ?? { list: null, served: null };
-  if (now.list !== head.list || !(now.served && head.served ? now.served.equals(head.served) : now.served === head.served)) out.push({ commit: 'working tree', ...now });
+  const last = out[out.length - 1] ?? { list: null, served: null };
+  const same = now.list === last.list && (now.served && last.served ? now.served.equals(last.served) : now.served === last.served);
+  if (!same || acknowledged?.has(head)) {
+    const roots = () => identity(filesUnder(root, RELEASE_ROOT_DIRS[channel]).map((f) => ('bytes' in f ? { mode: '100644', id: blobId(f.bytes), path: f.path } : { mode: f.other, id: '', path: f.path })));
+    out.push({ commit: 'working tree', ...now, roots, rootsBefore: rootsAt(head) });
+  }
   return out;
 }
+
+/** git's object ID of a file's bytes. */
+const blobId = (b: Buffer) => createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
 
 interface NamedBytes {
   name: string;
@@ -144,15 +191,6 @@ export function verifyTlogs(c: TlogCheck, run: (request: string) => string = run
   return out;
 }
 
-/** The TrustedRoots of the channel in a commit: regular files only. */
-function rootsAt(root: string, commit: string, channel: Channel): NamedBytes[] {
-  return git(root, ['ls-tree', '-r', '-z', commit, '--', RELEASE_ROOT_DIRS[channel]]).toString('utf8').split('\0').filter(Boolean).flatMap((l) => {
-    const [meta, path] = l.split('\t');
-    const [mode, , id] = meta.split(' ');
-    return mode.startsWith('100') ? [{ name: `${path} (${id.slice(0, 12)})`, bytes: git(root, ['cat-file', 'blob', id]) }] : [];
-  });
-}
-
 export interface RecordCheck {
   channel: Channel;
   account: string;
@@ -166,57 +204,80 @@ export function recordConfig(channel: Channel): RecordCheck {
   return { channel, account: vault.account, manifestKeys: vault.manifestKeys, retiredKeys: RETIRED_MANIFEST_KEYS[channel] };
 }
 
+export interface RecordResult {
+  problems: string[];
+  /** The served file's earlier versions, for checkChannel. */
+  history: HistoryVersion[];
+}
+
 /** Every problem of a channel's record: its history, and the offline check of every committed served document with a `tlog`. */
 export function checkRecord(
   c: RecordCheck & { root: string; now?: Date; acknowledged?: Acknowledged },
   run: (request: string) => string = runGoVerify,
-): string[] {
-  const { channel } = c;
-  const versions = listVersions(c.root, channel);
-  const problems = recordHistoryProblems(channel, versions, c);
-  const { current, older } = loggedDocuments(versions);
-  if (!current && !older.length) return problems;
-  const fromSerial = cutoverSerial(versions, channel);
-  if (fromSerial === null) return [...problems, `${channel}: a committed served document has a tlog, but the list has no cutover serial to check it with`];
-  const base = { baseUrl: RELEASE_TLOG_URLS[channel], fromSerial };
-
-  if (current) {
-    const p = (s: string) => problems.push(`${channel}, now: ${current.name}: ${s}`);
-    const roots: NamedBytes[] = [];
-    for (const f of filesUnder(c.root, RELEASE_ROOT_DIRS[channel])) {
-      if ('bytes' in f) roots.push({ name: f.path, bytes: f.bytes });
-      else p(`${f.path} is a ${f.other}, not a TrustedRoot`);
-    }
+): RecordResult {
+  const { channel, acknowledged } = c;
+  const versions = listVersions(c.root, channel, acknowledged);
+  const { current, older } = loggedDocuments(versions, acknowledged);
+  const problems: string[] = [];
+  const documents = new Map<string, string[]>();
+  if (current || older.length) {
     try {
-      for (const [root, reasons] of verifyTlogs({ ...base, manifestKeys: c.manifestKeys, documents: [current], roots }, run).get(current.name)!) {
-        if (reasons.length) p(`its tlog does not verify under ${root}: ${reasons.join(', ')}`);
-      }
+      checkDocuments();
     } catch (e) {
-      p((e as Error).message);
+      // It did not run, or gave no complete answer: no commit is to blame, so no acknowledgment silences it.
+      documents.clear();
+      problems.push(`${channel}: ${(e as Error).message}`);
     }
   }
+  const rules: RecordRules = { ...c, documents };
+  return { problems: [...recordHistoryProblems(channel, versions, rules), ...problems], history: servedHistory(channel, versions, rules) };
 
-  // The older ones, one run for each set of roots they were added under.
-  const sets = new Map<string, { roots: NamedBytes[]; documents: typeof older }>();
-  for (const d of older) {
-    const roots = rootsAt(c.root, d.commit, channel);
-    const key = roots.map((r) => r.name).join('\n');
-    if (!sets.has(key)) sets.set(key, { roots, documents: [] });
-    sets.get(key)!.documents.push(d);
-  }
-  for (const { roots, documents } of sets.values()) {
-    const p = (d: (typeof older)[number], s: string) => {
-      if (!c.acknowledged?.silences(d.commit)) problems.push(`${channel}: ${d.name}: ${s}`);
-    };
-    try {
-      const got = verifyTlogs({ ...base, manifestKeys: [...c.manifestKeys, ...c.retiredKeys], documents, roots }, run);
-      for (const d of documents) {
-        const each = [...got.get(d.name)!];
-        if (!each.some(([, reasons]) => !reasons.length)) p(d, `its tlog verifies under no root of its commit: ${each.map(([r, reasons]) => `${r}: ${reasons.join(', ')}`).join('; ')}`);
+  function checkDocuments(): void {
+    const fromSerial = cutoverSerial(versions, channel, acknowledged);
+    if (fromSerial === null) {
+      // The document itself is judged with its commit (it has a tlog, but signed has no row).
+      if (current) problems.push(`${channel}: a committed served document has a tlog, but the list has no cutover serial to check it with`);
+      return;
+    }
+    const verify = (manifestKeys: readonly string[], docs: readonly NamedBytes[], roots: readonly NamedBytes[]) =>
+      verifyTlogs({ baseUrl: RELEASE_TLOG_URLS[channel], fromSerial, manifestKeys, documents: docs, roots }, run);
+
+    if (current) {
+      const now: string[] = [];
+      const roots: NamedBytes[] = [];
+      for (const f of filesUnder(c.root, RELEASE_ROOT_DIRS[channel])) {
+        if ('bytes' in f) roots.push({ name: f.path, bytes: f.bytes });
+        else now.push(`${f.path} is a ${f.other}, not a TrustedRoot`);
       }
-    } catch (e) {
-      for (const d of documents) p(d, (e as Error).message);
+      if (!roots.length) now.push('there is no TrustedRoot to check it against');
+      else {
+        for (const [root, reasons] of verify(c.manifestKeys, [current], roots).get(current.name)!) {
+          if (reasons.length) now.push(`its tlog does not verify under ${root}: ${reasons.join(', ')}`);
+        }
+      }
+      problems.push(...now.map((s) => `${channel}, now: ${current.name}: ${s}`));
+    }
+
+    // The older ones, one run for each set of roots they were added under.
+    const sets = new Map<string, { roots: NamedBytes[]; documents: typeof older }>();
+    for (const d of older) {
+      const files = rootFiles(c.root, d.commit, channel);
+      const key = JSON.stringify(files);
+      const odd = files.filter((f) => !isBlob(f.mode)).map((f) => `${f.path} is not a regular file in its commit`);
+      if (!files.length) odd.push('its commit has no TrustedRoot to check it against');
+      documents.set(d.commit, odd.map((s) => `${d.name}: ${s}`));
+      const roots = files.filter((f) => isBlob(f.mode)).map((f) => ({ name: f.path, bytes: git(c.root, ['cat-file', 'blob', f.id]) }));
+      if (!roots.length) continue;
+      if (!sets.has(key)) sets.set(key, { roots, documents: [] });
+      sets.get(key)!.documents.push(d);
+    }
+    for (const { roots, documents: docs } of sets.values()) {
+      const got = verify([...c.manifestKeys, ...c.retiredKeys], docs, roots);
+      for (const d of docs) {
+        for (const [root, reasons] of got.get(d.name)!) {
+          if (reasons.length) documents.get(d.commit)!.push(`${d.name}: its tlog does not verify under its commit's ${root}: ${reasons.join(', ')}`);
+        }
+      }
     }
   }
-  return problems;
 }

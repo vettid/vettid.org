@@ -5,9 +5,12 @@
  * later merge. `vault/releases/<channel>.acknowledged.json` names such
  * commits, each with the reason, approved by the owner (a code-owned path).
  *
- * An entry silences the problems reported at that commit, and nothing else:
- * what the commit left behind is judged as it is now, and the next commit
- * against it. An entry whose commit has no problem is itself a problem.
+ * An acknowledged commit is **passed over**: it never becomes the state the
+ * next commit is compared with, which is judged against the last version
+ * before it (judgeHistory, release-record.ts). So what it lost must be back,
+ * and restoring the last good version is no step at all. The state checked
+ * in now is never silenced. An entry whose commit has no problem is itself a
+ * problem.
  */
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -51,6 +54,10 @@ export class Acknowledged {
     const st = lstatSync(p, { throwIfNoEntry: false });
     if (st && !st.isFile()) throw new Error(`${acknowledgedPath(channel)}: not a regular file`);
     return Acknowledged.parse(st ? readFileSync(p, 'utf8') : null, channel);
+  }
+
+  has(commit: string): boolean {
+    return this.commits.includes(commit);
   }
 
   /** Asked where a problem was found at `commit`: true if it is acknowledged. */

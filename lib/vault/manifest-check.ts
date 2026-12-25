@@ -27,7 +27,6 @@
  * The record of signed manifests, and how it may change, is
  * lib/vault/release-record.ts.
  */
-import type { Acknowledged } from './acknowledged-commits';
 import { ManifestError, parseManifest, verifyServed } from '../../lambda/shared/manifest';
 import {
   ManifestEntry,
@@ -58,14 +57,11 @@ export interface ChannelCheck {
   now?: Date;
   pinnedKeys: readonly string[];
   /**
-   * Earlier versions of the served file, oldest first (from the history of
-   * its path), without the newest one when the working tree still has it.
+   * Earlier versions of the served file, oldest first, without the
+   * acknowledged commits (servedHistory, release-record.ts). A version with
+   * the bytes of the one before it is no new version.
    */
   history: readonly HistoryVersion[];
-  /** The commit that added the served document, where it is committed. */
-  servedAt?: string;
-  /** Commits whose problems the owner acknowledged. */
-  acknowledged?: Acknowledged;
 }
 
 interface Parsed {
@@ -124,14 +120,14 @@ export function recordNotSupported(file: ReleaseFile): string[] {
 export function checkChannel(c: ChannelCheck): string[] {
   const out: string[] = [];
   const p = (s: string) => out.push(`${c.channel}: ${s}`);
-  const at = (commit: string | undefined, s: string) => {
-    if (commit === undefined || !c.acknowledged?.silences(commit)) p(s);
-  };
   const entries = manifestEntries(c.file);
 
   // History: every published version is a valid successor of the previous one.
   const versions: { commit: string; m: Parsed | null }[] = [];
+  let last: Buffer | null = null;
   for (const h of c.history) {
+    if (h.served ? last?.equals(h.served) : versions[versions.length - 1]?.m === null) continue;
+    last = h.served ?? last;
     if (!h.served) {
       versions.push({ commit: h.commit, m: null });
       continue;
@@ -139,7 +135,7 @@ export function checkChannel(c: ChannelCheck): string[] {
     try {
       versions.push({ commit: h.commit, m: servedManifest(h.served) });
     } catch (e) {
-      at(h.commit, `the version at ${h.commit.slice(0, 12)} does not parse: ${(e as Error).message}`);
+      p(`the version at ${h.commit.slice(0, 12)} does not parse: ${(e as Error).message}`);
     }
   }
 
@@ -182,19 +178,33 @@ export function checkChannel(c: ChannelCheck): string[] {
   for (const s of [...rescueOverdueProblems(c.file, c.now), ...admittedExtraProblems(c.file, c.now), ...candidateProblems(c.file)]) p(s);
 
   // The sequence of published versions, ending with the current one.
-  const seq = [...versions, { commit: 'working tree', m: c.served ? (current ?? safeParse(c.served)) : null }];
+  const unchanged = !!c.served && !!last?.equals(c.served);
+  const seq = unchanged ? versions : [...versions, { commit: 'working tree', m: c.served ? (current ?? safeParse(c.served)) : null }];
   let prev: { commit: string; m: Parsed } | null = null;
   for (const v of seq) {
     if (!v.m) {
-      if (prev) at(v.commit, `the served manifest was deleted at ${v.commit.slice(0, 12)} after serial ${prev.m.serial} was published (it must stay served)`);
+      if (prev) p(`the served manifest was deleted at ${v.commit.slice(0, 12)} after serial ${prev.m.serial} was published (it must stay served)`);
       continue;
     }
     if (prev) {
-      for (const s of successorProblems(prev.m, v.m)) at(v.commit === 'working tree' ? c.servedAt : v.commit, `${v.commit === 'working tree' ? 'now' : v.commit.slice(0, 12)} after ${prev.commit.slice(0, 12)}: ${s}`);
+      for (const s of successorProblems(prev.m, v.m)) p(`${v.commit === 'working tree' ? 'now' : v.commit.slice(0, 12)} after ${prev.commit.slice(0, 12)}: ${s}`);
     }
     prev = { commit: v.commit, m: v.m };
   }
   return out;
+}
+
+/** How the served document `next` may not follow `prev`, the version before it; a document that does not parse follows nothing. */
+export function successionProblems(prev: Buffer | null, next: Buffer): string[] {
+  if (prev?.equals(next)) return [];
+  let m: Parsed;
+  try {
+    m = servedManifest(next);
+  } catch (e) {
+    return [(e as Error).message];
+  }
+  const before = prev && safeParse(prev);
+  return before ? successorProblems(before, m) : [];
 }
 
 function safeParse(served: Buffer): Parsed | null {

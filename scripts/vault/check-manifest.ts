@@ -24,27 +24,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RETIRED_MANIFEST_KEYS, channelVault } from '../../lib/config';
 import { Acknowledged } from '../../lib/vault/acknowledged-commits';
-import { HistoryVersion, checkChannel, servedManifest } from '../../lib/vault/manifest-check';
+import { checkChannel, servedManifest } from '../../lib/vault/manifest-check';
 import { CHANNELS, Channel, SERVED_PATHS, readReleaseFile } from '../../lib/vault/release-list';
 import { filesUnder, readSyntheticMaterial, syntheticProblems } from '../../lib/vault/release-log-synthetic';
 import { checkReleaseLog } from './release-log';
-import { checkRecord, git as gitIn, recordConfig, requireFullHistory } from './release-record';
+import { checkRecord, recordConfig, requireFullHistory } from './release-record';
 
 const ROOT = join(__dirname, '..', '..');
-
-const git = (args: string[]) => gitIn(ROOT, args);
-
-/** Versions of a path, oldest first; null where a commit deleted it. */
-function history(path: string): HistoryVersion[] {
-  const commits = git(['log', '--format=%H', '--', path]).toString('utf8').split('\n').filter(Boolean).reverse();
-  return commits.map((commit) => {
-    try {
-      return { commit, served: git(['show', `${commit}:${path}`]) };
-    } catch {
-      return { commit, served: null };
-    }
-  });
-}
 
 function main(): number {
   const only = process.argv[2] as Channel | undefined;
@@ -72,10 +58,13 @@ function main(): number {
     }
     const path = SERVED_PATHS[channel];
     const served = existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path)) : null;
-    const h = history(path);
-    const last = h[h.length - 1];
-    const servedAt = last && served && last.served && last.served.equals(served) ? h.pop()!.commit : undefined;
-    problems.push(...checkChannel({ channel, file, served, pinnedKeys: vault.manifestKeys, history: h, servedAt, acknowledged }));
+    // The record of signed manifests, its history and every served tlog (VAULT-RELEASES §7.1); it reads the served file's history for checkChannel too.
+    try {
+      const record = checkRecord({ root: ROOT, ...recordConfig(channel), acknowledged });
+      problems.push(...checkChannel({ channel, file, served, pinnedKeys: vault.manifestKeys, history: record.history }), ...record.problems, ...acknowledged.unusedProblems());
+    } catch (e) {
+      problems.push(`${channel}: ${(e as Error).message}`);
+    }
     // Every channel's release log is current (VAULT-RELEASES §7 "Release notes on every channel").
     let manifest = null;
     try {
@@ -84,12 +73,6 @@ function main(): number {
       // reported above
     }
     problems.push(...checkReleaseLog(ROOT, manifest, file).map((s) => `${channel} release log: ${s}`));
-    // The record of signed manifests, its history and every served tlog (VAULT-RELEASES §7.1).
-    try {
-      problems.push(...checkRecord({ root: ROOT, ...recordConfig(channel), acknowledged }), ...acknowledged.unusedProblems());
-    } catch (e) {
-      problems.push(`${channel}: ${(e as Error).message}`);
-    }
     if (!problems.length) {
       console.log(`check:manifest ${channel}: ${served ? `serial ${servedManifest(served).serial}` : 'nothing published yet'}, ${file.releases.length} release(s) listed`);
     }

@@ -20,9 +20,10 @@
  * change: the form of its record, the step from its first parent, and the
  * render of its unpublished row. What may become stricter (the validation of
  * the list, the consistency of a manifest) is judged for the last version
- * only, which every commit was in its own CI run. A past commit's problems
- * can be acknowledged (acknowledged-commits.ts); the last version's state
- * cannot.
+ * only, which every commit is in its own CI run once `check:manifest` is
+ * required on `master`. An acknowledged commit is passed over
+ * (acknowledged-commits.ts, judgeHistory); the last version's state is
+ * always judged.
  *
  *  - rows are only added, as `pending`, or moved forward: `pending` to
  *    `logged` or `abandoned`, and a `logged` row gains either `sig` or
@@ -48,9 +49,9 @@
  * rules hold from the first commit on.
  */
 import { createPublicKey, verify } from 'node:crypto';
-import { MAX_SERVED, keyId } from '../../lambda/shared/manifest';
+import { LABEL, MAX_SERVED, keyId } from '../../lambda/shared/manifest';
 import type { Acknowledged } from './acknowledged-commits';
-import { servedManifest, signProblems } from './manifest-check';
+import { HistoryVersion, servedManifest, signProblems, successionProblems } from './manifest-check';
 import {
   Channel,
   FailedRelease,
@@ -80,8 +81,13 @@ export interface ListVersion {
   /** A merge commit's other parents, where their list is not this commit's. */
   readonly otherParents?: readonly { readonly commit: string; readonly list: string | null }[];
   readonly merge?: boolean;
-  /** A merge commit that is not HEAD, with a row somewhere in its history, on whatever parent's side. */
+  /** A merge commit that is not HEAD, with a row (in production: with the list) somewhere in its history, on whatever parent's side. */
   readonly pastMerge?: boolean;
+  /** An acknowledged merge commit's other parents, each with its own versions along its first parents. */
+  readonly parentHistories?: readonly (readonly ListVersion[])[];
+  /** What identifies the channel's TrustedRoots in this commit, and in its first parent. */
+  readonly roots?: () => string;
+  readonly rootsBefore?: () => string;
 }
 
 export interface RecordRules {
@@ -92,6 +98,8 @@ export interface RecordRules {
   readonly retiredKeys: readonly string[];
   readonly now?: Date;
   readonly acknowledged?: Acknowledged;
+  /** What the offline check found of the document a commit added, by commit. */
+  readonly documents?: ReadonlyMap<string, readonly string[]>;
 }
 
 interface Version {
@@ -139,6 +147,14 @@ function lostProblems(prev: Version, next: Version): string[] {
   return out;
 }
 
+/** The candidates of `prev` that `next` neither has nor records as failed: in production always, in staging from the first row on. */
+function droppedProblems(channel: Channel, prev: Version, next: Version): string[] {
+  if (channel !== 'prod' && !next.rows.length) return [];
+  return prev.file.releases
+    .filter((e) => e.status === 'candidate' && !next.file.releases.some((x) => x.release === e.release) && !next.failed.some((f) => f.release === e.release))
+    .map((e) => `candidate ${e.release} was deleted without a record in failed_releases`);
+}
+
 /** The rows of `next` that gained `sig`: the publications. */
 const publishedIn = (prev: Version, next: Version) => next.rows.filter((r) => r.sig !== undefined && rowOf(prev, r.serial)?.sig === undefined);
 
@@ -152,7 +168,7 @@ function envelopeVerifies(manifest: Buffer, sig: string, spki: string): boolean 
 
 /** How the list may change from a commit's first parent to the commit. */
 function stepProblems(channel: Channel, prev: Version, next: Version, rules: RecordRules): string[] {
-  const out = lostProblems(prev, next);
+  const out = [...lostProblems(prev, next), ...droppedProblems(channel, prev, next)];
   const added = next.rows.filter((r) => !rowOf(prev, r.serial));
   for (const r of added) {
     if (r.state !== 'pending') out.push(`signed serial ${r.serial}: added as ${r.state}: a row starts pending, before anything is signed`);
@@ -202,9 +218,6 @@ function stepProblems(channel: Channel, prev: Version, next: Version, rules: Rec
   for (const e of prev.file.releases) {
     const moved = next.file.releases.find((x) => x.pcr0 === e.pcr0 && x.release !== e.release);
     if (moved) out.push(`release ${e.release} became release ${moved.release}: an entry never changes its number`);
-    if ((channel === 'prod' || next.rows.length) && e.status === 'candidate' && !is.has(e.release) && !next.failed.some((f) => f.release === e.release)) {
-      out.push(`candidate ${e.release} was deleted without a record in failed_releases`);
-    }
     const now = is.get(e.release);
     const row = next.rows.find((r) => r.release_patch[String(e.release)]);
     if (e.status === 'candidate' && now && row) {
@@ -381,51 +394,242 @@ function stateProblems(channel: Channel, v: Version, served: Buffer | null, rule
 
 const MERGED_BRANCH = "this commit is a merge: if it only merged master into a branch, its steps are master's and nothing is wrong with them: rebase the branch, or rely on the pull request's CI run, which judges GitHub's merge into master";
 
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** A serial that a passed-over commit held: its row's members as they were there, and whether its key signed its manifest. */
+interface Held {
+  readonly serial: number;
+  readonly members: Readonly<Record<string, unknown>>;
+  readonly signed: boolean;
+}
+
 /**
- * The problems of a channel's record over its history: `versions` are the
- * list and the served file along first parents, oldest first, the last one
- * being what is checked in now.
+ * The serials a passed-over version held, in its list (read leniently: the
+ * list itself may be the accident) and in its served document. The members
+ * a completion fills count only with a signature that the row's key made:
+ * what was never signed may be corrected. Where that cannot be told, they
+ * count.
  */
-export function recordHistoryProblems(channel: Channel, versions: readonly ListVersion[], rules: RecordRules): string[] {
+function heldSerials(v: ListVersion, base: Version, rules: RecordRules): Held[] {
+  const keyOf = (id: unknown) => [...rules.manifestKeys, ...rules.retiredKeys].find((k) => keyId(k) === id);
+  const out: Held[] = [];
+  let raw: unknown = null;
+  try {
+    raw = v.list === null ? null : JSON.parse(v.list);
+  } catch {
+    // no rows to read
+  }
+  const rows = isObject(raw) && Array.isArray(raw.signed) ? raw.signed.filter((r): r is Record<string, unknown> => isObject(r) && Number.isSafeInteger(r.serial)) : [];
+  for (const r of rows) {
+    const { state: _state, ...members } = r;
+    const serial = r.serial as number;
+    if (r.dsse_sig === undefined && r.sig === undefined) {
+      out.push({ serial, members, signed: false });
+      continue;
+    }
+    // The manifest it stands for: as this list renders it, or as the last good version does.
+    const was = rowOf(base, serial);
+    const renders = ([[raw, r], [base.file, r], [base.file, was]] as [ReleaseFile, SignedRow | undefined][]).flatMap(([file, row]) => {
+      try {
+        return row ? [renderPatched(file, row)] : [];
+      } catch {
+        return [];
+      }
+    });
+    const key = keyOf(r.key_id);
+    const signedBytes = renders.find((m) => {
+      try {
+        return !!key && ((typeof r.dsse_sig === 'string' && envelopeVerifies(m, r.dsse_sig, key)) || (typeof r.sig === 'string' && servedSigVerifies(m, r.sig, key)));
+      } catch {
+        return false;
+      }
+    });
+    if (signedBytes) out.push({ serial, members: { ...members, manifest_sha256: sha256Hex(signedBytes) }, signed: true });
+    else if (key && renders.some((m) => sha256Hex(m) === r.manifest_sha256)) {
+      out.push({ serial, members: Object.fromEntries(Object.entries(members).filter(([k]) => PENDING.includes(k))), signed: false });
+    } else out.push({ serial, members, signed: true });
+  }
+  try {
+    const doc = JSON.parse(v.served?.toString('utf8') ?? 'null') as Record<string, unknown> | null;
+    const manifest = strictBase64(doc?.manifest);
+    const sig = strictBase64(doc?.sig);
+    const key = keyOf(doc?.key_id);
+    if (manifest && sig && key && servedSigVerifies(manifest, doc!.sig as string, key)) {
+      out.push({ serial: servedManifest(v.served!).serial, signed: true, members: { key_id: doc!.key_id, manifest_sha256: sha256Hex(manifest), sig: doc!.sig, sig_sha256: sha256Hex(sig) } });
+    }
+  } catch {
+    // no manifest, or no signature of a known key
+  }
+  return out;
+}
+
+const PENDING = ['serial', 'key_id', 'manifest_sha256', 'issued_at', 'release_patch'];
+
+/** True if `sig` (base64, r || s) is the key's served signature over these manifest bytes. */
+function servedSigVerifies(manifest: Buffer, sig: string, spki: string): boolean {
+  const key = createPublicKey({ key: Buffer.from(spki, 'base64'), format: 'der', type: 'spki' });
+  return verify('sha256', Buffer.concat([Buffer.from(LABEL), Buffer.from([0]), manifest]), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64'));
+}
+
+/** What `next` fills in, against `prev`, that a passed-over commit held otherwise: a signature that was made is never replaced by another under its number. */
+function heldProblems(prev: Version, next: Version, held: readonly Held[]): string[] {
   const out: string[] = [];
-  let prev = NOTHING(channel);
-  let before: Buffer | null = null;
+  const top = Math.max(0, ...held.map((h) => h.serial));
+  for (const r of next.rows) {
+    const was = rowOf(prev, r.serial);
+    const members = r as unknown as Record<string, unknown>;
+    const filled = Object.keys(members).filter((k) => k !== 'state' && (!was || (was as unknown as Record<string, unknown>)[k] === undefined));
+    const p = (s: string) => out.push(`signed serial ${r.serial}: ${s}`);
+    const mine = held.filter((h) => h.serial === r.serial);
+    if (!was && !mine.length && r.serial < top) p(`an acknowledged commit held serial ${top}: a new serial is above it`);
+    for (const h of mine) {
+      if (r.state === 'abandoned' && was?.state !== 'abandoned' && h.signed && h.members.manifest_sha256 === r.manifest_sha256) p('an acknowledged commit held its signature: it is completed, not abandoned');
+      if (!filled.length) continue;
+      const other = filled.find((k) => h.members[k] !== undefined && !same(h.members[k], members[k]));
+      if (other) p(`an acknowledged commit held it with another ${other}: it comes back with the same members, or a later serial is used`);
+      if ((filled.includes('sig') && h.members.unserved) || (filled.includes('unserved') && h.members.sig)) p('an acknowledged commit held it as ' + (h.members.sig ? 'published' : 'unserved'));
+    }
+  }
+  return out;
+}
+
+/** The state a version is judged against: the last version that was not passed over. */
+interface Base {
+  readonly version: Version;
+  /** The last served document, and whether the file has been deleted since. */
+  readonly served: Buffer | null;
+  readonly gone: boolean;
+  readonly roots?: () => string;
+}
+
+export interface Judged {
+  readonly problems: string[];
+  /** The versions that were not passed over. */
+  readonly kept: readonly ListVersion[];
+}
+
+const NO_BASE = (channel: Channel): Base => ({ version: NOTHING(channel), served: null, gone: false });
+
+/** What is wrong with one version as the step from `base`. */
+function judgeVersion(channel: Channel, v: ListVersion, next: Version | string, base: Base, held: readonly Held[], owed: readonly Version[], passedLists: ReadonlySet<string | null>, rules: RecordRules): string[] {
+  const found: string[] = [];
+  const p = (s: string) => found.push(s);
+  if (typeof next === 'string') {
+    p(next);
+  } else {
+    stepProblems(channel, base.version, next, rules).forEach(p);
+    servedStepProblems(channel, base.version, next, base.served, v.served).forEach(p);
+    versionProblems(channel, next).forEach(p);
+    heldProblems(base.version, next, held).forEach(p);
+    for (const o of owed) for (const s of [...lostProblems(o, next), ...droppedProblems(channel, o, next)]) p(`against a parent of the acknowledged merge before it: ${s}`);
+    for (const o of v.otherParents ?? []) {
+      if (passedLists.has(o.list)) continue; // cut from an acknowledged commit, which is nobody's base
+      try {
+        const other = parseVersion(o.list, channel);
+        for (const s of lostProblems(other, next)) p(`against its merged parent ${o.commit.slice(0, 12)}: ${s}`);
+      } catch (e) {
+        p(`its merged parent ${o.commit.slice(0, 12)}: ${(e as Error).message}`);
+      }
+    }
+  }
+  if (base.served && !base.gone && !v.served) p('the served document was deleted: it must stay served');
+  if (v.served && !base.served?.equals(v.served) && hasTlog(v.served) && v.roots && v.roots() !== v.rootsBefore?.() && v.roots() !== base.roots?.()) {
+    p("it changes the served document and the channel's root files: a root file is changed in a commit of its own");
+  }
+  if (v.served && !base.served?.equals(v.served)) {
+    // Before the cutover there is no row to say it.
+    for (const h of heldSerials({ commit: v.commit, list: null, served: v.served }, base.version, rules)) {
+      if (held.some((x) => x.serial === h.serial && x.members.sig !== undefined && x.members.sig !== h.members.sig)) p(`served serial ${h.serial}: an acknowledged commit held it with another sig`);
+    }
+  }
+  rules.documents?.get(v.commit)?.forEach(p);
+  if (v.pastMerge) p('a merge commit: from the cutover on, master has none, since one can hide what its other parent held');
+  if (v.merge && found.length) p(MERGED_BRANCH);
+  return found;
+}
+
+/**
+ * Judges a channel's history: `versions` are the list and the served file
+ * along first parents, oldest first, the last one being what is checked in
+ * now (`now`).
+ *
+ * **An acknowledged commit is passed over**: the version after it is judged
+ * as the step from the last version before it, however many are passed over
+ * in between. A commit that leaves the list and the served file as an
+ * acknowledged one left them is judged that way too; if it passes, nothing
+ * needed restoring, and it is the next version; if not, it is still the
+ * acknowledged state, and is passed over with it. Only the last version is
+ * never passed over in silence.
+ *
+ * An acknowledged merge commit has more than one version before it. If its
+ * other parent holds what its first parent's side lost (a `git pull` pushed
+ * to `master`), that parent's history, judged in full, is the one that goes
+ * on. Either way the next version may lose nothing of any parent.
+ */
+function judge(channel: Channel, versions: readonly ListVersion[], rules: RecordRules, now: boolean): Judged & { base: Base; held: Held[] } {
+  const out: string[] = [];
+  let base = NO_BASE(channel);
+  let kept: ListVersion[] = [];
+  let held: Held[] = [];
+  let owed: Version[] = [];
+  const passedLists = new Set<string | null>();
+  let passed = false;
   versions.forEach((v, i) => {
-    const found: string[] = [];
-    const p = (s: string) => found.push(s);
-    let next: Version | null = null;
+    let next: Version | string;
     try {
       next = parseVersion(v.list, channel);
     } catch (e) {
-      p((e as Error).message); // the next version is compared with the last good one
+      next = (e as Error).message;
     }
-    if (next) {
-      stepProblems(channel, prev, next, rules).forEach(p);
-      servedStepProblems(channel, prev, next, before, v.served).forEach(p);
-      versionProblems(channel, next).forEach(p);
-      for (const o of v.otherParents ?? []) {
-        try {
-          const other = parseVersion(o.list, channel);
-          for (const s of lostProblems(other, next)) p(`against its merged parent ${o.commit.slice(0, 12)}: ${s}`);
-        } catch (e) {
-          p(`its merged parent ${o.commit.slice(0, 12)}: ${(e as Error).message}`);
-        }
-      }
-    }
-    if (versions[i - 1]?.served && !v.served) p('the served document was deleted: it must stay served');
-    if (v.pastMerge) p('a merge commit: from the cutover on, master has none, since one can hide what its other parent held');
-    if (v.merge && found.length) p(MERGED_BRANCH);
+    const found = judgeVersion(channel, v, next, base, held, owed, passedLists, rules);
+    // checkChannel reports these; here they decide whether the version is passed over.
+    const bad = found.length > 0 || (!!v.served && successionProblems(base.served, v.served).length > 0);
+    const acknowledged = bad && !!rules.acknowledged?.silences(v.commit);
+    const before = versions[i - 1];
+    const still = bad && passed && !v.merge && v.list === before.list && (v.served && before.served ? v.served.equals(before.served) : v.served === before.served);
+    const last = now && i === versions.length - 1;
     const label = `${channel}, at ${v.commit.slice(0, 12)}: `;
-    if (found.length && !rules.acknowledged?.silences(v.commit)) out.push(...found.map((s) => label + s));
-    if (i === versions.length - 1) {
-      // Not for an acknowledgment to silence. What the step reported is not repeated.
-      const now = next ? stateProblems(channel, next, v.served, rules) : found;
-      out.push(...now.filter((s) => !out.includes(label + s)).map((s) => `${channel}, now: ${s}`));
+    if (last || !(acknowledged || still)) out.push(...found.map((s) => label + s));
+    if (last) {
+      const state = typeof next === 'string' ? [] : stateProblems(channel, next, v.served, rules);
+      out.push(...state.filter((s) => !out.includes(label + s)).map((s) => `${channel}, now: ${s}`));
     }
-    if (next) prev = next;
-    before = v.served ?? before;
+    passed = acknowledged || still;
+    if (passed) {
+      passedLists.add(v.list);
+      if (acknowledged) held = [...held, ...heldSerials(v, base.version, rules)];
+      for (const h of acknowledged ? (v.parentHistories ?? []) : []) {
+        const other = judge(channel, h, rules, false);
+        out.push(...other.problems);
+        held = [...held, ...other.held];
+        if (lostProblems(other.base.version, base.version).length && !lostProblems(base.version, other.base.version).length) {
+          owed = [...owed, base.version];
+          ({ base, kept } = { base: other.base, kept: [...other.kept] });
+        } else owed = [...owed, other.base.version];
+      }
+      return;
+    }
+    owed = [];
+    kept.push(v);
+    base = {
+      version: typeof next === 'string' ? base.version : next, // the next version is compared with the last one that parses
+      served: v.served ?? base.served,
+      gone: !v.served && !!base.served,
+      roots: v.roots,
+    };
   });
-  return out;
+  return { problems: [...new Set(out)], kept, base, held };
+}
+
+export const judgeHistory = (channel: Channel, versions: readonly ListVersion[], rules: RecordRules): Judged => judge(channel, versions, rules, true);
+
+/** The problems of a channel's record over its history. */
+export const recordHistoryProblems = (channel: Channel, versions: readonly ListVersion[], rules: RecordRules): string[] => judgeHistory(channel, versions, rules).problems;
+
+/** The served file's versions before the one checked in now, without the ones passed over: what checkChannel compares. */
+export function servedHistory(channel: Channel, versions: readonly ListVersion[], rules: RecordRules): HistoryVersion[] {
+  const { kept } = judgeHistory(channel, versions, rules);
+  return kept.filter((v) => v !== versions[versions.length - 1]).map((v) => ({ commit: v.commit, served: v.served }));
 }
 
 export interface LoggedDocument {
@@ -435,24 +639,45 @@ export interface LoggedDocument {
   readonly bytes: Buffer;
 }
 
-/** Every distinct committed served document with a `tlog`: the one served now, and the older ones. */
-export function loggedDocuments(versions: readonly ListVersion[]): { current: LoggedDocument | null; older: LoggedDocument[] } {
-  const docs: LoggedDocument[] = [];
+/** Every version, the other parents' of an acknowledged merge included, each commit once. */
+function allVersions(versions: readonly ListVersion[]): ListVersion[] {
+  const seen = new Map<string, ListVersion>();
   for (const v of versions) {
-    if (v.served && hasTlog(v.served) && !docs.some((d) => d.bytes.equals(v.served!))) docs.push({ commit: v.commit, name: `the served document at ${v.commit.slice(0, 12)}`, bytes: v.served });
+    for (const h of v.parentHistories ?? []) for (const o of allVersions(h)) if (!seen.has(o.commit)) seen.set(o.commit, o);
+    if (!seen.has(v.commit)) seen.set(v.commit, v);
   }
-  const now = versions[versions.length - 1]?.served;
-  const current = docs.find((d) => now && d.bytes.equals(now)) ?? null;
-  return { current, older: docs.filter((d) => d !== current) };
+  return [...seen.values()];
 }
 
-/** The channel's cutover serial `C`: its first row's, or null before the cutover. */
-export function cutoverSerial(versions: readonly ListVersion[], channel: Channel): number | null {
-  const last = versions[versions.length - 1];
-  if (!last) return null;
-  try {
-    return parseVersion(last.list, channel).rows[0]?.serial ?? null;
-  } catch {
-    return null;
+/**
+ * Every distinct committed served document with a `tlog`: the one served
+ * now, and the older ones, at the commit that added them. An acknowledged
+ * commit's stands for itself: it does not vouch for a later commit's.
+ */
+export function loggedDocuments(versions: readonly ListVersion[], acknowledged?: Acknowledged): { current: LoggedDocument | null; older: LoggedDocument[] } {
+  const document = (v: ListVersion): LoggedDocument => ({ commit: v.commit, name: `the served document at ${v.commit.slice(0, 12)}`, bytes: v.served! });
+  const docs: LoggedDocument[] = [];
+  const passed: LoggedDocument[] = [];
+  for (const v of allVersions(versions)) {
+    if (!v.served || !hasTlog(v.served)) continue;
+    if (acknowledged?.has(v.commit)) passed.push(document(v));
+    else if (!docs.some((d) => d.bytes.equals(v.served!))) docs.push(document(v));
   }
+  const last = versions[versions.length - 1];
+  const now = last?.served && hasTlog(last.served) ? last : null;
+  const current = now && (docs.find((d) => d.bytes.equals(now.served!)) ?? document(now));
+  return { current, older: [...docs.filter((d) => d !== current), ...passed] };
+}
+
+/** The channel's cutover serial `C`: the first row's, or null before the cutover. */
+export function cutoverSerial(versions: readonly ListVersion[], channel: Channel, acknowledged?: Acknowledged): number | null {
+  for (const v of allVersions(versions).filter((x) => !acknowledged?.has(x.commit))) {
+    try {
+      const first = parseVersion(v.list, channel).rows[0];
+      if (first) return first.serial;
+    } catch {
+      // judgeHistory reports it
+    }
+  }
+  return null;
 }
