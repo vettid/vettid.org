@@ -42,8 +42,8 @@ changelog:
     that key, and everything Table A's row "Current" judges for an
     update passes, the epoch's checks included. It recovers a
     connection whose acknowledgment of P's first rotation was lost to a
-    lock (7 of the 12 note-lost runs left after GC #33550's harness
-    fixes). A copy that holds only the older key gains nothing, and one
+    lock (GC #24791's lock route: 7 of the 15 plain runs that fail after
+    GC #33550's harness fixes, 5 losing a note and 2 telling it). A copy that holds only the older key gains nothing, and one
     that holds the newer key only does in one message what it can do in
     two today. The signing keys are the earlier keys §3.4 (a) already
     keeps; this is one more of their uses there. A new residual: an
