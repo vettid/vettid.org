@@ -15327,14 +15327,20 @@ escapes, the capped parts alone hold several hundred MiB.
 encoder writes, escapes included), may hold at most `state_limit`,
 56 MiB (proposed).
 
-- **Measured exactly at each write.** Between two writes, each input
-  counts at an upper bound, from its sealed envelope's size: six bytes a
-  byte for its text with the worst escapes, two more for each of the
-  member's devices (the copy each is sent), and its dedupe marks and kept
-  answer. Every relay message is counted where it comes in; past the
-  limit it leaves no `msg_id` mark (§8.2 layer 1; the inner `id`'s mark
-  still holds for a message the vault handles, and an ephemeral one is
-  then stopped from running twice by its `exp` alone).
+- **Measured exactly at each write.** Between two writes, what is taken
+  in is counted where it is made, from above:
+  - an input, from its sealed envelope's size: six bytes a byte for its
+    text with the worst escapes, and its dedupe marks;
+  - every outbox entry, when it is queued (an answer, a copy to each
+    device, a profile to each connection): its payload in base64 and its
+    other fields;
+  - an answer kept for copies, when it is kept. One that does not fit is
+    not kept, and is not stored in the outbox either: it is sent once,
+    from memory.
+  Every relay message is counted where it comes in; past the limit it
+  leaves no `msg_id` mark (§8.2 layer 1; the inner `id`'s mark still
+  holds for a message the vault handles, and an ephemeral one is then
+  stopped from running twice by its `exp` alone).
 - **A connection's message**, durable or ephemeral (except call
   signalling, which stores nothing past its capped history), is checked
   before it is taken in. Past the
@@ -15347,7 +15353,9 @@ encoder writes, escapes included), may hold at most `state_limit`,
 - **A device's or an agent's request** is checked before it is
   recorded. Past the limit it is answered `limit` (`{limit: "storage",
   max}`) at once, the answer not kept and the request not recorded, so a
-  retry after the member has made room runs; unless its type is on the
+  retry after the member has made room runs (an app retries such a
+  request under the same inner `id`, so that a copy still on its way
+  cannot run it a second time); unless its type is on the
   list of what still goes through: reads; every kind of delete and
   removal, and what only ends, declines or decides what a peer asked;
   the steps that keep the vault safe (a lock, the owner check, recovery,
@@ -15427,6 +15435,12 @@ of every second, and reports an alarm to the host
   whole limit. Counting
   them per contact changes their stored form; it comes with card GC
   #34239.
+- An answer sent from memory (past the limit, or one that did not fit)
+  is not kept: a copy of its request whose answer was lost gets none,
+  pairing codes and agents' values included, which before were answered
+  again from the kept copy.
+- An approval that runs a request held past the limit, when the request
+  is on the list of what goes through, has its answer sent from memory.
 - A state stored before 0.100.34 within the unlock's own write of the
   object's limit does not open. No vault outside the test vaults exists
   yet.
