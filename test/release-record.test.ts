@@ -694,6 +694,13 @@ describe('acknowledged commits (erratum 0.1.44)', () => {
       const unserved = { list: edited(L2, (f) => (lastRow(f).unserved = true)), served: S3 };
       expect(back(unserved, ...cutover().slice(1)).join('\n')).toMatch(/held it as unserved/);
     });
+    test('where two held it differently, one of them comes back, and no third', () => {
+      const third = complete(L1);
+      const two = (list: any) => judged([...cutover().slice(0, 2), { list: edited(L2, (f) => (f.note = 1)), served: S3 }, { list: edited(other.list, (f) => (f.note = 1)), served: S3 }, cutover()[1], { list, served: S3 }], ack(id('c'), id('d')));
+      expect(two(L2)).toEqual([]);
+      expect(two(other.list)).toEqual([]);
+      expect(two(third.list).join('\n')).toMatch(/held it with another sig_sha256/);
+    });
     test('its served document alone holds it too', () => {
       const doc = { list: L0, served: DONE.served };
       expect(back(doc, ...cutover().slice(1, 3))).toEqual([]);

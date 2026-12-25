@@ -1914,7 +1914,8 @@ never has both.)
       silenced by the merge's entry. In any case the next version loses
       nothing of any parent;
     - a serial that an acknowledged commit held, in a row or by its served
-      document, comes back only with the same filled members, and neither
+      document, comes back only with the same filled members (one of
+      theirs, where several held it differently), and neither
       `abandoned` once its key had signed it, nor `unserved` if it was
       published, nor published if it was `unserved`. If its row is not
       restored, a new row's serial is higher. The members that a

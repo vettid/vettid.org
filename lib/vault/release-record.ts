@@ -482,12 +482,13 @@ function heldProblems(prev: Version, next: Version, held: readonly Held[]): stri
     const p = (s: string) => out.push(`signed serial ${r.serial}: ${s}`);
     const mine = held.filter((h) => h.serial === r.serial);
     if (!was && !mine.length && r.serial < top) p(`an acknowledged commit held serial ${top}: a new serial is above it`);
-    for (const h of mine) {
-      if (r.state === 'abandoned' && was?.state !== 'abandoned' && h.signed && h.members.manifest_sha256 === r.manifest_sha256) p('an acknowledged commit held its signature: it is completed, not abandoned');
-      if (!filled.length) continue;
-      const other = filled.find((k) => h.members[k] !== undefined && !same(h.members[k], members[k]));
-      if (other) p(`an acknowledged commit held it with another ${other}: it comes back with the same members, or a later serial is used`);
-      if ((filled.includes('sig') && h.members.unserved) || (filled.includes('unserved') && h.members.sig)) p('an acknowledged commit held it as ' + (h.members.sig ? 'published' : 'unserved'));
+    if (r.state === 'abandoned' && was?.state !== 'abandoned' && mine.some((h) => h.signed && h.members.manifest_sha256 === r.manifest_sha256)) p('an acknowledged commit held its signature: it is completed, not abandoned');
+    // Where several held it differently, one of theirs: otherwise the row could never be finished.
+    const heldAs = (k: string) => mine.map((h) => h.members[k]).filter((x) => x !== undefined);
+    const other = filled.find((k) => heldAs(k).length && !heldAs(k).some((x) => same(x, members[k])));
+    if (other) p(`an acknowledged commit held it with another ${other}: it comes back with the same members, or a later serial is used`);
+    for (const [k, not, what] of [['sig', 'unserved', 'unserved'], ['unserved', 'sig', 'published']]) {
+      if (filled.includes(k) && heldAs(not).length && !heldAs(k).length) p(`an acknowledged commit held it as ${what}`);
     }
   }
   return out;
