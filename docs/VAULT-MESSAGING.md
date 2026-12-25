@@ -15377,7 +15377,12 @@ encoder writes, escapes included), may hold at most `state_limit`,
   handshakes (at most 256 each way), and a peer's upkeep that the vault
   handles before it is checked (a relay token or identity rotation on the
   "earlier, after its cut-off" path, a rekey's `hs.init`). The 8 MiB
-  below the object's limit hold it, with the estimate's error.
+  below the object's limit hold it, with the estimate's error. Every
+  stored outbox entry is counted when it is queued, so the limit is
+  passed by at most what one admitted input sends: an input that sends to
+  every connection (a profile, a presence, a vote) sends about 1 to 6 KB
+  to each, so this holds for up to about 1,300 connections, since the
+  vault has no cap on them (card GC #34239 looks at it again).
 
 **The member is told** (feed items, the texts proposed):
 - **At 80%** of `state_limit`: `storage.warning` (`ref` = `vault`), "Your
