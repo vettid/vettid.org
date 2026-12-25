@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.33
+version: 0.101.1
 date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,7 +30,7 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.10, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
-  - 0.100.33: erratum, 2026-12-25, for the owner's approval (owner-
+  - 0.101.1: erratum, 2026-12-25, for the owner's approval (owner-
     approved card GC #34106, from al-cal's audit on GC #33935). §7.3:
     a connection's durable messages are limited by three buckets of
     2,000 that refill at 60 a minute and are full at each start, one for
@@ -47,6 +47,21 @@ changelog:
     feed. **For vaults** (vettid-vault); no change for an app,
     a device or the relay.
     Sections: §7.3; §8.3 Residuals; §10.10; CALLS-PLAN.
+  - 0.101.0: draft, 2026-12-25, with AGENT-PLAN 0.1.47 and
+    AGENT-SEPARATE-ACCOUNT 0.1.21 (card GC #15815; owner's answer a of
+    2026-12-25, GC #34208, narrowing decision Q8 a). §10.11 "Git
+    transfers": `item.run` may carry `git: {op, url, branch}`, a fetch
+    or a push the connector runs in a repository of its own; a git
+    `programs` entry holds `user` and transfer pins `{op, url, branch}`,
+    recorded on the member's approval of a run flagged
+    `git_unrecorded`, resting (not dropped) on a new version of git; a
+    matching transfer is not referred, and a run of a git entry without
+    `git` always is. Every transfer's approval carries `git` and the
+    flag `git_transfer`; the answer carries `git` with `user`. The
+    URL's canonical form and branch names with their vectors, the one
+    pattern `prefix/*`, what it rests on, NEW texts. **For vaults, connectors and
+    apps** (vettid-vault, vettid-agent, vettid-android, vettid-ios). The
+    number may move if 0.100.33 (vettid.org#831) merges first.
   - 0.100.32: erratum, 2026-12-25, for the owner's approval
     (owner-approved card GC #33805, from al-cal's tests there). §3.4.2
     RK14 step 2 and §8.2 item 2: a vault's dedupe after a telling
@@ -15223,7 +15238,7 @@ old device record.
 The relay enforces each token's `quota` and its own per-sender limits. On
 top of that, the vault limits each peer to:
 
-- (0.100.33) a connection's durable messages, by three **buckets**
+- (0.101.1) a connection's durable messages, by three **buckets**
   (`peer_bucket`), each holding 2,000 and refilled continuously at 60 a
   minute, at each batch's time:
   - upkeep: the peer vault's messages that keep the connection working
@@ -15259,7 +15274,7 @@ top of that, the vault limits each peer to:
   after each start, and 60 of each a minute after that, within its
   standing token's quota (§7.1, 20,000 messages and 512 MiB a token).
   Messages refused for their `ts` take nothing, and copies take only
-  for an answer sent again, but each is still opened. (Before 0.100.33 every peer had 60 a minute, counted on
+  for an answer sent again, but each is still opened. (Before 0.101.1 every peer had 60 a minute, counted on
   the vault's batch clock, so a backlog drained after a lock lost all
   but 60 of a minute's messages.)
 - 1 `presence.ping` answered per minute (§10.17);
@@ -15288,7 +15303,7 @@ top of that, the vault limits each peer to:
   ones a copy of which costs little are dropped first, then the
   oldest, each audited `dedupe_cap_dropped`. Not scaled on staging.
 
-Excess messages are acked, dropped and audited: (0.100.33) for a
+Excess messages are acked, dropped and audited: (0.101.1) for a
 connection's durable message past its bucket, `rate_limited` with its
 inner `id`. Neither member is told; see the
 residual "Past a connection's bucket" (§8.3). (0.32.0) An
@@ -16038,7 +16053,7 @@ example "1 message to a connection couldn't be delivered." (owner
 decision #8099 a).
 
 **Residuals** (0.88.10):
-- (0.100.33) **Past a connection's bucket** (§7.3). A durable message
+- (0.101.1) **Past a connection's bucket** (§7.3). A durable message
   from a connection that finds its bucket empty is acked and dropped,
   audited `rate_limited`. The sender's member is not told: it sees the
   message as sent (on a connection that is not `stale`), and a receipt
@@ -16050,9 +16065,9 @@ decision #8099 a).
   vault (a backlog sent while it was locked or offline, or the peer's
   own backlog sent in one go), fewer if the bucket was not full; or
   more than 60 a minute for longer than the bucket lasts. Before
-  0.100.33 it took 61 in a minute of the vault's batch clock. A later
+  0.101.1 it took 61 in a minute of the vault's batch clock. A later
   card tells the receiving member.
-- (0.100.33) **A burst pushes the feed** (§7.3, §10.9). A connection's
+- (0.101.1) **A burst pushes the feed** (§7.3, §10.9). A connection's
   backlog of up to 2,000 messages handled at once adds a feed item for
   each, and the feed keeps the last 1,000: a burst of about 1,000 or
   more pushes other connections' items out of it before the member has
@@ -16884,7 +16899,7 @@ device belongs to the unlock it ends.
 | `device.session.granted` (to the device) | — | `{session_id, expires_at}` |
 | `device.session.end` (app: `{device_id}`; desktop, agent: `{}`, its own; (0.82.5) either may add `session_id`) | as left | `{}`; (0.82.5) also `{}`, with nothing changed, when `session_id` is not the device's current, unexpired session (a session suspended by the hold, §3.6.3, is current); `bad_request` for a `session_id` that is not a non-empty string (§6.8 "Ending") |
 | `device.session.ended` (to the device) | — | `{reason: "denied" \| "ended"}` |
-| `approval.pending` (to apps) | — | `{approval_id, device_id, role, name, type, body, exp, flags?, previous_sha256?, previous_path?, replaces?, proxy?, folders?}`; `body` is the held request's body; (0.42.0) `flags`, for an agent's `item.run` and `item.get`: `shell`, `inline_code`, `unbound_program`, `history`, (0.85.3) `program_unrecorded`, `program_changed` (with `previous_sha256` and `previous_path`) (§10.11); (0.91.0) `replaces`: the approval a run or (0.91.1) a proxy referred again replaces (§6.8 step 4); (0.92.0) `proxy`: `{host, header, prefix}` for an agent's `item.proxy`, the values the vault will send (§10.11); (0.93.0) `flags` also `member_folder` and `member_files`, and `folders: {cwd?, output?}` for an `item.run` (§10.11) |
+| `approval.pending` (to apps) | — | `{approval_id, device_id, role, name, type, body, exp, flags?, previous_sha256?, previous_path?, replaces?, proxy?, folders?, git?, git_pins?}`; `body` is the held request's body; (0.42.0) `flags`, for an agent's `item.run` and `item.get`: `shell`, `inline_code`, `unbound_program`, `history`, (0.85.3) `program_unrecorded`, `program_changed` (with `previous_sha256` and `previous_path`) (§10.11); (0.91.0) `replaces`: the approval a run or (0.91.1) a proxy referred again replaces (§6.8 step 4); (0.92.0) `proxy`: `{host, header, prefix}` for an agent's `item.proxy`, the values the vault will send (§10.11); (0.93.0) `flags` also `member_folder` and `member_files`, and `folders: {cwd?, output?}` for an `item.run` (§10.11); (0.101.0, draft) `flags` also `git_transfer`, `git_unrecorded`, `git_pins_full` and `git_pins`, with `git: {op, url, branch, user}` and `git_pins: [{op, url, branch}]` (§10.11 "Git transfers") |
 | `approval.waiting` (to the requester) | — | `{approval_id, request_id, exp}` |
 | `approval.decide` (app) | `{approval_id, approve: bool}` | `{result}`: `"ok"`, (0.91.0) `"referred"` when the request was referred again (§6.8), or the error code the held request was answered with |
 
@@ -18227,7 +18242,7 @@ which are not asks). Five kinds arrived only as events and were lost;
 |---|---|---|
 | `authenticate` | `connection.authenticate.pending`: `{connection_id, request_id, context?, purpose?, match_code?, document_sha256?, document_size?, document_required?, exp}` (a valid `match_code`, 0.79.0; `document_*`, 0.89.0: never the document itself, which `connection.authenticate.document` fetches) | §10.4 |
 | `session` | `device.session.pending`: `{request_id, device_id, role, name, seconds, exp}` | §6.8 |
-| `approval` | `approval.pending`: `{approval_id, device_id, role, name, type, body, exp, flags?, previous_sha256?, previous_path?, replaces?, proxy?, folders?}` | §6.8 |
+| `approval` | `approval.pending`: `{approval_id, device_id, role, name, type, body, exp, flags?, previous_sha256?, previous_path?, replaces?, proxy?, folders?, git?, git_pins?}` | §6.8 |
 | `action` | `action.pending`: `{invocation_id, connection_id, action_id, sensitivity, params, exp}` | §10.14 |
 | `location` | `location.request.pending`: `{request_id, connection_id, note?, exp}` | §10.16 |
 | `pairing` (0.83.0; not yet built in the vault) | `device.pair.pending`: `{pairing_id, role, exp, pending_id?, name?, sas?}` | §6.7 |
@@ -23189,7 +23204,10 @@ item's settings allow for its task:
     flagged `program_unrecorded` or `program_changed` lets later runs of
     that exact file, at that path, go unasked when the item's settings
     allow (`each: false`) and (0.100.0) no `ask` rule of the agent covers
-    the item. The approval screen says so.
+    the item. The approval screen says so. (0.101.0, draft) For a git
+    entry, only git transfers that match a pin: a run of a git entry
+    without `git` is always referred ("Git transfers"), and the screen
+    says that too.
   - (0.85.3) **Settings that change while a run waits.** When the
     approval of an `item.run` arrives and the item's settings'
     `version` is no longer the one the run was decided under, the vault
@@ -23206,6 +23224,189 @@ item's settings allow for its task:
     the value; and a run whose matched entry's `write` changed (a
     different `folders` entry in the approval's `folders`) is referred
     again as a new approval.
+  - (0.101.0, draft; owner's answer a of 2026-12-25, GC #34208, which
+    narrows decision Q8 a of 2026-11-05, AGENT-SEPARATE-ACCOUNT §6; card
+    GC #15815; not built) **Git transfers.** A run of git with the
+    secret runs what its arguments and the folder's files tell it, so it
+    asks. A **git transfer** is the one exception: a fetch or a push the
+    connector runs in a repository of its own that never reads the
+    member's folder, the commits passed in or out as one bundle file
+    (AGENT-PLAN §4.9 "Git transfers"). The member approves a place: the
+    URL, the branch, fetch or push. Later transfers to that place go
+    unasked, whatever commits they carry. Nothing else is eased: every
+    other run of git, curl, ssh and every program in a member folder ask
+    as before.
+    - **A git entry** is a `programs` entry whose `program`'s last
+      element, compared as for the `shell` flag (without case and
+      without a final `.exe`), is `git`. **A run of a git entry without
+      `git` is always referred**, whatever `each` says: once git is
+      pinned, its arguments alone can run any command
+      (`git -c alias.x=!…`), and a transfer's approval must not open
+      that. A git entry may hold `user` (1–128 bytes of `A–Z a–z 0–9 .
+      _ - + @`, default `x-access-token`): the user name sent with the
+      secret, which decides who the server takes the transfer to be
+      (`gitlab+deploy-token-1`, `oauth2`). The app shows it with the
+      entry and in every transfer's approval.
+    - **The request.** `item.run` may carry `git: {op, url, branch}`:
+      `op` is `fetch` or `push`; `url` and `branch` as below. With
+      `git`, `argv` is `[argv[0]]` only, `how` is `env` with no `name`,
+      and `cwd`, `env`, `inputs` and `output` are absent; `git` for an
+      item without `programs`, for an entry that is not a git entry, any
+      other form, and a missing or oversized field are `bad_request`,
+      never a match. The commit to
+      push and the commits the agent has are the connector's business;
+      the vault neither sees nor judges them.
+    - **The URL's canonical form**, checked by both sides and compared
+      by the vault as a string, byte for byte: `https://` + host +
+      optional `:port` + path, at most 512 bytes, nothing else.
+      - The scheme is lowercase `https`.
+      - The host is a DNS name of at most 253 bytes in lowercase ASCII
+        (an internationalized name in its `xn--` form): labels of `a–z
+        0–9 -`, 1–63 bytes, not starting or ending with `-`, joined by
+        single dots, no final dot; the **last label starts with a
+        letter**, which refuses every form of IP address (`127.1`,
+        `2130706433`, `0x7f.0.0.1`). A name that resolves to the
+        computer itself or the local network is not refused; it is
+        shown.
+      - The port, if present, is 1–65535 in decimal without leading
+        zeros, never 443.
+      - The path is one or more segments, each `/` and 1–255 bytes of
+        `A–Z a–z 0–9 . _ ~ -`, none `.` or `..`, no trailing `/`; a
+        final `.git` is part of it (`…/site` and `…/site.git` are two
+        places).
+      - No user name or password, no `%`, no query, no fragment.
+
+      The table is the vectors; the vault and the connector each test
+      every row:
+
+      | URL | Valid |
+      |---|---|
+      | `https://github.com/acme/site.git` | yes |
+      | `https://git.example.com:8443/team/site` | yes |
+      | `https://xn--bcher-kva.example/r` | yes |
+      | `https://GitHub.com/acme/site.git` | no: host case |
+      | `HTTPS://github.com/acme/site.git` | no: scheme case |
+      | `https://github.com:443/acme/site.git` | no: default port |
+      | `https://github.com:0443/acme/site.git` | no: leading zero |
+      | `https://github.com/acme/site.git/` | no: trailing `/` |
+      | `https://github.com/acme//site.git` | no: empty segment |
+      | `https://github.com/acme/../site.git` | no: `..` |
+      | `https://user@github.com/acme/site.git` | no: user name |
+      | `https://github.com/acme/site%2Egit` | no: `%` |
+      | `https://github.com/acme/site.git?x=1` | no: query |
+      | `https://192.0.2.7/r` | no: IP address |
+      | `https://127.1/r` | no: last label not a letter first |
+      | `https://2130706433/r` | no: last label not a letter first |
+      | `https://0x7f.0.0.1/r` | no: last label not a letter first |
+      | `https://[::1]/r` | no: IP address |
+      | `https://github.com./acme/site.git` | no: final dot |
+      | `http://github.com/acme/site.git` | no: scheme |
+      | `git@github.com:acme/site.git` | no: scp form |
+      | `https://github.com` | no: no path |
+      | `https://h.example:1/r`, `https://h.example:65535/r` | yes: lowest and highest port |
+      | `https://h.example:0/r`, `https://h.example:65536/r` | no: port out of range |
+      | `https://h.example/` + 255 bytes `a` | yes: longest segment |
+      | `https://h.example/` + 256 bytes `a` | no: segment too long |
+      | a valid URL of 512 bytes | yes |
+      | the same with one more path byte, 513 bytes | no: too long |
+
+    - **Branch names.** A branch is a name under `refs/heads/`, written
+      without it: 1–200 bytes of `A–Z a–z 0–9 . _ / -`, not starting
+      with `-` or `/`, not ending with `/`, with no `//` and no `..`;
+      no segment starts with `.` or ends with `.` or `.lock`. A
+      **branch pattern**, in a pin only, is a branch name or
+      `<prefix>/*`, a branch name followed by `/*`, matching every
+      branch that starts with `<prefix>/`; a bare `*` and every other
+      `*` are refused. Vectors: `main`, `agent/fix-1`, `release/2.0` are
+      names; `-x`, `.x`, `a/.b`, `a.`, `a.lock`, `a.lock/b`, `a//b`,
+      `a..b`, `a/` are not; 200 bytes of `a` is a name, 201 bytes is
+      not; `agent/*` matches `agent/x` and `agent/a/b`,
+      not `agent` or `agents/x`; `*`, `a*`, `a/*/b` are refused.
+      Tags are never transfers: a tag push is a plain run and asks.
+    - **Transfer pins.** A git entry may hold `git` (0–16): `[{op, url,
+      branch}]`, recorded by the vault on the member's approval
+      (below), never by an app, as `sha256` and `path` are. The member
+      may change a pin's exact branch to a pattern whose prefix it has,
+      or back, and remove a pin, with `leash.item.set`; adding a pin or
+      changing its `op` or `url` is `bad_request`. Two pins that differ
+      only in `branch` may overlap. Pins are per agent and item, like
+      every setting. **They rest on the program pin:** they apply only
+      to a run whose `sha256` and `program` match the entry's. A new
+      version of git is `program_changed` (below); the pins stay,
+      **resting**, and approving the new version lets them apply again.
+      A resting pin counts as a match for the flags below (no
+      `git_unrecorded`, no `git_pins_full`). Changing the entry's
+      `program`, or removing the entry, drops them.
+    - **What is no longer referred.** An `item.run` with `git` whose
+      program matches the entry's pin is not referred when a transfer
+      pin has the same `op` and `url` (byte for byte) and a `branch`
+      pattern the run's `branch` matches. Every other rule still
+      applies: `each: true` and an `ask` rule of the agent (0.100.0)
+      refer every run, and a vault held or locked, a suspended agent and
+      every limit of §10.11 apply as to any run.
+    - **Every approval of a run with `git`** carries `git: {op, url,
+      branch, user}` and the flag `git_transfer`, so an app that cannot
+      show a transfer offers Deny only (an unknown flag) and never shows
+      it as a plain run of git. Added to it, as they apply:
+      - `git_unrecorded`: no transfer pin, active or resting, matches,
+        and the run is not referred for every run anyway. Approving
+        records `{op, url, branch}` with the run's exact branch.
+      - `program_unrecorded` or `program_changed` as for any run: the
+        first transfer records the program pin and the transfer pin in
+        one approval.
+      - `git_pins_full`: the transfer would add a pin and the entry
+        already has 16; approving runs this transfer once and records no
+        pin, and the text says the next one asks again.
+      - Referred because every run asks (`each: true`, an `ask` rule):
+        approving runs this transfer once and records no pin; neither
+        `git_unrecorded` nor `git_pins_full`.
+    - **`git_pins`**: a `program_unrecorded` or `program_changed`
+      approval for a git entry with pins, with `git` or without it,
+      carries the flag `git_pins` and the list `git_pins: [{op, url,
+      branch}]`, the pins that apply again once it is approved, unless
+      every run asks (`each: true`, an `ask` rule). An app that cannot
+      show the list offers Deny only (an unknown flag), so pins never
+      come back unseen. If the list changed while the approval waited,
+      the run is referred again with the new list.
+    - **Approvals judged again.** At approval the vault records a pin
+      only if the entry still has the same `program`, and the run's own
+      `sha256` is now the entry's (recorded by this approval or another
+      one meanwhile); with 16 pins, or `each: true` or an `ask` rule, by
+      then, the approval stands, the transfer runs once and nothing is
+      recorded. If the entry's `user` is no longer the one the approval
+      showed, or the run's other settings changed, the run is referred
+      again, as any run whose settings changed (0.85.3). A pin equal to
+      one already there is not added twice. A recorded pin raises the
+      settings' `version`, announced and audited as
+      `leash.item.changed`. Deny records nothing.
+    - **The answer** to a run with `git` carries, besides the value,
+      `git: {op, url, branch, user}` as the vault judged it; the
+      connector starts nothing when it is missing or its `op`, `url` or
+      `branch` differ from the request's. A retransmission's cached copy
+      of the answer (§8.2) carries neither the value nor `git`.
+    - **What it rests on, said plainly.** The vault compares `op`, `url`
+      and `branch` with what the member approved, and that is all it can
+      see. The secret is sent to the URL's host, from then on without
+      asking; no `proxy.hosts` rule applies to it. That a push sends
+      only the agent's bundle, to that URL and branch, without force,
+      and that the secret goes nowhere else, rests on the connector
+      (AGENT-PLAN §4.9) and its service account, as every run's secret
+      does (AGENT-SEPARATE-ACCOUNT §2). An approved push lets the agent
+      add **any commits** to an approved branch, or create one that a
+      pattern allows: those commits can change or delete any file in the
+      branch's latest version, and the server may build or publish
+      them; the branch's history is kept, since a push that isn't a
+      fast-forward is refused. A new branch may start from any commit of
+      that repository whose id the agent knows, so with a push pin and
+      a fetch pin on the same pattern the agent can read such a commit.
+      A fetch lets the agent read the branch's whole history.
+    - **The app** shows every transfer's approval with the agent, the
+      item, fetch or push, the URL in full, the host on its own, the
+      branch and the user, in the NEW texts below. In the item's
+      settings it lists the pins, says which branches a pattern matches,
+      and offers widening a pin to a pattern there only, never in an
+      approval. Widening a pin to a pattern, and setting or changing a
+      git entry's `user`, are widenings ("Widening needs the member").
   - (0.85.3; owner decision of 2026-11-05, option a) **The variables
     a program may receive.** An entry's `env` (0–32 names, default
     empty) lists the names a run of that program may set in its `env`.
@@ -23282,7 +23483,9 @@ item's settings allow for its task:
     unlock window, as issuing a grant does
     (`credential_locked` outside it). One that only narrows does not.
     (0.91.0) More cases: changing the proxy `header` name (above) is a
-    widening. Binding an unbound item (giving `programs` entries when
+    widening. (0.101.0, draft) So are changing a transfer pin's exact
+    branch to a pattern, and setting or changing a git entry's `user`
+    ("Git transfers"). Binding an unbound item (giving `programs` entries when
     it had none) narrows, unless an entry lists `env` names (an
     unbound item allows none) or `each` is `false`. An absolute entry
     that replaces a bare one narrows only when its last path element
@@ -23339,8 +23542,10 @@ item's settings allow for its task:
   hands files in or out (owner decision a, GC #15856: a run with files
   only, no `cwd`, is referred too; letting the item's own setting decide
   such runs later needs no wire change) (AGENT-SEPARATE-ACCOUNT §6: a program in a
-  folder the agent can change runs what it finds; hardened profiles
-  that may relax this are a later change, GC #15815); an `item.proxy` always; an
+  folder the agent can change runs what it finds; (0.101.0, draft) a
+  git transfer has no `cwd` and is decided by "Git transfers", GC
+  #15815); (0.101.0, draft) an `item.run` without `git` whose matched
+  entry is a git entry ("Git transfers"); an `item.proxy` always; an
   `item.get` always, every reveal asked on its own (owner decision of
   2026-10-18; it replaces, for agents' reveals, the 2026-10-03 rule
   that `ask` means one prompt per item, not per read); and (0.100.0)
@@ -23376,7 +23581,7 @@ item's settings allow for its task:
     `approval.decide` then answers `{result: "forbidden"}`.
   - The new hold is a new approval (§6.8): the agent gets
     `approval.waiting` and no answer yet.
-- `item.run{item_id, field_id, program, sha256, argv, cwd?, how, name?, env?, inputs?, output?}`:
+- `item.run{item_id, field_id, program, sha256, argv, cwd?, how, name?, env?, inputs?, output?, git?}` ((0.101.0, draft) `git: {op, url, branch}`, "Git transfers"):
   `program` is the absolute path the connector resolved for `argv[0]`;
   (0.85.3) `sha256` is the SHA-256 of that file as the connector
   read it, 64 lowercase hex digits; the connector runs exactly the
@@ -23386,7 +23591,8 @@ item's settings allow for its task:
   `name`), `stdin` (written to standard input) or `file` (an owner-only
   temporary file whose path is in `name` and in each argument that is
   exactly `{secret_file}`); `name` matches `^[A-Z_][A-Z0-9_]{0,63}$`,
-  is required for `env` and `file` (and (0.91.0) refused with `stdin`),
+  is required for `env` and `file` ((0.101.0, draft) except for a git
+  transfer, which has none) (and (0.91.0) refused with `stdin`),
   and is none of the connector's minimal environment (the Windows names
   `SYSTEMROOT`, `WINDIR`, `SYSTEMDRIVE` and `PATHEXT` too, on every
   system), `PATH`, `TMPDIR`, `TEMP` or `TMP`, nor starts with
@@ -23609,6 +23815,38 @@ item's settings allow for its task:
   decision was, and still is, referred again.) A request referred again
   carries the new note's values (§6.8 step 4). `pending.list` carries
   the same member.
+- (0.101.0, draft) **Tests required** for git transfers: every row of
+  the URL table and every branch vector; `git` with a `cwd`, `env`,
+  `inputs`, `output`, `name`, an `argv` of two elements, an unknown
+  `op`, or a field over its limit, each `bad_request`; `git` for an
+  entry that is not a git entry, `bad_request`; a run of a git entry
+  without `git` is referred with `each: false` and a matched program
+  pin, also after a transfer was approved. A first transfer (no
+  `sha256` on the entry) carries `git_transfer`, `program_unrecorded`
+  and `git_unrecorded`, and one approval records both pins; after it
+  the same op, URL and branch go unasked (with `each: false`, a matched
+  program pin, no `ask` rule) and the answer carries `git` with the
+  entry's `user`; another op, another URL (one byte), another branch, a
+  branch outside a pattern each referred `git_unrecorded`; `each: true`
+  and an `ask` rule refer it with `git_transfer` and without
+  `git_unrecorded`, and approving records no pin; with 16 pins the
+  approval carries `git_pins_full`, the run goes through once and
+  nothing is recorded; a `leash.item.set` that adds a pin or changes its
+  `op` or `url` is `bad_request`, one that widens `agent/x` to `agent/*`
+  or changes `user` is `credential_locked` outside the unlock window,
+  one that widens `agent-1` to `agent/*` is refused; a new git version
+  is `program_changed` with `git_pins`, its runs are referred until
+  approved, and approving makes the pins apply again; changing the
+  entry's `program` drops them; an approval judged after another one
+  recorded the same `sha256` records the pin; one judged after `each`
+  became `true` runs once and records nothing; a transfer matching a
+  resting pin after a git update carries `program_changed` and
+  `git_pins` and not `git_unrecorded` or `git_pins_full`; a plain git run
+  after an update carries `git_pins`; under `each: true` neither
+  `git_pins` nor `git_pins_full`; a changed `user` or pin list while
+  an approval waits refers the run again; `git` for an item without
+  `programs` is `bad_request`; a cached copy of a transfer's answer
+  carries no `git`.
 - (0.93.0) **Tests required** for `folders`, `inputs` and `output`
   (not built yet):
   - `leash.item.set`: `folders` up to 16 accepted, 17 refused; a root,
@@ -23766,7 +24004,9 @@ item's settings allow for its task:
     The list is best-effort. Tools that can also run other commands
     through their argv (`git`, `npm`, `yarn`, `pnpm`, `uv`, `dotnet`,
     `make`, `find`, `vim`, `rsync`, `tar`, `sed`) stay ordinary
-    programs, judged by their binding (owner decision b, GC #14779); on
+    programs, judged by their binding (owner decision b, GC #14779;
+    (0.101.0, draft) except that a run of a git entry without `git` is
+    always referred, "Git transfers"); on
     Windows `npm.cmd`, `yarn.cmd` and `pnpm.cmd` are npm, yarn and pnpm
     (owner decision b, GC #14880), while `npx.cmd` is `npx`. So
     `sqlite3` and `emacs` are flagged while `vim` and `sed` are not.
@@ -23815,6 +24055,47 @@ item's settings allow for its task:
     binding, which may be older. An app that cannot show a run
     approval's `folders` when it has `member_folder` or `member_files`
     offers Deny only.
+  - (0.101.0, draft) `git_transfer`: an `item.run` with `git`; such an
+    approval also carries `git: {op, url, branch, user}`. With it, as
+    they apply ("Git transfers", above): `git_unrecorded` (approving
+    records the pin), `git_pins_full` (approving runs it once).
+    `git_pins`: a `program_unrecorded` or `program_changed` approval for
+    a git entry with pins; it also carries the list `git_pins`. The
+    app's texts (NEW, plain American English; the owner approves them);
+    `<host>` is the URL's host. A transfer's text starts with its
+    **first sentences**, then adds the lines that apply, in this order:
+    - first sentences, a push: "<agent> wants to push to the branch
+      <branch> of <url>, signing in to <host> as <user> with <item>.
+      This can create <branch> or add commits to it. Those commits can
+      change or delete any file on that branch, and the server may build
+      or publish them; the branch's history is kept.";
+    - first sentences, a fetch: "<agent> wants to download (fetch) the
+      branch <branch> from <url>, signing in to <host> as <user> with
+      <item>. The agent can then read the branch's whole history.";
+    - `program_unrecorded` or `program_changed`: the program lines
+      (AGENT-PLAN §11 "Approval screens"), where for a git entry "Git
+      commands ask each time, except the fetches and pushes you've
+      approved." replaces the sentence about later runs going without
+      asking (also on a plain run of git);
+    - `git_pins`: "Approving trusts this version of git for these saved
+      places: <list>. Your other approval settings still apply."; also
+      shown, after the program lines, when a plain run of git asks after
+      an update;
+    - `git_unrecorded`, a push: "If you approve, later pushes to
+      <branch> there won't ask, and will sign in with <item> each
+      time."; a fetch: "If you approve, later fetches of <branch> from
+      there won't ask, and will sign in with <item> each time.";
+    - `git_pins_full`: "You've already approved 16 places for
+      <program>, so this runs once and asks again next time. To keep
+      it, remove another in the item's settings.";
+    - referred because every run asks: "This agent's settings ask
+      before every run, so this approves this one only.";
+    - in the item's settings, a pin: "<Pushes to | Fetches from> <url>,
+      branch <branch>" and, for a pattern, "branches whose names start
+      with <prefix>/"; the entry: "Signs in as <user>"; under a git
+      entry, always: "Other <program> commands still ask each time:
+      their options can make <program> start other programs with this
+      secret."
 
   > Decided (0.91.1), from 0.91.0's open point on **shell and
   > interpreter detection by name only**: the owner chose to extend
@@ -24154,7 +24435,7 @@ grant set carries a `grant_seq`:
 | `leash.grant.updated` (V→D, to the agent) | — | `{grants: [<grant>], suspended, grant_seq}`: all of its grants, after every change and at suspension and resumption; (0.41.0) `grant_seq` is the set's (above) |
 | `leash.agent.resume` (app) | `{agent_id}` | `{}`; `not_found` unless the agent is suspended |
 | `leash.status.get` (agent) | `{grant_id}` | `{grant_id, status, status_sig, rotations?}`; `not_found`, `forbidden` (suspended), `owner_check_required` (the vault is held, §3.6.3) |
-| `agent.request` (agent) | `{op: "catalog"}`, `{op: "item.get", item_id, fields?}` or `{op: "item.use", item_id, field_id, action: "hmac-sha256", data}`; (0.42.0) `{op: "item.run", item_id, field_id, program, sha256 (0.85.3), argv, cwd (0.93.0: optional), how, name?, env?, inputs? (0.93.0), output? (0.93.0)}` or `{op: "item.proxy", item_id, field_id, host, seconds?}` | `{items}`, `{item_id, name, category, fields, notes?}` or `{item_id, field_id, action, result}`; (0.42.0) `{item_id, field_id, value, folders? (0.100.31)}` or `{item_id, field_id, value, header, prefix, host, expires_at}`; (0.92.0) a retransmission's cached copy of an `item.get`, `item.run` or `item.proxy` answer carries `withheld: true` and no secret value (§8.2); `way_not_allowed` (body `{ways}`), `program_not_allowed`, (0.85.3) `env_not_allowed` (body `{names}`), (0.93.0) `cwd_not_allowed` (body `{where, path}`) |
+| `agent.request` (agent) | `{op: "catalog"}`, `{op: "item.get", item_id, fields?}` or `{op: "item.use", item_id, field_id, action: "hmac-sha256", data}`; (0.42.0) `{op: "item.run", item_id, field_id, program, sha256 (0.85.3), argv, cwd (0.93.0: optional), how, name?, env?, inputs? (0.93.0), output? (0.93.0), git? (0.101.0, draft: `{op, url, branch}`)}` or `{op: "item.proxy", item_id, field_id, host, seconds?}` | `{items}`, `{item_id, name, category, fields, notes?}` or `{item_id, field_id, action, result}`; (0.42.0) `{item_id, field_id, value, folders? (0.100.31), git? (0.101.0, draft: `{op, url, branch, user}`)}` or `{item_id, field_id, value, header, prefix, host, expires_at}`; (0.92.0) a retransmission's cached copy of an `item.get`, `item.run` or `item.proxy` answer carries `withheld: true` and no secret value (§8.2); `way_not_allowed` (body `{ways}`), `program_not_allowed`, (0.85.3) `env_not_allowed` (body `{names}`), (0.93.0) `cwd_not_allowed` (body `{where, path}`) |
 | `leash.item.set` (app; widening within the unlock window) | `{agent_id, item_id, version?, ways, run?, proxy?}` (0.42.0; (0.93.0) `run` may hold `folders`); `version` required to replace existing settings (`conflict`) | `<item_ways>`; `not_found` unless a rule of the agent includes the item, with or without a use left (§10.11 "An item with no use left"); `credential_locked` for a widening outside the window; `bad_request`, (0.93.2) with `error.message` naming the member and the rule (§10.11 "Why a setting is refused") |
 | `leash.item.list` (app, desktop) | `{agent_id, item_id?}` (0.42.0) | `{items: [<item_ways>]}`: each item the agent's rules include, (0.91.0) with or without a use left, with or without settings (shown as `{agent_id, item_id, ways: ["use"]}` when it has none) |
 

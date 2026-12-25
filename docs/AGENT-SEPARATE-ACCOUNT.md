@@ -1,15 +1,24 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.20
+version: 0.1.21
 date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.46) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
-  - VAULT-MESSAGING.md (0.100.31) §10.11 "Ways to use a secret"
+  - AGENT-PLAN.md (0.1.47) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - VAULT-MESSAGING.md (0.101.0) §10.11 "Ways to use a secret", "Git transfers"
 changelog:
+  - 0.1.21: draft, 2026-12-25, with VAULT-MESSAGING 0.101.0 and AGENT-PLAN
+    0.1.47 (card GC #15815; owner's answer a of 2026-12-25, GC #34208):
+    §6 and §9: decision 8 a is narrowed. Hardened profiles and pinned
+    control files are not built; instead a git transfer (fetch or push
+    only) runs in a repository of the connector's own, which never reads
+    the member's folder (VAULT-MESSAGING §10.11 "Git transfers"). Every
+    other run of git asks each time, even with `each: false`; curl and
+    ssh ask as before. The design below is
+    kept for the record.
   - 0.1.20: 2026-12-25, erratum with AGENT-PLAN 0.1.46 (card #15814,
     vettid/vettid-agent#181): §3 (d), the service decides on the working
     folder's final path and the read-only check on the early report,
@@ -2821,6 +2830,20 @@ cannot read the member's files**. This is the main cost.
   can write too. No account boundary separates them. What can be done
   is to make the program not act on what the agent wrote, or to make a
   change to it visible on the phone:
+  > (0.1.21, owner's answer a of 2026-12-25, GC #34208) **Replaced.** The
+  > profiles and pinned control files below are not built. A prototype
+  > on git 2.56.0.windows.4 showed that git reads too much of a
+  > repository to be held to a list: a nested repository's settings, a
+  > broken `.git/HEAD`, a late `commondir` and a push refspec in the
+  > settings each steered a run with the approved settings unchanged.
+  > What is built instead is narrower: a git **transfer**, fetch or push
+  > only, run in a repository of the connector's own that never reads
+  > the member's folder, its objects passed in and out as a bundle
+  > (VAULT-MESSAGING §10.11 "Git transfers", AGENT-PLAN §4.9). Every
+  > other run of git now asks each time, even with `each: false` (its
+  > options alone can start any command); curl, ssh and every other
+  > program in a member folder ask each time, as before. The text below is kept for the
+  > record of the decision.
   - **Hardened profiles for common programs.** For a program the
     connector knows, a profile fixes how it may be run in a shared
     folder. The profile limits what the agent may ask for, overrides what
@@ -3055,7 +3078,9 @@ The owner answered "rec" to questions 1–8 (thread
   elevated sweep; §2);
 - **7 a:** `pair`, `forget` and `share` need an administrator;
 - **8 a:** hardened profiles plus pinned control files, as a general
-  mechanism for non-coding agents too;
+  mechanism for non-coding agents too; (0.1.21) narrowed by the owner's
+  answer a of 2026-12-25 (GC #34208) to git transfers, fetch and push
+  only (§6, the note under "Narrowing the steering");
 - **9 a:** handing files in and out, with the hardened copy-back of §6.
 
 The questions as they were asked follow, for the record.
