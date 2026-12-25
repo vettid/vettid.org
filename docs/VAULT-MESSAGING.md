@@ -38,21 +38,33 @@ changelog:
     hostile connection could make every write fail, and a state too
     large for the unlock's own write did not open. Now:
     - the whole state, as stored, may hold at most 56 MiB, measured at
-      each write and estimated from above between writes;
-    - past it, a connection's message is dropped without a mark, and a
-      device's or agent's request is refused with `limit` unless its type
-      is on the list of what goes through (reads, deletes, the security
-      steps);
-    - one connection may hold at most a quarter of it;
-    - the member is warned at 80% and told when it is full;
-    - a whole conversation can be deleted in one request;
-    - a removed connection's dedupe marks and kept answers go with it;
-    - expired entries are removed at the unlock;
-    - a refused write backs off and alarms the host.
-    The numbers (56 MiB, a quarter, 80%) and the three texts are
-    proposed, for the owner. **For vaults and apps** (the feed kinds, the
-    conversation delete, `limit` `storage`). Sections: §7.5 (new), §10.4
-    (`message.delete`), §10.9 (the feed kinds, `drop.full`).
+      each write and counted from above where things are made between
+      writes; nothing is dropped or refused on that estimate alone, and
+      kept answers are evicted first;
+    - past it, a connection's message is dropped without a mark (calls,
+      receipts and identity rotations within a reserve), and a device's or
+      agent's request is refused with `limit` unless its type is on the
+      list of what goes through; pure reads are volatile; a refusal before
+      the handler leaves no mark;
+    - one connection, or one agent, may hold at most a quarter of it, a
+      connection's undelivered outbox included; at most 16 apps and
+      desktops;
+    - the member is warned at 80% (again below 70%) and told when the
+      vault or a conversation is full; the sender's vault is told that
+      the connection can't receive (`connection.receiving`) and keeps the
+      periods;
+    - a whole conversation can be deleted in one request; a removed
+      peer's dedupe marks and kept answers go with it;
+    - at the unlock, expired entries, then kept answers, then as a last
+      resort the oldest dedupe marks go;
+    - a refused write backs off on its own deadline while collecting goes
+      on, a lock goes at once, and the host is alarmed
+      (`alarm.state_unsaved`, §11.5, §13.7).
+    The numbers (56 MiB, a quarter, 80% and 70%, the reserves, 16
+    devices) and the texts are proposed, for the owner. **For vaults,
+    apps and the parent.** Sections: §7.5 (new), §10.1 (`storage`,
+    `devices`), §10.4 (`message.delete`), §10.9 (the feed kinds,
+    `drop.full`), §11.5, §13.7.
   - 0.101.0: draft, 2026-12-25, with AGENT-PLAN 0.1.47 and
     AGENT-SEPARATE-ACCOUNT 0.1.21 (card GC #15815; owner's answer a of
     2026-12-25, GC #34208, narrowing decision Q8 a). §10.11 "Git
@@ -15340,8 +15352,9 @@ escapes, the capped parts alone hold several hundred MiB.
 
 **One limit.** The whole state, as stored (the bytes the vault's JSON
 encoder writes, escapes included), may hold at most `state_limit`,
-56 MiB (proposed).
+56 MiB (proposed). The 8 MiB below the object's limit are its headroom.
 
+**How it is counted.**
 - **Measured exactly at each write.** Between two writes, what is taken
   in is counted where it is made, from above:
   - an input, from its sealed envelope's size: six bytes a byte for its
@@ -15352,82 +15365,137 @@ encoder writes, escapes included), may hold at most `state_limit`,
   - an answer kept for copies, when it is kept. One that does not fit is
     not kept, and is not stored in the outbox either: it is sent once,
     from memory.
-  Every relay message is counted where it comes in; past the limit it
-  leaves no `msg_id` mark (§8.2 layer 1; the inner `id`'s mark still
-  holds for a message the vault handles, and an ephemeral one is then
-  stopped from running twice by its `exp` alone).
-- **A connection's message**, durable or ephemeral (except call
-  signalling, which stores nothing past its capped history), is checked
-  before it is taken in. Past the
-  limit, or past the connection's quarter (below), it is acked and
-  dropped without a dedupe mark, and audited `drop.full` with its inner
-  `id`. A `connection.removed` passes (once: its connection goes with
-  it). A peer's other upkeep (§7.3: relay token messages, an address
-  change, a profile, an identity rotation) is dropped like a message:
-  each leaves dedupe marks, so letting them pass would break the bound.
-- **A device's or an agent's request** is checked before it is
-  recorded. Past the limit it is answered `limit` (`{limit: "storage",
-  max}`) at once, the answer not kept and the request not recorded, so a
-  retry after the member has made room runs (an app retries such a
-  request under the same inner `id`, so that a copy still on its way
-  cannot run it a second time); unless its type is on the
-  list of what still goes through: reads; every kind of delete and
-  removal, and what only ends, declines or decides what a peer asked;
-  the steps that keep the vault safe (a lock, the owner check, recovery,
-  a changed PIN or password, revoking an agent or a device, key changes,
-  a replaced push registration); and settings, so that the member can
-  turn off what fills the state. Those are counted too, and past the
-  limit their answers are not kept for copies. Every other type is
-  refused (`vote.cast` among them: the owner's call). The vault's code
-  holds the list, and a test keeps every request type on it, passing or
-  refused.
+- **Never dropped or refused on the estimate alone.** When the measured
+  state has room and only what was taken in since the last write says
+  no, the message is not acked: the relay delivers it again after this
+  batch's write has measured the state.
+- **Kept answers go first.** Before a message is dropped or a request
+  refused for the whole limit, the answers kept for copies (§8.2) are
+  evicted, oldest first, and the limit checked again. A later copy is
+  still deduplicated, without its answer, as past 24 hours.
+- **Every relay message is counted where it comes in.** Past the limit
+  it leaves no `msg_id` mark (§8.2 layer 1). The inner `id`'s mark still
+  holds for a message the vault handles; an ephemeral one is then
+  stopped from running twice by its `exp` alone.
+
+**A connection's message**, durable or ephemeral (except ephemeral call
+signalling, which stores nothing past its capped history), is checked
+before it is taken in.
+- **Past the limit, or past the connection's quarter** (below), it is
+  acked and dropped without a dedupe mark, and audited `drop.full` with
+  its inner `id`. A drop that makes a new notice (the sender's, or a
+  feed item) is acked only after the write that holds the notice.
+- **`connection.removed` passes** (once: its connection goes with it).
+- **Calls, receipts and identity rotations** (durable `call.*`,
+  `message.receipt`, `identity.rotate`) pass the quarter and the limit
+  within a reserve: 256 KiB past its quarter for one connection, and
+  4 MiB past the limit for all of them together (proposed), inside the
+  headroom. Past it they are dropped too.
+- **A peer's other upkeep** (§7.3: relay token messages, an address
+  change, a profile) is dropped like a message: each leaves dedupe
+  marks, so letting it pass would break the bound.
+
+**One connection** may hold at most a quarter of `state_limit` of its
+own part: its conversation, its dedupe marks, the answers kept for it,
+its record, and the outbox entries to it not yet delivered.
+- Past its quarter, no receipts are queued to it.
+- The member's `message.send` to it is refused `limit`
+  (`{limit: "storage", max}`) before anything is queued. A refused send
+  with an attachment deletes its blob, as every refusal does
+  (§10.5.1); a retry uploads it again.
+
+**A device's or an agent's request.**
+- **A pure read** (a list, a get, a status that changes nothing; not
+  `item.get`, `item.reveal`, `credential.get`, `credential.utk.get` or
+  `audit.export`) is always volatile (§8.2): no mark and no kept answer,
+  at any fill. A copy runs it again, which changes nothing.
+- **A refusal before its handler** (an unknown type, one this sender may
+  not send, a missing session) leaves no mark and no kept answer: a copy
+  is refused again.
+- **Checked against the limit last**, after its session and
+  right-to-send checks. Past the limit it is answered `limit`
+  (`{limit: "storage", max}`) at once, the answer not kept and the
+  request not recorded, so a retry after the member has made room runs.
+  An app retries such a request under the same inner `id`, so that a
+  copy still on its way cannot run it a second time.
+- **What still goes through past the limit:**
+  - reads;
+  - every kind of delete and removal, and what only ends, declines or
+    decides what a peer asked;
+  - the steps that keep the vault safe: a lock, the owner check,
+    recovery, a changed PIN or password, revoking an agent or a device,
+    key changes, a replaced push registration;
+  - settings, so that the member can turn off what fills the state;
+  - a device's `call.update`.
+
+  Those are counted too, and past the limit their answers are not kept
+  for copies. Every other type is refused (`vote.cast` among them: the
+  owner's call). The vault's code holds the list, and a test keeps every
+  request type on it, passing or refused.
 - **A request held for an approval** counts when it is held, and is
-  checked again when it runs: past the limit, an approved request not on
-  the list is answered `limit` instead of running.
-- **One connection** may hold at most a quarter of `state_limit` of its
-  own part: its conversation, its dedupe marks, the answers kept for it
-  and its record.
-- **What grows with no input, or only by a capped path,** is small: the
-  unlock's own records, timers, strangers' pending requests and
-  handshakes (at most 256 each way), and a peer's upkeep that the vault
-  handles before it is checked (a relay token or identity rotation on the
-  "earlier, after its cut-off" path, a rekey's `hs.init`). The 8 MiB
-  below the object's limit hold it, with the estimate's error. Every
-  stored outbox entry is counted when it is queued, so the limit is
-  passed by at most what one admitted input sends: an input that sends to
-  every connection (a profile, a presence, a vote) sends about 1 to 6 KB
-  to each, so this holds for up to about 1,300 connections, since the
-  vault has no cap on them (card GC #34239 looks at it again).
+  checked again when it runs, on the measured size: past the limit, an
+  approved request not on the list is answered `limit` instead of
+  running.
+- **An agent** has a part of its own, bounded as a connection's is by a
+  quarter of `state_limit`: its marks, kept answers and record. Past its
+  quarter, or past the limit, only its pure reads go through.
+- **At most 16 apps and desktops** (proposed). Each gets a copy of every
+  message (sealed, in base64: about 330 KB for one of the largest), so
+  that one admitted message's copies stay within the headroom. A
+  pairing for a 17th is refused `limit` (`{limit: "devices", max}`) at
+  `device.pair.create`. Agents are not counted; they get no copies.
+
+**What grows past the limit by itself** is bounded and held by the
+headroom:
+- the unlock's own records;
+- timers;
+- strangers' pending requests and handshakes (at most 256 each way);
+- a rekey's `hs.init` marks (one rekey at a time per peer);
+- a peer's upkeep that the vault handles before it is checked (a relay
+  token or identity rotation on the "earlier, after its cut-off" path);
+- the notices of the limit itself: feed items and audit rows (capped)
+  and the flags of §7.5 (a few bytes each);
+- what one admitted input sends. Every outbox entry is counted when it
+  is queued, so the limit is passed by at most one input's copies: to
+  16 devices, about 5 MB for the largest message; to every connection,
+  about 1 to 6 KB each for a profile, a presence or a vote, so this
+  holds for up to about 1,300 connections (the vault has no cap on them;
+  card GC #34239 looks at it again).
 
 **The member is told** (feed items, the texts proposed):
 - **At 80%** of `state_limit`: `storage.warning` (`ref` = `vault`), "Your
   vault is almost full. Delete old conversations to make room." Once
-  each time it passes 80%: again after it has fallen below and risen
-  past it.
+  each time it passes 80%: again only after it has fallen below 70%.
 - **When it is full**, at most once a day: `storage.full` (`ref` =
   `vault`), "Your vault is full. New messages can't be received until
   you delete old conversations."
 - **At 80% of one connection's quarter**: `storage.conversation_warning`
   (`ref` = its `connection_id`), "<Name>'s conversation is almost at its
   limit. Delete it or some of its messages to make room." Once each time
-  it passes 80%, as for the vault.
+  it passes 80%, again after it has fallen below 70%.
 - **When one connection has reached its quarter**, at most once a day
   for that connection: `storage.conversation_full` (`ref` = its
   `connection_id`), "<Name>'s conversation has reached its limit. New
   messages from <Name> can't be received until you delete it or some of
-  its messages."
+  its messages. If that isn't enough, remove <Name>, or wait a few
+  days." (A deleted conversation's dedupe marks stay 16 days and count
+  in the quarter, so that a copy of a deleted message does not come
+  back.)
 
 **The sender is told.** A vault that drops a connection's message past
 the limit, or past the connection's quarter, tells that connection's
 vault with `connection.receiving` (new, upkeep, `{receiving: false,
-since}`). `since` is the first dropped message's own `ts`. It sends this
-at once if that vault was last told it could receive (or nothing), and
-again a day later while it still drops that connection's messages (one
-that was lost: expired at the relay, or a restart before the write). It
-sends `{receiving: true}` once it has real room again (below 80% of the
-limit and of that connection's quarter), at most once a day for that
-connection. The receiving vault keeps, for each connection, when it last
-said either, and the episode's `since`.
+since}`).
+- `since` is the first dropped message's own `ts`.
+- It sends this at once if that vault was last told it could receive (or
+  nothing), and again a day later while it still drops that connection's
+  messages (one that was lost: expired at the relay, or a restart before
+  the write).
+- It sends `{receiving: true}` once it has real room again (below 80% of
+  the limit and of that connection's quarter), at most once a day for
+  that connection.
+- The receiving vault keeps, for each connection, when it last said
+  either, and the episode's `since`.
 
 The sender's vault lets `connection.receiving` in even at its own limit
 (it only sets a flag). It marks the connection, in `connection.list`:
@@ -15451,31 +15519,42 @@ owes such messages to their sender.
   a deleted message does not come back. It also takes the
   `connection_id` of a connection already removed. Not for an agent,
   which gets `bad_request`.
-- `connection.remove` also deletes the connection's dedupe marks and
-  kept answers: a removed connection's later copies are refused anyway,
-  and a new connection has a new `connection_id`. Its conversation
-  stays.
+- Removing a connection, a device or an agent also deletes its dedupe
+  marks and kept answers. A removed peer's later copies are refused
+  anyway, and a new connection has a new `connection_id`. A removed
+  connection's conversation stays.
 
 **At the unlock**, the vault first removes what has expired (dedupe
 marks past their 16 days, answers past their 24 hours, ended outbox
-entries). If the state is still past `state_limit`, it also drops the
-kept answers; a later copy is still deduplicated, without its answer
-(as past 24 hours).
+entries). If the state is still past `state_limit`, it drops the kept
+answers. If it is still past it then, as a last resort, it drops dedupe
+marks, oldest first, until it is 256 KiB below the limit, so that the
+unlock's own write fits; this is audited `state_marks_dropped`.
 
-**A write refused all the same** (by the parent, for any reason): the
-vault waits 1 s, then twice as long each time, up to 10 minutes, instead
-of every second, and reports an alarm to the host
-(`alarm.state_unsaved`) at once.
+**A write refused all the same** (by the parent, for any reason):
+- **The host is told at once:** the vault reports `alarm.state_unsaved`
+  at the first refused write since its last stored one (§11.5,
+  VAULT-HOST-PROTOCOL 0.1.17). The parent logs and counts it.
+- **The write backs off:** the next batch tries once more, then the
+  write waits 1 s, twice as long each time, up to 10 minutes, with
+  jitter. A batch within the wait is not written, and its messages are
+  not acked (they come again). A write that succeeds ends the wait.
+- **Collecting goes on** at most 15 s apart, so that a lock or a
+  deletion from a device gets in. A lock goes at once, write or not.
 
 **Residuals.**
 - Past the limit, the sender is told that the connection cannot receive,
   not which messages were lost; its app shows them as not confirmed.
   Past the eighth ended period, an older one is forgotten.
-- Past the limit, a peer's upkeep other than `connection.removed` is
-  lost. A lost address change leaves the connection unreachable from
-  this vault until a later one gets through, after the member has made
-  room; a lost relay token message is covered by §3.4.2 RK14's other
-  ends.
+- Past the limit, a peer's upkeep other than `connection.removed`,
+  calls, receipts and identity rotations is lost. A lost address change
+  leaves the connection unreachable from this vault until a later one
+  gets through, after the member has made room. A lost relay token
+  message is covered by §3.4.2 RK14's other ends.
+- A message the estimate held back comes again after its lease (about
+  60 s), not at once.
+- A dropped `message.attachment.deliver` leaves its blob at the relay,
+  never fetched; it expires there.
 - Some parts a contact causes are not counted in its quarter, only in
   the whole limit: the seen and done ids of actions, critical requests
   and grants, its location shares, its grants. Some are capped only by
@@ -15483,15 +15562,19 @@ of every second, and reports an alarm to the host
   about 5.5 MiB a contact; ended location shares and grants, kept 30
   days, more (about 34 MB of ended location ids for one contact). So one
   contact can pass its quarter with them, and take a large part of the
-  whole limit. Counting
-  them per contact changes their stored form; it comes with card GC
-  #34239.
+  whole limit. Counting them per contact changes their stored form; it
+  comes with card GC #34239, with dedupe marks per contact.
+- The member's own devices' requests on the list of what still goes
+  through (a delete, a setting) leave a dedupe mark each, counted but
+  not refused, about 100 bytes; the headroom holds tens of thousands.
 - An answer sent from memory (past the limit, or one that did not fit)
   is not kept: a copy of its request whose answer was lost gets none,
   pairing codes and agents' values included, which before were answered
   again from the kept copy.
 - An approval that runs a request held past the limit, when the request
   is on the list of what goes through, has its answer sent from memory.
+- The unlock's last resort can let a copy of a message handled long ago
+  be handled again: its mark is gone.
 - A state stored before 0.101.2 within the unlock's own write of the
   object's limit does not open. No vault outside the test vaults exists
   yet.
@@ -16694,6 +16777,8 @@ an answer to an unknown or expired id is dropped.
     | `attachment_storage` (0.32.0, release A) | 1,073,741,824 bytes of stored attachments, content and thumbnails, sent and received | `message.send` with an attachment (§10.5.1) |
     | `attachments` (0.32.0, release A) | 4,096 stored attachments | `message.send` with an attachment |
     | `attachment_fetches` (0.32.0, release A) | 2 `content` fetches in progress per device | `message.attachment.get` |
+    | `storage` (0.101.2) | `state_limit` bytes of the vault's state, as stored (§7.5) | a request that adds, past the limit; a message to a connection at its quarter |
+    | `devices` (0.101.2) | 16 apps and desktops | `device.pair.create` (§7.5) |
 
     A count that is part of a request's shape is `bad_request`, not a
     `limit`, and has no name: more than 64 fields in an item, for every
@@ -27283,6 +27368,13 @@ Nothing secret is stored:
   is lost or late then changes nothing. The member API reports `unlocked` only while the
   row's lease is unexpired; a row that says `unlocked` without one is
   reported `locked` (MEMBER-API "Vault").
+- (0.101.2) **A refused write of the state.** The vault reports the
+  lifecycle event `alarm.state_unsaved` at the first refused write of its
+  state since its last stored one (§7.5). It carries nothing but its
+  kind, the `vault_id` and the usual release fields. The parent logs it
+  and counts it (`VaultStateUnsaved`, VAULT-RELEASES §8.7); it writes
+  nothing to the vault row and emails nobody (VAULT-HOST-PROTOCOL
+  0.1.17).
 - **Host alarms** (0.9.0). The vault reports a clone alarm (§3.5.9) as
   the lifecycle event `alarm.credential_clone`, once per alarm. It
   carries nothing but its kind, the `vault_id` and the usual release
@@ -35262,7 +35354,7 @@ their owner. Period.")
   only to its owner's devices (§9.1), each within its role (§6.8).
 - To its host it reports only the content-free lifecycle events and
   alarms of §11.5 (`enrolled`, `unlocked`, `locked`, `moved`, `deleted`,
-  `alarm.credential_clone`) and, since 0.15.0, its app's public app key
+  `alarm.credential_clone`, (0.101.2) `alarm.state_unsaved`) and, since 0.15.0, its app's public app key
   with its sequence number (on `enrolled`, `unlocked` and `locked`, and
   the event `app_key`, §11.12.2). That key exists for this vault's
   member API requests only and identifies no device; its changes tell
