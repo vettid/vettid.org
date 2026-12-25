@@ -51,8 +51,7 @@ changelog:
     that list. Step 1 now says what "open" and a "settled" collect
     mean, that `last_msg_id` errs low only by what is open, or with
     every `id` above it kept, and that these are recorded with rotation
-    off too: a vault rotates away from a mailbox it collected before
-    the record began only after a settled collect of it. The kept
+    off too. The kept
     `id`s have their own drops (78 days while a mailbox has no anchor,
     none from the anchor to the telling, then 76 days; at a removal or a
     block) and a cap, `dedupe_kept` (§7.3), with a residual. The
@@ -61,7 +60,8 @@ changelog:
     already tried stays tried when it meets `mailbox_unknown`: it keeps
     its `ts` when re-addressed, so a late copy is refused for its `ts`
     whatever P's dedupe still holds, and one that waits past 16 days is
-    told or audited instead (it was re-sealed with a fresh `ts`). The
+    told or audited instead (until now it was re-sealed with a fresh
+    `ts`). The
     cost: a message whose first answer was lost, that P never got, and
     that waits over 16 days, is told `message.delivery_unconfirmed`.
     **For vaults** (vettid-vault), before relay-key rotation is turned
@@ -8264,6 +8264,18 @@ each recipient Q).
     went through, and that Q collects after the key was pruned, is
     refused (`foreign_sender`): a silent loss of liveness, in practice
     an RK8 `hs.init`.
+  - (0.100.32) **A mailbox collected before the record began.** A
+    vault records the `id`s of §3.4.2 RK14 step 2 from this release on.
+    For a mailbox it collected before then, a telling can cover a copy
+    whose `id` it no longer knows, so such a message can run a second
+    time. This concerns only a vault whose state is older than this
+    release and that rotates within 60 days of it; the messages that
+    bring a rotate request normally set `last_msg_id` first.
+  - (0.100.32) **A collect whose answer P never got.** The relay can
+    give a message in a collect whose answer P never receives; P does
+    not know it was given. If P then processes later messages, and
+    locks within that message's lease across the stop, `last_msg_id`
+    passes it and the telling does not cover it: it is lost untold.
   - (0.100.32) **Past the dedupe cap.** A connection with more than
     `dedupe_kept` (§7.3) `id`s kept past §8.2's 16 days has the
     earliest of them dropped (§3.4.2 RK14 step 2), first those a copy
@@ -9371,20 +9383,22 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
    - (0.100.32) **A settled collect** of that mailbox is one in which
      the relay gave at least one message and returned fewer than its
      limit, and after which P has processed and flushed that batch with
-     nothing from the mailbox left open. An empty or failed collect,
-     or one answered `mailbox_unknown`, is not. At a settled collect
-     `last_msg_id` is at or past every message the relay had accepted
-     into the mailbox by then, those that expired there unseen
-     included, since each is older than one it still gave.
+     nothing from the mailbox left open, **and `last_msg_id` is the
+     highest `msg_id` P has processed there**. An empty or failed
+     collect, or one answered `mailbox_unknown`, is not. At a settled
+     collect `last_msg_id` is at or past every message the relay had
+     accepted into the mailbox by the collect's start, those that
+     expired there unseen included, since each is older than one it
+     still gave (but see the residual "Arrival order after a relay
+     restart").
    - (0.100.32) `last_msg_id` errs low only by what is open: no message
      at or below it is open. Except that P may hold it lower, for
      example when it tracks only so many ids, as long as it keeps every
      `id` it processed above it for the telling (step 2).
    - (0.100.32) **Before relay-key rotation.** P records `last_msg_id`,
      what is open, settled collects and stops with rotation on or off,
-     for its current mailbox too. It makes no rotate attempt away from
-     a mailbox it collected before this record began until it has had
-     a settled collect of it.
+     for its current mailbox too. A rotation never waits for them; see
+     the residual "A mailbox collected before the record began".
    - **When it is recorded.** P keeps the value in its state, updated
      in the flush of each batch from K: every message given to it up to
      that id has been processed and flushed. The stop, with that value,
@@ -9435,7 +9449,7 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      `id`s from that connection that can still reach it again from that
      mailbox, whether §8.2's 16 days are over or not:
      - **every inner `id` P's dedupe held for that connection (by
-       §8.2, or by this step for an earlier mailbox) when P's last
+       §8.2) when P's last
        settled collect of that mailbox (step 1) began, and every one it
        processed since.** Before the first settled one, it is every `id`
        held when the mailbox became P's, or when this record began. So a
@@ -9457,8 +9471,10 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      `msg_id`, and the class of its type (step 3 does not keep it; a
      `message.receipt`, `message.attachment.status` or
      `message.deliver`; or another); the connection's id is the
-     record's own, and an `id` held for two mailboxes is one entry. A
-     device's messages are not recorded. P drops one only:
+     record's own. An `id` held for two mailboxes counts once toward
+     the cap; the drops below are judged for each mailbox on its own,
+     and the `id` goes only when no mailbox keeps it. A device's
+     messages are not recorded. P drops one only:
      - **when a settled collect begins after its 16 days (and 5
        minutes) are over,** for one that is not above `last_msg_id`,
        while the mailbox has no recorded stop;
@@ -9473,7 +9489,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
        the 2 days left cover Q's clock and P's against the relay's. Q
        pins only entries it still keeps when it follows P away from the
        mailbox, and the follow comes after the anchor;
-     - **from that mailbox's anchor on:** for no age until the
+     - **from that mailbox's anchor on:** for no age (the two drops
+       above still apply until the stop) until the
        connection's telling for that mailbox is queued (an outbox entry
        exists for it, sent or not). Then 76 days in real time, on P's
        own clock, after the relay's `201` to that connection's latest
@@ -9727,8 +9744,15 @@ deposits re-addressed at a follow.
     it is re-addressed, so P refuses a copy for its `ts` (§8.4) once 16
     days have passed, however long it waits behind S1, a token, a
     demotion or `stale`, and whether or not P's dedupe still holds its
-    `id`. Past those 16 days it is not deposited, and is told or
-    audited as §8.3 "At deposit" says for a tried entry. Its cost: a
+    `id`. It is sealed again under the current epoch with the same
+    inner `id`, its kept `ts` and a new `seq`; nothing in the sealed
+    message names the mailbox, and a `message.attachment.deliver` whose
+    blob ended with the old mailbox is answered `missing` and uploaded
+    again (§10.5.1). A held entry already tried ends by §8.3 case 2
+    when its `ts` is 16 days old, at housekeeping, held or not
+    (`drop.undelivered_window`); one that ends at the hold's limit, or
+    with the connection, before that is told
+    `message.delivery_unconfirmed`, not `message.not_delivered`. Its cost: a
     message whose first answer was lost, that P in fact never got, and
     that waits more than 16 days, is told `message.delivery_unconfirmed`
     instead of delivered.
@@ -15606,10 +15630,12 @@ An entry Q deposits again because P's `relay.mailbox.closed` shows P
 never collected it (`msg_id` greater than `last_msg_id`), and a held
 entry re-addressed at a follow after `mailbox_unknown` that was not
 tried before it (the relay did not store that attempt), are **not
-tried**; (0.100.32) a held entry already tried stays tried and keeps
-its `ts` (§3.4.2 RK14 "Deposits sent again"). Each is sealed again under the current
-epoch with the same inner `id`, and MUST take a fresh `ts` and a new
-`seq`; it is judged by "At deposit" below as not tried. P's dedupe by
+tried**: each is sealed again under the current epoch with the same
+inner `id`, MUST take a fresh `ts` and a new `seq`, and is judged by "At
+deposit" below as not tried. (0.100.32) A held entry already tried stays
+tried: it is sealed again with the same inner `id`, keeps its `ts`, takes
+a new `seq`, and is judged there as tried (§3.4.2 RK14 "Deposits sent
+again"). P's dedupe by
 inner `id` (§8.2), kept per connection as §3.4.2 RK14 step 2
 says, drops a copy of anything P did process, an earlier attempt of a
 re-addressed entry included (within `dedupe_kept`, §7.3; see the
@@ -15872,7 +15898,9 @@ are trusted, so nothing is deposited before the first successful write
 since the load (the store still says clean until then); the unlock's own
 write comes before its first drain, so normally nothing waits for it. A
 lock right after a clean load drains (nothing goes), writes not-clean,
-drains, and writes clean after that drain. **Trade-off** (accepted by the lead, GC
+drains, and writes clean after that drain. (0.100.32) An entry stored as
+held for `mailbox_unknown` (§3.4.2 RK14) and not tried stays not tried
+after an unclean end: nothing is attempted while it is held. **Trade-off** (accepted by the lead, GC
 #7805): after an unclean end a waiting message that was in fact untried
 is not stamped again, and the member is told it "may not have been
 delivered" (below) when it is deposited more than 2 days after its
@@ -15893,7 +15921,11 @@ cannot be opened"), case 10 included, is told only
 `message.delivery_unconfirmed` whatever ends it, once per inner `id`
 (its told mark, written with the crash rule of "Told when it cannot be
 opened": twice, never not at all), and not at all once a `delivered` or
-`read` receipt for it has come. A message already told
+`read` receipt for it has come. (0.100.32) A held entry already tried
+(§3.4.2 RK14 "Deposits sent again") that ends at the hold's limit, or
+with the connection, before its `ts` is 16 days old is told
+`message.delivery_unconfirmed`, not `message.not_delivered`: an earlier
+attempt may have been stored. A message already told
 `delivery_unconfirmed` at its late deposit is not told again by any later
 end of it (removal, mailbox gone, refusal, `stale`, suspension,
 `held_unsealable`, the 16-day window): that end is only audited, since
