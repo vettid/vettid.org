@@ -15335,7 +15335,11 @@ messages, marks, kept answers and profile together.
   - an item or a `message.send` is refused with `limit`
     (`{limit: "storage"}`).
 - **Always go through:** the vault's security steps (key and relay-key
-  changes, rekeys, recovery, the owner check), locks and deletes.
+  changes, rekeys, recovery, the owner check), locks, deletes, and a
+  connection's `connection.removed` (once: its connection goes with it).
+  A peer's other upkeep (§7.3: a relay token message, an address change,
+  a profile, an identity rotation) is dropped like a message: each
+  leaves dedupe marks, so letting them pass would break the bound.
 
 **The sum.** The capped parts (the feed and its guides, History, the
 vault's own audit, the attachments' index, grants, location, wallets,
@@ -15344,19 +15348,26 @@ the worst escapes. 32 MiB more leaves about 6 MiB below the object's
 limit for the unlock's own write, the security steps and the rounding
 of these estimates.
 
-**The member is told:**
-- at 80% of `state_limit`, once: a feed item `storage.warning`, "Your
-  vault is almost full. Delete old conversations to make room."
-  (proposed);
-- when it is full, once a day: a feed item `storage.full`, "Your vault
-  is full. New messages can't be received until you delete old
-  conversations." (proposed).
+**The member is told** (feed items, the texts proposed):
+- **At 80%** of `state_limit`: `storage.warning` (`ref` = `vault`), "Your
+  vault is almost full. Delete old conversations to make room." Once
+  each time it passes 80%: again after it has fallen below and risen
+  past it.
+- **When it is full**, at most once a day: `storage.full` (`ref` =
+  `vault`), "Your vault is full. New messages can't be received until
+  you delete old conversations."
+- **When one connection has reached its quarter**, at most once a day
+  for that connection: `storage.conversation_full` (`ref` = its
+  `connection_id`), "<Name>'s conversation has reached its limit. New
+  messages from <Name> can't be received until you delete it or some of
+  its messages."
 
 **Deleting.**
 - `message.delete` with `{connection_id}` and no `message_id` deletes a
   whole conversation in one request (new), its stored attachments too
   (§10.5.1). It keeps the conversation's dedupe marks, so that a copy of
-  a deleted message does not come back.
+  a deleted message does not come back. It also takes the
+  `connection_id` of a connection already removed.
 - `connection.remove` also deletes the connection's dedupe marks and
   kept answers: a removed connection's later copies are refused anyway,
   and a new connection has a new `connection_id`. Its conversation
@@ -15377,6 +15388,11 @@ of every second, and reports an alarm to the host
 - Past the limit, the sender of a dropped message is not told; it sees
   the message as sent. Card GC #34239 replaces this stopgap and tells
   the sender.
+- Past the limit, a peer's upkeep other than `connection.removed` is
+  lost. A lost address change leaves the connection unreachable from
+  this vault until a later one gets through, after the member has made
+  room; a lost relay token message is covered by §3.4.2 RK14's other
+  ends.
 - A state stored before 0.100.34 within the unlock's own write of the
   object's limit does not open. No vault outside the test vaults exists
   yet.
@@ -18344,7 +18360,7 @@ which are not asks). Five kinds arrived only as events and were lost;
 | `message.list` | `{connection_id, limit?}` (1–500, default 100); (0.32.0) also `before?` (§10.5.2) | `{messages: [<message.new body>, ...]}`, oldest first; (0.32.0) at most 131,072 bytes, with `next_before?` (§10.5.2); attachments without `thumb`; volatile (§8.2) |
 | `message.get` | `{connection_id, message_id}` | `<message.new body>`; (0.32.0) an attachment without `thumb`; volatile (§8.2) |
 | `message.read` | `{connection_id, message_id}` | `{}`; the vault sends a read receipt |
-| `message.delete` | `{connection_id, message_id?}` | `{}`; local only; (0.32.0, release A) erases the message's stored attachment (§10.5.1 "Deletion"); (0.100.34) without `message_id`, the whole conversation with that connection, its dedupe marks kept (§7.5) |
+| `message.delete` | `{connection_id, message_id?}` | `{}`; local only; (0.32.0, release A) erases the message's stored attachment (§10.5.1 "Deletion"); (0.100.34) without `message_id`, the whole conversation with that connection, also one already removed, its dedupe marks kept (§7.5) |
 | `message.attachment.get` (app; 0.32.0, release A) | `{connection_id, message_id, part?: "content" \| "thumb"}` (default `content`) | `content`: `{blob: {id, key, sha256, size, mime, name?}, expires_at}`, a blob the vault uploaded to the requesting device's mailbox; `thumb`: `{thumb}` inline. §10.5.1 "Fetching". Volatile (§8.2) |
 | `message.attachment.discard` (app; 0.32.0, release A) | `{blob_id}` | `{}`: the vault deletes a blob its device uploaded and will not send, unless an attachment names it (§10.5.1 "Sending") |
 | `message.attachment.deliver` (V↔V; 0.32.0, release A) | — | `{message_id (ULID), text?, sent_at, attachment: <peer view>}`: a message with an attachment, and a fresh upload of the same attachment after `missing`; idempotent by `message_id` and blob `id` (§10.5.1) |
@@ -20767,9 +20783,11 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `device.pair.pending` (`ref` = `pending_id`, 0.83.0),
   (0.97.1) `relay.waiting` (§3.4.1 "The gate": made only when the
   member has a desktop; seen by every device that reads the feed),
-  (0.100.34) `storage.warning` (`ref` = `vault`, once, at 80% of
-  `state_limit`) and `storage.full` (`ref` = `vault`, at most once a
-  day, when a message is dropped past it) (§7.5),
+  (0.100.34) `storage.warning` (`ref` = `vault`, each time the state
+  passes 80% of `state_limit`), `storage.full` (`ref` = `vault`, at most
+  once a day, when a message is dropped past the limit) and
+  `storage.conversation_full` (`ref` = `connection_id`, at most once a
+  day for that connection, at its quarter) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
   (`device_id`, priority `high`: a device whose `features` lack
   `hs_confirm`, §6.3.1 "An app from before release 29"),
