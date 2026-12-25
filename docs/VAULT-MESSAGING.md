@@ -35,10 +35,12 @@ changelog:
     hardened programs in member folders. A `programs` entry may name a
     profile (`git`, `ssh`, `curl`); a run that ran it carries `profile`
     and `control` (the hashes of the files that steer the program in its
-    folder); the vault records them per `cwd` on the member's approval
-    (`control_unrecorded`, `control_changed`) and stops referring a run in
-    a member folder whose control files match, for an entry that is
-    otherwise unasked. What it rests on, said plainly; NEW texts for the
+    folder, each accepted setting by name, the hosts and ssh host keys);
+    the vault records them per `cwd` and folder entry on the member's
+    approval (`control_unrecorded`, `control_changed`) and stops
+    referring a run in a member folder whose control files match, for an
+    entry that is otherwise unasked; deleting or overwriting on a server
+    still asks (draft, option b). What it rests on, said plainly; NEW texts for the
     apps. **For vaults, connectors and apps** (vettid-vault, vettid-agent,
     vettid-android, vettid-ios). Follows 0.100.32 (vettid.org#828) when
     both merge; the number is the owner's at merge.
@@ -22955,20 +22957,44 @@ item's settings allow for its task:
       the signal that a vault is 0.101.0 or later.
     - **The pins of the control files.** An entry with `profile` may
       also hold `control` (0–16), recorded by the vault, never by an
-      app, as `sha256` and `path` are: `[{cwd, version, files: [{name,
-      sha256}], hosts}]`, at most one per `cwd`. `cwd` is the run's
-      `cwd` exactly; `version` is the connector's profile version
-      (`git/1`); each `files` entry is a control file's name relative
-      to `cwd` (`/`-separated, as AGENT-PLAN §4.9 names them, at most
-      16 entries, 0 for a profile that reads no file of the folder) and
-      the SHA-256 of what the profile defines for it, 64 lowercase hex
-      digits; `hosts` (0–8, names as `proxy.hosts` takes them) are the
-      hosts the control files send the run to (git's remotes), for the
-      app to show. A `leash.item.set` may keep `control` as recorded or
-      leave it out, which narrows; anything else is `bad_request`.
-      Recording a seventeenth `cwd` drops the oldest recorded one.
+      app, as `sha256` and `path` are: `[{cwd, folder, version, files:
+      [{name, sha256, keys?}], hosts, host_keys}]`, at most one per
+      `cwd`.
+      - `cwd` is the run's `cwd` exactly, compared as a string with
+        case: the connector sends the final path of the folder it holds
+        (AGENT-PLAN §4.9), so one folder always gives one string; a run
+        whose `cwd` differs only in case from a pin's is
+        `control_unrecorded`, which asks again and never skips a check.
+      - `folder` is the matched `folders` entry, `{path, write}`, as the
+        approval that recorded the pin showed it. A pin applies only
+        while the entry's `folders` has an entry equal to it; a change of
+        that entry's `write`, or its removal, drops every pin whose
+        `folder.path` it is, in the same `leash.item.set`, so an entry
+        removed and added back starts with no pin.
+      - `version` is the connector's profile version (`git/1`).
+      - Each `files` entry is a control file's name relative to `cwd`
+        (`/`-separated, as AGENT-PLAN §4.9 names them, at most 16 entries,
+        0 for a profile that reads no file of the folder), the SHA-256 of
+        what the profile defines for it (64 lowercase hex digits), and
+        for a settings file `keys` (0–64): `[{key, sha256}]`, each
+        setting the profile accepted by its name (`remote.origin.url`)
+        and the SHA-256 of its value, so a change can be shown by name.
+      - `hosts` (0–8, names as `proxy.hosts` takes them) are the hosts
+        the control files or the run's arguments send the run to (git's
+        remotes, ssh's destination, curl's URL). A run that would reach
+        more than 8 hosts runs no profile (AGENT-PLAN §4.9), so a pin
+        never shows fewer hosts than its runs can reach.
+      - `host_keys` (0–8) are `[{host, fingerprint}]`: for an ssh
+        connection, the host key the run was allowed to accept, as
+        `SHA256:` and 43 base64 characters, as OpenSSH shows it.
+
+      A `leash.item.set` may keep `control` as recorded or leave it out,
+      which narrows; anything else is `bad_request`. Recording a
+      seventeenth `cwd` drops the oldest recorded one, in the same change,
+      announced and audited as `leash.item.changed` with the settings'
+      `version` up.
     - **The run.** `item.run` may carry `profile: {name, version}` and
-      `control: {files, hosts}`, both or neither. The connector sends
+      `control: {files, hosts, host_keys}`, both or neither. The connector sends
       them only when it ran the program's profile in full, as AGENT-PLAN
       §4.9 says: the program's version is one the profile was checked
       against, every argument is on the profile's allowlist, the
@@ -22983,24 +23009,47 @@ item's settings allow for its task:
       when all of these hold: the matched entry has `profile` equal to
       the run's `profile.name`; the entry has a `control` pin for the
       run's `cwd` with the run's `profile.version`, the same `files`
-      (the same names and hashes, in any order) and the same `hosts`;
-      and the program matches its pin. Every other rule still refers
-      it: `each: true`, an `ask` rule of the agent, an unbound or
-      unpinned program, a shell or an interpreter, inputs or an output.
-      A run that carries `profile` for an entry without one is decided
-      as if it carried neither.
+      (the same names, hashes and keys, in any order), the same `hosts`
+      and the same `host_keys`; the pin's `folder` equals the `folders`
+      entry the run's `cwd` matches now; and the program matches its pin.
+      Every other rule still refers it: `each: true`, an `ask` rule of
+      the agent, an unbound or unpinned program, a shell or an
+      interpreter, inputs or an output. A run that carries `profile` for
+      an entry without one is decided as if it carried neither. The
+      answer to such a run carries `folders` with the matched entry,
+      `{path, write}`, as it is now (the run had no approval to take it
+      from).
+    - **What still asks every time** (draft, the lead's recommendation,
+      option b; the owner decides at merge). The connector sends no
+      `profile` for a run that deletes or overwrites on a server or runs
+      a command there: a git push that may delete or overwrite on the
+      server (`--delete`, a forcing option, `--tags`, `--mirror`,
+      `--prune`, a refspec with `+` or an empty source; AGENT-PLAN §4.9
+      lists them), and an ssh run with a remote command, which is every
+      standalone `ssh` run (AGENT-PLAN §4.9). Such a run is
+      referred `member_folder` every time. Reading, commits, branches,
+      tags, merges and fast-forward pushes go unasked. With option a,
+      the connector would send `profile` for them too and the texts
+      below would say so.
     - **Recording the pins.** A run with `profile`, for an entry with the
       same `profile`, that has no `control` pin for its `cwd` is referred
       with `control_unrecorded`; one whose pin differs (another version,
       file, hash or host) with `control_changed`, and the approval also
       carries `previous_control` (the recorded pin) and `changed` (the
-      names that differ, `version` when the version does, `hosts` when
-      the hosts do). Approving it records the run's `profile.version`,
-      `files` and `hosts` for that `cwd`, as approving
-      `program_unrecorded` records the program's pin (the same rules:
-      "Pins, as built", judged again at approval, a changed pin referred
-      again). The settings' `version` goes up and the change is
-      announced and audited as `leash.item.changed`.
+      names that differ: a file's name, or `<file>:<key>` for each
+      setting added, removed or changed in it, `version` when the
+      version does, `hosts` and `host_keys` when they do). Approving it
+      records the run's `profile.version`, `files`, `hosts` and
+      `host_keys`, with the matched `folders` entry as `folder`, for that
+      `cwd`, as approving `program_unrecorded` records the program's pin
+      (the same rules: "Pins, as built"). The held note keeps the run's
+      `profile` and `control` and the pin it was judged against (none,
+      or `previous_control`). At approval the vault compares that with
+      the pin recorded now: if another approval recorded a different pin
+      for that `cwd` in between, or the matched `folders` entry changed,
+      the run is referred again with the flag that applies now, and
+      nothing is recorded. The settings' `version` goes up and the change
+      is announced and audited as `leash.item.changed`.
     - **What it rests on, said plainly.** The vault decides that a run
       goes unasked, from what the member chose and approved; the
       connector says which profile it ran and what it hashed, and the
@@ -23009,14 +23058,21 @@ item's settings allow for its task:
       it protects against the agent, which runs as the member and can
       write the shared folder, not against a connector or a machine an
       attacker controls, which already holds every value it is sent. It
-      does not cover what the program reads as data (the commits a push
-      sends) or a member who approves a changed control file without
-      reading it. A profile changes nothing outside a member folder.
+      does not cover what the program sends as data (the commits a push
+      sends, the body curl posts), the agent's choice among allowed
+      arguments (which branch to push, which path to call on a listed
+      host), or a member who approves a change without reading it. A
+      first approval shows each accepted setting by name and every host
+      and host key; since the profile accepts only settings it knows to
+      be harmless (AGENT-PLAN §4.9), what the member is asked to judge is
+      where the run connects, not whether a setting runs a program. A
+      profile changes nothing outside a member folder.
     - **The app** shows `profile` on the entry as "Hardened" (NEW text
       below) and offers it only for the names above; it shows a
       `control_unrecorded` or `control_changed` approval with the folder,
-      the files and the hosts, and for `control_changed` the names in
-      `changed`. An app that cannot show them offers Deny only.
+      the files with their settings' names, the hosts and the host keys,
+      and for `control_changed` the names in `changed`. An app that
+      cannot show them offers Deny only.
   - (0.85.3; owner decision of 2026-11-05, option a) **The variables
     a program may receive.** An entry's `env` (0–32 names, default
     empty) lists the names a run of that program may set in its `env`.
@@ -23434,7 +23490,16 @@ item's settings allow for its task:
   `profile`, or with one the entry lacks, is referred `member_folder` as
   before; `inputs` or `output`, `each: true`, an `ask` rule, a shell or an
   unpinned program still refer it; a seventeenth `cwd` drops the oldest
-  pin; an approval judged again after the pin changed is referred again.
+  pin (audited, `version` up); an approval judged again after the pin
+  changed is referred again; a pin recorded under a read-only `folders`
+  entry stops applying when `write` is turned on, and so does one whose
+  entry was removed and added back (the run is `control_unrecorded`); a
+  run whose `cwd` differs from a pin's only in case is
+  `control_unrecorded`; an approval referred again when another approval
+  recorded a different pin for its `cwd` first; a changed setting's
+  value is `control_changed` with `changed` naming `<file>:<key>`; a
+  changed host key is `control_changed` with `host_keys`; an unasked
+  run's answer carries `folders`.
 - (0.93.0) **Tests required** for `folders`, `inputs` and `output`
   (not built yet):
   - `leash.item.set`: `folders` up to 16 accepted, 17 refused; a root,
@@ -23654,13 +23719,15 @@ item's settings allow for its task:
       <program> settings. If those settings change, you're asked
       again.";
     - `control_unrecorded`: "First hardened run of <program> in
-      <folder>. It reads these settings files: <files>. It can connect
-      to: <hosts>. If you approve, later runs here won't ask while these
-      files stay the same.";
+      <folder>. Its settings: <settings>. It can connect to: <hosts>
+      <host keys>. If you approve, later runs here won't ask while these
+      stay the same: reading, commits, and pushes that only add to the
+      server. Deleting or overwriting on the server is still asked each
+      time.";
     - `control_changed`: "<program>'s settings in <folder> changed since
       you approved them: <changed>. Something on your computer changed
-      them, maybe the agent. It can now connect to: <hosts>. Approve
-      only if you made this change.";
+      them, maybe the agent. It can now connect to: <hosts> <host keys>.
+      Approve only if you made this change.";
     - a `control_changed` whose `changed` is only `version`: "VettID's
       hardened settings for <program> were updated. Approve to keep
       runs in <folder> going without asking."
