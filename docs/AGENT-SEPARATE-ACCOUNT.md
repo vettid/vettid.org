@@ -8,7 +8,7 @@ component: vettid-agent (the agent connector): install, process model, keys at r
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) §11 — who counts as an administrator on Linux
   - AGENT-PLAN.md (0.1.46) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
-  - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
+  - VAULT-MESSAGING.md (0.100.31) §10.11 "Ways to use a secret"
 changelog:
   - 0.1.20: 2026-12-25, erratum with AGENT-PLAN 0.1.46 (card #15814,
     vettid/vettid-agent#181): §3 (d), the service decides on the working
@@ -1970,8 +1970,9 @@ alone. The open
   tag that does not rename (a cloud-file placeholder), is not seen, and
   the final-path compare there ignores case, so a case-sensitive parent
   can hide a junction to a sibling folder differing only in case
-  ((0.1.20) the service then compares with case, AGENT-PLAN §4.9, and
-  refuses that sibling). A
+  ((0.1.20) for a member folder the service then compares with the entry
+  and the share with case, AGENT-PLAN §4.9, and refuses such a sibling
+  in an element of either). A
   folder above `cwd` contains `cwd`, so it is not empty and cannot
   become a junction or symbolic link while the hold stands (refused on
   `cwd` itself in #89; above it, inferred).
