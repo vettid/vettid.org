@@ -15395,7 +15395,8 @@ before it is taken in.
 - **`connection.removed` passes** (once: its connection goes with it).
 - **Calls, receipts, identity rotations and `connection.receiving`**
   (durable `call.*`, `message.receipt`, `identity.rotate`, the notice of
-  "The sender is told" below) pass the quarter and the limit
+  "The sender is told" below; a notice that repeats what the connection
+  already says is acked without a mark) pass the quarter and the limit
   within a reserve: 256 KiB past its quarter for one connection, and
   2 MiB past the limit for all of them together (proposed), inside the
   headroom. Past it they are dropped too.
@@ -15447,10 +15448,11 @@ its record, and the outbox entries to it not yet delivered.
   running.
 - **An agent** has a part of its own, bounded as a connection's is by a
   quarter of `state_limit`: its marks, kept answers and record. Past its
-  quarter, or past the limit, only its pure reads, its session requests
-  (`device.session.request`, `device.session.end`) and
-  `relay.token.refresh` go through, so that it keeps a session to read
-  with.
+  quarter, or past the limit, only its pure reads go through, and its
+  session requests (`device.session.request`, `device.session.end`) and
+  `relay.token.refresh` within a reserve as a connection's calls are
+  (256 KiB past its quarter, inside the 2 MiB for all), so that it keeps
+  a session to read with.
 - **At most 16 apps and desktops** (proposed). Each gets a copy of every
   message (sealed, in base64: about 330 KB for one of the largest), so
   that one admitted message's copies stay within the headroom. A
@@ -15550,9 +15552,9 @@ unlock's own write fits; this is audited `state_marks_dropped`.
 - **The write backs off:** the next batch tries once more, then the
   write waits 1 s, twice as long each time, up to 10 minutes, with
   jitter. A batch within the wait is not written, and its messages are
-  not acked (they come again), unless it holds a deletion or another
-  write on the list of what still goes through, which may make room: its
-  write is tried at once. A write that succeeds ends the wait.
+  not acked (they come again), unless it holds a deletion, a removal or
+  a decision that may make room: its write is tried at once. A write
+  that succeeds ends the wait.
 - **Collecting goes on** at most 15 s apart (unless the relay asks for a
   longer wait), so that a lock or a deletion from a device gets in. A
   lock goes at once, write or not.
