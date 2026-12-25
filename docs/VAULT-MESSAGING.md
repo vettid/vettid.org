@@ -15581,19 +15581,34 @@ the test vaults holds any.
 **One bound past the limit.** Below the limit nothing changes. Past it,
 everything stored outside a member's own step (answers, notices to
 devices, feed items, what keep requests send, and the contacts' upkeep)
-draws on one budget a write, 212,992 bytes:
-- housekeeping starts upkeep (a rekey, re-minted tokens) for at most 8
-  contacts a run, the longest overdue first, each counted at 22 KiB; one
-  whose upkeep waits (nothing stored) gives its place to the next; the
-  rest wait for later runs. A rekey a member's own step needs is not
-  delayed;
-- what else does not fit in the budget goes from memory, deposited at
-  once and never queued (a feed item that does not fit is audited, not
-  kept); token upkeep is queued, as it is made only within the 8;
+draws on one budget a write, 212,992 bytes, set afresh after each write
+that succeeds, whatever writes (a batch, the unlock, a run between
+batches):
+- **Upkeep:** housekeeping's upkeep for a contact (a rekey, re-minted
+  tokens, a token refresh, a reconnect after its token ended) takes one
+  of at most 8 places a run, counted at 22 KiB (20,993 bytes measured);
+  a step that stores nothing (it waits) gives its place back; the rest
+  wait for later runs.
+- **Rekeys in total:** past the limit at most 8 rekeys are outstanding
+  at once (a started rekey keeps its record until the contact answers,
+  up to 16 days), the contacts heard from most recently first (they
+  answer and free their place soonest), among equals the longest
+  overdue. Rekeys the member needs do not wait for a place: the first
+  message to someone, a rekey a contact starts, a reconnect; they are
+  bounded by the member's own reserve or that contact's part.
+- **A contact who waits** keeps its current key: an epoch has no hard
+  end, so messages go on both ways under it, for as long as it waits
+  (only the key's renewal is late). When eight silent contacts hold
+  every place, the next waits until one is answered or abandoned, at
+  most 16 days a place.
+- **The rest:** what else does not fit in the budget goes from memory,
+  deposited at once and never queued (a feed item that does not fit is
+  not kept; one of high or urgent priority always is); token upkeep is
+  queued, as it is made only within the places;
 - housekeeping's notices to devices (`sync.event`, `connection.event`)
   go from memory;
 - a vault from before the cap with more than 16 apps and desktops
-  queues copies for 16; the others get theirs from memory.
+  queues copies for 16 past the limit; the others get theirs from memory.
 
 A device that misses a notice reads its lists again at its next opening,
 as the apps do. Expiries free more than they add: 128 requests expiring
