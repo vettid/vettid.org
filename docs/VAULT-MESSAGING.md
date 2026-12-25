@@ -32,24 +32,33 @@ related:
 changelog:
   - 0.100.34: erratum, 2026-12-25, a draft for the lead and the owner
     (owner-approved card GC #34225; follows 0.100.33, vettid/vettid.org#831,
-    not merged yet). New §7.5 "The state's budget": the vault's one state
+    not merged yet). New §7.5 "The state's budget". The vault's one state
     object had no bound below the parent's limit, so a busy or hostile
     connection could make every write fail, and a state too large for
-    the unlock's own write did not open. A budget of the whole state,
-    checked before anything is taken in, with a reserve for unlocking,
-    locking, deleting and security steps; a reserve per connection and a
-    shared pool, with a connection's messages, dedupe ids, kept answers,
-    keep and outbox in its share; a cap on connections; `keep_bytes`
-    lowered to 1 MiB; a message past a connection's share is refused with
-    the sender told (`message.receipt` `refused`, reason `full`); the
-    member warned at 80%; a whole conversation deleted in one request,
-    and a removed connection's dedupe entries and kept answers removed
-    with it; a trim at the unlock; and a write refused all the same backs
-    off, alarms the host and answers `unavailable` from memory. All the
-    numbers and texts are proposed, for the owner. **For vaults and
-    apps** (the `refused` receipt, `storage` in `vault.status`,
-    `storage_used`, the feed items, the conversation delete).
-    Sections: §7.5 (new).
+    the unlock's own write did not open. The new rules:
+    - a budget of the whole state, checked before anything is taken in;
+    - a headroom with a ceiling for security steps, locks and deletes;
+    - the capped parts set aside at their caps, and a set-aside for
+      strangers;
+    - a reserve per connection and a shared pool, a connection's share
+      paying for everything its peer causes, its dedupe marks included;
+    - no 16-day mark for a message dropped;
+    - a cap on connections, and `keep_bytes` lowered to 1 MiB;
+    - a message past a connection's share refused, with the sender told
+      (`message.receipt` `refused`, reason `full`, behind a feature);
+    - the member warned at 80%;
+    - a whole conversation deleted in one request, and a removed
+      connection's marks and kept answers removed with it;
+    - a trim at the unlock;
+    - a write refused all the same: the vault backs off, alarms the host
+      and answers `unavailable` at once, final.
+    All the numbers and texts are proposed, for the owner. **For vaults
+    and apps** (the `refused` receipt, `storage` in `vault.status`,
+    `storage_used`, the feed items, the conversation delete,
+    `unavailable` `unsaved`). Sections: §7.5 (new). Once the numbers are
+    settled, the final text also carries them into §8.3 (case 11), §10.2
+    (`receipt_full`), §10.4 (`message.receipt`, `message.delete`) and
+    §10.9 (the feed kinds and `drop.full`).
   - 0.100.32: erratum, 2026-12-25, for the owner's approval
     (owner-approved card GC #33805, from al-cal's tests there). §3.4.2
     RK14 step 2 and §8.2 item 2: a vault's dedupe after a telling
@@ -15310,166 +15319,236 @@ denylisted by `jti`, not by `sub`, so its relay key itself is not refused:
 
 ### 7.5 The state's budget
 
-(0.100.34; card GC #34225, draft for the owner.) The vault keeps its
-whole state, conversations included, in one encrypted object, which the
-parent stores only up to 67,108,583 bytes (VAULT-HOST-PROTOCOL: a frame
-of 64 MiB less a reply's overhead); the state's JSON may be at most
-57 bytes less. Before 0.100.34 nothing kept the state under that: a
-connection's messages, its dedupe ids and the answers kept for it grew
-it without a cap. Past the limit every write was refused, nothing was
-acked or answered, the lock lost all since the last write, and a state
-too large for the unlock's own write did not open again. The figures
-marked (proposed) are the owner's to decide.
+(0.100.34; card GC #34225, draft for the lead and the owner.) The vault
+keeps its whole state, conversations included, in one encrypted object.
+The parent stores it only up to 67,108,583 bytes (VAULT-HOST-PROTOCOL:
+a frame of 64 MiB less a reply's overhead), and the state's JSON may be
+at most 57 bytes less: **the object's limit**. Before 0.100.34 nothing
+kept the state under it. A connection's messages, its dedupe marks
+(§8.2) and the answers kept for it grew it without a cap. Past the
+limit:
+- every write was refused, and nothing was acked or answered;
+- the lock lost everything since the last write;
+- a state too large for the unlock's own write did not open again.
 
-**The budget.** The vault keeps the stored size of each part of its
-state (the bytes its JSON encoder writes, escapes included) and checks a
-change before it takes anything in, not at the write:
+Figures marked (proposed) are the owner's to decide; all sizes are
+stored sizes, the bytes the vault's JSON encoder writes, escapes
+included.
 
-- `state_budget`: 50,331,648 bytes (48 MiB, 75% of the object)
-  (proposed). A change that would bring the state above it is refused,
-  except for the reserve's uses below.
-- **The reserve**, the rest up to the object's limit (about 16 MiB),
-  is used only by: an unlock and a lock; deleting and removing, with the
-  dedupe marks and answers for them; the vault's security steps (key
-  and relay-key changes, rekeys, recovery, the owner check); upkeep
-  (§7.3) and receipts; and the trim at the unlock (below).
-- Parts that drop their oldest at their caps (the feed, both audits)
-  never grow past those caps, and are counted in the budget as they are.
+**The budget.** The vault keeps the stored size of every part of its
+state, and checks each change before it takes anything in, not at the
+write.
+- `state_budget`: 48 MiB (proposed), for everything below.
+- **The headroom** is the rest up to the object's limit (about 16 MiB).
+  Only these use it, and only as far as **the ceiling**, the object's
+  limit less 256 KiB:
+  - the vault's security steps, each of bounded size: key and relay-key
+    changes, rekeys, recovery, the owner check;
+  - a lock's write;
+  - deleting and removing, which only shrink the state.
+  Past the ceiling, nothing but the unlock's own write is stored; a
+  security step that would pass it waits for room.
+- **Set aside at their caps**, not at their current size, since they
+  never refuse: the feed and its guides, History (§10.9), the vault's
+  own audit, the attachments' index, and the other capped parts of the
+  table below. Together about 26 MiB at their caps with the worst
+  escapes (about 9 MiB as usually filled).
+- **Strangers** (open tokens, pending requests and handshakes, senders
+  with no connection): 1 MiB (proposed) for their records and marks.
+  Past it, new requests and pairings are refused (`limit`,
+  `{limit: "storage"}`) and a stranger's message is acked and dropped.
 
 **What a connection may use.** A connection's use is the stored size of
-everything it causes: its conversation (both directions), its dedupe
-entries (§8.2, `msg_id` and inner `id`), the answers kept for it, its
-keep (§3.4.2 RK14), its outbox entries, its profile, and its small
-records.
+everything its peer causes:
+- its received messages;
+- every dedupe mark its deposits leave: `msg_id` and inner `id`, for
+  every type, upkeep and receipts included;
+- the answers kept for its copies, and the outbox entries of its
+  answers and receipts;
+- its profile and its small records;
+- for a service, its vote records (§10.19).
 
-- Each connection has a reserve of `conn_reserve` (65,536 bytes,
-  proposed) that no one else may use.
-- Past its reserve, it uses a shared pool, up to `conn_max` (4 MiB,
-  proposed) in all.
-- The pool is what is left of the budget once every connection's unused
-  reserve is set aside. Neither a connection nor the member may take from
-  another connection's reserve. When the pool is full, each connection
-  still has its reserve.
-- At most `max_connections` (256, proposed), so the reserves take at
-  most 16 MiB. A new connection past it is refused at its request
-  (`limit`, `{limit: "connections", max}`).
-- `keep_bytes` (§3.4.2 RK14) becomes 1,048,576 (1 MiB, proposed; was
-  8 MiB); `keep_entries` stays 2,000. The keep holds a member's sent
-  messages until their receipt comes, so it fills only while the peer
-  is away. With 1 MiB a long lock of the peer is covered for about
-  2,000 short messages, or about 30 with a photo's thumbnail. Past it,
-  the oldest leave the keep as RK14 says, and are told "may not have
-  been delivered" only if the relay shows they were not collected.
+A member's own sends to a connection (the sent messages, their keep,
+their outbox entries and `DepositTimes`) count as the member's, not the
+connection's.
+
+- Each connection has a reserve of `conn_reserve`: 256 KiB (proposed),
+  which holds a full profile (196,608 bytes, now measured as stored)
+  and about 400 marks. No one else may use it.
+- Past its reserve, a connection uses the shared pool, up to `conn_max`
+  of 4 MiB (proposed) in all.
+- **The pool** is the budget less the set-asides and every connection's
+  reserve, whether used or not. The member's own growth also comes from
+  the pool. When the pool is full, each connection still has its
+  reserve.
+- **At most `max_connections`: 64** (proposed), so the reserves take at
+  most 16 MiB. The choice is between the size of a profile and the
+  number of connections. With profiles of at most 64 KiB stored and a
+  reserve of 128 KiB, 128 connections fit in the same 16 MiB.
+- A new connection is refused unless its reserve fits in the pool:
+  `connection.invite.create`, a pairing and an incoming request are
+  answered `limit` (`{limit: "connections", max}` at the cap,
+  `{limit: "storage"}` when the pool has no room).
+- `keep_bytes` (§3.4.2 RK14) becomes 1 MiB (proposed; it was 8 MiB);
+  `keep_entries` stays 2,000. The keep holds a member's sent messages
+  until their receipt comes, so it fills only while the peer is away.
+  With 1 MiB, a long lock of the peer is covered for about 2,000 short
+  messages, or about 30 with a photo's thumbnail. Past it, the oldest
+  leave the keep as RK14 says.
 
 **Past a connection's share.** A durable message from a connection
-whose use would pass its share (its reserve while the pool is full, or
-`conn_max`) is acked and refused before anything is recorded, as past
-the bucket (§7.3): no dedupe mark, no answer kept. It is audited
-`drop.full` with its inner `id`. Upkeep and receipts are not refused
-here: they use the reserve, bounded by their bucket (§7.3).
+whose use would pass its share (its reserve when the pool is full, or
+`conn_max`) is acked and dropped as excess messages are (§7.3). It
+leaves no dedupe mark and no kept answer, and is audited `drop.full`
+with its inner `id`.
 
-- **The sender is told.** For a `message.deliver` the vault answers a
-  `message.receipt` with `receipt: "refused"`, `reason: "full"` (new),
-  as an attachment's store answers `full` (§10.5.1). The sender's vault
-  shows the message as not delivered, with the member told "<Name>'s
-  vault is full. Your message wasn't delivered." (proposed). At most 64
-  such receipts a connection a day; past that it is refused silently
-  (a residual).
-- **The receiving member is told** once a day for that connection: a
-  feed item `storage.full`, `ref` = its `connection_id`, "Messages from
-  <Name> can't be received: your vault has no room for them. Delete old
-  messages to make room." (proposed).
+**No mark for a message dropped.** A message dropped for any reason
+(past the bucket or the share, its `ts`, a key the vault does not hold,
+a decryption that fails, an ephemeral message past its use) changes
+nothing, so it is acked without the 16-day mark of §8.2 layer 1. Seeing
+it again is harmless: it is dropped again. Only a message the vault
+handles leaves marks, and they count in its sender's share.
 
-**The member's own growth.** A new or larger item, a `message.send`, a
-setting, a wallet, a grant or any other change the member asks for is
-refused with `limit` (`{limit: "storage", used, budget}`) when it would
-pass the pool. An item's size counts as stored.
+**The sender is told** (new; for a peer that advertises `receipt_full`
+in its features, §10.2):
+- **A `message.deliver`:** the vault answers a `message.receipt` with
+  `receipt: "refused"`, `reason: "full"`. At the sender's vault this is
+  §8.3's case 11, `undelivered_full`: the entry leaves the keep, and
+  the member is told `message.not_delivered`, "<Name>'s vault is full.
+  Your message wasn't delivered." (proposed).
+- **A later receipt:** if a later `delivered` or `read` comes for the
+  same message (the member sent it again and there was room), it wins.
+- **Attachments:** a `message.attachment.deliver` is answered with its
+  status `failed`, reason `full`, as today (§10.5.1).
+- **Limits:** at most 64 such answers a connection a day.
+- **What is not told:**
+  - past 64 a day, and to a peer without `receipt_full`, the sender is
+    not told;
+  - other types (calls, location, shares) are refused untold.
+  Both are residuals.
 
-**Warning in advance.** At 80% of `state_budget`, and for a connection
-at 80% of `conn_max`, the member gets a feed item `storage.warning`
-(`ref` = `vault` or the `connection_id`), at most one each a day: "Your
-vault is 80% full. Delete old conversations to make room." (proposed).
-`vault.status` gains `storage: {used, budget}` and `connection.list` a
-connection's `storage_used`, in bytes; the app shows them as "storage
-used", not as a number of messages.
+**The receiving member is told** once a day for that connection: a feed
+item `storage.full` (`ref` = its `connection_id`), "Messages from <Name>
+can't be received: your vault has no room for them. Delete old messages
+to make room." (proposed).
+
+**The member's own growth.** A change the member asks for is refused
+with `limit` (`{limit: "storage", available}`) when it would pass the
+pool: a new or larger item, a `message.send`, a setting, a wallet, a
+grant. An item's size counts as stored.
+
+**Warning in advance.**
+- **When:** at 80% of what the member may use (the set-asides, the
+  connections' use and the member's own, against the budget), and for a
+  connection at 80% of `conn_max`.
+- **How:** a feed item `storage.warning` (`ref` = `vault` or the
+  `connection_id`), at most one each a day: "Your vault is 80% full.
+  Delete old conversations to make room." (proposed).
+- **What the app shows:** `vault.status` gains `storage: {used,
+  available}`, `available` being what the member's own changes may still
+  take. `connection.list` gains a connection's `storage_used`. All in
+  bytes; the app shows them as "storage used", not as a number of
+  messages.
 
 **Deleting.**
+- **A whole conversation:** `message.delete` with `{connection_id}` and
+  no `message_id` deletes it in one request (new), its stored
+  attachments too (§10.5.1). It keeps the conversation's dedupe marks
+  and kept answers, so that a copy of a deleted message does not come
+  back.
+- **A connection:** `connection.remove` also deletes the connection's
+  conversation, its dedupe marks and the answers kept for it. A later
+  copy from a removed connection is refused anyway (no connection;
+  its tokens are denied, §7.4). A new connection to the same person
+  has a new `connection_id`, so the old marks serve nothing.
+- **Always:** deleting works at the budget, past it and while writes
+  fail (below).
 
-- `message.delete` with `{connection_id}` and no `message_id` deletes the
-  whole conversation (new), its stored attachments too (§10.5.1).
-- `connection.remove` deletes the connection's conversation, its dedupe
-  entries and the answers kept for it, beside what it deletes already.
-  A later copy from a removed connection is refused anyway (no
-  connection), and a new connection to the same person has a new
-  `connection_id`, so its dedupe entries serve nothing.
-- Deleting always works: at the budget, past it, and while writes fail
-  (below). It is a use of the reserve.
-
-**At the unlock.** If the stored state is above `state_budget`, the
-vault first drops what costs no member anything, in this order, until it
-is below the budget or nothing is left of them: the answers kept for
-copies (§8.2; a later copy is still deduplicated, its answer not sent
-again); feed items past the newest 100; the vault's own audit past the
-newest 100. Never a dedupe entry, never anything a member wrote or
-received. Then it writes. A stored state is at most the object's limit,
-and the unlock's own additions are small. A state stored under 0.100.34
-is at most the budget plus what the reserve's uses added, so the
-unlock's write fits. A state stored before 0.100.34 within the unlock's
-additions of the limit, with nothing to drop, does not open (a
-residual).
+**At the unlock.**
+1. The vault first removes what has expired: dedupe marks past their
+   16 days, answers past their 24 hours, ended outbox entries.
+2. If the state is still above the budget, it drops what costs no
+   member anything, in this order:
+   - the answers kept for copies (§8.2): a later copy is still
+     deduplicated, and a device's retransmission is answered
+     `unavailable` (below) instead of its first answer;
+   - feed items the member has read, past the newest 100;
+   - the vault's own audit past the newest 100.
+   Never a dedupe mark, never a security item, never anything a member
+   wrote, received or has not read.
+3. Then it writes. A state stored under 0.100.34 is at most the
+   ceiling, and the unlock's own additions are at most 256 KiB, so its
+   write fits.
+A state stored before 0.100.34, within 256 KiB of the limit with
+nothing to drop, does not open (a residual).
 
 **A write refused all the same** (by the parent, for its size or any
 other reason):
-
-- The vault does not try again every second: it waits 1 s, then twice
-  as long each time, at most 10 minutes (proposed).
-- It reports an alarm to the host (`alarm.state_unsaved`), at once, not
+- **No retry every second:** the vault waits 1 s, then twice as long
+  each time, up to 10 minutes (proposed). A delete applied in memory
+  starts a write at once.
+- **The host is told:** an alarm `alarm.state_unsaved`, at once, not
   after a write.
-- While its writes fail, it answers each new request at once, from
-  memory and never kept, with `unavailable` (`{reason: "unsaved"}`),
-  and applies nothing, except deleting, which it applies in memory and
-  answers once a write has stored it. So no answer that was not stored
-  looks like success.
+- **The vault stops taking things in.** It collects nothing from
+  connections. A device's request is acked and answered at once, from
+  memory, with `unavailable` (`{reason: "unsaved"}`); the answer is not
+  dropped after the failed write and is never kept. The request changed
+  nothing, and this answer is final for its id: "Your vault can't save
+  right now, so nothing was changed." (proposed). The exception is
+  deleting, which the vault applies in memory and answers once a write
+  has stored it.
+- **No answer looks like success**, and none comes later for a request
+  answered `unavailable`.
+- **A lock while writes fail** loses what was in memory since the last
+  write, as before. The host's alarm is the record of it.
 
 **Later.** Conversations in objects of their own, so that the state's
-size stops limiting a member's history (card proposed on GC #23805);
-these caps then apply to what remains in the state.
+size stops limiting a member's history (the card proposed on GC
+#23805); these caps then apply to what is left in the state.
 
-**The parts of the state, their caps and their largest size** (stored
-JSON; escapes can make a string up to six times its text, base64 makes
+**The parts of the state, their caps and their largest size** (stored;
+escapes can make a string up to six times its text, and base64 makes
 bytes 4/3):
 
 | Part | Cap before 0.100.34 | Largest before | 0.100.34 |
 |---|---|---|---|
-| Conversations | none (16 KiB a text) | unbounded | a connection's share |
-| Dedupe ids (§8.2) | 16 days | about 53 MB a connection at the relay quota | a connection's share |
-| Answers kept for copies (§8.2) | 24 hours | about 12 MB a connection a day | a connection's share; dropped first at the unlock |
-| Keep (RK14) | 2,000 entries, 8 MiB | about 11.7 MB a connection | 1 MiB, in its share |
-| Outbox | by time (16 days) | grows while a peer refuses | its share, or the member's |
-| Profiles | 192 KiB each | about 1.2 MB a connection | in its share |
-| Items | 2,000 of 64 KiB | 128 MiB, more with escapes | the pool |
-| Feed and guides | 1,000 items; 64 guides of 4 KiB | about 5 MB, guides up to 1.6 MB | as before, counted |
-| History (§10.9) | 10,000 entries, 730 days | about 3.3 MB | as before, counted |
-| The vault's own audit | 1,000 | about 150 KB | as before, counted |
-| Attachments' index | 4,096 entries | about 2 MB | as before, counted |
-| Grants, location, wallets, leash, calls, settings, the rest | each capped | about 15 MB together, escapes included | as before, counted |
-| Connections | none | | 256 (proposed) |
+| Received messages | none (16 KiB a text) | unbounded | the connection's share |
+| The member's sent messages, keep, outbox, `DepositTimes` | none; keep 8 MiB a connection | unbounded | the member's, from the pool; keep 1 MiB |
+| Dedupe marks (§8.2) | 16 days, every message | about 53 MiB a connection at the relay quota | the sender's share; none for a message dropped |
+| Answers kept for copies (§8.2) | 24 hours | about 12 MiB a connection a day | the connection's share (a device's: the member's) |
+| Profiles | 196,608 bytes as sent | about 1.1 MiB escaped | 196,608 stored, in the share |
+| Vote records (a service) | 128 proposals of 192 KiB | about 24 MiB | the service's share |
+| Strangers: requests, handshakes, invites | 256 requests each way | about 50 MiB with profiles | 1 MiB set aside |
+| Items | 2,000 of 64 KiB | 128 MiB, more with escapes | the member's, from the pool |
+| Feed and guides | 1,000 items; 64 guides of 4 KiB | about 6.5 MiB | set aside at the cap |
+| History (§10.9) | 10,000 entries, 730 days | about 3.2 MiB | set aside at the cap |
+| The vault's own audit | 1,000 | about 0.2 MiB | set aside at the cap |
+| Attachments' index | 4,096 entries | about 2 MiB | set aside at the cap |
+| Grants, location, wallets, leash, calls, settings, the rest | each capped | about 14 MiB, escapes included | set aside at their caps |
+| Connections | none | | 64 (proposed) |
 
-**The sum.** Object 64 MiB = reserve 16 MiB + budget 48 MiB. Of the
-budget, the parts kept as before take at most about 27 MB at their
-caps (about 10 MB in a usual vault), the connections' reserves at most
-16 MiB, and the pool the rest: about 5 MiB at the worst, about 22 MiB in
-a usual vault. With one object these numbers limit a member's history
-across all contacts to a few tens of MB, about 100,000 short messages;
-the card under "Later" lifts that.
+**The sum.** The object's limit (about 64 MiB) is the budget of 48 MiB
+plus the headroom of about 16 MiB. Of the budget:
+- about 26 MiB is set aside for the capped parts;
+- 1 MiB for strangers;
+- 16 MiB for the reserves of 64 connections;
+- the rest, about 5 MiB, is the pool, with every connection made.
+A vault with 20 connections has about 16 MiB of pool. Lowering the
+largest set-asides (the guides' and the settings' worst escapes) would
+add to it.
+
+With one object, these numbers limit a member's history across all
+contacts to a few MiB beyond the reserves: thousands of short messages,
+not hundreds of thousands. The card under "Later" lifts that.
 
 **Residuals.**
-
-- A connection at its share loses its next messages, with the sender
-  told (up to 64 a day) and the member told once a day.
-- Past 64 `full` receipts a day for a connection, the sender is not
-  told.
-- A state stored before 0.100.34 too close to the limit to open, with
+- A connection at its share loses its next messages. The sender is
+  told for a `message.deliver` (up to 64 a day, to a peer with
+  `receipt_full`), and the member is told once a day.
+- A refused call, location update or share is not told.
+- Upkeep past a connection's share is dropped. A `relay.mailbox.closed`
+  lost this way is then covered only by RK14's other ends.
+- A state stored before 0.100.34, too close to the limit to open, with
   nothing to drop (above).
 
 ## 8. Delivery semantics
