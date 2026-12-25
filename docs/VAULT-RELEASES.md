@@ -1902,9 +1902,10 @@ never has both.)
       for byte** as the last good version had them, and change nothing else
       in them. A folder or a submodule in the place of either file is a
       version that cannot be read, and is undone the same way. From there
-      the history goes on by the normal rules. Commits that leave both as the acknowledged commit left them need no entry,
-      but the state checked in now is always judged, so an entry alone is
-      refused: the entry and the return go into one pull request;
+      the history goes on by the normal rules. Commits that leave both as
+      the acknowledged commit left them need no entry, but the state
+      checked in now is always judged, so an entry alone is refused: the
+      entry and the return go into one pull request;
     - what an acknowledged commit used is **burned**: with the serials (its
       rows' and `signed_serial`) and the release numbers (its entries' and
       `failed_releases`') that are in its list or its served document, and
@@ -1921,18 +1922,23 @@ never has both.)
     - so a manifest that was signed or published in such a commit has no
       row, unless the last good version already had it: then the row comes
       back with the list, and is completed as usual. Without a row, its
-      serial is spent, the entry's `reason` names it with its log entry, and the monitor reads this file for that. Until the next
-      publication the site serves the older document, which an app that has
-      seen the newer one ignores;
+      serial is spent, the entry's `reason` names it with its log entry,
+      and the monitor reads this file for that. Until the next publication
+      the site serves the older document, which an app that has seen the
+      newer one ignores;
     - a **merge commit cannot be acknowledged**: what its other parent held
       is not judged here. If one lands on `master` that these rules refuse,
       `master` is reset to the commit before it, with the owner's approval,
       before anything else is merged. With the ruleset on, none can land;
     - an entry for a commit without a problem is itself a problem;
-    - if a rescue's window (§10.3 step 3) has ended since the last good
-      version, that version still carries `rescue: true`, and the return is
-      red for that alone: the owner decides on that merge, and the next
-      commit ends the rescue;
+    - if time has passed a window since the last good version, the exact
+      return is red for that alone: it still carries `rescue: true` after
+      the rescue's window (§10.3 step 3), or a candidate without a key
+      whose `admitted_pcr0s` names a removed release after that release's
+      window. With the ruleset on, a red return cannot be merged. The
+      owner then either lifts the ruleset for that one merge, and puts it
+      back at once, or has `master` reset as for a merge commit. After a
+      red return, the next commit takes out what has ended, and passes;
   - (erratum 0.1.44) a rule that judges the history is only made stricter
     **from a stated serial on**. Undoing a commit that is found bad late
     would give up every publication after it;
