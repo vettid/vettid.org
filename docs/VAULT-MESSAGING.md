@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.31
+version: 0.101.0
 date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,18 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.0: draft, 2026-12-25, with AGENT-PLAN 0.1.47 (card GC #15815;
+    owner decision Q8 a of 2026-11-05, AGENT-SEPARATE-ACCOUNT §6). §10.11:
+    hardened programs in member folders. A `programs` entry may name a
+    profile (`git`, `ssh`, `curl`); a run that ran it carries `profile`
+    and `control` (the hashes of the files that steer the program in its
+    folder); the vault records them per `cwd` on the member's approval
+    (`control_unrecorded`, `control_changed`) and stops referring a run in
+    a member folder whose control files match, for an entry that is
+    otherwise unasked. What it rests on, said plainly; NEW texts for the
+    apps. **For vaults, connectors and apps** (vettid-vault, vettid-agent,
+    vettid-android, vettid-ios). Follows 0.100.32 (vettid.org#828) when
+    both merge; the number is the owner's at merge.
   - 0.100.31: 2026-12-25, with AGENT-PLAN 0.1.46 (card GC #15814).
     §10.11: the answer to an `item.run` that has a `cwd`, inputs or an
     output also carries `folders`, the matched `folders` entries as the
@@ -22918,6 +22930,93 @@ item's settings allow for its task:
     the value; and a run whose matched entry's `write` changed (a
     different `folders` entry in the approval's `folders`) is referred
     again as a new approval.
+  - (0.101.0, draft; owner decision Q8 a of 2026-11-05,
+    AGENT-SEPARATE-ACCOUNT §6, GC #15815; not built) **Hardened
+    programs in member folders.** A run in a member folder is referred
+    every time (below), because a folder the agent can write steers
+    what a program does there. For a few programs the connector knows
+    how to stop that: it runs them with fixed settings, refuses every
+    option it doesn't know, and holds the files that could steer them
+    unchanged while they run. For those, the member can let later runs
+    in a folder go unasked once they have approved the folder's control
+    files, and be asked again when one changes.
+    - **The setting.** A `programs` entry may hold `profile`, a name
+      from the list of profiles, `git`, `ssh` or `curl` in 0.101.0
+      (AGENT-PLAN §4.9 "Hardened programs in a member folder" defines
+      each). It is set by the member with `leash.item.set`, and only on
+      an entry whose `program`'s last element, compared as for the
+      `shell` flag (without case and without a final `.exe`), equals
+      the name; otherwise `bad_request`. An unknown name is
+      `bad_request`. Adding a `profile` widens the settings; removing it
+      narrows, and drops the entry's `control` pins. Changing the
+      entry's `program` drops `profile` and `control`. The catalog's
+      `programs` entries carry `profile` (never `control`), so the
+      connector knows which profile to run; an entry with `profile` is
+      the signal that a vault is 0.101.0 or later.
+    - **The pins of the control files.** An entry with `profile` may
+      also hold `control` (0–16), recorded by the vault, never by an
+      app, as `sha256` and `path` are: `[{cwd, version, files: [{name,
+      sha256}], hosts}]`, at most one per `cwd`. `cwd` is the run's
+      `cwd` exactly; `version` is the connector's profile version
+      (`git/1`); each `files` entry is a control file's name relative
+      to `cwd` (`/`-separated, as AGENT-PLAN §4.9 names them, at most
+      16 entries, 0 for a profile that reads no file of the folder) and
+      the SHA-256 of what the profile defines for it, 64 lowercase hex
+      digits; `hosts` (0–8, names as `proxy.hosts` takes them) are the
+      hosts the control files send the run to (git's remotes), for the
+      app to show. A `leash.item.set` may keep `control` as recorded or
+      leave it out, which narrows; anything else is `bad_request`.
+      Recording a seventeenth `cwd` drops the oldest recorded one.
+    - **The run.** `item.run` may carry `profile: {name, version}` and
+      `control: {files, hosts}`, both or neither. The connector sends
+      them only when it ran the program's profile in full, as AGENT-PLAN
+      §4.9 says: the program's version is one the profile was checked
+      against, every argument is on the profile's allowlist, the
+      folder's form is one the profile supports, and every control file
+      is held from its hash until the run's last process ends. In every
+      other case it sends neither, and the run is decided as any run in
+      a member folder: referred. The vault never runs a profile: it
+      checks that the member chose it for the entry and that the control
+      files are the ones the member approved.
+    - **What is no longer referred.** An `item.run` with a `cwd` and no
+      `inputs` or `output` is not referred for being in a member folder
+      when all of these hold: the matched entry has `profile` equal to
+      the run's `profile.name`; the entry has a `control` pin for the
+      run's `cwd` with the run's `profile.version`, the same `files`
+      (the same names and hashes, in any order) and the same `hosts`;
+      and the program matches its pin. Every other rule still refers
+      it: `each: true`, an `ask` rule of the agent, an unbound or
+      unpinned program, a shell or an interpreter, inputs or an output.
+      A run that carries `profile` for an entry without one is decided
+      as if it carried neither.
+    - **Recording the pins.** A run with `profile`, for an entry with the
+      same `profile`, that has no `control` pin for its `cwd` is referred
+      with `control_unrecorded`; one whose pin differs (another version,
+      file, hash or host) with `control_changed`, and the approval also
+      carries `previous_control` (the recorded pin) and `changed` (the
+      names that differ, `version` when the version does, `hosts` when
+      the hosts do). Approving it records the run's `profile.version`,
+      `files` and `hosts` for that `cwd`, as approving
+      `program_unrecorded` records the program's pin (the same rules:
+      "Pins, as built", judged again at approval, a changed pin referred
+      again). The settings' `version` goes up and the change is
+      announced and audited as `leash.item.changed`.
+    - **What it rests on, said plainly.** The vault decides that a run
+      goes unasked, from what the member chose and approved; the
+      connector says which profile it ran and what it hashed, and the
+      vault cannot check that. So a hardened run is as trustworthy as
+      the connector and its service account (AGENT-SEPARATE-ACCOUNT §2):
+      it protects against the agent, which runs as the member and can
+      write the shared folder, not against a connector or a machine an
+      attacker controls, which already holds every value it is sent. It
+      does not cover what the program reads as data (the commits a push
+      sends) or a member who approves a changed control file without
+      reading it. A profile changes nothing outside a member folder.
+    - **The app** shows `profile` on the entry as "Hardened" (NEW text
+      below) and offers it only for the names above; it shows a
+      `control_unrecorded` or `control_changed` approval with the folder,
+      the files and the hosts, and for `control_changed` the names in
+      `changed`. An app that cannot show them offers Deny only.
   - (0.85.3; owner decision of 2026-11-05, option a) **The variables
     a program may receive.** An entry's `env` (0–32 names, default
     empty) lists the names a run of that program may set in its `env`.
@@ -23051,8 +23150,9 @@ item's settings allow for its task:
   hands files in or out (owner decision a, GC #15856: a run with files
   only, no `cwd`, is referred too; letting the item's own setting decide
   such runs later needs no wire change) (AGENT-SEPARATE-ACCOUNT §6: a program in a
-  folder the agent can change runs what it finds; hardened profiles
-  that may relax this are a later change, GC #15815); an `item.proxy` always; an
+  folder the agent can change runs what it finds; (0.101.0, draft) except
+  a hardened run whose control files match the pin the member approved,
+  "Hardened programs in member folders", GC #15815); an `item.proxy` always; an
   `item.get` always, every reveal asked on its own (owner decision of
   2026-10-18; it replaces, for agents' reveals, the 2026-10-03 rule
   that `ask` means one prompt per item, not per read); and (0.100.0)
@@ -23088,7 +23188,7 @@ item's settings allow for its task:
     `approval.decide` then answers `{result: "forbidden"}`.
   - The new hold is a new approval (§6.8): the agent gets
     `approval.waiting` and no answer yet.
-- `item.run{item_id, field_id, program, sha256, argv, cwd?, how, name?, env?, inputs?, output?}`:
+- `item.run{item_id, field_id, program, sha256, argv, cwd?, how, name?, env?, inputs?, output?, profile?, control?}` ((0.101.0, draft) `profile` and `control`: "Hardened programs in member folders"):
   `program` is the absolute path the connector resolved for `argv[0]`;
   (0.85.3) `sha256` is the SHA-256 of that file as the connector
   read it, 64 lowercase hex digits; the connector runs exactly the
@@ -23321,6 +23421,20 @@ item's settings allow for its task:
   decision was, and still is, referred again.) A request referred again
   carries the new note's values (§6.8 step 4). `pending.list` carries
   the same member.
+- (0.101.0, draft) **Tests required** for hardened programs:
+  `leash.item.set` accepts `profile` only on an entry whose last element
+  equals it (`git.exe` with `git`; `gitx` with `git` and `bash` with `git`
+  refused), refuses an unknown name and a `control` the vault didn't
+  record; removing `profile` or changing `program` drops `control`. A run
+  with a `cwd` and `profile`: referred `control_unrecorded` with no pin
+  for that `cwd`; after approval, the same `files` and `hosts` in another
+  order go unasked (with `each: false`, a matched program pin, no `ask`
+  rule); one changed hash, one more file, another host or another
+  `version` is `control_changed` with `changed` naming it; a run without
+  `profile`, or with one the entry lacks, is referred `member_folder` as
+  before; `inputs` or `output`, `each: true`, an `ask` rule, a shell or an
+  unpinned program still refer it; a seventeenth `cwd` drops the oldest
+  pin; an approval judged again after the pin changed is referred again.
 - (0.93.0) **Tests required** for `folders`, `inputs` and `output`
   (not built yet):
   - `leash.item.set`: `folders` up to 16 accepted, 17 refused; a root,
@@ -23527,6 +23641,29 @@ item's settings allow for its task:
     binding, which may be older. An app that cannot show a run
     approval's `folders` when it has `member_folder` or `member_files`
     offers Deny only.
+  - (0.101.0, draft) `control_unrecorded`: an `item.run` with `profile`
+    whose matched entry has the same `profile` and no `control` pin for
+    the run's `cwd`; `control_changed`: one whose pin for that `cwd`
+    differs, with `previous_control` and `changed` (above). Such an
+    approval also carries the run's `profile` and `control`. Approving
+    it records the pin ("Hardened programs in member folders", above).
+    The app's texts (NEW, plain American English):
+    - the entry's setting: "Hardened. VettID runs <program> with fixed,
+      safe settings and refuses options it doesn't know. In a shared
+      folder, runs can go without asking once you approve the folder's
+      <program> settings. If those settings change, you're asked
+      again.";
+    - `control_unrecorded`: "First hardened run of <program> in
+      <folder>. It reads these settings files: <files>. It can connect
+      to: <hosts>. If you approve, later runs here won't ask while these
+      files stay the same.";
+    - `control_changed`: "<program>'s settings in <folder> changed since
+      you approved them: <changed>. Something on your computer changed
+      them, maybe the agent. It can now connect to: <hosts>. Approve
+      only if you made this change.";
+    - a `control_changed` whose `changed` is only `version`: "VettID's
+      hardened settings for <program> were updated. Approve to keep
+      runs in <folder> going without asking."
 
   > Decided (0.91.1), from 0.91.0's open point on **shell and
   > interpreter detection by name only**: the owner chose to extend
