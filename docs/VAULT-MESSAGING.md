@@ -15371,7 +15371,11 @@ message's copies to 16 devices, the unlock's own write) is at most about
 - **Never dropped or refused on the estimate alone.** When the measured
   state has room and only what was taken in since the last write says
   no, the message is not acked: the relay delivers it again after this
-  batch's write has measured the state.
+  batch's write has measured the state. A request is held back before
+  anything is spent or deleted for it (a UTK, a named blob, an agent's
+  rate), and a connection's message gives back its rate token (§7.3), so
+  that it comes again intact. A message's own `msg_id` mark is not
+  counted against it.
 - **Kept answers go first.** Before a message is dropped or a request
   refused for the whole limit, the answers kept for copies (§8.2) are
   evicted, oldest first, and the limit checked again. A later copy is
@@ -15389,8 +15393,9 @@ before it is taken in.
   its inner `id`. A drop that makes a new notice (the sender's, or a
   feed item) is acked only after the write that holds the notice.
 - **`connection.removed` passes** (once: its connection goes with it).
-- **Calls, receipts and identity rotations** (durable `call.*`,
-  `message.receipt`, `identity.rotate`) pass the quarter and the limit
+- **Calls, receipts, identity rotations and `connection.receiving`**
+  (durable `call.*`, `message.receipt`, `identity.rotate`, the notice of
+  "The sender is told" below) pass the quarter and the limit
   within a reserve: 256 KiB past its quarter for one connection, and
   2 MiB past the limit for all of them together (proposed), inside the
   headroom. Past it they are dropped too.
@@ -15403,7 +15408,8 @@ own part: its conversation, its dedupe marks, the answers kept for it,
 its record, and the outbox entries to it not yet delivered.
 - Past its quarter, no receipts are queued to it.
 - The member's `message.send` to it is refused `limit`
-  (`{limit: "storage", max}`) before anything is queued. A refused send
+  (`{limit: "storage", max}`) before anything is queued, and leaves no
+  mark: a retry under the same inner `id` runs once there is room. A refused send
   with an attachment deletes its blob, as every refusal does
   (§10.5.1); a retry uploads it again.
 
@@ -15441,7 +15447,10 @@ its record, and the outbox entries to it not yet delivered.
   running.
 - **An agent** has a part of its own, bounded as a connection's is by a
   quarter of `state_limit`: its marks, kept answers and record. Past its
-  quarter, or past the limit, only its pure reads go through.
+  quarter, or past the limit, only its pure reads, its session requests
+  (`device.session.request`, `device.session.end`) and
+  `relay.token.refresh` go through, so that it keeps a session to read
+  with.
 - **At most 16 apps and desktops** (proposed). Each gets a copy of every
   message (sealed, in base64: about 330 KB for one of the largest), so
   that one admitted message's copies stay within the headroom. A
@@ -15503,12 +15512,12 @@ since}`).
 The sender's vault lets `connection.receiving` in even at its own limit
 (it only sets a flag). It marks the connection, in `connection.list`:
 - `not_receiving: {since}` while the peer cannot receive (never later
-  than when it heard);
+  than when it heard, never before the connection was made);
 - `not_received: [{from, to}]`, the last eight periods that have ended,
   so that a message lost in one is still known after the flag clears.
 
-It also records a feed item, `connection.not_receiving` (`ref` = the
-`connection_id`): "<Name> can't receive new messages right now. Your
+It also records a feed item, at most once a day for a connection,
+`connection.not_receiving` (`ref` = the `connection_id`): "<Name> can't receive new messages right now. Your
 latest messages to <Name> may not have arrived." (proposed). The app
 shows every message to that contact without a `delivered` receipt, sent
 at or after `since` or within one of the periods, as not confirmed, as
@@ -15541,9 +15550,12 @@ unlock's own write fits; this is audited `state_marks_dropped`.
 - **The write backs off:** the next batch tries once more, then the
   write waits 1 s, twice as long each time, up to 10 minutes, with
   jitter. A batch within the wait is not written, and its messages are
-  not acked (they come again). A write that succeeds ends the wait.
-- **Collecting goes on** at most 15 s apart, so that a lock or a
-  deletion from a device gets in. A lock goes at once, write or not.
+  not acked (they come again), unless it holds a deletion or another
+  write on the list of what still goes through, which may make room: its
+  write is tried at once. A write that succeeds ends the wait.
+- **Collecting goes on** at most 15 s apart (unless the relay asks for a
+  longer wait), so that a lock or a deletion from a device gets in. A
+  lock goes at once, write or not.
 
 **Residuals.**
 - Past the limit, the sender is told that the connection cannot receive,
@@ -15569,7 +15581,15 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   comes with card GC #34239, with dedupe marks per contact.
 - The member's own devices' requests on the list of what still goes
   through (a delete, a setting) leave a dedupe mark each, counted but
-  not refused, about 100 bytes; the headroom holds tens of thousands.
+  not refused, about 100 bytes: what the headroom leaves beyond its
+  summed items (about 750 KB) holds about 7,500 of them, shared with the
+  rest of what grows by itself.
+- A device's request refused `session_required` or
+  `owner_check_required` keeps no mark (as every refusal before the
+  handler): an app retries it under the same inner `id`, so that a copy
+  on its way does not run it a second time.
+- `connection.receiving`'s own outbox entries (one per connection a day)
+  are counted when queued, not reserved.
 - An answer sent from memory (past the limit, or one that did not fit)
   is not kept: a copy of its request whose answer was lost gets none,
   pairing codes and agents' values included, which before were answered
