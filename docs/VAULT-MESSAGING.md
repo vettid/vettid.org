@@ -15619,15 +15619,21 @@ headroom:
   back.)
 
 **The sender is told.** A vault that drops a connection's message past
-the limit, or past the connection's quarter, tells that connection's
-vault with `connection.receiving` (new, a request): `{n, full, since,
-until?}`, a numbered state.
-- `n` grows by one with each new state; the highest `n` wins.
+the limit, or past the connection's quarter (a message, not its upkeep
+past the reserve), tells that connection's vault with
+`connection.receiving` (new, a request): `{n, full, since, until?}`, a
+numbered state.
+- `n` grows by one with each new state, across periods, for as long as
+  the connection lasts; the highest `n` wins.
 - `full: true` goes at the first drop; `since` is the first dropped
   message's own `ts`.
 - The all-clear (`full: false`, with `until`) goes as soon as one of that
-  connection's messages is taken in again.
-- The answer, `{n}`, confirms that state. Until it comes, the vault sends
+  connection's messages is taken in again, or, if it sends nothing more,
+  once the vault has room again (below 80% of the limit and of that
+  connection's quarter).
+- The answer, `{n}`, carries the highest `n` the peer has taken: it
+  confirms that state. A higher one than the vault's own (its state
+  restored from an older copy) makes it number above it and send again. Until it comes, the vault sends
   the latest state again at most once a day (one that was lost: expired
   at the relay, or the peer's vault away), one entry per connection,
   replaced by a newer one. An error answer (a vault without the notice)
@@ -15641,7 +15647,9 @@ until?}`, a numbered state.
 At the sender's vault, `connection.receiving` is on the reserve (see the
 gate's entries): each leaves its mark, within the sender's reserve, and
 the connection's flag. A state not newer than the last one taken changes
-nothing and is answered with its own `n`. The answer is sent once from
+nothing, except that an all-clear's period not yet known is kept; it is
+answered with the highest `n` taken. An all-clear whose "full" was lost
+still records its period, `[since, until]`. The answer is sent once from
 memory, never kept nor queued: a lost one is asked for again a day on.
 The answer at the receiving vault is an answer to its own request, on
 the reserve too. The vault marks the connection, in `connection.list`:
@@ -15649,9 +15657,12 @@ the reserve too. The vault marks the connection, in `connection.list`:
   than when it heard, never before the connection was made);
 - `not_received: [{from, to}]`, the last eight periods that have ended,
   so that a message lost in one is still known after the flag clears.
+  Periods that overlap or are less than an hour apart are kept as one,
+  so that a state flapping at the limit does not push a long period out.
 
-The period ends at an all-clear, and also at a `delivered` receipt for a
-message the member sent after `since`: the peer's vault took it. The
+The period ends at an all-clear, and also at a receipt (`delivered` or
+`read`) for a message the member sent after `since`: the peer's vault
+took it. The
 vault records a feed item, at most once a day for a connection,
 `connection.not_receiving` (`ref` = the `connection_id`): "<Name> can't
 receive new messages right now. Your latest messages to <Name> may not
@@ -15705,6 +15716,9 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   the eighth ended period, an older one is forgotten. A sender's vault
   away longer than the relay keeps a message (14 days) still gets the
   latest state: it is sent again each day until confirmed.
+- A sender's vault restored from an older copy shows the connection as
+  receiving until the peer's next state: the peer holds its "full" as
+  confirmed and does not send it again.
 - Past the reserve, a peer's upkeep is lost too. A lost address change
   leaves the connection unreachable from this vault until a later one
   gets through, after the member has made room. A lost relay token
