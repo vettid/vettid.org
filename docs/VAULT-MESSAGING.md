@@ -50,8 +50,8 @@ changelog:
     - a refused write backs off and alarms the host.
     The numbers (32 MiB, a quarter, 80%) and the two texts are proposed,
     for the owner. **For vaults and apps** (the feed kinds, the
-    conversation delete). Sections: §7.5 (new); §10.4 (`message.delete`)
-    and §10.9 (the feed kinds, `drop.full`) to carry.
+    conversation delete). Sections: §7.5 (new), §10.4 (`message.delete`),
+    §10.9 (the feed kinds, `drop.full`).
   - 0.100.32: erratum, 2026-12-25, for the owner's approval
     (owner-approved card GC #33805, from al-cal's tests there). §3.4.2
     RK14 step 2 and §8.2 item 2: a vault's dedupe after a telling
@@ -18344,7 +18344,7 @@ which are not asks). Five kinds arrived only as events and were lost;
 | `message.list` | `{connection_id, limit?}` (1–500, default 100); (0.32.0) also `before?` (§10.5.2) | `{messages: [<message.new body>, ...]}`, oldest first; (0.32.0) at most 131,072 bytes, with `next_before?` (§10.5.2); attachments without `thumb`; volatile (§8.2) |
 | `message.get` | `{connection_id, message_id}` | `<message.new body>`; (0.32.0) an attachment without `thumb`; volatile (§8.2) |
 | `message.read` | `{connection_id, message_id}` | `{}`; the vault sends a read receipt |
-| `message.delete` | `{connection_id, message_id}` | `{}`; local only; (0.32.0, release A) erases the message's stored attachment (§10.5.1 "Deletion") |
+| `message.delete` | `{connection_id, message_id?}` | `{}`; local only; (0.32.0, release A) erases the message's stored attachment (§10.5.1 "Deletion"); (0.100.34) without `message_id`, the whole conversation with that connection, its dedupe marks kept (§7.5) |
 | `message.attachment.get` (app; 0.32.0, release A) | `{connection_id, message_id, part?: "content" \| "thumb"}` (default `content`) | `content`: `{blob: {id, key, sha256, size, mime, name?}, expires_at}`, a blob the vault uploaded to the requesting device's mailbox; `thumb`: `{thumb}` inline. §10.5.1 "Fetching". Volatile (§8.2) |
 | `message.attachment.discard` (app; 0.32.0, release A) | `{blob_id}` | `{}`: the vault deletes a blob its device uploaded and will not send, unless an attachment names it (§10.5.1 "Sending") |
 | `message.attachment.deliver` (V↔V; 0.32.0, release A) | — | `{message_id (ULID), text?, sent_at, attachment: <peer view>}`: a message with an attachment, and a fresh upload of the same attachment after `missing`; idempotent by `message_id` and blob `id` (§10.5.1) |
@@ -20446,7 +20446,7 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `drop.suppressed`;
   and `drop.<reason>` for every message the vault dropped
   or refused (§6.3, §6.6, §7.3, §8.4), with the runtime's reason, such as
-  `drop.rate_limited`, `drop.one_app` (§6.7), the suppressed asks
+  `drop.rate_limited`, (0.100.34) `drop.full` (§7.5), `drop.one_app` (§6.7), the suppressed asks
   `drop.ask_muted`, `drop.ask_paused`, `drop.ask_cooldown`,
   `drop.ask_pending` and `drop.ask_rate` (§10.4.1, 0.23.0), (0.89.0)
   `drop.approval_document` (§10.4 "Approval documents", `ref` =
@@ -20767,6 +20767,9 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `device.pair.pending` (`ref` = `pending_id`, 0.83.0),
   (0.97.1) `relay.waiting` (§3.4.1 "The gate": made only when the
   member has a desktop; seen by every device that reads the feed),
+  (0.100.34) `storage.warning` (`ref` = `vault`, once, at 80% of
+  `state_limit`) and `storage.full` (`ref` = `vault`, at most once a
+  day, when a message is dropped past it) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
   (`device_id`, priority `high`: a device whose `features` lack
   `hs_confirm`, §6.3.1 "An app from before release 29"),
