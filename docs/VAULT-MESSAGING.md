@@ -55,10 +55,11 @@ changelog:
     All the numbers and texts are proposed, for the owner. **For vaults
     and apps** (the `refused` receipt, `storage` in `vault.status`,
     `storage_used`, the feed items, the conversation delete,
-    `unavailable` `unsaved`). Sections: §7.5 (new). Once the numbers are
-    settled, the final text also carries them into §8.3 (case 11), §10.2
-    (`receipt_full`), §10.4 (`message.receipt`, `message.delete`) and
-    §10.9 (the feed kinds and `drop.full`).
+    `unavailable` `unsaved`, `answer_dropped`). Sections: §7.5 (new).
+    Once the numbers are settled, the final text also carries them into
+    §8.3 (case 11), §10.2 (`receipt_full`), §10.4 (`message.receipt`,
+    `message.delete`), §10.8 (a profile's size as stored) and §10.9 (the
+    feed kinds and `drop.full`).
   - 0.100.32: erratum, 2026-12-25, for the owner's approval
     (owner-approved card GC #33805, from al-cal's tests there). §3.4.2
     RK14 step 2 and §8.2 item 2: a vault's dedupe after a telling
@@ -15346,8 +15347,13 @@ write.
     changes, rekeys, recovery, the owner check;
   - a lock's write;
   - deleting and removing, which only shrink the state.
-  Past the ceiling, nothing but the unlock's own write is stored; a
-  security step that would pass it waits for room.
+  Past the ceiling, nothing but the unlock's and the lock's writes is
+  stored; a security step that would pass it waits for room.
+- **The unlock's own records** (re-minted tokens, rekeys, the relay
+  key's gate) replace the previous unlock's, and are at most 256 KiB in
+  all, not 256 KiB at each unlock. A vault that opened above the
+  ceiling takes in nothing but deletes, and its lock's write is stored,
+  until deleting brings it below the ceiling.
 - **Set aside at their caps**, not at their current size, since they
   never refuse: the feed and its guides, History (§10.9), the vault's
   own audit, the attachments' index, and the other capped parts of the
@@ -15378,13 +15384,19 @@ connection's.
 - Past its reserve, a connection uses the shared pool, up to `conn_max`
   of 4 MiB (proposed) in all.
 - **The pool** is the budget less the set-asides and every connection's
-  reserve, whether used or not. The member's own growth also comes from
-  the pool. When the pool is full, each connection still has its
-  reserve.
+  reserve, whether used or not. Connections together take at most half
+  of it beyond their reserves; the member's own growth may use the rest,
+  and whatever half the connections leave. So when the connections'
+  half is full, each connection still has its reserve, and the member
+  still has room.
 - **At most `max_connections`: 64** (proposed), so the reserves take at
-  most 16 MiB. The choice is between the size of a profile and the
-  number of connections. With profiles of at most 64 KiB stored and a
-  reserve of 128 KiB, 128 connections fit in the same 16 MiB.
+  most 16 MiB. **A choice for the owner**, a limit every member can
+  reach: either a profile of up to 196,608 bytes and 64 connections, or
+  profiles of at most 64 KiB stored, a reserve of 128 KiB and 128
+  connections, in the same 16 MiB.
+- A service's vote records count in its share: when a new proposal has
+  no room, §10.19's making room (eviction) runs first, and if it still
+  has none the proposal is answered `limit` as §10.19 says.
 - A new connection is refused unless its reserve fits in the pool:
   `connection.invite.create`, a pairing and an incoming request are
   answered `limit` (`{limit: "connections", max}` at the cap,
@@ -15405,9 +15417,13 @@ with its inner `id`.
 **No mark for a message dropped.** A message dropped for any reason
 (past the bucket or the share, its `ts`, a key the vault does not hold,
 a decryption that fails, an ephemeral message past its use) changes
-nothing, so it is acked without the 16-day mark of §8.2 layer 1. Seeing
-it again is harmless: it is dropped again. Only a message the vault
-handles leaves marks, and they count in its sender's share.
+nothing a copy could undo, so it is acked without the 16-day mark of
+§8.2 layer 1. Seeing it again is harmless: it is dropped again. Only a
+message the vault handles leaves marks, and they count in its sender's
+share. The records a drop does write (its audit entry, and an id owed
+for a key the vault does not hold, §8.3 "Told when it cannot be
+opened") count in the sender's share, or the strangers', and are kept
+once per `msg_id`, so that a redelivery adds nothing.
 
 **The sender is told** (new; for a peer that advertises `receipt_full`
 in its features, §10.2):
@@ -15417,7 +15433,7 @@ in its features, §10.2):
   the member is told `message.not_delivered`, "<Name>'s vault is full.
   Your message wasn't delivered." (proposed).
 - **A later receipt:** if a later `delivered` or `read` comes for the
-  same message (the member sent it again and there was room), it wins.
+  same message (a copy or a re-deposit of it found room), it wins.
 - **Attachments:** a `message.attachment.deliver` is answered with its
   status `failed`, reason `full`, as today (§10.5.1).
 - **Limits:** at most 64 such answers a connection a day.
@@ -15432,10 +15448,11 @@ item `storage.full` (`ref` = its `connection_id`), "Messages from <Name>
 can't be received: your vault has no room for them. Delete old messages
 to make room." (proposed).
 
-**The member's own growth.** A change the member asks for is refused
-with `limit` (`{limit: "storage", available}`) when it would pass the
-pool: a new or larger item, a `message.send`, a setting, a wallet, a
-grant. An item's size counts as stored.
+**The member's own growth.** A new or larger item, or a `message.send`,
+is refused with `limit` (`{limit: "storage", available}`) when it would
+pass what the member may use of the pool. An item's size counts as
+stored. Settings, wallets, grants and the other parts set aside at
+their caps are not refused here: their caps bound them.
 
 **Warning in advance.**
 - **When:** at 80% of what the member may use (the set-asides, the
@@ -15471,14 +15488,18 @@ grant. An item's size counts as stored.
    member anything, in this order:
    - the answers kept for copies (§8.2): a later copy is still
      deduplicated, and a device's retransmission is answered
-     `unavailable` (below) instead of its first answer;
+     `answer_dropped` (an error, new): the request was carried out, its
+     answer is no longer kept. The app shows "This was done, but its
+     result isn't available any more." (proposed) and never sends it
+     again as new;
    - feed items the member has read, past the newest 100;
    - the vault's own audit past the newest 100.
    Never a dedupe mark, never a security item, never anything a member
    wrote, received or has not read.
 3. Then it writes. A state stored under 0.100.34 is at most the
-   ceiling, and the unlock's own additions are at most 256 KiB, so its
-   write fits.
+   ceiling plus the unlock's own records, which replace the previous
+   unlock's and are at most 256 KiB in all, so its write fits, at every
+   unlock.
 A state stored before 0.100.34, within 256 KiB of the limit with
 nothing to drop, does not open (a residual).
 
@@ -15489,10 +15510,16 @@ other reason):
   starts a write at once.
 - **The host is told:** an alarm `alarm.state_unsaved`, at once, not
   after a write.
-- **The vault stops taking things in.** It collects nothing from
-  connections. A device's request is acked and answered at once, from
-  memory, with `unavailable` (`{reason: "unsaved"}`); the answer is not
-  dropped after the failed write and is never kept. The request changed
+- **The vault stops taking things in.** It goes on collecting, so that
+  device requests are not held behind its connections' messages:
+  - a connection's message is acked and dropped without a mark; a
+    `message.deliver` is answered at once, from memory, with a
+    `message.receipt` `refused`, reason `unsaved` (to a peer with
+    `receipt_full`), so that its sender is told and may send it again
+    later; other types are dropped untold (a residual);
+  - a device's request is acked and answered at once, from memory, with
+    `unavailable` (`{reason: "unsaved"}`); the answer is not dropped
+    after the failed write and is never kept. The request changed
   nothing, and this answer is final for its id: "Your vault can't save
   right now, so nothing was changed." (proposed). The exception is
   deleting, which the vault applies in memory and answers once a write
@@ -15545,7 +15572,8 @@ not hundreds of thousands. The card under "Later" lifts that.
 - A connection at its share loses its next messages. The sender is
   told for a `message.deliver` (up to 64 a day, to a peer with
   `receipt_full`), and the member is told once a day.
-- A refused call, location update or share is not told.
+- A refused call, location update or share is not told, past the
+  share or while writes fail.
 - Upkeep past a connection's share is dropped. A `relay.mailbox.closed`
   lost this way is then covered only by RK14's other ends.
 - A state stored before 0.100.34, too close to the limit to open, with
