@@ -189,7 +189,8 @@ func refCheckAll(served []byte, c config, tlogs []rootTlog) []string {
 	// other rules are shown to hold.
 	var tl *rootTlog
 	for i := range tlogs {
-		if bytes.Equal(tlogs[i].LogID.KeyID, e.GetLogId().GetKeyId()) {
+		// A log ID is a SHA-256; an absent one on both sides is no match.
+		if id := e.GetLogId().GetKeyId(); len(id) == sha256.Size && bytes.Equal(tlogs[i].LogID.KeyID, id) {
 			tl = &tlogs[i]
 		}
 	}
@@ -220,7 +221,7 @@ func refCheckAll(served []byte, c config, tlogs []rootTlog) []string {
 	setMsg := jcs(map[string]any{
 		"body":           base64.StdEncoding.EncodeToString(body),
 		"integratedTime": e.IntegratedTime,
-		"logID":          hex.EncodeToString(e.LogId.KeyId),
+		"logID":          hex.EncodeToString(tl.LogID.KeyID),
 		"logIndex":       e.LogIndex,
 	})
 	sh := sha256.Sum256(setMsg)
