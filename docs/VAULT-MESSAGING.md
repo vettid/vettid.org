@@ -34,28 +34,38 @@ changelog:
     (owner-approved card GC #33805, from al-cal's tests there). §3.4.2
     RK14 step 2 and §8.2 item 2: a vault's dedupe after a telling
     keeps every inner `id` that can still reach it again from that
-    mailbox, whatever §8.2's 16 days say: the `id`s §8.2 held at its
-    last collect of the mailbox, and those above `last_msg_id`. Until
+    mailbox, whatever §8.2's 16 days say: the `id`s its dedupe held at
+    its last settled collect of the mailbox and those processed since,
+    and those above `last_msg_id`. Until
     now step 2 kept only the `id`s above `last_msg_id` that §8.2 still
     held, and a message can reach a vault again more than 16 days after
-    it processed a first copy. Three routes were reproduced in the
+    it processed a first copy. Four routes were reproduced in the
     vault's two-vault harness, with the relay's 60 s visibility timeout
     and a real lock and unlock, each running a member message twice:
     a lock begun while an earlier message from that mailbox was still
     open, lasting over 16 days and covering the old mailbox's stop; a
-    retried deposit whose first copy P processed before its lock; and a
+    retried deposit whose first copy P processed before its lock; a
     retry after a lost answer that meets `mailbox_unknown` and is
-    re-addressed at a follow. The rule does not depend on that list.
-    Step 1 now says what "open" means, and that `last_msg_id` errs low
-    only by what is open, or with every `id` above it kept. The kept
+    re-addressed at a follow; and a retry the relay dropped unseen
+    during a lock, before an empty collect. The rule does not depend on
+    that list. Step 1 now says what "open" and a "settled" collect
+    mean, that `last_msg_id` errs low only by what is open, or with
+    every `id` above it kept, and that these are recorded with rotation
+    off too: a vault rotates away from a mailbox it collected before
+    the record began only after a settled collect of it. The kept
     `id`s have their own drops (78 days while a mailbox has no anchor,
     none from the anchor to the telling, then 76 days; at a removal or a
     block) and a cap, `dedupe_kept` (§7.3), with a residual. The
     sentence that `mailbox_unknown` "proves the relay never stored" a
-    deposit now says so only of that attempt. **For vaults**
-    (vettid-vault), before relay-key rotation is turned on (GC #31344):
-    the record is kept with rotation off too. No change for Q, an app
-    or the wire. STAGING-TIME-SCALE 0.1.10 (N17) lists the 78 days.
+    deposit now says so only of that attempt, and **for Q**, an entry
+    already tried stays tried when it meets `mailbox_unknown`: it keeps
+    its `ts` when re-addressed, so a late copy is refused for its `ts`
+    whatever P's dedupe still holds, and one that waits past 16 days is
+    told or audited instead (it was re-sealed with a fresh `ts`). The
+    cost: a message whose first answer was lost, that P never got, and
+    that waits over 16 days, is told `message.delivery_unconfirmed`.
+    **For vaults** (vettid-vault), before relay-key rotation is turned
+    on (GC #31344). No change for an app or the wire. STAGING-TIME-SCALE 0.1.10 (N17) lists the 78 days.
     Sections: §3.4.2 RK14 steps 1, 2 and "Deposits sent again", and
     Residuals; §6.3.2; §7.3; §8.2; §8.3.
   - 0.100.31: 2026-12-25, with AGENT-PLAN 0.1.46 (card GC #15814).
@@ -9352,16 +9362,29 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
    - (0.100.32) **What is open.** A message the relay gave P from that
      mailbox is **open** until P has processed and flushed it, or until
      a drain shows it gone: a collect of that mailbox that returns fewer
-     than its limit (a long-poll's, §12.2 "A mailbox's drain point")
-     and starts more than the **lease bound** after the message was
-     last given, two of the relay's visibility timeouts (each at least
-     60 s) and a long-poll. A relay that gives no visibility timeout
-     shows nothing gone, and a message left unacked for redelivery
-     (§12.2) is given again at each collect, so either stays open.
+     than its limit and starts more than the **lease bound** after the
+     message was last given, two of the relay's visibility timeouts
+     (each at least 60 s) and a long-poll. A relay that gives no
+     visibility timeout shows nothing gone, and a message left unacked
+     for redelivery (§12.2) is given again at each collect after its
+     lease ended, so either stays open.
+   - (0.100.32) **A settled collect** of that mailbox is one in which
+     the relay gave at least one message and returned fewer than its
+     limit, and after which P has processed and flushed that batch with
+     nothing from the mailbox left open. An empty or failed collect,
+     or one answered `mailbox_unknown`, is not. At a settled collect
+     `last_msg_id` is at or past every message the relay had accepted
+     into the mailbox by then, those that expired there unseen
+     included, since each is older than one it still gave.
    - (0.100.32) `last_msg_id` errs low only by what is open: no message
-     at or below it is open. P may also hold it lower, for example when
-     it tracks only so many ids, as long as it keeps every `id` it
-     processed above it for the telling (step 2).
+     at or below it is open. Except that P may hold it lower, for
+     example when it tracks only so many ids, as long as it keeps every
+     `id` it processed above it for the telling (step 2).
+   - (0.100.32) **Before relay-key rotation.** P records `last_msg_id`,
+     what is open, settled collects and stops with rotation on or off,
+     for its current mailbox too. It makes no rotate attempt away from
+     a mailbox it collected before this record began until it has had
+     a settled collect of it.
    - **When it is recorded.** P keeps the value in its state, updated
      in the flush of each batch from K: every message given to it up to
      that id has been processed and flushed. The stop, with that value,
@@ -9411,13 +9434,17 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      each mailbox P has collected, P keeps for dedupe (§8.2) the inner
      `id`s from that connection that can still reach it again from that
      mailbox, whether §8.2's 16 days are over or not:
-     - **every inner `id` §8.2 held for that connection at P's last
-       collect of that mailbox:** for these the 16 days (and 5 minutes)
-       run to that collect, not to now, so time without a collect (a
-       lock, an outage) forgets none of them. A later copy that keeps
-       its `ts` (§8.3) is refused for its `ts` (§8.4) once 16 days have
-       passed since that `ts`, so an `id` §8.2 had already forgotten at
-       P's last collect has no later copy that needs it;
+     - **every inner `id` P's dedupe held for that connection (by
+       §8.2, or by this step for an earlier mailbox) when P's last
+       settled collect of that mailbox (step 1) began, and every one it
+       processed since.** Before the first settled one, it is every `id`
+       held when the mailbox became P's, or when this record began. So a
+       lock, an outage or a quiet mailbox forgets none. Why that is
+       enough: at a settled collect `last_msg_id` is at or past every
+       message the relay had accepted by then, those that expired there
+       unseen included; a copy accepted later that keeps its `ts` (§8.3)
+       is refused for its `ts` (§8.4) once 16 days have passed since that
+       `ts`;
      - **every inner `id` P processed above `last_msg_id`, or dropped
        there as a copy (§8.2),** under its `msg_id` and whatever its
        age: `last_msg_id` errs low only by what is still open (step 1),
@@ -9427,13 +9454,19 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      too and with relay-key rotation on or off, in the write of the
      batch that processed them. No prune of §8.2 drops one, an unlock's
      write included. Each is stored with the time P processed it, its
-     `msg_id`, and whether step 3 keeps its type; the connection's id
-     is the record's own. A device's messages are not recorded. P
-     drops one only:
+     `msg_id`, and the class of its type (step 3 does not keep it; a
+     `message.receipt`, `message.attachment.status` or
+     `message.deliver`; or another); the connection's id is the
+     record's own, and an `id` held for two mailboxes is one entry. A
+     device's messages are not recorded. P drops one only:
+     - **when a settled collect begins after its 16 days (and 5
+       minutes) are over,** for one that is not above `last_msg_id`,
+       while the mailbox has no recorded stop;
      - **when `last_msg_id` passes its `msg_id`,** for one kept only for
        being above it;
      - **while the mailbox has no anchor** (step 1), 78 days after P
-       processed it, in real time on P's own clock. Q keeps an entry 60
+       processed it, or last dropped a copy of it, in real time on P's
+       own clock. Q keeps an entry 60
        days after its `201` (step 3); a deposit that got no answer may
        be tried again with its kept `ts` for up to 16 days (§8.3), so
        its `201` can come that much after P processed a first copy; and
@@ -9460,9 +9493,12 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      - **past the cap:** at most 4,000 per connection over all of P's
        mailboxes (§7.3 `dedupe_kept`), counting only those kept past
        §8.2's own 16 days. Past it P drops first those whose type step
-       3 does not keep (Q deposits no copy of them), then those of
+       3 does not keep (only a held deposit re-addressed after
+       `mailbox_unknown` can bring a copy of one), then those of
        `message.receipt`, `message.attachment.status` and
-       `message.deliver` (a second copy of one changes nothing, §10.4,
+       `message.deliver` (a second copy costs little: a receipt or a
+       status applied again, a message shown again if the member
+       deleted it, another upload for a `missing` status; §10.4,
        §10.5), then the rest; within each, the earliest processed
        first, and the lower `msg_id` first at an equal time. Each drop
        is audited `dedupe_cap_dropped` with the `id`. See the residual
@@ -9476,8 +9512,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      stays open: one left unacked for redelivery (an `hs.fin` awaited,
      a request awaiting activation; §12.2, up to the relay's message
      retention), a relay that gives no visibility timeout, or a lock or
-     outage that stops the drains. For an ordinary member that is a few
-     hundred `id`s per connection; the cap bounds a busy one.
+     outage that stops the drains. Normally it is at most what the
+     connection sent in 16 days; the cap bounds a busy one.
    - **Q's cutoff makes that enough.** Q deposits an entry again only
      while it is within 60 days of the `deposited_at` of the first
      telling that covered it (step 5), however many rotations follow.
@@ -9684,12 +9720,18 @@ deposits re-addressed at a follow.
 - It MUST take a fresh `ts` and a new `seq` (it is treated as not
   tried) in two cases:
   - its `msg_id` is greater than `last_msg_id`;
-  - it was refused `mailbox_unknown`, which shows that the relay did
-    not store that attempt. (0.100.32) An earlier attempt that got no
-    answer may have been stored, and P may have processed it: P's
-    dedupe (RK14 step 2) then drops the copy, since the hold of the
-    mailbox's telling keeps every `id` §8.2 held at P's last collect
-    of it.
+  - it was refused `mailbox_unknown` and was not tried before
+    (0.100.32): `mailbox_unknown` shows only that the relay did not
+    store that attempt. An entry already tried (an earlier attempt may
+    have reached the relay, §8.3) stays tried: it keeps its `ts` when
+    it is re-addressed, so P refuses a copy for its `ts` (§8.4) once 16
+    days have passed, however long it waits behind S1, a token, a
+    demotion or `stale`, and whether or not P's dedupe still holds its
+    `id`. Past those 16 days it is not deposited, and is told or
+    audited as §8.3 "At deposit" says for a tried entry. Its cost: a
+    message whose first answer was lost, that P in fact never got, and
+    that waits more than 16 days, is told `message.delivery_unconfirmed`
+    instead of delivered.
 - In every other case it keeps its `ts`, as §8.3 says for an entry that
   may have reached the relay.
 
@@ -12661,7 +12703,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | (0.90.6) relay.address.update refused until rule U | §3.4.1 rule U, A5; §10.2 | relayupdate_refused_test.go: TestRelayAddressUpdateRefusedFromEveryPeer, TestRelayAddressUpdateResendAuditedOnce, TestRelayAddressUpdateFromOldCopyRedirectsNothing (tests with vettid-vault #246, #247) |
 | (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged from the unlock's drain on ((0.100.6) §12.2); at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
 | (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
-| (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s §8.2 held at the last collect, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, and `mailbox_unknown` after a lost answer each run a re-deposit once; more than 256 tracked `id`s; the drops and `dedupe_kept` | §3.4.2 RK14 steps 1 and 2; §8.2; §7.3 | gap |
+| (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s held at the last settled collect and since, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, `mailbox_unknown` after a lost answer, and a retry dropped unseen before an empty collect each run a re-deposit once; a tried entry keeps its `ts` through `mailbox_unknown` and its re-address; more than 256 tracked `id`s; the drops and `dedupe_kept` | §3.4.2 RK14 steps 1 and 2; §8.2; §7.3 | gap |
 
 ### 6.4 Connections and invitations
 
@@ -15562,8 +15604,10 @@ re-send, no notice"). A local `message.delete` does not unsend (§10.4,
 (0.90.0) **Deposited again after a mailbox ended** (§3.4.2 RK14).
 An entry Q deposits again because P's `relay.mailbox.closed` shows P
 never collected it (`msg_id` greater than `last_msg_id`), and a held
-entry re-addressed at a follow after `mailbox_unknown` (the relay did
-not store that attempt), are **not tried**. Each is sealed again under the current
+entry re-addressed at a follow after `mailbox_unknown` that was not
+tried before it (the relay did not store that attempt), are **not
+tried**; (0.100.32) a held entry already tried stays tried and keeps
+its `ts` (§3.4.2 RK14 "Deposits sent again"). Each is sealed again under the current
 epoch with the same inner `id`, and MUST take a fresh `ts` and a new
 `seq`; it is judged by "At deposit" below as not tried. P's dedupe by
 inner `id` (§8.2), kept per connection as §3.4.2 RK14 step 2
