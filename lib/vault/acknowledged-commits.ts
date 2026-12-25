@@ -5,11 +5,10 @@
  * later merge. `vault/releases/<channel>.acknowledged.json` names such
  * commits, each with the reason, approved by the owner (a code-owned path).
  *
- * An acknowledged commit is **passed over**: it never becomes the state the
- * next commit is compared with, which is judged against the last version
- * before it (judgeHistory, release-record.ts). So what it lost must be back,
- * and restoring the last good version is no step at all. The state checked
- * in now is never silenced. An entry whose commit has no problem is itself a
+ * After it, the list and the served file must come back byte for byte as the
+ * last good version had them, and what the commit used, serials and release
+ * numbers, is burned (judgeHistory, release-record.ts). A merge commit
+ * cannot be acknowledged. An entry whose commit has no problem is itself a
  * problem.
  */
 import { lstatSync, readFileSync } from 'node:fs';

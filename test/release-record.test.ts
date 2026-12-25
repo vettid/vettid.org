@@ -584,87 +584,101 @@ describe('production, from its first commit on (cutover serial 1)', () => {
 });
 
 describe('acknowledged commits (erratum 0.1.44)', () => {
-  const ended0 = edited(L3, (f) => (f.releases[0].ends_at = '2027-01-11T00:00:00Z'));
   const id = (c: string) => c.repeat(40);
   const ack = (...commits: string[]) => Acknowledged.parse(JSON.stringify(commits.map((commit) => ({ commit, reason: 'an accident' }))), 'staging');
   const judged = (vs: V[], acknowledged: Acknowledged) =>
-    recordHistoryProblems('staging', versions(vs).map((v, i) => ({ ...v, commit: id('abcdef'[i]) })), { ...RULES, acknowledged });
+    recordHistoryProblems('staging', versions(vs).map((v, i) => ({ ...v, commit: id('abcdef789'[i]) })), { ...RULES, acknowledged }).join('\n');
+  const GOOD = cutover()[3];
+  const bad: V = { list: edited(L3, (f) => (lastRow(f).log_index = 78)), served: DONE.served };
+  const BACK = /must come back byte for byte as they were at d{12}/;
 
-  test('silences the problems at its commit, and not the state that follows', () => {
-    const spoiled = edited(L2, (f) => (lastRow(f).log_index = 78));
-    const vs: V[] = [...after(3, spoiled), { list: { ...base(), signed_serial: 4 }, served: S3 }];
-    const a = ack(id('d'));
-    const got = judged(vs, a);
-    expect(got.join('\n')).toMatch(/at eeeeeeeeeeee: signed serial 4: its row was removed/); // against the version before the acknowledged one
-    expect(got.join('\n')).not.toMatch(/dddddddddddd/);
-    expect(a.unusedProblems()).toEqual([]);
-    expect(judged([...vs.slice(0, 4), cutover()[2]], ack(id('d')))).toEqual([]);
-    expect(judged(vs.slice(0, 4), ack(id('d'))).join()).toMatch(/at dddddddddddd: .*log_index changed/); // still what is checked in
+  test('only the last good version comes back, byte for byte, and alone', () => {
+    const then = (v: V, ...more: V[]) => judged([...cutover(), bad, v, ...more], ack(id('e')));
+    expect(then(GOOD)).toBe('');
+    const spaced = `${text(L3)}\n`;
+    for (const v of [{ ...GOOD, list: spaced }, { ...GOOD, served: Buffer.concat([DONE.served, Buffer.from('\n')]) }, { ...GOOD, served: null }, cutover()[0], // another state, one byte or more
+      { ...GOOD, list: edited(L3, (f) => f.releases.push(entry(4, 'candidate'))) }]) { // a step that would be fine on its own, one commit later
+      expect(then(v)).toMatch(BACK);
+      expect(then(v, GOOD)).toMatch(/at f{12}: the list and the served file must come back/); // for good, until it is acknowledged too
+      expect(judged([...cutover(), bad, v, GOOD], ack(id('e'), id('f')))).toBe('');
+    }
+    expect(then(GOOD, { ...GOOD, list: edited(L3, (f) => f.releases.push(entry(4, 'candidate'))) })).toBe('');
+    // Nothing came back yet.
+    expect(judged([...cutover(), bad], ack(id('e')))).toMatch(BACK);
   });
 
-  test('never the last version\'s state', () => {
-    const bad = rawIntent(L0, { 3: PATCH[3] });
-    const lost = edited(bad, (f) => (lastRow(f).manifest_sha256 = '0'.repeat(64)));
-    expect(judged([cutover()[0], { list: lost, served: S3 }], ack(id('b'))).join('\n')).toMatch(/not to its manifest_sha256/);
-    expect(judged([cutover()[0], { list: '{', served: S3 }], ack(id('b'))).join('\n')).toMatch(/JSON/);
-    expect(judged([...cutover(), { list: L3, served: S3 }], ack(id('e'))).join('\n')).toMatch(/now: the served document is serial 3, but the newest published row is serial 4/);
+  test('the state that came back is judged as it is now', () => {
+    const vs = [...cutover().slice(0, 3), bad, cutover()[2]];
+    expect(judged(vs, ack(id('d')))).toBe('');
+    expect(recordHistoryProblems('staging', versions(vs).map((v, i) => ({ ...v, commit: id('abcde'[i]) })), { ...RULES, manifestKeys: [], retiredKeys: [SPKI], acknowledged: ack(id('d')) }).join('\n')).toMatch(/now: .* is no pinned manifest key/);
   });
 
-  test('a served document that is not its row\'s stays refused', () => {
-    const odd = complete(L1, (b: any) => (b.dsseEnvelope.payload = 'eA=='));
-    const vs: V[] = [...cutover().slice(0, 2), { list: odd.list, served: S3 }, { list: published(odd.list, odd.sig), served: odd.served }];
-    expect(judged(vs, ack(id('d'))).join('\n')).toMatch(/served serial 4: tlog: the envelope's payload must be left empty/);
+  describe('what it used is burned', () => {
+    /** `list` after an accident before the cutover, or after `n` steps of it. */
+    const after_ = (accident: V, list: any, n = 1) => judged([...cutover().slice(0, n), accident, cutover()[n - 1], { list, served: cutover()[n - 1].served }], ack(id('abcde'[n])));
+    const signed = (serial: number) => intent({ ...L0, signed_serial: serial - 1 });
+    const seven = { ...L0, releases: [...L0.releases, entry(7, 'candidate')] };
+    const plus = (n_: number) => edited(L3, (f) => f.releases.push(entry(n_, 'candidate')));
+
+    test.each<[string, V]>([
+      ['in a row', { list: { ...signed(6), signed_serial: 3 }, served: S3 }],
+      ['as signed_serial', { list: { ...L0, signed_serial: 6, releases: [] }, served: null }],
+      ['by the served document, with a list that cannot be read', { list: '{', served: unlogged(base(), 6) }],
+      ['in a list that does not hold its form', { list: { ...signed(6), note: 1 }, served: S3 }],
+    ])('a serial, %s: it and those below are refused, the next one passes', (_n, accident) => {
+      for (const n_ of [4, 6]) expect(after_(accident, signed(n_))).toMatch(new RegExp(`serial ${n_}: an acknowledged commit used serial 6`));
+      expect(after_(accident, signed(7))).toBe('');
+    });
+    test('a serial, before the cutover too', () => {
+      expect(after_({ list: '{', served: unlogged(base(), 6) }, { ...L0, signed_serial: 6 })).toMatch(/serial 6: an acknowledged commit used serial 6/);
+    });
+
+    test.each<[string, V]>([
+      ['as an entry', { list: { ...seven, signed: 1 }, served: S3 }],
+      ['as a failed release', { list: { ...L0, failed_releases: [{ release: 7 }] }, served: S3 }],
+      ['by the served document', { list: '{', served: unlogged({ ...L0, releases: [entry(7, 'active')] }, 3) }],
+    ])('a release number, %s: it and those below are refused, the next one passes', (_n, accident) => {
+      for (const n_ of [4, 7]) expect(after_(accident, plus(n_), 4)).toMatch(new RegExp(`release ${n_}: an acknowledged commit used release number 7`));
+      expect(after_(accident, plus(8), 4)).toBe('');
+    });
+
+    test('what the last good version had is not', () => {
+      expect(judged([...cutover().slice(0, 2), { list: edited(L2, (f) => (lastRow(f).dsse_sig = b64(der(rs(manifestKey, Buffer.from('x')))))), served: S3 }, ...cutover().slice(1)], ack(id('c')))).toBe('');
+      // Nor does a number in it push the next one up: 4 is free below an old candidate 5.
+      const five = { list: edited(L0, (f) => (f.releases[2] = entry(5, 'candidate'))), served: S3 };
+      expect(judged([five, { ...five, served: null }, five, { ...five, list: edited(five.list, (f) => f.releases.push(entry(4, 'candidate'))) }], ack(id('b')))).toBe('');
+    });
+    test('a number that is none burns nothing', () => {
+      expect(after_({ list: { ...L0, signed_serial: 'x', signed: [1, { serial: 1.5 }], releases: [null, { release: 12345 }, { release: '9' }] }, served: null }, plus(4), 4)).toBe('');
+      expect(after_({ list: { ...L0, signed_serial: 'x', signed: [{ serial: 6 }, { serial: 'y' }] }, served: null }, signed(6))).toMatch(/used serial 6/);
+    });
   });
 
-  test('after an acknowledged merge the next version loses nothing of either parent, even where neither has it all', () => {
-    const v = (list: any, commit: string): ListVersion => ({ commit: id(commit), list: text(list), served: S3 });
-    const five = edited(L0, (f) => f.releases.push(entry(5, 'candidate')));
-    const mine = fail(five, 5); // this side recorded a failed release, the other one the row
-    const judge = (next: any) => recordHistoryProblems('staging', [v(five, 'a'), v(mine, 'b'),
-      { ...v(mine, 'c'), merge: true, pastMerge: true, parentHistories: [[v(five, 'a'), v(intent(five), 'd')]] }, v(next, 'e')], { ...RULES, acknowledged: ack(id('c')) }).join('\n');
-    expect(judge(mine)).toMatch(/at eeeeeeeeeeee: against a parent of the acknowledged merge before it: signed serial 4: its row was removed/);
-    expect(judge(intent(five))).toMatch(/at eeeeeeeeeeee: failed release 5: its record was removed/);
-    expect(judge(intent(mine))).toBe('');
+  test('a merge commit cannot be acknowledged', () => {
+    const merge: V = { ...bad, merge: true };
+    const got = judged([...cutover(), merge, GOOD], ack(id('e')));
+    expect(got).toMatch(/at e{12}: a merge commit cannot be acknowledged, .* reset master to the commit before it/);
+    expect(got).toMatch(/at e{12}: signed serial 4: its log_index changed/);
+    // Nor between the accident and the return, where a past one is refused too.
+    expect(judged([...cutover(), bad, { ...merge, pastMerge: true }, GOOD], ack(id('e'), id('f')))).toMatch(/at f{12}: a merge commit cannot be acknowledged[^]*at f{12}: a merge commit: from the cutover on/);
+    const other = judged([...cutover(), bad, { ...merge, list: L0 }, GOOD], ack(id('e'), id('f')));
+    expect(other).toMatch(/at f{12}: a merge commit cannot be acknowledged[^]*at f{12}: the list and the served file must come back/);
   });
 
-  test('a candidate that only the first parent\'s side has is not lost either', () => {
-    const v = (list: any, commit: string): ListVersion => ({ commit: id(commit), list: text(list), served: S3 });
-    const five = (l: any) => edited(l, (f) => f.releases.push(entry(5, 'candidate')));
-    const judge = (next: any) => recordHistoryProblems('staging', [v(L0, 'a'), v(five(L0), 'b'),
-      { ...v(L1, 'c'), merge: true, pastMerge: true, parentHistories: [[v(L0, 'a'), v(L1, 'd'), v(L2, 'e')]] }, v(next, 'f')], { ...RULES, acknowledged: ack(id('c')) }).join('\n');
-    expect(judge(L2)).toMatch(/against a parent of the acknowledged merge before it: candidate 5 was deleted without a record/);
-    expect(judge(five(L2))).toBe('');
+  test('an unrelated merge on top of the accident, before the cutover, needs no entry', () => {
+    const lost: V = { list: L0, served: null };
+    expect(judged([cutover()[0], lost, { ...lost, merge: true }, cutover()[0]], ack(id('b')))).toBe('');
   });
 
-  test('a merge that joins two sides is judged against its first parent, and what the other side acknowledged stays held', () => {
-    const v = (list: any, commit: string, served = S3): ListVersion => ({ commit: id(commit), list: text(list), served });
-    const five = edited(L0, (f) => f.releases.push(entry(5, 'candidate')));
-    const signed = complete(intent(five)).list;
-    const join = (other: ListVersion[], ...next: any[]) => recordHistoryProblems('staging', [v(five, 'a'), v(intent(five), 'b'), v(signed, 'c'),
-      { ...v(signed, 'd'), merge: true, pastMerge: true, parentHistories: [[v(five, 'a'), ...other]] }, ...next.map((n_, i) => v(n_, '789'[i]))],
-    { ...RULES, acknowledged: ack(id('d'), id('f')) }).join('\n');
-    expect(join([v(fail(five, 5), 'e')], fail(signed, 5))).toBe('');
-    // On the other side an acknowledged commit held serial 6.
-    const six = { ...v(intent({ ...five, signed_serial: 5 }), 'f'), served: null };
-    const spent = edited(signed, (f) => (lastRow(f).unserved = true));
-    expect(join([six, v(five, 'e')], signed, spent, intent(spent))).toMatch(/at 9{12}: signed serial 5: an acknowledged commit held serial 6/);
+  test('a merge that brings the good version back still loses nothing of its other parent', () => {
+    expect(judged([cutover()[0], { list: '{', served: S3 }, { ...cutover()[0], merge: true, otherParents: [{ commit: 'other', list: L1 }] }], ack(id('b')))).toMatch(/against its merged parent other: signed serial 4: its row was removed/);
   });
 
-  test('a commit after an acknowledged one that breaks something else, or is a merge, needs its own entry', () => {
-    const bad = { list: '{', served: DONE.served };
-    expect(judged([...cutover(), bad, { list: ended0, served: DONE.served }, cutover()[3]].slice(1), ack(id('d'))).join('\n')).toMatch(/at e{12}: the rendered members/);
-    const got = recordHistoryProblems('staging', [...versions([...cutover(), bad]), { ...versions([bad])[0], commit: id('f'), merge: true, pastMerge: true }, { ...versions([cutover()[3]])[0], commit: id('9') }]
-      .map((v, i) => (i === 4 ? { ...v, commit: id('e') } : v)), { ...RULES, acknowledged: ack(id('e')) });
-    expect(got.join('\n')).toMatch(/at f{12}: a merge commit/);
-  });
-
-  test('what the offline check is given: an acknowledged commit\'s document stands for itself, and the other parents\' are there', () => {
+  test('what the offline check is given: an acknowledged commit\'s document stands for itself', () => {
     const vs = versions([...cutover(), cutover()[2], cutover()[3]]).map((v, i) => ({ ...v, commit: id('abcdef'[i]) }));
     const names = (d: ReturnType<typeof loggedDocuments>) => [d.current?.commit[0], d.older.map((x) => x.commit[0])];
     expect(names(loggedDocuments(vs, ack(id('d'))))).toEqual(['f', ['d']]);
     expect(names(loggedDocuments(vs))).toEqual(['d', []]);
-    const merged = [vs[0], { ...vs[0], commit: id('9'), merge: true, parentHistories: [vs.slice(0, 4)] }];
-    expect(names(loggedDocuments(merged))).toEqual([undefined, ['d']]);
     // The cutover serial is no acknowledged commit's.
     const odd = versions([cutover()[0], { list: intent({ ...L0, signed_serial: 1 }), served: S3 }, ...cutover()]).map((v, i) => ({ ...v, commit: id('abcdef'[i]) }));
     expect(cutoverSerial(odd, 'staging', ack(id('b')))).toBe(4);
@@ -672,76 +686,11 @@ describe('acknowledged commits (erratum 0.1.44)', () => {
 
   test('an entry for a commit without a problem is a problem', () => {
     const a = ack(id('b'), id('9'));
-    expect(judged(cutover(), a)).toEqual([]);
+    expect(judged(cutover(), a)).toBe('');
     expect(a.unusedProblems()).toEqual([expect.stringMatching(/b{40} has no problem/), expect.stringMatching(/9{40} has no problem/)]);
-  });
-
-  describe('a serial an acknowledged commit held', () => {
-    // Accident: the whole of serial 4 in one commit, then taken back.
-    const back = (bad: V, ...then: V[]) => judged([cutover()[0], bad, cutover()[0], ...then], ack(id('b')));
-    const all = { list: L3, served: DONE.served };
-    const other = complete(L1); // another signature over the same manifest
-
-    test('comes back step by step with the same members', () => {
-      expect(back(all, ...cutover().slice(1, 3))).toEqual([]);
-      expect(judged([cutover()[0], all, ...cutover().slice(1)], ack(id('b')))).toEqual([]);
-    });
-    test('not with another manifest, signature or fate', () => {
-      expect(back(all, { list: intent(L0, PATCH, '2027-03-02T00:00:00Z'), served: S3 }).join('\n')).toMatch(/serial 4: an acknowledged commit held it with another manifest_sha256/);
-      expect(back(all, cutover()[1], { list: other.list, served: S3 }).join('\n')).toMatch(/serial 4: an acknowledged commit held it with another sig_sha256/);
-      expect(back(all, cutover()[1], { list: edited(L1, (f) => (lastRow(f).state = 'abandoned')), served: S3 }).join('\n')).toMatch(/serial 4: an acknowledged commit held its signature: it is completed, not abandoned/);
-      expect(back(all, ...cutover().slice(1, 3), { list: edited(L2, (f) => (lastRow(f).unserved = true)), served: S3 }).join('\n')).toMatch(/held it as published/);
-      const unserved = { list: edited(L2, (f) => (lastRow(f).unserved = true)), served: S3 };
-      expect(back(unserved, ...cutover().slice(1)).join('\n')).toMatch(/held it as unserved/);
-    });
-    test('where two held it differently, one of them comes back, and no third', () => {
-      const third = complete(L1);
-      const two = (list: any) => judged([...cutover().slice(0, 2), { list: edited(L2, (f) => (f.note = 1)), served: S3 }, { list: edited(other.list, (f) => (f.note = 1)), served: S3 }, cutover()[1], { list, served: S3 }], ack(id('c'), id('d')));
-      expect(two(L2)).toEqual([]);
-      expect(two(other.list)).toEqual([]);
-      expect(two(third.list).join('\n')).toMatch(/held it with another sig_sha256/);
-    });
-    test('its served document alone holds it too', () => {
-      const doc = { list: L0, served: DONE.served };
-      expect(back(doc, ...cutover().slice(1, 3))).toEqual([]);
-      expect(back(doc, cutover()[1], { list: other.list, served: S3 }).join('\n')).toMatch(/held it with another sig_sha256/);
-    });
-    test('its row alone holds it too, by either of its signatures', () => {
-      const abandoned = { list: edited(L1, (f) => (lastRow(f).state = 'abandoned')), served: S3 };
-      expect(back({ list: L2, served: S3 }, cutover()[1], abandoned).join('\n')).toMatch(/completed, not abandoned/);
-      const half = edited(L3, (f) => (lastRow(f).dsse_sig = b64(der(rs(manifestKey, Buffer.from('x'))))));
-      expect(back({ list: half, served: S3 }, cutover()[1], abandoned).join('\n')).toMatch(/completed, not abandoned/);
-    });
-    test('a document that its key did not sign holds nothing', () => {
-      const forged = Buffer.from(JSON.stringify({ ...JSON.parse(DONE.served.toString()), sig: b64(rs(manifestKey, Buffer.from('x'))) }));
-      expect(back({ list: L0, served: forged }, ...cutover().slice(1, 3))).toEqual([]);
-    });
-    test('a completion that also spoiled what the row said is corrected to what was signed', () => {
-      const spoiled = edited(L2, (f) => Object.assign(lastRow(f), { issued_at: '2027-03-01T00:00:01Z', manifest_sha256: '0'.repeat(64) }));
-      expect(judged([...cutover().slice(0, 2), { list: spoiled, served: S3 }, ...cutover().slice(1)], ack(id('c')))).toEqual([]);
-      expect(judged([...cutover().slice(0, 2), { list: spoiled, served: S3 }, cutover()[1], { list: other.list, served: S3 }], ack(id('c'))).join('\n')).toMatch(/held it with another/);
-      expect(judged([...cutover().slice(0, 2), { list: spoiled, served: S3 }, cutover()[1], { list: edited(L1, (f) => (lastRow(f).state = 'abandoned')), served: S3 }], ack(id('c'))).join('\n')).toMatch(/completed, not abandoned/);
-    });
-    test('also in a list that does not hold its form', () => {
-      const odd = { list: edited(L3, (f) => (f.note = 1)), served: DONE.served };
-      expect(back(odd, cutover()[1], { list: other.list, served: S3 }).join('\n')).toMatch(/held it with another sig_sha256/);
-    });
-    test('or a later one is used, never a lower one', () => {
-      const five = (signed_serial: number) => ({ list: intent({ ...L0, signed_serial }), served: S3 });
-      expect(back(all, five(4))).toEqual([]);
-      expect(back({ list: edited(five(4).list, (f) => (lastRow(f).state = 'abandoned')), served: S3 }, five(3)).join('\n')).toMatch(/serial 4: an acknowledged commit held serial 5: a new serial is above it/);
-    });
-    test('what its key never signed may be corrected', () => {
-      const wrong = edited(L2, (f) => (lastRow(f).dsse_sig = b64(der(rs(manifestKey, Buffer.from('x'))))));
-      const vs = [...cutover().slice(0, 2), { list: wrong, served: S3 }, ...cutover().slice(1)];
-      expect(judged(vs, ack(id('c')))).toEqual([]);
-    });
-    test('before the cutover, its served document says it', () => {
-      const four = { ...base(), signed_serial: 4 };
-      const vs = (last: Buffer): V[] => [cutover()[0], { list: edited(four, (f) => (f.signed_serial = 2)), served: unlogged(base(), 4) }, cutover()[0], { list: four, served: last }];
-      expect(judged(vs(unlogged(base(), 4)), ack(id('b'))).join('\n')).toMatch(/served serial 4: an acknowledged commit held it with another sig/);
-      expect(judged(vs(unlogged(base(), 5)), ack(id('b')))).toEqual([]);
-    });
+    const used = ack(id('e'));
+    judged([...cutover(), bad, GOOD], used);
+    expect(used.unusedProblems()).toEqual([]);
   });
 
   test.each<[string, string, RegExp]>([
@@ -904,10 +853,21 @@ class Repo {
   history = () => recordHistoryProblems('staging', listVersions(this.dir, 'staging'), RULES);
 }
 
+/** The real check, run once for each request: the walks below ask the same again and again. */
+const answers = new Map<string, string>();
+const verifyOnce = (q: string) => {
+  // Without the commits in the documents' names, which differ in every repository.
+  const names = JSON.parse(q).documents.map((d: any) => d.name) as string[];
+  const same = JSON.stringify({ ...JSON.parse(q), documents: JSON.parse(q).documents.map((d: any, i: number) => ({ ...d, name: `${i}` })) });
+  if (!answers.has(same)) answers.set(same, runGoVerify(same));
+  const answer = JSON.parse(answers.get(same)!);
+  return JSON.stringify({ results: answer.results.map((x: any) => ({ ...x, document: names[Number(x.document)] })) });
+};
+
 describe('from git', () => {
   const LIST = 'vault/releases/staging.json';
   const SERVED = SERVED_PATHS.staging;
-  const run = (r: Repo, verify?: (q: string) => string, more: Partial<Parameters<typeof checkRecord>[0]> = {}) => checkRecord({ root: r.dir, channel: 'staging', ...RULES, ...more }, verify).problems;
+  const run = (r: Repo, verify: (q: string) => string = verifyOnce, more: Partial<Parameters<typeof checkRecord>[0]> = {}) => checkRecord({ root: r.dir, channel: 'staging', ...RULES, ...more }, verify).problems;
 
   test('the versions along master, and the working tree when it differs', () => {
     const r = new Repo();
@@ -1275,7 +1235,7 @@ describe('from git', () => {
         r.write(`${RELEASE_ROOT_DIRS.staging}/more.json`, `${TRUSTED_ROOT}\n`);
         const ack = Acknowledged.parse(JSON.stringify([{ commit: r.commit(cutover()[3]), reason: 'a test' }]), 'staging');
         r.write(`${RELEASE_ROOT_DIRS.staging}/more.json`, null);
-        r.commit();
+        for (const v of cutover().slice(2)) r.commit(v);
         expect(run(r, undefined, { acknowledged: ack })).toEqual([]);
       }, 300_000);
 
@@ -1293,13 +1253,6 @@ describe('from git', () => {
   });
 });
 
-/** The real check, run once for each request: the walks below ask the same again and again. */
-const answers = new Map<string, string>();
-const verifyOnce = (q: string) => {
-  if (!answers.has(q)) answers.set(q, runGoVerify(q));
-  return answers.get(q)!;
-};
-
 /** Everything check:manifest asks of a channel's record and served file in a checkout. */
 function channelProblems(c: Parameters<typeof checkRecord>[0]): string[] {
   const acknowledged = Acknowledged.read(c.root, c.channel);
@@ -1315,7 +1268,7 @@ function channelProblems(c: Parameters<typeof checkRecord>[0]): string[] {
   return out;
 }
 
-describe('an acknowledged commit is passed over, on a real repository (erratum 0.1.44)', () => {
+describe('the way back from an accident, on a real repository (erratum 0.1.44)', () => {
   const at = (r: Repo) => channelProblems({ root: r.dir, channel: 'staging', ...RULES });
   const start = (vs: V[]) => {
     const r = new Repo();
@@ -1324,144 +1277,66 @@ describe('an acknowledged commit is passed over, on a real repository (erratum 0
     return r;
   };
   const acknowledge = (r: Repo, commits: string[]) => r.write(acknowledgedPath('staging'), JSON.stringify(commits.map((commit) => ({ commit, reason: 'an accident' }))));
-  /** The pull request `change`, as its own CI run (GitHub's merge), as the squash on master, and one commit later. */
-  const stages = (r: Repo, change: () => void): string[][] => {
-    r.git('checkout', '-q', '-b', 'pr');
+  /** The pull request `change` on `from`: in its own CI run (GitHub's merge), as the squash on master, and one commit later. */
+  const stages = (r: Repo, from: string, change: () => void): string[][] => {
+    r.git('checkout', '-q', '-f', '-B', 'pr', from);
     change();
     r.commit();
-    r.git('checkout', '-q', 'master');
+    r.git('checkout', '-q', '-B', 'master', from);
     r.git('merge', '-q', '--no-ff', '-m', 'pr', 'pr');
     const run = at(r);
-    r.git('reset', '-q', '--hard', 'HEAD~1');
+    r.git('reset', '-q', '--hard', from);
     r.git('merge', '-q', '--squash', 'pr');
     r.commit();
     const squash = at(r);
     r.write('later', 'x');
     r.commit();
-    r.git('branch', '-q', '-D', 'pr');
     return [run, squash, at(r)];
   };
   const GOOD = cutover()[3];
-  const ended = edited(L3, (f) => (f.releases[0].ends_at = '2027-01-11T00:00:00Z'));
 
   test.each<[string, V[], V]>([
     ['the served file deleted', cutover(), { list: L3, served: null }],
     ['the served file garbage', cutover(), { list: L3, served: Buffer.from('{') }],
     ['an older served file', cutover(), { list: L3, served: S3 }],
-    ['a rendered member edited', cutover(), { list: ended, served: DONE.served }],
+    ['a rendered member edited', cutover(), { list: edited(L3, (f) => (f.releases[0].ends_at = '2027-01-11T00:00:00Z')), served: DONE.served }],
     ['the list and the served file from before the cutover', cutover(), { list: L0, served: S3 }],
     ['a filled member changed', cutover(), { list: edited(L3, (f) => (lastRow(f).log_index = 78)), served: DONE.served }],
     ['a list that does not parse', cutover(), { list: '{', served: DONE.served }],
     ['a pending row dropped', cutover().slice(0, 2), cutover()[0]],
     ['an older served file before the cutover', cutover().slice(0, 1), { list: L0, served: unlogged(base(), 2) }],
     ['the served file deleted before the cutover', cutover().slice(0, 1), { list: L0, served: null }],
-  ])('%s: acknowledging alone is refused; with the restoration it passes, now and later', (_n, vs, bad) => {
-    const good = vs.at(-1)!;
-    for (const unrelated of [false, true]) {
-      const alone = start(vs);
-      const id = alone.commit(bad);
-      expect(at(alone)).not.toEqual([]);
-      if (unrelated) {
-        // Unrelated commits on top hold the same accident, and need no entry of their own.
-        for (const x of ['1', '2']) {
-          alone.write('other', x);
-          alone.commit();
-        }
-      }
-      for (const got of stages(alone, () => acknowledge(alone, [id]))) expect(got).not.toEqual([]);
-      // Also when the restoration only comes after that.
-      expect(stages(alone, () => alone.put(good))).toEqual([[], [], []]);
-      const both = start(vs);
-      const same = both.commit(bad);
-      expect(stages(both, () => {
-        acknowledge(both, [same]);
-        both.put(good);
-      })).toEqual([[], [], []]);
+  ])('%s: acknowledging alone is refused; with the return it passes, now and later', (_n, vs, bad) => {
+    const r = start(vs);
+    const id = r.commit(bad);
+    expect(at(r)).not.toEqual([]);
+    r.write('other', 'x');
+    const onTop = r.commit(); // an unrelated commit needs no entry of its own
+    for (const from of [id, onTop]) {
+      for (const got of stages(r, from, () => acknowledge(r, [id]))) expect(got.join('\n')).toMatch(/now: the list and the served file must come back/);
+      expect(stages(r, from, () => { acknowledge(r, [id]); r.put(vs.at(-1)!); })).toEqual([[], [], []]);
     }
   }, 600_000);
 
-  test('two in a row, each with its entry; and the next release after them', () => {
+  test('two in a row, each with its entry; the next release, above what they used', () => {
     const r = start(cutover());
-    const ids = [{ list: '{', served: DONE.served }, { list: L0, served: null }].map((v) => r.commit(v));
-    for (const some of [[ids[0]], [ids[1]]]) {
-      const one = start(cutover());
-      one.commit({ list: '{', served: DONE.served });
-      one.commit({ list: L0, served: null });
-      const own = [one.git('rev-parse', 'HEAD~1'), one.git('rev-parse', 'HEAD')].filter((_x, i) => some.includes(ids[i]));
-      for (const got of stages(one, () => { acknowledge(one, own); one.put(GOOD); })) expect(got).not.toEqual([]);
+    const ids = [{ list: '{', served: DONE.served }, { list: edited(L0, (f) => (f.signed_serial = 6)), served: null }].map((v) => r.commit(v));
+    for (const one of ids) {
+      for (const got of stages(r, ids[1], () => { acknowledge(r, [one]); r.put(GOOD); })) expect(got).not.toEqual([]);
     }
-    expect(stages(r, () => { acknowledge(r, ids); r.put(GOOD); })).toEqual([[], [], []]);
+    expect(stages(r, ids[1], () => { acknowledge(r, ids); r.put(GOOD); })).toEqual([[], [], []]);
     const next = edited(L3, (f) => f.releases.push(entry(4, 'candidate', { admitted_pcr0s: [pcr(2), pcr(3)] })));
-    const p5 = intent(next, { 4: { status: 'active', published_at: '2027-03-05T00:00:00Z' }, 3: { status: 'deprecated' } }, '2027-03-05T00:00:00Z');
-    const d5 = complete(p5);
-    for (const v of [{ list: next, served: DONE.served }, { list: p5, served: DONE.served }, { list: published(d5.list, d5.sig), served: d5.served }]) {
+    r.commit({ list: next, served: DONE.served });
+    const from = r.git('rev-parse', 'HEAD');
+    const step = (serial: number) => rawIntent({ ...next, signed_serial: serial - 1 }, { 4: { status: 'active', published_at: '2027-03-05T00:00:00Z' }, 3: { status: 'deprecated' } }, '2027-03-05T00:00:00Z');
+    r.commit({ list: step(5), served: DONE.served });
+    expect(at(r).join('\n')).toMatch(/serial 5: an acknowledged commit used serial 6/);
+    r.git('reset', '-q', '--hard', from);
+    const d = complete(step(7));
+    for (const v of [{ list: step(7), served: DONE.served }, { list: published(d.list, d.sig), served: d.served }]) {
       r.commit(v);
       expect(at(r)).toEqual([]);
     }
-  }, 600_000);
-
-  test('a pull pushed to master: its other parent\'s history, judged in full, goes on', () => {
-    const pulled = (onMaster: V[], result: V) => {
-      const r = start(cutover().slice(0, 1));
-      r.git('branch', 'side');
-      for (const v of onMaster) r.commit(v);
-      const old = r.git('rev-parse', 'HEAD');
-      r.git('checkout', '-q', 'side');
-      r.write('mine', 'x');
-      r.commit();
-      const id = r.merge('master', result);
-      r.git('checkout', '-q', '-B', 'master', 'side');
-      return { r, id, old };
-    };
-    // Three steps at once against its first parent; nothing needs restoring.
-    const fine = pulled(cutover().slice(1), GOOD);
-    expect(at(fine.r).join('\n')).toMatch(/added as logged/);
-    expect(stages(fine.r, () => acknowledge(fine.r, [fine.id]))).toEqual([[], [], []]);
-    // It took the old list: what master held must be back.
-    const lost = pulled(cutover().slice(1), cutover()[0]);
-    for (const got of stages(lost.r, () => acknowledge(lost.r, [lost.id]))) expect(got.join('\n')).toMatch(/signed serial 4: its row was removed/);
-    expect(stages(lost.r, () => lost.r.put(GOOD))).toEqual([[], [], []]);
-    // What was wrong on that parent stays wrong, until it is acknowledged itself.
-    const wrong = pulled([cutover()[1], cutover()[0]], cutover()[0]);
-    for (const got of stages(wrong.r, () => acknowledge(wrong.r, [wrong.id]))) expect(got.join('\n')).toMatch(new RegExp(`at ${wrong.old.slice(0, 12)}: signed serial 4: its row was removed`));
-    expect(stages(wrong.r, () => { acknowledge(wrong.r, [wrong.id, wrong.old]); wrong.r.put(cutover()[1]); })).toEqual([[], [], []]);
-  }, 600_000);
-
-  test('a merged pull request, acknowledged: nothing needs restoring, and the next step follows it', () => {
-    const r = start(cutover().slice(0, 1));
-    r.git('checkout', '-q', '-b', 'x');
-    r.commit(cutover()[1]);
-    r.git('checkout', '-q', 'master');
-    r.write('other', 'x');
-    r.commit();
-    const id = r.merge('x', cutover()[1]);
-    acknowledge(r, [id]);
-    expect(at(r)).toEqual([]); // before the commit too
-    r.write(acknowledgedPath('staging'), null);
-    expect(stages(r, () => acknowledge(r, [id]))).toEqual([[], [], []]);
-    r.commit(cutover()[2]);
-    expect(at(r)).toEqual([]);
-  }, 600_000);
-
-  test('a pull request cut from the acknowledged commit is not held to its list', () => {
-    const r = start(cutover());
-    const id = r.commit({ list: '{', served: DONE.served });
-    r.git('checkout', '-q', '-b', 'old');
-    r.write('feature', 'x');
-    r.commit();
-    r.git('checkout', '-q', 'master');
-    acknowledge(r, [id]);
-    r.commit(GOOD);
-    r.git('merge', '-q', '--no-ff', '-m', 'old', 'old');
-    expect(at(r)).toEqual([]);
-  }, 600_000);
-
-  test('the maintainer sees the same before the commit', () => {
-    const r = start(cutover());
-    acknowledge(r, [r.commit({ list: ended, served: DONE.served })]);
-    expect(at(r).join('\n')).toMatch(/at working tree: the rendered members of releases changed/);
-    r.put(GOOD);
-    expect(at(r)).toEqual([]);
   }, 600_000);
 });
 
