@@ -56,6 +56,10 @@ changelog:
       way;
     - the member is warned at 80% (again below 70%) and told when the
       vault or a conversation is full;
+    - the sender's vault is told that the connection can't receive
+      (`connection.receiving`, a request with a numbered state, its answer
+      confirming it, sent again at most daily until confirmed), and keeps
+      the periods;
     - a whole conversation can be deleted in one request; a removed
       peer's dedupe marks and kept answers go with it;
     - at the unlock, expired entries, then kept answers, then as a last
@@ -15478,7 +15482,8 @@ The entries:
   alone, so that no other sender can use up what the member needs
   (proposed), inside the headroom. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
   identity rotations and the rest of its upkeep (relay token messages,
-  an address change, `connection.approved`, presence); an answer to one
+  an address change, `connection.approved`, presence), and
+  `connection.receiving` ("The sender is told" below); an answer to one
   of the vault's own requests (one whose `re` names a request the vault
   sent that sender and still waits on; a message with any other `re` is
   normal, whatever its type); a service's
@@ -15613,6 +15618,59 @@ headroom:
   in the quarter, so that a copy of a deleted message does not come
   back.)
 
+**The sender is told.** A vault that drops a connection's message past
+the limit, or past the connection's quarter (a message, not its upkeep
+past the reserve), tells that connection's vault with
+`connection.receiving` (new, a request): `{n, full, since, until?}`, a
+numbered state.
+- `n` grows by one with each new state, across periods, for as long as
+  the connection lasts; the highest `n` wins.
+- `full: true` goes at the first drop; `since` is the first dropped
+  message's own `ts`.
+- The all-clear (`full: false`, with `until`) goes as soon as one of that
+  connection's messages is taken in again, or, if it sends nothing more,
+  once the vault has room again (below 80% of the limit and of that
+  connection's quarter).
+- The answer, `{n}`, carries the highest `n` the peer has taken: it
+  confirms that state. A higher one than the vault's own (its state
+  restored from an older copy) makes it number above it and send again.
+  Until the answer comes, the vault sends the latest state again at most
+  once a day (one that was lost: expired at the relay, or the peer's
+  vault away), one entry per connection, replaced by a newer one. An error answer (a vault without the notice)
+  counts as confirmed. An unanswered request shows as an error to no
+  member.
+- The receiving vault keeps, for each connection, the latest state, its
+  `n` confirmed, and when it was last sent; it forgets it once an
+  all-clear is confirmed.
+- Service connections are not told.
+
+At the sender's vault, `connection.receiving` is on the reserve (see the
+gate's entries): each leaves its mark, within the sender's reserve, and
+the connection's flag. A state not newer than the last one taken changes
+nothing, except that an all-clear's period not yet known is kept; it is
+answered with the highest `n` taken. An all-clear whose "full" was lost
+still records its period, `[since, until]`. The answer is sent once from
+memory, never kept nor queued: a lost one is asked for again a day on.
+The answer at the receiving vault is an answer to its own request, on
+the reserve too. The vault marks the connection, in `connection.list`:
+- `not_receiving: {since}` while the peer cannot receive (never later
+  than when it heard, never before the connection was made);
+- `not_received: [{from, to}]`, the last eight periods that have ended,
+  so that a message lost in one is still known after the flag clears.
+  Periods that overlap or are less than an hour apart are kept as one,
+  so that a state flapping at the limit does not push a long period out.
+
+The period ends at an all-clear, and also at a receipt (`delivered` or
+`read`) for a message the member sent after `since`: the peer's vault
+took it. The
+vault records a feed item, at most once a day for a connection,
+`connection.not_receiving` (`ref` = the `connection_id`): "<Name> can't
+receive new messages right now. Your latest messages to <Name> may not
+have arrived." (proposed). The app shows every message to that contact
+without a `delivered` receipt, sent at or after `since` or within one of
+the periods, as not confirmed, as for a `stale` connection. What was
+lost is not named; card GC #34239 owes such messages to their sender.
+
 **Deleting.**
 - `message.delete` with `{connection_id, through}` and no `message_id`
   deletes a whole conversation in one request (new), up to and including
@@ -15653,9 +15711,14 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   lock goes at once, write or not.
 
 **Residuals.**
-- Past the limit, the sender of a dropped message is not told; its app
-  shows the message as sent. A stacked change of its own tells the
-  sender's vault (card GC #34225, the notice to the sender).
+- The sender's vault learns that the connection can't receive, not
+  which messages were lost; its app shows them as not confirmed. Past
+  the eighth ended period, an older one is forgotten. A sender's vault
+  away longer than the relay keeps a message (14 days) still gets the
+  latest state: it is sent again each day until confirmed.
+- A sender's vault restored from an older copy shows the connection as
+  receiving until the peer's next state: the peer holds its "full" as
+  confirmed and does not send it again.
 - Past the reserve, a peer's upkeep is lost too. A lost address change
   leaves the connection unreachable from this vault until a later one
   gets through, after the member has made room. A lost relay token
@@ -16751,6 +16814,7 @@ an answer to an unknown or expired id is dropped.
 | | `connection.approved` | V↔V | | The member approved the request after comparing the SAS; the standing and reconnect tokens (§6.4, 0.10.3) |
 | | `connection.declined` | V↔V | | The member declined (or blocked) the request (§6.4, 0.10.5) |
 | | `connection.removed` | V↔V | | Notify the peer |
+| | `connection.receiving` | V↔V | req | (0.101.2) This vault can't receive the peer's messages now, or can again: a numbered state, the answer confirming it (§7.5) |
 | | `connection.event` | V→D | | Added, pending, stale, removed, rekeyed, reconnected |
 | | `block.add`, `.remove`, `.list` | D→V | req | Block list (§7.4) |
 | | `connection.authenticate.request`, `.approve`, `.deny`, `.list`, `.document` | D→V | req | Member authentication (§10.4); `.document` fetches an approval challenge's document (0.89.0) |
@@ -17297,6 +17361,7 @@ device belongs to the unlock it ends.
 | `connection.remove` | `{connection_id}` | `{}` |
 | `connection.rotation.resolve` (0.33.0, release R; the holder only) | `{connection_id, new_ik}` | `{}`: keeps that successor of the connection's identity key and drops the other, which is remembered (§3.4); `not_found` when the connection has no conflict, `new_ik` is neither candidate, or a relay fork is recorded ((0.100.3) one the resolve itself records included, §3.4.1 "Epochs at a resolve"), or (0.100.5) the proposed kept chain is not admissible (§3.4); `forbidden` to a desktop or an agent |
 | `connection.removed` (V↔V) | — | `{}` |
+| `connection.receiving` (V↔V; 0.101.2) | `{n, full, since, until?}`: the sending vault's numbered state, `until` with `full: false` only (§7.5 "The sender is told") | `{n}`: the `n` taken; sent once from memory; a state not newer than the last answers its own `n` and changes nothing |
 | `connection.event` | — | `{connection_id, event: "added" \| "removed" \| "stale" \| "rekeyed" \| "reconnected" \| "failed" \| "profile", pending_id?, reason?}`; `profile`: the connection's shared profile changed (§10.8); `failed`: an outgoing request ended without a connection other than by its member's decline (§6.4, 0.10.4); `reason`, with `failed`: `declined` when the peer declined (0.10.5), absent for an expiry or an aborted handshake; (0.90.0) with `stale`: `relay_moved` when both sides' rotated mailboxes ended before either reached the other (§3.4.2 RK14), absent otherwise; `pending_id` with `added` on the inviter's side names the request it came from (on the accepter's side `connection_id` is the accept's) |
 | `block.add` | `{connection_id \| pending_id, note?}` (exactly one of the ids) | `{block_id}` |
 | `block.remove` | `{block_id}` | `{}` |
@@ -17310,6 +17375,13 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
               "asks": { "muted": false, "paused": false, "cooldowns": 0 },
               "relay_held": { "since": "<ts>" } }
 ```
+
+- **`not_receiving`** (0.101.2) is `{since: "<ts>"}` while the peer's
+  vault says it cannot receive new messages, and absent otherwise;
+  **`not_received`** is `[{from, to}]`, the last eight such periods that
+  have ended (§7.5 "The sender is told"). A message of the member's
+  without a `delivered` receipt, sent at or after `since` or within one
+  of the periods, shows "Not confirmed", as on a `stale` connection.
 
 - **`relay_held`** (0.90.0) is `{since: "<ts>"}` while the vault holds
   deposits to this connection after its mailbox answered
@@ -21111,7 +21183,10 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `storage.conversation_warning` (`ref` = `connection_id`, each time
   that connection's part passes 80% of its quarter) and
   `storage.conversation_full` (`ref` = `connection_id`, at most once a
-  day for that connection, at its quarter) (§7.5),
+  day for that connection, at its quarter) and
+  `connection.not_receiving` (`ref` = `connection_id`, at most once a
+  day for that connection, when the peer's vault says it cannot
+  receive) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
   (`device_id`, priority `high`: a device whose `features` lack
   `hs_confirm`, §6.3.1 "An app from before release 29"),
