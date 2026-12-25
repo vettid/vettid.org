@@ -1,8 +1,8 @@
 ---
 title: PQC-MIGRATION
 status: draft
-version: 0.4.4
-date: 2026-12-21
+version: 0.4.5
+date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: cross-cutting (vettid-agent, relay, vault manager, credential format)
 related:
@@ -13,6 +13,10 @@ related:
   - CALLS-PLAN.md
   - VAULT-MESSAGING.md
 changelog:
+  - 0.4.5: 2026-12-25, with VAULT-MESSAGING 0.100.33 (card GC #33560,
+    proposed): relay keys also co-sign a `relay.address.update` for a
+    peer that has not acknowledged a newer key (§3.4.2 RK18); listed in
+    §3 and row 6, no change of migration.
   - 0.4.4: 2026-12-21, with FDROID-REPO 0.1.0 (plan GC #31948): the
     F-Droid repository index signing key, in §3 and as row 27 of §4, a
     long-lived exception like #12/#18 with a decision due before 2029
@@ -185,7 +189,7 @@ Plan statement (for the owner's approval):
 |---|---|---|
 | X25519 alone (suite 1) | Vault messaging suite 1: MUST NOT be sent or accepted (VAULT-MESSAGING §4.1) | None in use |
 | HPKE(MLKEM768X25519, HKDF-SHA256, ChaCha20-Poly1305) | Vault messaging suite 2: every E2E key agreement, including relay payloads (VAULT-MESSAGING §1.1 item 7, §4) | Hybrid; HNDL addressed |
-| Ed25519 | Protean Credential; vault `ik` and device `ik` (message, share and ICE-configuration signatures); relay keypairs; wake keypairs; mailbox proof-of-possession; PASETO v4.public deposit tokens; the calling service's per-request key (CALLING-SERVICE: "made for this one request") | Forgery post-CRQC; risk scales with key lifetime |
+| Ed25519 | Protean Credential; vault `ik` and device `ik` (message, share and ICE-configuration signatures); relay keypairs (deposits, relay links and (VAULT-MESSAGING 0.100.33) the co-signature of a `relay.address.update`, verified by the peer inside an end-to-end message); wake keypairs; mailbox proof-of-possession; PASETO v4.public deposit tokens; the calling service's per-request key (CALLING-SERVICE: "made for this one request") | Forgery post-CRQC; risk scales with key lifetime |
 | ChaCha20-Poly1305 | Payload and sealed-storage encryption | Safe (Grover only) |
 | AES-128-GCM (FrameCryptor) | Call media frames, keyed from `k_call` | Safe (NIST Category 1) |
 | Argon2id | Key derivation from user secrets; (0.4.2) the short pairing code's lookup `tag` and its bundle key `k_w` (Argon2id 256 MiB, then HKDF-SHA-256; the bundle sealed with XChaCha20-Poly1305), VAULT-MESSAGING §6.7.2 | Safe; the code's keys live at most 10 minutes |
@@ -222,7 +226,7 @@ Plan statement (for the owner's approval):
 | 4 | Selective disclosure layer | (implicit; full-credential presentation) | **Salted-hash attribute commitments** (SD-JWT pattern) | 2 | Hash-based → post-quantum by construction; well-vetted; algorithm-agnostic (works under Ed25519 or ML-DSA). See §6. |
 | 5 | Release/update signing root (vettid-agent) | SSH ed25519-sk (primary) or ed25519 file key (fallback) (AGENT-PLAN A5.2); the key is not yet published in `release/allowed_signers` | **SLH-DSA-128s** | 2 (by 2030-12-31) | Lattice-independent conservative root; hash-based assumptions only. Offline signing → 7.8 KB / ~274 ms cost irrelevant. Go has no SLH-DSA package. The SSH signature format and the token must support it (to confirm). |
 | 5a | 1:1 call media encryption | AES-128-GCM frame encryption by the media stack's FrameCryptor, keyed from `k_call`; DTLS-SRTP below | **No change to the frame cipher** | specified; on staging; production when calls ship | Not SFrame (CALLS-PLAN D11 replaced it; this row was stale). `k_call` is agreed between the two devices for each call with HPKE MLKEM768X25519 (VAULT-MESSAGING §10, §10.10); the vaults relay only the public `ek` and `enc` and never hold it. Media confidentiality is therefore PQ, bounded by AES-128 (Category 1, the floor and the weakest part of a call). The share signatures are Ed25519 and move with suite 3. DTLS-SRTP below is classical and not relied upon. TURN providers are untrusted regardless of vendor. |
-| 6 | Relay keypairs + PASETO deposit tokens; the calling service's per-request Ed25519 key | Ed25519 (PASETO v4.public) | Deferred → ML-DSA-44 wrapper | 3 | Short-lived, verified online → zero HNDL exposure. No PQ PASETO version exists; inventing a token format now violates the well-vetted constraint. ML-DSA is in Go 1.27; the blocker is the token format, not the toolchain. Expect a versioned PASERK-style wrapper. |
+| 6 | Relay keypairs + PASETO deposit tokens; the calling service's per-request Ed25519 key | Ed25519 (PASETO v4.public) | Deferred → ML-DSA-44 wrapper | 3 | Short-lived, verified online → zero HNDL exposure. (0.4.5) A relay key's co-signature of a `relay.address.update` (VAULT-MESSAGING 0.100.33 §3.4.2 RK18) is verified by the peer inside an end-to-end message, while that peer has not acknowledged a newer key (at most 60 days); like a relay link, it gates only a follow the peer judges at once, and it moves with this row. No PQ PASETO version exists; inventing a token format now violates the well-vetted constraint. ML-DSA is in Go 1.27; the blocker is the token format, not the toolchain. Expect a versioned PASERK-style wrapper. |
 | 7 | Mailbox proof-of-possession | Ed25519 | Deferred (rides with #6) | 3 | Same online, ephemeral profile as relay keypairs. |
 | 8 | Wake keypairs | Ed25519 | **No migration planned; reviewed against 2035** | — | Wake tokens transit APNs (4 KB payload cap); a ≥2.4 KB ML-DSA signature nearly consumes it. Signatures are seconds-lived and gate nothing confidential — payload encryption (#1) protects content. Classical remains the correct engineering answer. |
 | 9 | LAT / Nitro attestation | AWS PCR attestation | **AWS timeline** | external | Not migratable by VettID. Mitigation: LAT format carries a signature-suite version field so an AWS PQC attestation rollout is a version bump, not a protocol change. Android key attestation and iOS App Attest roots go with it. |
