@@ -1,0 +1,335 @@
+/**
+ * The record of signed manifests over time (VAULT-RELEASES §7.1, "The
+ * record of signed manifests" and "Signing", step 2): what `check:manifest`
+ * requires of the release list's git history from a channel's cutover on.
+ * Pure functions over the list's versions; reading git and running the
+ * offline check of the log entries is scripts/vault/release-record.ts. The
+ * form of a row, and what one version of the list must satisfy, is
+ * validateRecord (lib/vault/release-list.ts).
+ *
+ * **Which versions.** `master`'s, along first parents: "the commit that adds
+ * a row" is the merge commit, never a commit of the pull request's branch,
+ * and each version's parent is the first parent. In a pull request's CI run
+ * HEAD is GitHub's merge commit, whose first parent is `master`, so it is
+ * judged as the merge will be. A merge commit's other parents are read for
+ * one thing only: it may not lose, or alter, what the record held there.
+ *
+ *  - rows are only added, as `pending`, or moved forward: `pending` to
+ *    `logged` or `abandoned`, and a `logged` row gains either `sig` or
+ *    `unserved` once; no filled member ever changes;
+ *  - while a row is unpublished, the list with its `release_patch` applied
+ *    is valid and renders, with its `issued_at`, to its `manifest_sha256`;
+ *  - from the cutover on, the rendered members of `releases` change only in
+ *    a row's publication, by exactly its `release_patch`;
+ *  - a row gains `sig` in the commit that adds its served file, and every
+ *    served file added since the cutover is its row's (servedRowProblems);
+ *  - `failed_releases` only grows; a record's entry is deleted in the same
+ *    commit; no entry added then or later has a lower number.
+ */
+import { MAX_SERVED } from '../../lambda/shared/manifest';
+import { servedManifest } from './manifest-check';
+import {
+  Channel,
+  FailedRelease,
+  RECORD_LIMITS,
+  ReleaseFile,
+  SignedRow,
+  applyReleasePatch,
+  isUnpublished,
+  manifestEntries,
+  parseReleaseList,
+  renderRow,
+  sha256Hex,
+  strictBase64,
+  validateRecord,
+} from './release-list';
+import { canonical, duplicateMembers } from './release-log-synthetic';
+
+/** The release list and the served file at one commit. */
+export interface ListVersion {
+  /** The commit, or "working tree". */
+  readonly commit: string;
+  /** The list's text, or null where the file does not exist. */
+  readonly list: string | null;
+  /** The served document, or null where the file does not exist. */
+  readonly served: Buffer | null;
+  /** A merge commit's other parents, where their list is not this commit's. */
+  readonly otherParents?: readonly { readonly commit: string; readonly list: string | null }[];
+}
+
+interface Version {
+  file: ReleaseFile;
+  rows: readonly SignedRow[];
+  failed: readonly FailedRelease[];
+}
+
+const NOTHING = (channel: Channel): Version => ({ file: { channel, signed_serial: 0, releases: [] }, rows: [], failed: [] });
+
+/** Parses one version of the list; throws if it is not JSON with entries, or if its record is malformed. */
+function parseVersion(text: string | null, channel: Channel): Version {
+  if (text === null) return NOTHING(channel);
+  const raw = parseReleaseList(text, channel);
+  validateRecord(raw, channel);
+  const file = raw as ReleaseFile;
+  if (!Array.isArray(file?.releases) || file.releases.some((e) => !e || typeof e !== 'object')) throw new Error(`vault/releases/${channel}.json: releases must be an array of entries`);
+  return { file, rows: file.signed ?? [], failed: file.failed_releases ?? [] };
+}
+
+const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+const rowOf = (v: Version, serial: number) => v.rows.find((r) => r.serial === serial);
+
+/** What is wrong with a row's change from `prev` to `next` (both well formed), or null: only forward, and nothing filled changes. */
+export function rowMoveProblem(prev: SignedRow, next: SignedRow): string | null {
+  if (prev.state !== next.state && prev.state !== 'pending') return `goes from ${prev.state} to ${next.state}: ${prev.state} is final`;
+  for (const [k, v] of Object.entries(prev)) {
+    if (k !== 'state' && !same(v, (next as unknown as Record<string, unknown>)[k])) return `its ${k} changed: a filled member never changes`;
+  }
+  return null;
+}
+
+/** What `next` lost or altered of the record in `prev`, one of its commit's parents. */
+function lostProblems(prev: Version, next: Version): string[] {
+  const out: string[] = [];
+  for (const r of prev.rows) {
+    const n = rowOf(next, r.serial);
+    const p = n ? rowMoveProblem(r, n) : 'its row was removed: a row is never removed';
+    if (p) out.push(`signed serial ${r.serial}: ${p}`);
+  }
+  for (const f of prev.failed) {
+    if (!next.failed.some((x) => same(x, f))) out.push(`failed release ${f.release}: its record was removed or changed: failed_releases only grows`);
+  }
+  return out;
+}
+
+/** The rows of `next` that gained `sig`: the publications. */
+const publishedIn = (prev: Version, next: Version) => next.rows.filter((r) => r.sig !== undefined && rowOf(prev, r.serial)?.sig === undefined);
+
+/** How the list may change from a commit's first parent to the commit. */
+function stepProblems(prev: Version, next: Version): string[] {
+  const out = lostProblems(prev, next);
+  const added = next.rows.filter((r) => !rowOf(prev, r.serial));
+  if (next.file.signed_serial < prev.file.signed_serial) out.push(`signed_serial goes back from ${prev.file.signed_serial} to ${next.file.signed_serial}`);
+  for (const r of added) {
+    if (r.state !== 'pending') out.push(`signed serial ${r.serial}: added as ${r.state}: a row starts pending, before anything is signed`);
+    if (r.serial <= prev.file.signed_serial) out.push(`signed serial ${r.serial}: not above the signed_serial ${prev.file.signed_serial} before it: a serial is never reused`);
+  }
+  // Lifting the freeze is a pull request of its own (§7.1 "Signing", step 2).
+  const spent = prev.rows.filter((r) => isUnpublished(r) && (rowOf(next, r.serial)?.state === 'abandoned' || rowOf(next, r.serial)?.unserved));
+  if (spent.length && added.length) out.push(`signed serial ${added[0].serial}: added in the commit that spends serial ${spent[0].serial}: a row is spent in a commit of its own`);
+
+  // The rendered members, from the cutover on.
+  if (prev.rows.length || next.rows.length) {
+    const now = manifestEntries(next.file);
+    const published = publishedIn(prev, next)[0];
+    if (published) {
+      try {
+        if (!same(manifestEntries(applyReleasePatch(prev.file, published.release_patch)), now)) {
+          out.push(`the publication of serial ${published.serial} does not change the rendered members of releases by exactly its release_patch`);
+        }
+      } catch (e) {
+        out.push(`the publication of serial ${published.serial}: ${(e as Error).message}`);
+      }
+    } else if (!same(manifestEntries(prev.file), now)) {
+      const open = prev.rows.find(isUnpublished);
+      out.push(`the rendered members of releases changed outside a publication${open ? ` while serial ${open.serial} is unpublished` : ''}: they change only by a row's release_patch, in its publication`);
+    }
+  }
+
+  // Entries and failed releases.
+  const was = new Map(prev.file.releases.map((e) => [e.release, e]));
+  const is = new Map(next.file.releases.map((e) => [e.release, e]));
+  for (const e of prev.file.releases) {
+    const moved = next.file.releases.find((x) => x.pcr0 === e.pcr0 && x.release !== e.release);
+    if (moved) out.push(`release ${e.release} became release ${moved.release}: an entry never changes its number`);
+    if (next.rows.length && e.status === 'candidate' && !is.has(e.release) && !next.failed.some((f) => f.release === e.release)) {
+      out.push(`candidate ${e.release} was deleted without a record in failed_releases`);
+    }
+  }
+  for (const f of next.failed.filter((x) => !prev.failed.some((y) => y.release === x.release))) {
+    const e = was.get(f.release);
+    if (!e || e.pcr0 !== f.pcr0) out.push(`failed release ${f.release}: the commit that records it does not delete an entry with its number and PCR0`);
+    else if (e.status !== 'candidate') out.push(`failed release ${f.release}: its entry was ${e.status}, not a candidate`);
+  }
+  // Added in the commit that adds a record, or later: absent from this commit's first parent, with the record in this commit.
+  for (const e of next.file.releases.filter((x) => !was.has(x.release))) {
+    const above = next.failed.find((f) => e.release < f.release);
+    if (above) out.push(`release ${e.release} was added after the record of failed release ${above.release}: a new entry is numbered above every failed release`);
+  }
+  return out;
+}
+
+const at = (v: unknown, ...path: (string | number)[]): unknown => path.reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string | number, unknown>)[k] : undefined), v);
+
+function parseStrict(text: string, what: string): unknown {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new Error(`${what} is not JSON`);
+  }
+  const dups = duplicateMembers(text);
+  if (dups.length) throw new Error(`${what} repeats the member ${dups.map((d) => JSON.stringify(d)).join(', ')} in one object`);
+  return v;
+}
+
+const DSSE_TYPE = 'application/vnd.vettid.pcr-manifest+json';
+
+/**
+ * A served document against its serial's row (VAULT-RELEASES §7.1), in the
+ * list of the commit that serves it: its exact members, the size limits,
+ * the row published with the same `sig`, `key_id` and manifest hash, a
+ * `tlog` whose envelope and entry are the row's, and every PCR0 and
+ * sealing key in the list. It compares; that the entry is really in the
+ * log is verified by scripts/release-log (scripts/vault/release-record.ts).
+ */
+export function servedRowProblems(served: Buffer, file: Pick<ReleaseFile, 'releases' | 'signed'>): string[] {
+  const out: string[] = [];
+  const need = (ok: boolean, what: string) => {
+    if (!ok) out.push(what);
+  };
+  try {
+    const { serial, releases } = servedManifest(served);
+    const doc = parseStrict(served.toString('utf8'), 'the served document') as Record<string, unknown>;
+    const p = (s: string) => `served serial ${serial}: ${s}`;
+    const row = (file.signed ?? []).find((r) => r.serial === serial);
+    if (!row) return [p('no row in signed: every manifest served from the cutover on has one')];
+    if (row.state !== 'logged' || row.unserved || !row.sig) return [p(`its row is ${row.unserved ? 'unserved' : row.state === 'logged' ? 'logged without its sig' : row.state}, not published`)];
+    need(served.length <= MAX_SERVED, p(`the document is ${served.length} bytes, over ${MAX_SERVED}`));
+    need(same(Object.keys(doc).sort(), ['key_id', 'manifest', 'sig', 'tlog']), p('its members must be exactly manifest, sig, key_id and tlog'));
+    const manifest = strictBase64(doc.manifest);
+    const tlog = strictBase64(doc.tlog);
+    if (!manifest || !tlog) return [...out, p(`${manifest ? 'tlog' : 'manifest'} is missing or not strict base64`)];
+    need(manifest.length <= RECORD_LIMITS.manifest, p(`the manifest is ${manifest.length} bytes, over ${RECORD_LIMITS.manifest}`));
+    need(tlog.length <= RECORD_LIMITS.tlog, p(`the decoded tlog is ${tlog.length} bytes, over ${RECORD_LIMITS.tlog}`));
+    need(sha256Hex(manifest) === row.manifest_sha256, p("the manifest bytes do not hash to the row's manifest_sha256"));
+    need(doc.key_id === row.key_id, p("key_id is not the row's"));
+    need(doc.sig === row.sig, p("sig is not the row's"));
+
+    // The envelope: the manifest, once restored as its payload, under the row's signature.
+    const bundle = parseStrict(tlog.toString('utf8'), 'tlog');
+    need(at(bundle, 'dsseEnvelope', 'payload') === '', p("tlog: the envelope's payload must be left empty"));
+    need(at(bundle, 'dsseEnvelope', 'payloadType') === DSSE_TYPE, p(`tlog: the envelope's payloadType is not ${DSSE_TYPE}`));
+    const sigs = at(bundle, 'dsseEnvelope', 'signatures');
+    need(Array.isArray(sigs) && sigs.length === 1 && at(sigs, 0, 'sig') === row.dsse_sig, p("tlog: the envelope's one signature is not the row's dsse_sig"));
+    // The entry.
+    const entries = at(bundle, 'verificationMaterial', 'tlogEntries');
+    if (!Array.isArray(entries) || entries.length !== 1) return [...out, p('tlog: not exactly one log entry')];
+    const entry: unknown = entries[0];
+    need(at(entry, 'logIndex') === String(row.log_index), p("tlog: the entry's logIndex is not the row's log_index"));
+    need(at(entry, 'integratedTime') === String(Date.parse(row.integrated_time!) / 1000), p("tlog: the entry's integratedTime is not the row's integrated_time"));
+    const body = strictBase64(at(entry, 'canonicalizedBody'));
+    if (!body) return [...out, p('tlog: the entry has no canonicalizedBody')];
+    const treeId = /^[^\n]* - ([0-9]{1,20})\n/.exec(String(at(entry, 'inclusionProof', 'checkpoint', 'envelope')))?.[1];
+    const id = treeId && BigInt(treeId).toString(16).padStart(16, '0') + sha256Hex(Buffer.concat([Buffer.from([0]), body]));
+    need(id === row.entry_id, p("tlog: the entry's ID (its tree ID and leaf hash) is not the row's entry_id"));
+    const b = parseStrict(body.toString('utf8'), "tlog: the entry's body");
+    need(at(b, 'kind') === 'dsse' && at(b, 'apiVersion') === '0.0.1', p('tlog: the entry is not a dsse 0.0.1 entry'));
+    need(at(b, 'spec', 'payloadHash', 'algorithm') === 'sha256' && at(b, 'spec', 'payloadHash', 'value') === row.manifest_sha256, p("tlog: the entry's payloadHash is not the row's manifest_sha256"));
+    const logged = at(b, 'spec', 'signatures');
+    need(Array.isArray(logged) && logged.length === 1 && at(logged, 0, 'signature') === row.dsse_sig, p("tlog: the entry's one signature is not the row's dsse_sig"));
+
+    for (const r of releases) {
+      need(file.releases.some((e) => e.pcr0 === r.pcr0 && e.seal_key === r.seal_key), p(`release ${r.release}'s PCR0 and sealing key are not in the release list`));
+    }
+  } catch (e) {
+    out.push(`the served document: ${(e as Error).message}`);
+  }
+  return out;
+}
+
+const hasTlog = (served: Buffer) => {
+  try {
+    return at(JSON.parse(served.toString('utf8')), 'tlog') !== undefined;
+  } catch {
+    return false;
+  }
+};
+
+/** What a commit may do to the served file, given the list before and after it. */
+function servedStepProblems(prev: Version, next: Version, before: Buffer | null, after: Buffer | null): string[] {
+  const out: string[] = [];
+  const changed = !!after && !(before && before.equals(after));
+  const published = publishedIn(prev, next);
+  let serial: number | null = null;
+  if (changed) {
+    try {
+      serial = servedManifest(after).serial;
+    } catch {
+      // servedRowProblems, or checkChannel before the cutover, reports it
+    }
+    if (next.rows.length) {
+      out.push(...servedRowProblems(after, next.file));
+      if (serial !== null && rowOf(next, serial)?.sig && !published.some((r) => r.serial === serial)) {
+        out.push(`served serial ${serial}: its row had its sig before the served file: both are added in the publication's commit`);
+      }
+    } else if (hasTlog(after)) out.push('the served document has a tlog, but signed has no row');
+  }
+  for (const r of published) if (serial !== r.serial) out.push(`signed serial ${r.serial}: its sig is added without its served file in the same commit`);
+  return out;
+}
+
+/** An unpublished row's bytes: the list as it is, with the patch applied (§7.1 "While the row is unpublished"). */
+function unpublishedProblems(v: Version, account: string, now?: Date): string[] {
+  return v.rows.filter(isUnpublished).flatMap((r) => {
+    try {
+      const sha = sha256Hex(renderRow(v.file, r, account, now));
+      return sha === r.manifest_sha256 ? [] : [`signed serial ${r.serial}: the release list with its release_patch applied renders to ${sha}, not to its manifest_sha256`];
+    } catch (e) {
+      return [`signed serial ${r.serial}: with its release_patch applied: ${(e as Error).message}`];
+    }
+  });
+}
+
+/**
+ * The problems of a channel's record over its history: `versions` are the
+ * list and the served file along first parents, oldest first, the last one
+ * being what is checked in now. `account` is the channel's vault account.
+ */
+export function recordHistoryProblems(channel: Channel, account: string, versions: readonly ListVersion[], now?: Date): string[] {
+  const out: string[] = [];
+  let prev = NOTHING(channel);
+  let before: Buffer | null = null;
+  for (const v of versions) {
+    const p = (s: string) => out.push(`${channel}, at ${v.commit.slice(0, 12)}: ${s}`);
+    let next: Version;
+    try {
+      next = parseVersion(v.list, channel);
+    } catch (e) {
+      p((e as Error).message);
+      continue; // a problem already; the next version is compared with the last good one
+    }
+    stepProblems(prev, next).forEach(p);
+    servedStepProblems(prev, next, before, v.served).forEach(p);
+    unpublishedProblems(next, account, now).forEach(p);
+    for (const o of v.otherParents ?? []) {
+      try {
+        for (const s of lostProblems(parseVersion(o.list, channel), next)) p(`against its merged parent ${o.commit.slice(0, 12)}: ${s}`);
+      } catch (e) {
+        p(`its merged parent ${o.commit.slice(0, 12)}: ${(e as Error).message}`);
+      }
+    }
+    prev = next;
+    before = v.served ?? before;
+  }
+  return out;
+}
+
+/** Every distinct committed served document with a `tlog`, by its commit: what the offline check must pass. */
+export function loggedDocuments(versions: readonly ListVersion[]): { name: string; bytes: Buffer }[] {
+  const out: { name: string; bytes: Buffer }[] = [];
+  for (const v of versions) {
+    if (v.served && hasTlog(v.served) && !out.some((d) => d.bytes.equals(v.served!))) out.push({ name: `the served document at ${v.commit.slice(0, 12)}`, bytes: v.served });
+  }
+  return out;
+}
+
+/** The channel's cutover serial `C`: its first row's, or null before the cutover. */
+export function cutoverSerial(versions: readonly ListVersion[], channel: Channel): number | null {
+  const last = versions[versions.length - 1];
+  if (!last) return null;
+  try {
+    return parseVersion(last.list, channel).rows[0]?.serial ?? null;
+  } catch {
+    return null;
+  }
+}

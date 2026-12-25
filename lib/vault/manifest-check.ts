@@ -21,7 +21,11 @@
  *    removed release that can still be rescued is admitted by the newest
  *    active release's key; a published release that is removed carries
  *    its `ends_at` (the rescue window counts from it); a rescue in
- *    progress is within its window.
+ *    progress is within its window;
+ *  - a channel has at most one candidate (§7.1).
+ *
+ * The record of signed manifests, and how it may change, is
+ * lib/vault/release-record.ts.
  */
 import { ManifestError, parseManifest, verifyServed } from '../../lambda/shared/manifest';
 import {
@@ -30,6 +34,7 @@ import {
   consistencyProblems,
   manifestEntries,
   admittedExtraProblems,
+  candidateProblems,
   renderManifest,
   rescueOverdueProblems,
   rescueTargetProblems,
@@ -95,8 +100,18 @@ export function signProblems(file: ReleaseFile, serial: number, issuedAt: string
     ...consistencyProblems(entries, issuedAt),
     ...rescueTargetProblems(file, issuedAt),
     ...admittedExtraProblems(file, now),
+    ...candidateProblems(file),
     ...(prev ? successorProblems(prev, { serial, releases: entries }) : []),
   ];
+}
+
+/**
+ * From a channel's cutover on, a serial is signed and published through its
+ * row (VAULT-RELEASES §7.1 "Signing"). `vault:manifest` cannot do that yet
+ * (W12), so its `sign` and `publish` refuse a list that holds a row.
+ */
+export function recordNotSupported(file: ReleaseFile): string[] {
+  return file.signed?.length ? [`vault/releases/${file.channel}.json holds the record of signed manifests (its cutover serial is ${file.signed[0].serial}); this command does not sign or publish through a row yet (VAULT-RELEASES §7.1, W12)`] : [];
 }
 
 export function checkChannel(c: ChannelCheck): string[] {
@@ -154,7 +169,7 @@ export function checkChannel(c: ChannelCheck): string[] {
       }
     }
   }
-  for (const s of [...rescueOverdueProblems(c.file, c.now), ...admittedExtraProblems(c.file, c.now)]) p(s);
+  for (const s of [...rescueOverdueProblems(c.file, c.now), ...admittedExtraProblems(c.file, c.now), ...candidateProblems(c.file)]) p(s);
 
   // The sequence of published versions, ending with the current one.
   const seq = [...versions, { commit: 'working tree', m: c.served ? (current ?? safeParse(c.served)) : null }];

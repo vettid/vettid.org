@@ -6,11 +6,14 @@
  * served manifest (signature under the keys pinned in lib/config.ts, exact
  * render of the release file, signed_serial), the history of the served
  * file in git (serials strictly increasing, successor rules), status and
- * date consistency, and the channel's release log pages (production
- * website/security/releases/, staging sites/staging/security/releases/).
+ * date consistency, the channel's release log pages (production
+ * website/security/releases/, staging sites/staging/security/releases/),
+ * and the record of signed manifests over the release list's history, with
+ * the offline check of every served `tlog` (§7.1; scripts/vault/release-record.ts;
+ * the latter needs Go, once a document with a `tlog` is committed).
  *
- * Needs the full git history of the served files: CI checks out with
- * fetch-depth 0. A shallow clone fails unless MANIFEST_CHECK_ALLOW_SHALLOW=1.
+ * Needs the full git history: CI checks out with fetch-depth 0. A shallow
+ * clone fails.
  *
  *   npx ts-node --transpile-only scripts/vault/check-manifest.ts [prod|staging]
  */
@@ -22,6 +25,7 @@ import { HistoryVersion, checkChannel, servedManifest } from '../../lib/vault/ma
 import { CHANNELS, Channel, SERVED_PATHS, readReleaseFile } from '../../lib/vault/release-list';
 import { filesUnder, readSyntheticMaterial, syntheticProblems } from '../../lib/vault/release-log-synthetic';
 import { checkReleaseLog } from './release-log';
+import { checkRecord, requireFullHistory } from './release-record';
 
 const ROOT = join(__dirname, '..', '..');
 
@@ -45,8 +49,10 @@ function main(): number {
     console.error(`unknown channel ${only}`);
     return 2;
   }
-  if (git(['rev-parse', '--is-shallow-repository']).toString().trim() === 'true' && process.env.MANIFEST_CHECK_ALLOW_SHALLOW !== '1') {
-    console.error('check:manifest needs the full git history (fetch-depth: 0) to check serials against earlier manifests');
+  try {
+    requireFullHistory(ROOT);
+  } catch (e) {
+    console.error((e as Error).message);
     return 2;
   }
   const problems: string[] = [];
@@ -73,6 +79,8 @@ function main(): number {
       // reported above
     }
     problems.push(...checkReleaseLog(ROOT, manifest, file).map((s) => `${channel} release log: ${s}`));
+    // The record of signed manifests, its history and every served tlog (VAULT-RELEASES §7.1).
+    problems.push(...checkRecord({ root: ROOT, channel, account: vault.account, manifestKeys: vault.manifestKeys }));
     if (!problems.length) {
       console.log(`check:manifest ${channel}: ${served ? `serial ${servedManifest(served).serial}` : 'nothing published yet'}, ${file.releases.length} release(s) listed`);
     }
