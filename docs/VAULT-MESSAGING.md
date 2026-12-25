@@ -15365,10 +15365,10 @@ bytes, is its headroom. What can pass the limit at once, at most:
 | One admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each) | 5,256,576 |
 | The unlock's own write (256 KiB) | 262,144 |
 | Strangers' pending connection requests (128 at most 8.5 KiB each: at worst 8,281 bytes measured while one waits for `hs.fin`, with what it adds: its queued `hs.resp`, its tokens' records, a feed item, the most features of the longest names; 7,909 as a request) | 1,114,112 |
-| What one write may store outside a member's own step past the limit (8 contacts' upkeep at 22 KiB each, 20,993 bytes measured, and 32 KiB of answers, notices, feed items and what keep requests send: below) | 212,992 |
-| **Sum** | **9,155,072** |
+| What one write may store outside a member's own step past the limit (8 contacts' upkeep at 24 KiB each: a reconnect 22,866 bytes measured, a rekey with its tokens 20,993; and 32 KiB of answers, notices, feed items and what keep requests send: below) | 229,376 |
+| **Sum** | **9,171,456** |
 
-That leaves 231,726 bytes to spare. The reserves are levels, not
+That leaves 215,342 bytes to spare (TestStateLimitFitsMaxObject). The reserves are levels, not
 accounts: the waiting copies of a large message can use the app's, while
 the steps that always work (keep, below) need none. The vault's code holds the sum as
 named constants in one place, and a test of the parent fails if the
@@ -15581,26 +15581,39 @@ the test vaults holds any.
 **One bound past the limit.** Below the limit nothing changes. Past it,
 everything stored outside a member's own step (answers, notices to
 devices, feed items, what keep requests send, and the contacts' upkeep)
-draws on one budget a write, 212,992 bytes, set afresh after each write
+draws on one budget a write, 229,376 bytes, set afresh after each write
 that succeeds, whatever writes (a batch, the unlock, a run between
 batches):
-- **Upkeep:** housekeeping's upkeep for a contact (a rekey, re-minted
-  tokens, a token refresh, a reconnect after its token ended) takes one
-  of at most 8 places a run, counted at 22 KiB (20,993 bytes measured);
-  a step that stores nothing (it waits) gives its place back; the rest
-  wait for later runs.
-- **Rekeys in total:** past the limit at most 8 rekeys are outstanding
-  at once (a started rekey keeps its record until the contact answers,
-  up to 16 days), the contacts heard from most recently first (they
-  answer and free their place soonest), among equals the longest
-  overdue. Rekeys the member needs do not wait for a place: the first
-  message to someone, a rekey a contact starts, a reconnect; they are
+- **Upkeep:** housekeeping's upkeep for a contact (a reconnect after its
+  token ended, a token refresh, a rekey, re-minted tokens) takes one of
+  at most 8 places a run, counted at 24 KiB (a reconnect 22,866 bytes
+  measured, a rekey with its tokens 20,993); a step that stores nothing
+  (it waits) gives its place back, and a further step for the same
+  contact in that run pays its own share; the rest wait for later runs.
+  The member's own devices are never held back here.
+- **Rekeys and reconnects in total:** past the limit at most 8 are
+  outstanding at once, of both kinds together (each keeps its record
+  until the contact answers, up to 16 days, with no earlier end).
+  Reconnects come first (a contact whose token ended cannot be reached;
+  one waiting for a rekey still can), and within each kind the contacts
+  heard from most recently first (they answer and free their place
+  soonest), among equals the longest overdue.
+- **Not in the pool:** what the member's own step needs. Writing to a
+  contact whose token ended starts its reconnect at once (the deposit is
+  refused `token_expired`, §8.6); opening the chat alone does not. A
+  rekey or reconnect the contact starts is answered at once. These are
   bounded by the member's own reserve or that contact's part.
-- **A contact who waits** keeps its current key: an epoch has no hard
-  end, so messages go on both ways under it, for as long as it waits
-  (only the key's renewal is late). When eight silent contacts hold
-  every place, the next waits until one is answered or abandoned, at
-  most 16 days a place.
+- **While a contact waits:** for a rekey, it keeps its current key: an
+  epoch has no hard end, so messages go on both ways under it; only the
+  key's renewal is late. For a reconnect (its token ended), the
+  member's messages to it wait in the outbox (shown "Not confirmed"
+  once the connection is `stale`, §3.4.1) until the reconnect is made,
+  and the contact's messages to the member still arrive while its own
+  token lasts. With 200 contacts whose tokens ended, 8 of them silent:
+  the 192 heard from first go 8 at a time, each answered within the
+  contact's next collect (minutes); the 8 silent ones go last and hold
+  their places up to 16 days, during which a further contact whose token
+  ends waits up to 16 days unless the member writes to it.
 - **The rest:** what else does not fit in the budget goes from memory,
   deposited at once and never queued (a feed item that does not fit is
   not kept; one of high or urgent priority always is); token upkeep is
