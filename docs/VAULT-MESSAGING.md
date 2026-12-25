@@ -15592,6 +15592,12 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   on its way does not run it a second time.
 - `connection.receiving`'s own outbox entries (one per connection a day)
   are counted when queued, not reserved.
+- The 2 MiB reserve is shared: one contact sending calls, receipts or
+  alternating `connection.receiving`, or one agent sending its session
+  and token requests, can use all of it while the vault is at its limit
+  (in a few hours at a contact's 60 a minute). It stays bounded, but the
+  other contacts' calls and receipts are then dropped until room is
+  made. Card GC #34239 gives each its own share.
 - An answer sent from memory (past the limit, or one that did not fit)
   is not kept: a copy of its request whose answer was lost gets none,
   pairing codes and agents' values included, which before were answered
