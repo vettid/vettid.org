@@ -437,7 +437,8 @@ changelog:
     `VaultStateUnsaved`, the count of vaults' `alarm.state_unsaved`
     reports, each the first refused write of a vault's state since its
     last stored one (VAULT-MESSAGING 0.101.2 §7.5, VAULT-HOST-PROTOCOL
-    0.1.17).
+    0.1.17), and its alarm `vault-state-unsaved` (lib/stacks
+    vault-host-stack.ts), on one report.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -2808,7 +2809,9 @@ release_starting`. The `vault-scaler` Lambda (host stack):
     (0.1.43) `VaultStateUnsaved` (the vaults' `alarm.state_unsaved`
     reports since the record before: each a vault's first refused write
     of its state since its last stored one, VAULT-MESSAGING §7.5,
-    VAULT-HOST-PROTOCOL 0.1.17).
+    VAULT-HOST-PROTOCOL 0.1.17); its alarm `vault-state-unsaved` fires on
+    a sum of 1 or more in a minute, and names the host log line to look
+    at.
   - **Plain fields of the record** (searchable in the log, not
     metrics): `relay_conns`, `relay_dialed`, `relay_streams` (the stream
     limit the relay announced), `relay_waiting`,

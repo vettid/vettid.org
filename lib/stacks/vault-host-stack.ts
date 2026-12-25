@@ -691,6 +691,13 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
       threshold: L.streamWaitMs,
       periods: 1,
     });
+    // VAULT-MESSAGING §7.5, VAULT-HOST-PROTOCOL §7.2: a vault could not
+    // write its state. One report is enough to look.
+    parentAlarm('ParentVaultStateUnsaved', 'vault-state-unsaved', 'A vault on an instance could not write its state (alarm.state_unsaved): look at the host log line "vault state write refused" for its vault_id, then at the parent\'s store errors and the vault\'s state size; the vault retries with backoff and collects on, but stores nothing until a write succeeds', {
+      metrics: worst('SUM', 'VaultStateUnsaved'),
+      threshold: 0,
+      periods: 1,
+    });
     parentAlarm('ParentRelayGrowthRefused', 'vault-relay-growth-refused', 'Relay requests on an instance waited because a bound forbade another connection (16 connections, or a relay announcing fewer than 32 streams); which bound is in the metrics record (relay_refused_max_conns, relay_refused_min_streams)', {
       metrics: worst('SUM', 'RelayGrowthRefused'),
       threshold: 0,
