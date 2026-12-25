@@ -15,8 +15,9 @@ changelog:
     §6 and §9: decision 8 a is narrowed. Hardened profiles and pinned
     control files are not built; instead a git transfer (fetch or push
     only) runs in a repository of the connector's own, which never reads
-    the member's folder (VAULT-MESSAGING §10.11 "Git transfers"). curl,
-    ssh and every other git command ask as before. The design below is
+    the member's folder (VAULT-MESSAGING §10.11 "Git transfers"). Every
+    other run of git asks each time, even with `each: false`; curl and
+    ssh ask as before. The design below is
     kept for the record.
   - 0.1.20: 2026-12-25, erratum with AGENT-PLAN 0.1.46 (card #15814,
     vettid/vettid-agent#181): §3 (d), the service decides on the working
@@ -2838,9 +2839,10 @@ cannot read the member's files**. This is the main cost.
   > What is built instead is narrower: a git **transfer**, fetch or push
   > only, run in a repository of the connector's own that never reads
   > the member's folder, its objects passed in and out as a bundle
-  > (VAULT-MESSAGING §10.11 "Git transfers", AGENT-PLAN §4.9). curl,
-  > ssh, every other git command, and every other program in a member
-  > folder, ask each time, as before. The text below is kept for the
+  > (VAULT-MESSAGING §10.11 "Git transfers", AGENT-PLAN §4.9). Every
+  > other run of git now asks each time, even with `each: false` (its
+  > options alone can start any command); curl, ssh and every other
+  > program in a member folder ask each time, as before. The text below is kept for the
   > record of the decision.
   - **Hardened profiles for common programs.** For a program the
     connector knows, a profile fixes how it may be run in a shared
