@@ -16800,6 +16800,7 @@ an answer to an unknown or expired id is dropped.
 | | `connection.approved` | V↔V | | The member approved the request after comparing the SAS; the standing and reconnect tokens (§6.4, 0.10.3) |
 | | `connection.declined` | V↔V | | The member declined (or blocked) the request (§6.4, 0.10.5) |
 | | `connection.removed` | V↔V | | Notify the peer |
+| | `connection.receiving` | V↔V | req | (0.101.2) This vault can't receive the peer's messages now, or can again: a numbered state, the answer confirming it (§7.5) |
 | | `connection.event` | V→D | | Added, pending, stale, removed, rekeyed, reconnected |
 | | `block.add`, `.remove`, `.list` | D→V | req | Block list (§7.4) |
 | | `connection.authenticate.request`, `.approve`, `.deny`, `.list`, `.document` | D→V | req | Member authentication (§10.4); `.document` fetches an approval challenge's document (0.89.0) |
@@ -17346,6 +17347,7 @@ device belongs to the unlock it ends.
 | `connection.remove` | `{connection_id}` | `{}` |
 | `connection.rotation.resolve` (0.33.0, release R; the holder only) | `{connection_id, new_ik}` | `{}`: keeps that successor of the connection's identity key and drops the other, which is remembered (§3.4); `not_found` when the connection has no conflict, `new_ik` is neither candidate, or a relay fork is recorded ((0.100.3) one the resolve itself records included, §3.4.1 "Epochs at a resolve"), or (0.100.5) the proposed kept chain is not admissible (§3.4); `forbidden` to a desktop or an agent |
 | `connection.removed` (V↔V) | — | `{}` |
+| `connection.receiving` (V↔V; 0.101.2) | `{n, full, since, until?}`: the sending vault's numbered state, `until` with `full: false` only (§7.5 "The sender is told") | `{n}`: the `n` taken; sent once from memory; a state not newer than the last answers its own `n` and changes nothing |
 | `connection.event` | — | `{connection_id, event: "added" \| "removed" \| "stale" \| "rekeyed" \| "reconnected" \| "failed" \| "profile", pending_id?, reason?}`; `profile`: the connection's shared profile changed (§10.8); `failed`: an outgoing request ended without a connection other than by its member's decline (§6.4, 0.10.4); `reason`, with `failed`: `declined` when the peer declined (0.10.5), absent for an expiry or an aborted handshake; (0.90.0) with `stale`: `relay_moved` when both sides' rotated mailboxes ended before either reached the other (§3.4.2 RK14), absent otherwise; `pending_id` with `added` on the inviter's side names the request it came from (on the accepter's side `connection_id` is the accept's) |
 | `block.add` | `{connection_id \| pending_id, note?}` (exactly one of the ids) | `{block_id}` |
 | `block.remove` | `{block_id}` | `{}` |
