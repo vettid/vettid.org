@@ -15407,6 +15407,10 @@ encoder writes, escapes included), may hold at most `state_limit`,
 - **When it is full**, at most once a day: `storage.full` (`ref` =
   `vault`), "Your vault is full. New messages can't be received until
   you delete old conversations."
+- **At 80% of one connection's quarter**: `storage.conversation_warning`
+  (`ref` = its `connection_id`), "<Name>'s conversation is almost at its
+  limit. Delete it or some of its messages to make room." Once each time
+  it passes 80%, as for the vault.
 - **When one connection has reached its quarter**, at most once a day
   for that connection: `storage.conversation_full` (`ref` = its
   `connection_id`), "<Name>'s conversation has reached its limit. New
@@ -20853,7 +20857,9 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   member has a desktop; seen by every device that reads the feed),
   (0.101.2) `storage.warning` (`ref` = `vault`, each time the state
   passes 80% of `state_limit`), `storage.full` (`ref` = `vault`, at most
-  once a day, when a message is dropped past the limit) and
+  once a day, when a message is dropped past the limit),
+  `storage.conversation_warning` (`ref` = `connection_id`, each time
+  that connection's part passes 80% of its quarter) and
   `storage.conversation_full` (`ref` = `connection_id`, at most once a
   day for that connection, at its quarter) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
