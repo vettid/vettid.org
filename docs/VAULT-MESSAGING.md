@@ -6337,13 +6337,14 @@ create-only.
   life, lose the connection (§6.6 "Limits"). So:
   - **(a) The old relay key stays, for deposits only.** After any
     relay-key rotation the vault keeps the **old relay key in the DEK
-    state**, used **only to deposit** to recipients and, (0.84.0) until
+    state**, used **only to deposit** to recipients, (0.100.33) to
+    co-sign an update to a recipient it is in S1 toward (§3.4.2 RK18),
+    and, (0.84.0) until
     the relay's grace ends ((0.90.2) or, for a vault that implements
     §3.4.2, until RK14 step 1 ends it), to collect from its own old
     mailbox (§3.4 step 1: both mailboxes during the grace):
     never otherwise to collect, and never to rotate, delete or mint
-    tokens on any mailbox, nor for an owner operation, except (0.100.33)
-    to co-sign an update to a recipient in S1 (§3.4.2 RK18), and two
+    tokens on any mailbox, nor for an owner operation, with two
     exceptions (0.85.0), both only during the grace and only on its own
     old mailbox: it revokes tokens that mailbox issued (§3.4.1 S7), and
     it mints the standing and reconnect tokens of a reconnect `hs.init`
@@ -6851,8 +6852,8 @@ taken whole as RK18 says.
 | Earlier, before its cut-off | accept | rule U | accept, tokens by rule T | Table B | Table B | Table B |
 | Earlier, after its cut-off | refuse (`superseded_relay`) | rule U; (0.90.6) its identity links as this row's `identity.rotate` column; (0.100.33) between two vaults, whole when co-signed by the key Q has on record for P (§3.4.2 RK18) | tokens by rule T only | every link already followed: ignore ((0.87.1) R29-K9 is still judged); else refuse (`superseded_relay`) | refuse (`superseded_relay`) | refuse (`superseded_relay`), handshake kept (S2) |
 
-(0.90.6) In the row "Earlier, after its cut-off", as built (RK7's and
-RK8's passes aside): the refusal `superseded_relay` comes before the
+(0.90.6) In the row "Earlier, after its cut-off", as built (RK7's,
+RK8's and (0.100.33) RK18's passes aside): the refusal `superseded_relay` comes before the
 epoch's fork evidence is judged (a destroyed epoch's `ts` rule, an epoch
 R29-K9 ended, a demoted epoch's received flag, and for an `hs.fin` H5's
 fork-evidence answer), so such a message is refused, not taken as
@@ -10072,8 +10073,9 @@ vettid/service-vault alike).
   follow of K1 revoked the reconnect token P held (RK9) and the new one
   was in the lost message, so no reconnect (RK8) recovers it either.
   Without this rule the connection ends `stale` at S1's end.
-- **What P adds.** While P is in S1 toward Q, its `relay.address.update`
-  to Q carries, at the inner plaintext's top level beside `features`
+- **What P adds.** While P is in S1 toward Q, and at least one of its
+  relay keys lies between its key for Q and the key the update
+  announces, its `relay.address.update` to Q carries, at the inner plaintext's top level beside `features`
   (§5.3), `followed_sigs`: 1 to 32 entries `{key, sig}` with distinct
   `key`s, one for each of P's relay keys announced to Q that is later
   than P's key for Q and earlier than the key the update announces,
@@ -10095,9 +10097,10 @@ vettid/service-vault alike).
   of the inner plaintext's `body` value, as sent, from its `{` to its
   `}`. The label is this signature's own; no other message is signed
   under it. An entry is `{key, sig}`, standard base64 of 32 and 64
-  bytes; a form fault in `followed_sigs` (not an array, 0 or more than
-  32 entries, a repeated `key`, a wrong length) makes the member
-  ignored, never the update malformed. The keys are existing relay keys
+  bytes; any fault in the form of `followed_sigs` (for example not an
+  array, 0 or more than 32 entries, an entry that is not an object or
+  lacks a member, a repeated `key`, base64 that is not canonical, a
+  wrong length) makes the member ignored, never the update malformed. The keys are existing relay keys
   with the existing Ed25519 suite (§3.4); nothing new is constructed. A
   receiver that does not implement this rule ignores the member (§5.3).
 - **When Q accepts it.** Q handles the update by Table A's row
@@ -10116,7 +10119,9 @@ vettid/service-vault alike).
     rule U and RK5 (the links' form, the `ik` requirement, rule T for
     its tokens) and the epoch's checks of §6.3.1 (a destroyed epoch's
     `ts` rule, R29-K9, a demoted epoch's received flag, §6.6 "Fork
-    detection"). A suspension at rule C or RK5 follows nothing.
+    detection"), with their outcome as under "Current": fork evidence
+    suspends, and an epoch check that refuses refuses the update. A
+    suspension at rule C, RK5 or an epoch check follows nothing.
 
   Otherwise it is handled as before: refused `superseded_relay` with
   its identity links. Nothing else in that row changes: a session
@@ -11772,14 +11777,16 @@ The inner plaintext is a UTF-8 JSON object, followed by padding:
 | `exp` | MAY | Discard the message if it is still unprocessed after this time. REQUIRED for ephemeral types (§8.5). (0.100.19: as built in vettid/vettid-vault#414 and #416) A vault judges `exp` of a held ephemeral message (a type registered ephemeral, §8.5) at the start of the collect that brought it when a collector of several mailboxes released it (§3.4.1). Every other message, held or not, is judged with `ts` against the one reading of the vault's clock taken at the start of its batch (§11.14.9), not a fresh read at handling. |
 | `status`, `error` | responses | `ok` or `error` |
 | `body` | MUST | Type-specific. The schema is TBD per feature unless this document defines it. |
-| `followed_sigs` | (0.100.33) see §3.4.2 RK18 | On a `relay.address.update` between two vaults during S1 only: 1 to 32 entries `{key, sig}`, the co-signatures of RK18. A form fault makes the member ignored. Older receivers ignore it as an unknown field. |
+| `followed_sigs` | (0.100.33) see §3.4.2 RK18 | On a `relay.address.update` between two vaults, sent during S1; on any other type, ignored: 1 to 32 entries `{key, sig}`, the co-signatures of RK18. A form fault makes the member ignored. Older receivers ignore it as an unknown field. |
 | `features` | (0.86.0) see §10.8 | The sender's capability names as it advertises them to this recipient (§10.8): an array of `[a-z0-9_]{1,32}`, sorted in ascending byte order, each once, never empty. Older receivers ignore it as an unknown field. |
 
 - Binary values are encoded as standard base64 with padding. Receivers
   MUST reject non-canonical base64 and base64 containing CR or LF.
 - Unknown fields are ignored. Known fields MUST have exactly the type and
-  form given here; receivers MUST reject anything else. One exception:
-  a vote message's `pad` is not checked (§10.19.5, 0.83.6). (0.90.3) A
+  form given here; receivers MUST reject anything else. Two exceptions:
+  a vote message's `pad` is not checked (§10.19.5, 0.83.6), and
+  (0.100.33) a fault in the form of `followed_sigs` makes that member
+  ignored (§3.4.2 RK18). (0.90.3) A
   fault in a relay link's form (a link that is not an object or lacks a
   member, a wrong type or value for `v` or `suite` including an
   out-of-range `v`, base64 that is not canonical or uses the wrong
