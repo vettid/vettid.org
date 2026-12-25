@@ -15417,6 +15417,33 @@ encoder writes, escapes included), may hold at most `state_limit`,
   messages from <Name> can't be received until you delete it or some of
   its messages."
 
+**The sender is told.** A vault that drops a connection's message past
+the limit, or past the connection's quarter, tells that connection's
+vault with `connection.receiving` (new, upkeep, `{receiving: false,
+since}`). `since` is the first dropped message's own `ts`. It sends this
+at once if that vault was last told it could receive (or nothing), and
+again a day later while it still drops that connection's messages (one
+that was lost: expired at the relay, or a restart before the write). It
+sends `{receiving: true}` once it has real room again (below 80% of the
+limit and of that connection's quarter), at most once a day for that
+connection. The receiving vault keeps, for each connection, when it last
+said either, and the episode's `since`.
+
+The sender's vault lets `connection.receiving` in even at its own limit
+(it only sets a flag). It marks the connection, in `connection.list`:
+- `not_receiving: {since}` while the peer cannot receive (never later
+  than when it heard);
+- `not_received: [{from, to}]`, the last eight periods that have ended,
+  so that a message lost in one is still known after the flag clears.
+
+It also records a feed item, `connection.not_receiving` (`ref` = the
+`connection_id`): "<Name> can't receive new messages right now. Your
+latest messages to <Name> may not have arrived." (proposed). The app
+shows every message to that contact without a `delivered` receipt, sent
+at or after `since` or within one of the periods, as not confirmed, as
+for a `stale` connection. What was lost is not named; card GC #34239
+owes such messages to their sender.
+
 **Deleting.**
 - `message.delete` with `{connection_id}` and no `message_id` deletes a
   whole conversation in one request (new), its stored attachments too
@@ -15441,9 +15468,9 @@ of every second, and reports an alarm to the host
 (`alarm.state_unsaved`) at once.
 
 **Residuals.**
-- Past the limit, the sender of a dropped message is not told; it sees
-  the message as sent. Card GC #34239 replaces this stopgap and tells
-  the sender.
+- Past the limit, the sender is told that the connection cannot receive,
+  not which messages were lost; its app shows them as not confirmed.
+  Past the eighth ended period, an older one is forgotten.
 - Past the limit, a peer's upkeep other than `connection.removed` is
   lost. A lost address change leaves the connection unreachable from
   this vault until a later one gets through, after the member has made
@@ -20861,7 +20888,9 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `storage.conversation_warning` (`ref` = `connection_id`, each time
   that connection's part passes 80% of its quarter) and
   `storage.conversation_full` (`ref` = `connection_id`, at most once a
-  day for that connection, at its quarter) (§7.5),
+  day for that connection, at its quarter) and
+  `connection.not_receiving` (`ref` = `connection_id`, when the peer's
+  vault says it cannot receive) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
   (`device_id`, priority `high`: a device whose `features` lack
   `hs_confirm`, §6.3.1 "An app from before release 29"),
