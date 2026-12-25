@@ -51,6 +51,9 @@ changelog:
       desktops;
     - one admission point before anything is stored, with an entry for
       every inbound type and sender (read, keep, reserve, normal);
+    - a stranger's connection request keeps only its names until
+      approved; handshake tokens at most 1 KiB; at most 192 requests each
+      way;
     - the member is warned at 80% (again below 70%) and told when the
       vault or a conversation is full;
     - a whole conversation can be deleted in one request; a removed
@@ -15361,11 +15364,11 @@ bytes, is its headroom. What can pass the limit at once, at most:
 | The member's app's own reserve (256 KiB) | 262,144 |
 | One admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each) | 5,256,576 |
 | The unlock's own write (256 KiB) | 262,144 |
-| Strangers' pending connection requests (256 at most 4 KiB each, about 3.4 KB measured) | 1,048,576 |
-| One housekeeping run's notices (64 KiB) | 65,536 |
-| **Sum** | **8,992,128** |
+| Strangers' pending connection requests (192 at most 5.5 KiB each: at worst 5,165 bytes measured while one waits for `hs.fin`, its queued `hs.resp` included, and 4,793 as a request) | 1,081,344 |
+| One housekeeping run's own records (64 KiB; past the limit its notices to devices go from memory, below) | 65,536 |
+| **Sum** | **9,024,896** |
 
-That leaves 444,718 bytes to spare. The vault's code holds the sum as
+That leaves 411,950 bytes to spare. The vault's code holds the sum as
 named constants in one place, and a test of the parent fails if the
 parts no longer fit.
 
@@ -15445,7 +15448,7 @@ The entries:
     session, which the device asks for again. Each costs the member a
     step, never a loss;
   - `credential.utk.get` tops the device's pool up to 20 (a second run
-    issues only what is missing; a resync at most once in its window);
+    issues only what is missing; a late resync, residual below);
     `credential.get` reads again; `credential.ack` acks a named version
     again or answers stale;
   - the owner check, PIN and password changes, `credential.unlock`,
@@ -15524,9 +15527,12 @@ again; one held back on the estimate keeps it, since it comes again.
 the sender's reserve at its held size, whatever its type's class. With
 no room, or with 8 of that device's held already, it is answered `limit`
 from memory and leaves nothing, no mark either; the member can still do
-the step on the phone. The member's approve or deny always passes. What
+the step on the phone. An agent's policy referral for it is given back.
+The held copy is judged together with what the gate already took for the
+message, never counted twice. The member's approve or deny always passes. What
 an approval starts goes through the gate anew: its class, its sender,
-the measured size, the held copy counted as released. If it does not
+its own size (its body as stored, at most, and its mark) less the held
+copy it releases. Past the limit its answer goes from memory. If it does not
 fit, it is answered `limit`, and the decision's answer says so
 (`{result: "limit"}`).
 
@@ -15547,11 +15553,29 @@ used one counts, once, while its pairing waits, until the app approves
 a transfer, which replaces a phone, is not counted among the 16. A vault that already has more keeps them and
 takes no further one. Agents are not counted; they get no copies.
 
+**A stranger's request.** Until the member approves it, a connection
+request from a stranger keeps only the names of the profile its
+`hs.init` carried, each cut to its first 64 characters (so at most 384
+bytes as stored, escaped); the full profile comes with the peer's first
+`profile.update`, which its vault sends by itself once the connection
+stands. A deposit token in a handshake is at most 1 KiB (a relay's is
+about 450 bytes, and about 850 with a relay URL of 256 bytes and every
+claim). So one waiting stranger, at worst, holds 5,165 bytes, and the
+vault holds at most 192 of them (`request_limit` past it).
+
+**Housekeeping past the limit.** Below the limit nothing changes. Past
+it, what housekeeping tells the member's devices (a request expired, an
+invitation ended) goes from memory, deposited at once and never queued:
+a device that misses one reads its lists again at its next opening, as
+the apps do. Expiries free more than they add: 192 requests expiring at
+once past the limit, with 16 devices, leave the state smaller.
+
 **What grows past the limit by itself** is bounded and held by the
 headroom:
 - the unlock's own records;
 - timers;
-- strangers' pending requests and handshakes (at most 256 each way);
+- strangers' pending requests and handshakes (at most 192 each way, each
+  bounded: below);
 - a rekey's `hs.init` marks (one rekey at a time per peer);
 - a peer's upkeep that the vault handles before the gate (a relay token
   or identity rotation on the "earlier, after its cut-off" path);
@@ -15652,6 +15676,14 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   quota refresh (which is kept), names a request the vault no longer
   waits on: it is normal, and past the limit dropped; the request is
   asked again.
+- A sender's later messages wait behind one held back for at most 90 s
+  (the relay's lease and a margin, in memory). If the relay delivers it
+  again later than that, a later message can overtake it.
+- A device's ephemeral message leaves no relay mark: a copy after a
+  restart is stopped by its `exp` alone.
+- A late copy of `credential.utk.get` with `resync`, past its window,
+  drops the device's UTKs again and starts a new window: for up to
+  10 minutes that phone has no UTK until its own resync is allowed.
 - One sender's refusals before the gate (`rate_limited`,
   `stale_or_future`, `unknown_kid`) and its drops (`drop.full`) write
   audit rows, and the audit keeps the newest 1,000 for all senders
@@ -17340,7 +17372,7 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
   the list. `exp` is when the request is dropped (§6.4 "Request expiry
   and retention"); `created_at` is when the vault received the `hs.init`
   or sent it. Both lists are newest first; a vault holds at most 256
-  requests of each kind (more are refused: an `hs.init` is dropped and
+  requests of each kind, 192 since 0.101.2 (§7.5; more are refused: an `hs.init` is dropped and
   audited, an accept is answered `limit`). `introduced_by` is the vault's
   connection id of the introducer (§10.15). Approvals, the peer's
   approval and declines reach the other devices as
