@@ -10340,7 +10340,7 @@ nothing an app must ever put back:
   id, spends nothing. Nor does a request the vault does not take up: a
   retransmission answered from the cache (§8.2: its first delivery
   already spent the UTK) or a message dropped past a connection's
-  bucket (§7.3, which is sent again unchanged).
+  bucket (§7.3; nothing sends it again by itself).
 - A `utk_id` that names no UTK of the sender's pool (unknown, spent,
   expired or another device's) removes nothing, and is answered
   `utk_invalid` where the operation opens the payload, unless an earlier
@@ -15244,10 +15244,12 @@ top of that, the vault limits each peer to:
   `id` is recorded (§8.2 item 2; §3.4.2 RK14 step 2): a message refused
   for its `ts` takes nothing, and a message dropped here is not recorded
   as seen by its inner `id`, so it is handled when sent again with room.
-  A copy (§8.2) takes nothing, except that the answer sent again to it
-  takes one from the bucket of the copy's class; with none left, the
-  copy is acked and audited `rate_limited` and nothing is sent (it was
-  handled already, so nothing is lost). Not scaled on staging.
+  A copy never runs the request again (§8.2). Sending its kept answer
+  once more takes one from the bucket of the copy's class; with none
+  left, no answer is sent for this attempt, and the copy is acked and
+  audited `rate_limited`. Not scaled on staging. The batch time is the
+  vault's own clock: when it goes back, the refill goes on from there,
+  so a clock that swings can refill early. A peer cannot cause it.
 
   So an honest backlog passes at once up to what is left in the bucket:
   2,000 of each kind after a start of the receiving vault (an unlock
@@ -15256,8 +15258,8 @@ top of that, the vault limits each peer to:
   At most a peer can make the vault handle 2,000 of each kind at once
   after each start, and 60 of each a minute after that, within its
   standing token's quota (§7.1, 20,000 messages and 512 MiB a token).
-  Copies and messages refused for their `ts` take nothing, but each is
-  still opened. (Before 0.100.33 every peer had 60 a minute, counted on
+  Messages refused for their `ts` take nothing, and copies take only
+  for an answer sent again, but each is still opened. (Before 0.100.33 every peer had 60 a minute, counted on
   the vault's batch clock, so a backlog drained after a lock lost all
   but 60 of a minute's messages.)
 - 1 `presence.ping` answered per minute (§10.17);
@@ -16040,10 +16042,10 @@ decision #8099 a).
   from a connection that finds its bucket empty is acked and dropped,
   audited `rate_limited`. The sender's member is not told: it sees the
   message as sent (on a connection that is not `stale`), and a receipt
-  dropped here leaves the sender's message at "sent" for good. The
-  receiving member is not told either; its History (§10.9) shows
-  `drop.rate_limited` for each, kept as the other entries are (730 days
-  or 10,000 entries, so a long flood pushes older entries out). It takes more than what is left in the bucket from one
+  dropped here leaves the sender's message at "sent" unless a later
+  receipt updates it. The receiving member is not told either; its
+  History (§10.9) shows `drop.rate_limited` up to 60 an hour for each
+  kind and connection, then one `drop.suppressed`. It takes more than what is left in the bucket from one
   connection at once: more than 2,000 after a start of the receiving
   vault (a backlog sent while it was locked or offline, or the peer's
   own backlog sent in one go), fewer if the bucket was not full; or
@@ -21355,7 +21357,9 @@ other at once, one call connects.
   deleted the item, the next missed call creates a new one. As for any
   `count` update, it does not wake the app (§14.2).
 - Blocking a connection is unchanged, and so are a connection's buckets
-  (§7.3): calls take from its member messages' bucket. Calls are not asks: muting
+  (§7.3): `call.update` takes from its upkeep bucket, the other durable
+  call messages from its member messages' bucket, and ephemeral call
+  messages take nothing. Calls are not asks: muting
   a connection's asks (§10.4.1) does not change its calls.
 
 **Signed key-exchange shares.** The device that makes a share (the
