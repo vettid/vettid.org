@@ -15328,32 +15328,48 @@ encoder writes, escapes included), may hold at most `state_limit`,
 56 MiB (proposed).
 
 - **Measured exactly at each write.** Between two writes, each input
-  counts at an upper bound: its size with the worst escapes, plus what
-  its handling adds (its dedupe marks and kept answer). Every input is
-  counted where it comes in; past the limit, a relay message leaves no
-  `msg_id` mark (§8.2 layer 1; the inner `id`'s mark still holds for a
-  message the vault handles).
-- **A connection's message** is checked before it is taken in. Past the
+  counts at an upper bound, from its sealed envelope's size: six bytes a
+  byte for its text with the worst escapes, two more for each of the
+  member's devices (the copy each is sent), and its dedupe marks and kept
+  answer. Every relay message is counted where it comes in; past the
+  limit it leaves no `msg_id` mark (§8.2 layer 1; the inner `id`'s mark
+  still holds for a message the vault handles, and an ephemeral one is
+  then stopped from running twice by its `exp` alone).
+- **A connection's message**, durable or ephemeral (except call
+  signalling, which stores nothing past its capped history), is checked
+  before it is taken in. Past the
   limit, or past the connection's quarter (below), it is acked and
   dropped without a dedupe mark, and audited `drop.full` with its inner
   `id`. A `connection.removed` passes (once: its connection goes with
   it). A peer's other upkeep (§7.3: relay token messages, an address
   change, a profile, an identity rotation) is dropped like a message:
   each leaves dedupe marks, so letting them pass would break the bound.
-- **A device's or an agent's request** past the limit is refused with
-  `limit` (`{limit: "storage", max}`), unless its type is on the list of
-  what still goes through: reads; every kind of delete and removal, and
-  what only ends or declines; the steps that keep the vault safe (a lock,
-  the owner check, recovery, a changed PIN or password, revoking an
-  agent or a device, key changes). Every other type is refused. The
-  vault's code holds the list, and a test keeps every request type on
-  it, passing or refused.
+- **A device's or an agent's request** is checked before it is
+  recorded. Past the limit it is answered `limit` (`{limit: "storage",
+  max}`) at once, the answer not kept and the request not recorded, so a
+  retry after the member has made room runs; unless its type is on the
+  list of what still goes through: reads; every kind of delete and
+  removal, and what only ends, declines or decides what a peer asked;
+  the steps that keep the vault safe (a lock, the owner check, recovery,
+  a changed PIN or password, revoking an agent or a device, key changes,
+  a replaced push registration); and settings, so that the member can
+  turn off what fills the state. Those are counted too, and past the
+  limit their answers are not kept for copies. Every other type is
+  refused (`vote.cast` among them: the owner's call). The vault's code
+  holds the list, and a test keeps every request type on it, passing or
+  refused.
+- **A request held for an approval** counts when it is held, and is
+  checked again when it runs: past the limit, an approved request not on
+  the list is answered `limit` instead of running.
 - **One connection** may hold at most a quarter of `state_limit` of its
   own part: its conversation, its dedupe marks, the answers kept for it
   and its record.
-- **What grows with no input** (the unlock's own records, timers) is
-  small: the 8 MiB below the object's limit hold it, and one batch's
-  estimate.
+- **What grows with no input, or only by a capped path,** is small: the
+  unlock's own records, timers, strangers' pending requests and
+  handshakes (at most 256 each way), and a peer's upkeep that the vault
+  handles before it is checked (a relay token or identity rotation on the
+  "earlier, after its cut-off" path, a rekey's `hs.init`). The 8 MiB
+  below the object's limit hold it, with the estimate's error.
 
 **The member is told** (feed items, the texts proposed):
 - **At 80%** of `state_limit`: `storage.warning` (`ref` = `vault`), "Your
