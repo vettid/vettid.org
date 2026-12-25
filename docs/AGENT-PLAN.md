@@ -2468,7 +2468,8 @@ allowed ways, so the agent can choose again.
     owner, access list or kind (a link or other reparse point too), and
     is **never opened or followed**, so its owner can't stall the check;
     a missing one is no error. A folder of that name is checked like any
-    other, with what is under it. Names are compared with ASCII letters
+    other, with what is under it; a junction or a link to a folder counts
+    as a folder, and is refused. Names are compared with ASCII letters
     without case and no other folding. `etc` itself, `etc\gitconfig` and
     every other entry stay under the check.
     *Why:* the installer makes the five itself, owned by the account
@@ -2476,8 +2477,9 @@ allowed ways, so the agent can choose again.
     in its sources), so an ordinary installation would always be
     refused. They serve the MSYS tools under `usr\bin`, and no step of a
     transfer starts one.
-    *What shows it:* read: no native program or library of git 2.56.1
-    (ucrt64 and clangarm64) names any of the five, and names are
+    *What shows it:* a string search of every program and library of
+    MinGit 2.56.1.windows.2 (ucrt64 and clangarm64; not the full
+    installer) found none of the five named, and names are
     resolved through Windows. Measured on 2.56.0.windows.4: a whole push
     and fetch against a local server at `localhost` over `http` gave the
     same results and the same requests with the five deleted and with
