@@ -591,9 +591,9 @@ describe('production, from its first commit on (cutover serial 1)', () => {
       return [flow[0], { list: { ...P0, signed_serial: burnt }, served: null }, flow[0], { list: p, served: null }, { list: d.list, served: null }, { list: l, served: d.served },
         { list: more, served: d.served }, { list: p2, served: d.served }, { list: d2.list, served: d.served }, { list: published(d2.list, d2.sig), served: d2.served }];
     };
-    const judged = (v: V[]) => {
+    const judged = (v: V[], accident = 1) => {
       const history = versions(v).map((x, i) => ({ ...x, commit: String(i).repeat(40) }));
-      const acknowledged = Acknowledged.parse(JSON.stringify([{ commit: '1'.repeat(40), reason: 'an accident' }]), 'prod');
+      const acknowledged = Acknowledged.parse(JSON.stringify([{ commit: String(accident).repeat(40), reason: 'an accident' }]), 'prod');
       const got = recordHistoryProblems('prod', history, { ...RULES, acknowledged }).join('\n');
       return [got, cutoverSerial(history, 'prod', acknowledged)];
     };
@@ -602,6 +602,9 @@ describe('production, from its first commit on (cutover serial 1)', () => {
     }
     expect(judged(vs(1, 1))[0]).toMatch(/the first row is serial 1, not 2/);
     expect(judged(vs(1, 3))[0]).toMatch(/the first row is serial 3, not 2/);
+    // An accident after the first row leaves that row alone.
+    const more = edited(flow[3].list, (f) => f.releases.push(entry(2, 'candidate', { admitted_pcr0s: [pcr(1)] }, 'prod')));
+    expect(judged([...flow, { list: { ...P0, signed_serial: 5 }, served: null }, flow[3], { ...flow[3], list: more }], 4)).toEqual(['', 1]);
   });
 
   test('on staging a candidate deleted before the first row needs no record', () => {
@@ -691,6 +694,21 @@ describe('acknowledged commits (erratum 0.1.44)', () => {
         const failed = fail(good.list, 4);
         const five = edited(failed, (f) => f.releases.push({ ...four(pcr(5)), release: 5, notes: releaseLogUrl('staging', 5) }));
         expect(walk(publishes(pcr(7)), failed, five, next(five, 5))).toBe('');
+      });
+      test('it does not hold up the row of another candidate', () => {
+        const both = edited(good.list, (f) => f.releases.push({ ...four(pcr(5)), release: 5, notes: releaseLogUrl('staging', 5) }));
+        const vs = (n_: number) => judged([...cutover(), { list: both, served: DONE.served }, publishes(pcr(7)), { list: both, served: DONE.served }, { list: next(both, n_), served: DONE.served }], ack(id('f')));
+        expect(vs(5)).toBe('');
+        expect(vs(4)).toMatch(/used release number 4 with another PCR0/);
+      });
+      test('each PCR0 it had counts, an entry without one does not', () => {
+        const two: V = { list: { ...good.list, signed_serial: 5, releases: [four(pcr(7))] }, served: publishes(pcr(4)).served };
+        expect(walk(two, next(good.list))).toMatch(/used release number 4 with another PCR0/);
+        expect(walk({ list: { signed_serial: 5, releases: [{ release: 4 }] }, served: null }, next(good.list))).toBe('');
+      });
+      test('a row that the last good version had comes back, and is completed', () => {
+        const accident: V = { list: edited(L1, (f) => (f.releases[2].pcr0 = pcr(7))), served: S3 };
+        expect(judged([...cutover().slice(0, 2), accident, ...cutover().slice(1)], ack(id('c')))).toBe('');
       });
       test('a published entry of that number may still be named', () => {
         const accident: V = { list: { ...good.list, signed_serial: 5, releases: [entry(3, 'active', { pcr0: pcr(8) })] }, served: null };
