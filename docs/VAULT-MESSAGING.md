@@ -23994,8 +23994,10 @@ item's settings allow for its task:
       branch <branch> from <url>, signing in to <host> as <user> with
       <item>. The agent can then read the branch's whole history.";
     - `program_unrecorded` or `program_changed`: the program lines
-      (AGENT-PLAN §11 "Approval screens"), which for a git entry end
-      with "Other git commands will still ask each time.";
+      (AGENT-PLAN §11 "Approval screens"), where for a git entry "Git
+      commands ask each time, except the fetches and pushes you've
+      approved." replaces the sentence about later runs going without
+      asking (also on a plain run of git);
     - `git_pins`: "Approving trusts this version of git for these saved
       places: <list>. Your other approval settings still apply."; also
       shown, after the program lines, when a plain run of git asks after

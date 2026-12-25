@@ -3819,9 +3819,17 @@ approval, each marked NEW except where the owner already chose it:
   - `program_changed`, same path: "This program has changed since you
     approved it. Before: <old fp>. Now: <fp>. If you did not update
     it, deny."
-  - (0.1.47, draft) for a git entry, each of these ends with: "Other git
-    commands will still ask each time." (VAULT-MESSAGING 0.101.0 "Git
-    transfers"; a transfer's own lines follow it there).
+  - (0.1.47, draft) for a git entry, the sentence "If you approve,
+    later runs of this exact file may run without asking, as this
+    item's settings allow." is replaced by "Git commands ask each time,
+    except the fetches and pushes you've approved." (VAULT-MESSAGING
+    0.101.0 "Git transfers"; a transfer's own lines follow it there):
+    `program_unrecorded`: "First run of this program with this item.
+    Fingerprint: <fp>. Git commands ask each time, except the fetches
+    and pushes you've approved."; `program_changed`: "This program has
+    changed since you approved it. Before: <old fp>. Now: <fp>. If you
+    did not update it, deny. Git commands ask each time, except the
+    fetches and pushes you've approved."
   - `program_changed`, another path: "This program moved to <path>. It
     was approved at <old path>. Before: <old fp>. Now: <fp>. If you did
     not move or update it, deny."
