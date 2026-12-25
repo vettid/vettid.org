@@ -52,7 +52,7 @@ changelog:
     - one admission point before anything is stored, with an entry for
       every inbound type and sender (read, keep, reserve, normal);
     - a stranger's connection request keeps only its names until
-      approved; handshake tokens at most 1 KiB; at most 192 requests each
+      approved; handshake tokens at most 1 KiB; at most 128 requests each
       way;
     - the member is warned at 80% (again below 70%) and told when the
       vault or a conversation is full;
@@ -15364,11 +15364,13 @@ bytes, is its headroom. What can pass the limit at once, at most:
 | The member's app's own reserve (256 KiB) | 262,144 |
 | One admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each) | 5,256,576 |
 | The unlock's own write (256 KiB) | 262,144 |
-| Strangers' pending connection requests (192 at most 6.5 KiB each: at worst 6,272 bytes measured while one waits for `hs.fin`, its queued `hs.resp` included, and 5,900 as a request, with the most features of the longest names) | 1,277,952 |
-| One housekeeping run's own records (64 KiB; past the limit its notices to devices go from memory, below) | 65,536 |
-| **Sum** | **9,221,504** |
+| Strangers' pending connection requests (128 at most 8.5 KiB each: at worst 8,281 bytes measured while one waits for `hs.fin`, with what it adds: its queued `hs.resp`, its tokens' records, a feed item, the most features of the longest names; 7,909 as a request) | 1,114,112 |
+| What one write may store outside a member's own step past the limit (8 contacts' upkeep at 22 KiB each, 20,993 bytes measured, and 32 KiB of answers, notices, feed items and what keep requests send: below) | 212,992 |
+| **Sum** | **9,155,072** |
 
-That leaves 215,342 bytes to spare. The vault's code holds the sum as
+That leaves 231,726 bytes to spare. The reserves are levels, not
+accounts: the waiting copies of a large message can use the app's, while
+the steps that always work (keep, below) need none. The vault's code holds the sum as
 named constants in one place, and a test of the parent fails if the
 parts no longer fit.
 
@@ -15434,9 +15436,10 @@ The entries:
   - a delete or a removal of what is gone answers `not_found`, and so do
     a denied session request, a declined connection request and a
     decided approval;
-  - a whole conversation's delete names `through`, the newest message
-    the member saw, and deletes up to and including it in the vault's
-    own order (no clock); with that message gone it deletes nothing and
+  - a whole conversation's delete names `through`, the last message the
+    member saw in the vault's own order (the order `message.list` gives,
+    not the newest by `sent_at`; apps take it from the list), and deletes
+    up to and including it in that order (no clock); with that message gone it deletes nothing and
     answers `not_found`, so a late copy does nothing and nothing unseen
     goes. `location.history.delete` names `through`, the newest sample's
     time as the vault listed it, and deletes only samples up to it; a
@@ -15470,8 +15473,8 @@ The entries:
   finds nothing. One that names nothing is dropped and leaves nothing
   new: no mark and no audit row (the rate it used and the steps before
   the gate stay as for any message). If a message of the same contact
-  was held back in that batch, it waits behind it instead: what it
-  withdraws may be that message.
+  is held back (in that batch or an earlier one, for up to 90 s), it
+  waits behind it instead: what it withdraws may be that message.
 - **reserve**: admitted past the sender's quarter and the limit within
   a reserve: 256 KiB past its quarter for one sender; past the limit,
   2 MiB shared by all senders, and 256 KiB more for the member's own app
@@ -15562,24 +15565,45 @@ once the connection stands. A deposit token is at most 1 KiB wherever
 the vault takes one: in a handshake, an invitation link and a relay
 address update (a relay's is about 450 bytes, and 850 with a relay URL
 of 256 bytes and every claim). So one waiting stranger, at worst, holds
-6,272 bytes, and the vault holds at most 192 of them (`request_limit`
-past it). Requests kept from before 0.101.2 keep what they had until
-they expire; no vault outside the test vaults holds any.
+8,281 bytes, and the vault holds at most 128 of them. Each needs an
+invitation of the member's own, used once, so 128 means 128 of the
+member's invitations accepted and waiting; people already connected are
+not counted. A 129th `hs.init` is dropped (`request_limit`) and its
+invitation stays unused; the stranger's app shows its request waiting
+until it expires, and it is not tried again by itself. A stranger shows
+the kept first and last name (blank ones are refused as no names are);
+its own display name and full profile come with its first
+`profile.update`, which its vault sends by itself once the connection
+stands, also when it was locked at the approval. Requests kept from
+before 0.101.2 keep what they had until they expire; no vault outside
+the test vaults holds any.
 
-**Housekeeping past the limit.** Below the limit nothing changes. Past
-it, what housekeeping tells the member's devices (`sync.event` and
-`connection.event`: a request expired, an invitation ended) goes from
-memory, deposited at once and never queued (its token upkeep to them is
-queued as always):
-a device that misses one reads its lists again at its next opening, as
-the apps do. Expiries free more than they add: 192 requests expiring at
-once past the limit, with 16 devices, leave the state smaller.
+**One bound past the limit.** Below the limit nothing changes. Past it,
+everything stored outside a member's own step (answers, notices to
+devices, feed items, what keep requests send, and the contacts' upkeep)
+draws on one budget a write, 212,992 bytes:
+- housekeeping starts upkeep (a rekey, re-minted tokens) for at most 8
+  contacts a run, the longest overdue first, each counted at 22 KiB; one
+  whose upkeep waits (nothing stored) gives its place to the next; the
+  rest wait for later runs. A rekey a member's own step needs is not
+  delayed;
+- what else does not fit in the budget goes from memory, deposited at
+  once and never queued (a feed item that does not fit is audited, not
+  kept); token upkeep is queued, as it is made only within the 8;
+- housekeeping's notices to devices (`sync.event`, `connection.event`)
+  go from memory;
+- a vault from before the cap with more than 16 apps and desktops
+  queues copies for 16; the others get theirs from memory.
+
+A device that misses a notice reads its lists again at its next opening,
+as the apps do. Expiries free more than they add: 128 requests expiring
+at once past the limit, with 16 devices, leave the state smaller.
 
 **What grows past the limit by itself** is bounded and held by the
 headroom:
 - the unlock's own records;
 - timers;
-- strangers' pending requests and handshakes (at most 192 each way, each
+- strangers' pending requests and handshakes (at most 128 each way, each
   bounded: below);
 - a rekey's `hs.init` marks (one rekey at a time per peer);
 - a peer's upkeep that the vault handles before the gate (a relay token
@@ -15616,9 +15640,12 @@ headroom:
 **Deleting.**
 - `message.delete` with `{connection_id, through}` and no `message_id`
   deletes a whole conversation in one request (new), up to and including
-  `through`, the newest message the member saw, its stored attachments
-  too (§10.5.1). It keeps the conversation's dedupe marks, so that a copy of
-  a deleted message does not come back. It also takes the
+  `through`, the last message the member saw in the vault's order (as
+  `message.list` gives it), its stored attachments too (§10.5.1). It
+  keeps the conversation's dedupe marks, so that a copy of a deleted
+  message does not come back. A contact that sends a new message under
+  the `message_id` of one the member deleted has it taken as a copy while
+  that id's marks last (16 days), and as new after. It also takes the
   `connection_id` of a connection already removed. Not for an agent,
   which gets `bad_request`.
 - Removing a connection, a device or an agent also deletes its dedupe
@@ -17377,7 +17404,7 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
   the list. `exp` is when the request is dropped (§6.4 "Request expiry
   and retention"); `created_at` is when the vault received the `hs.init`
   or sent it. Both lists are newest first; a vault holds at most 256
-  requests of each kind, 192 since 0.101.2 (§7.5; more are refused: an `hs.init` is dropped and
+  requests of each kind, 128 since 0.101.2 (§7.5; more are refused: an `hs.init` is dropped and
   audited, an accept is answered `limit`). `introduced_by` is the vault's
   connection id of the introducer (§10.15). Approvals, the peer's
   approval and declines reach the other devices as
