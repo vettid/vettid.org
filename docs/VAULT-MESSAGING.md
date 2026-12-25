@@ -15416,9 +15416,11 @@ The entries:
   - a delete or a removal of what is gone answers `not_found`, and so do
     a denied session request, a declined connection request and a
     decided approval;
-  - a whole conversation's delete and `location.history.delete` delete
-    only what was there by the request's own `ts`, so that a copy run
-    again later deletes nothing newer;
+  - a whole conversation's delete reaches only the messages the vault
+    had stored by the request's own `ts`, by the vault's clock (not the
+    contact's `sent_at`), and `location.history.delete` only the points
+    recorded by it (their times are the member's own devices'), so that
+    a copy run again later deletes nothing newer;
   - a revoked grant stays revoked; a blocked identity answers `exists`;
   - a locked vault does not take a lock; `credential.lock` ends the
     unlock window, which a second run finds ended; ending a session is
@@ -15440,8 +15442,11 @@ The entries:
   something stored (a grant not yet revoked, a running share, an open
   challenge or a held answer to it, an introduction not yet closed) is
   keep: what only removes is bounded by what is there, and a second run
-  finds nothing. One that names nothing is dropped and leaves nothing:
-  no mark and no audit row.
+  finds nothing. One that names nothing is dropped and leaves nothing
+  new: no mark and no audit row (the rate it used and the steps before
+  the gate stay as for any message). If a message of the same contact
+  was held back in that batch, it waits behind it instead: what it
+  withdraws may be that message.
 - **reserve**: admitted past the sender's quarter and the limit within
   a reserve: 256 KiB past its quarter for one sender, and 2 MiB past the
   limit for all senders together (proposed), inside the headroom. Past it,
@@ -15449,7 +15454,8 @@ The entries:
   identity rotations and the rest of its upkeep (relay token messages,
   an address change, `connection.approved`, presence); an answer to one
   of the vault's own requests (one whose `re` names a request the vault
-  sent that sender and still waits on; any other is normal); a service's
+  sent that sender and still waits on; a message with any other `re` is
+  normal, whatever its type); a service's
   `vote.closed`, which stores a result; an app's or a desktop's other
   requests that still go through (settings, so that the member can turn
   off what fills the state; a replaced push registration; marking read;
@@ -15473,9 +15479,10 @@ The entries:
 **What counts in a sender's part.** Everything it leaves: its dedupe
 marks, the answers kept for it, its held requests and its audit rows;
 for a connection also its conversation, its record and the outbox entries
-to it not yet delivered; for an agent its record. A device's part holds
-only that bookkeeping: never the member's own items or messages, and not
-the copies queued to it, so that a device away for long still gets its
+to it not yet delivered; for an agent its record and the answers to it
+not yet delivered. An app's or a desktop's part holds only that
+bookkeeping: never the member's own items or messages, and not the
+copies queued to it, so that a device away for long still gets its
 token and its copies when it comes back. Each
 sender may hold at most a quarter of `state_limit`.
 
