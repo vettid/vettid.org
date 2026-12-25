@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.0
+version: 0.100.32
 date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -28,22 +28,49 @@ related:
   - STAGING-DEVELOPMENT-PLAN.md (0.1.6; D3, D4, D5; §4 the automation CA)
   - VAULT-HOST-PROTOCOL.md (0.1.16; the enclave ↔ parent protocol as built)
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
-  - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
+  - STAGING-TIME-SCALE.md (0.1.10, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
-  - 0.101.0: draft, 2026-12-25, with AGENT-PLAN 0.1.47 (card GC #15815;
-    owner decision Q8 a of 2026-11-05, AGENT-SEPARATE-ACCOUNT §6). §10.11:
-    hardened programs in member folders. A `programs` entry may name a
-    profile (`git`, `ssh`, `curl`); a run that ran it carries `profile`
-    and `control` (the hashes of the files that steer the program in its
-    folder, each accepted setting by name, the hosts and ssh host keys);
-    the vault records them per `cwd` and folder entry on the member's
-    approval (`control_unrecorded`, `control_changed`) and stops
-    referring a run in a member folder whose control files match, for an
-    entry that is otherwise unasked; deleting or overwriting on a server
-    still asks (draft, option b). What it rests on, said plainly; NEW texts for the
-    apps. **For vaults, connectors and apps** (vettid-vault, vettid-agent,
-    vettid-android, vettid-ios). Follows 0.100.32 (vettid.org#828) when
-    both merge; the number is the owner's at merge.
+  - 0.100.32: erratum, 2026-12-25, for the owner's approval
+    (owner-approved card GC #33805, from al-cal's tests there). §3.4.2
+    RK14 step 2 and §8.2 item 2: a vault's dedupe after a telling
+    keeps every inner `id` that can still reach it again from that
+    mailbox, whatever §8.2's 16 days say: the `id`s its dedupe held at
+    its last settled collect of the mailbox and those processed since,
+    and those above `last_msg_id`. Until
+    now step 2 kept only the `id`s above `last_msg_id` that §8.2 still
+    held, and a message can reach a vault again more than 16 days after
+    it processed a first copy. Four routes were reproduced in the
+    vault's two-vault harness, with the relay's 60 s visibility timeout
+    and a real lock and unlock, each running a member message twice:
+    a lock begun while an earlier message from that mailbox was still
+    open, lasting over 16 days and covering the old mailbox's stop; a
+    retried deposit whose first copy P processed before its lock; a
+    retry after a lost answer that meets `mailbox_unknown` and is
+    re-addressed at a follow; and a retry the relay dropped unseen
+    during a lock, before an empty collect. The rule does not depend on
+    that list. Step 1 now says what "open" and a "settled" collect
+    mean, that `last_msg_id` errs low only by what is open, or with
+    every `id` above it kept, and that these are recorded with rotation
+    off too. The kept
+    `id`s have their own drops (78 days while a mailbox has no anchor,
+    none by age from the anchor to the telling, then 76 days; at a removal or a
+    block) and a cap, `dedupe_kept` (§7.3), with a residual. The
+    sentence that `mailbox_unknown` "proves the relay never stored" a
+    deposit now says so only of that attempt, and **for Q**, an entry
+    already tried stays tried when it meets `mailbox_unknown`: it keeps
+    its `ts` when re-addressed, so a late copy is refused for its `ts`
+    whatever P's dedupe still holds, and one that waits past 16 days is
+    told or audited instead (until now it was re-sealed with a fresh
+    `ts`). The
+    cost: a message whose first answer was lost, that P never got, and
+    that waits over 16 days, is told `message.delivery_unconfirmed`.
+    So is a tried entry that ends at the hold's 60 days or with the
+    connection (until now `message.not_delivered`, owner decision
+    2026-11-12); the texts are unchanged.
+    **For vaults** (vettid-vault), before relay-key rotation is turned
+    on (GC #31344). No change for an app or the wire. STAGING-TIME-SCALE 0.1.10 (N17) lists the 78 days.
+    Sections: §3.4.2 RK14 steps 1, 2 and "Deposits sent again", and
+    Residuals, and "The hold"; §6.3.2; §7.3; §8.2; §8.3; §10.9.
   - 0.100.31: 2026-12-25, with AGENT-PLAN 0.1.46 (card GC #15814).
     §10.11: the answer to an `item.run` that has a `cwd`, inputs or an
     output also carries `folders`, the matched `folders` entries as the
@@ -8240,6 +8267,26 @@ each recipient Q).
     went through, and that Q collects after the key was pruned, is
     refused (`foreign_sender`): a silent loss of liveness, in practice
     an RK8 `hs.init`.
+  - (0.100.32) **A mailbox collected before the record began.** A
+    vault records the `id`s of §3.4.2 RK14 step 2 from this release on.
+    For a mailbox it collected before then, a telling can cover a copy
+    whose `id` it no longer knows, so such a message can run a second
+    time. This concerns only a vault whose state is older than this
+    release and that rotates within 60 days of its first unlock on it;
+    any message P processes from that mailbox before its stop, from
+    anyone, sets `last_msg_id` past those copies, so it normally does
+    not happen.
+  - (0.100.32) **A collect whose answer P never got.** The relay can
+    give a message in a collect whose answer P never receives; P does
+    not know it was given. If P then processes later messages, and
+    locks within that message's lease across the stop, `last_msg_id`
+    passes it and the telling does not cover it: it is lost untold.
+  - (0.100.32) **Past the dedupe cap.** A connection with more than
+    `dedupe_kept` (§7.3) `id`s kept past §8.2's 16 days has the
+    earliest of them dropped (§3.4.2 RK14 step 2), first those a copy
+    of which costs little. If Q still keeps the entry of one dropped
+    and deposits it again after a telling, P runs it a second time.
+    Each such drop is audited `dedupe_cap_dropped`.
   - **Rapid rotations.** "Rapid rotations exhaust the reconnect token"
     applies with relay-key rotation too. RK6 and RK8 restart reconnects
     on fresh tokens. The residual's rate is to be measured again with
@@ -9177,7 +9224,9 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
     This holds per hold episode: it resets when `relay_held` ends at a
     follow, and a later refusal starts a new hold.
 - **What holding means.**
-  - A held deposit is not ended (§8.3 "Not delivered", case 5).
+  - A held deposit is not ended (§8.3 "Not delivered", case 5),
+    (0.100.32) except one already tried, which ends when its `ts` is
+    16 days old ("Deposits sent again").
   - It is not a failed try, and not a reason for `stale`.
 - **What does not end it.**
   - An update whose link cannot be followed, or that names a newer
@@ -9188,13 +9237,16 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
     the tokens of that follow, as below.
   - **At the connection's end:** the deposit ends as §8.3 says for that
     end.
+  - (0.100.32) **At 16 days of its `ts`, an entry already tried:** §8.3
+    case 2.
   - **At the hold's limit**, 60 days after the first refusal (the
     anchor of `relay_held`'s `since`; divided by `time_scale`,
     STAGING-TIME-SCALE S22). Every entry held for that peer ends then,
     at `since` + 60 days, even one first held on day 59:
     - each held entry is not delivered (§8.3 case 5,
       `drop.undelivered_mailbox_unknown`), and the member is told
-      `message.not_delivered` (owner decision 2026-11-12);
+      `message.not_delivered` (owner decision 2026-11-12); (0.100.32)
+      for one already tried, `message.delivery_unconfirmed`;
     - the connection becomes `stale` if it is not already.
 
 **What the member sees while deposits are held.**
@@ -9329,6 +9381,34 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
    **What P records.** `last_msg_id` for that mailbox: the largest
    `msg_id` such that P has processed and flushed every message the
    relay gave it from that mailbox, up to and including that id.
+   - (0.100.32) **What is open.** A message the relay gave P from that
+     mailbox is **open** until P has processed and flushed it, or until
+     a drain shows it gone: a collect of that mailbox that returns fewer
+     than its limit and starts more than the **lease bound** after the
+     message was last given, two of the relay's visibility timeouts
+     (each at least 60 s) and a long-poll. A relay that gives no
+     visibility timeout shows nothing gone, and a message left unacked
+     for redelivery (§12.2) is given again at each collect after its
+     lease ended, so either stays open.
+   - (0.100.32) **A settled collect** of that mailbox is one in which
+     the relay gave at least one message and returned fewer than its
+     limit, and after which P has processed and flushed that batch with
+     nothing from the mailbox left open, **and `last_msg_id` is the
+     highest `msg_id` P has processed there**. An empty or failed
+     collect, or one answered `mailbox_unknown`, is not. At a settled
+     collect `last_msg_id` is at or past every message the relay had
+     accepted into the mailbox by the collect's start, those that
+     expired there unseen included, since each is older than one it
+     still gave (but see the residual "Arrival order after a relay
+     restart").
+   - (0.100.32) `last_msg_id` errs low only by what is open: no message
+     at or below it is open. Except that P may hold it lower, for
+     example when it tracks only so many ids, as long as it keeps every
+     `id` it processed above it for the telling (step 2).
+   - (0.100.32) **Before relay-key rotation.** P records `last_msg_id`,
+     what is open, settled collects and stops with rotation on or off,
+     for its current mailbox too. A rotation never waits for them; see
+     the residual "A mailbox collected before the record began".
    - **When it is recorded.** P keeps the value in its state, updated
      in the flush of each batch from K: every message given to it up to
      that id has been processed and flushed. The stop, with that value,
@@ -9352,7 +9432,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      write K is still P's current mailbox for every peer, so a telling
      then would be ignored (step 4).
    - Erring low costs nothing, because P drops a copy by its inner `id`
-     (§8.2).
+     (§8.2), and (0.100.32) step 2 keeps every `id` a copy can still
+     need, whatever §8.2's 16 days say.
    - The relay's ULIDs are in arrival order per mailbox
      (RELAY-PROTOCOL §6.2). See the residual "Arrival order after a
      relay restart".
@@ -9373,19 +9454,94 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      for S2.
    - While P has no epoch with the connection, it is held like any
      durable message.
-   - **Dedupe after the telling.** P keeps the inner `id`s it processed
-     from that mailbox for dedupe (§8.2), per connection, but only
-     those whose `msg_id` is above `last_msg_id`, since only those can
-     be deposited again (step 5). It needs no id §8.2 has already
-     forgotten, and keeps these for 76 days in
-     real time, on P's own clock, after the relay's `201` to that
-     connection's latest `relay.mailbox.closed` for it. If that
-     connection's telling ends without any attempt of it that may have
-     reached the relay (§8.3 "Not delivered"; a removal deletes it
-     anyway, §7.4), the dedupe for that connection ends with it. If an
-     attempt may have reached the relay (no answer, or a `5xx`, as in
-     §8.3 "Re-sealed at a key change") and none was answered `201`,
-     the 76 days run from the last such attempt.
+   - **Dedupe after the telling.** (0.100.32) For each connection and
+     each mailbox P has collected, P keeps for dedupe (§8.2) the inner
+     `id`s from that connection that can still reach it again from that
+     mailbox, whether §8.2's 16 days are over or not:
+     - **every inner `id` P's dedupe held for that connection (by
+       §8.2) when P's last
+       settled collect of that mailbox (step 1) began, and every one it
+       processed since.** Before the first settled one, it is every `id`
+       held when the mailbox became P's, or when this record began. So a
+       lock, an outage or a quiet mailbox forgets none. Why that is
+       enough: at a settled collect `last_msg_id` is at or past every
+       message the relay had accepted by its start, those that expired there
+       unseen included; a copy accepted later that keeps its `ts` (§8.3)
+       is refused for its `ts` (§8.4) once 16 days have passed since that
+       `ts`;
+     - **every inner `id` P processed above `last_msg_id`, or dropped
+       there as a copy (§8.2),** under its `msg_id` and whatever its
+       age: `last_msg_id` errs low only by what is still open (step 1),
+       and Q deposits again everything of its own above it (step 5).
+
+     P records them from the processing on, for its current mailbox
+     too and with relay-key rotation on or off, in the write of the
+     batch that processed them. No prune of §8.2 drops one, an unlock's
+     write included. Each is stored with the time P processed it, its
+     `msg_id`, and the class of its type (step 3 does not keep it; a
+     `message.receipt`, `message.attachment.status` or
+     `message.deliver`; or another); the connection's id is the
+     record's own. An `id` held for two mailboxes counts once toward
+     the cap; the drops below are judged for each mailbox on its own,
+     and the `id` goes only when no mailbox keeps it. A device's
+     messages are not recorded. P drops one only:
+     - **when a settled collect begins after its 16 days (and 5
+       minutes) are over,** for one that is not above `last_msg_id`,
+       while the mailbox has no recorded stop;
+     - **when `last_msg_id` passes its `msg_id`,** for one kept only for
+       being above it;
+     - **while the mailbox has no anchor** (step 1), 78 days after P
+       processed it, or last dropped a copy of it, in real time on P's
+       own clock. Q keeps an entry 60
+       days after its `201` (step 3); a deposit that got no answer may
+       be tried again with its kept `ts` for up to 16 days (§8.3), so
+       its `201` can come that much after P processed a first copy; and
+       the 2 days left cover Q's clock and P's against the relay's. Q
+       pins only entries it still keeps when it follows P away from the
+       mailbox, and the follow comes after the anchor;
+     - **from that mailbox's anchor on:** for no age (the first two
+       drops above still apply until the stop) until the
+       connection's telling for that mailbox is queued (an outbox entry
+       exists for it, sent or not). Then 76 days in real time, on P's
+       own clock, after the relay's `201` to that connection's latest
+       `relay.mailbox.closed` for it. If that connection's telling ends
+       without any attempt of it that may have reached the relay (§8.3
+       "Not delivered"), the dedupe for that connection ends with it. If
+       an attempt may have reached the relay (no answer, or a `5xx`, as
+       in §8.3 "Re-sealed at a key change") and none was answered `201`,
+       the 76 days run from the last such attempt. A telling that can
+       never be queued, for a connection that cannot be told, ends 76
+       days after the stop. Each deadline is per connection and mailbox;
+     - **at the connection's removal or a block** (§7.4): P accepts
+       nothing on its tokens or under its epochs after it, so no copy
+       reaches P. A `stale` connection keeps them, with their deadlines
+       and the cap running: `stale` is not final (§3.4.1), and Q's keep
+       and its pins (step 3) outlast it;
+     - **past the cap:** at most 4,000 per connection over all of P's
+       mailboxes (§7.3 `dedupe_kept`), counting only those kept past
+       §8.2's own 16 days. Past it P drops first those whose type step
+       3 does not keep (only a held deposit re-addressed after
+       `mailbox_unknown` can bring a copy of one), then those of
+       `message.receipt`, `message.attachment.status` and
+       `message.deliver` (a second copy costs little: a receipt or a
+       status applied again, a message shown again if the member
+       deleted it, another upload for a `missing` status; §10.4,
+       §10.5), then the rest; within each, the earliest processed
+       first, and the lower `msg_id` first at an equal time. Each drop
+       is audited `dedupe_cap_dropped` with the `id`. See the residual
+       "Past the dedupe cap".
+   - **How many there are.** The first kind is what §8.2 holds anyway,
+     kept on past its 16 days only until the next settled collect, or,
+     after a stop, until the telling's 76 days end. The
+     second is normally small: an open message stops being open at P's
+     first drain more than the lease bound after it was last given
+     (step 1), so while P collects normally only what it processed in
+     the last minutes is above `last_msg_id`. It grows while a message
+     stays open: one left unacked for redelivery (an `hs.fin` awaited,
+     a request awaiting activation; §12.2, up to the relay's message
+     retention), a relay that gives no visibility timeout, or a lock or
+     outage that stops the drains. Normally it is at most what the
+     connection sent in 16 days; the cap bounds a busy one.
    - **Q's cutoff makes that enough.** Q deposits an entry again only
      while it is within 60 days of the `deposited_at` of the first
      telling that covered it (step 5), however many rotations follow.
@@ -9592,8 +9748,26 @@ deposits re-addressed at a follow.
 - It MUST take a fresh `ts` and a new `seq` (it is treated as not
   tried) in two cases:
   - its `msg_id` is greater than `last_msg_id`;
-  - it was refused `mailbox_unknown`, which proves the relay never stored
-    it.
+  - it was refused `mailbox_unknown` and was not tried before
+    (0.100.32): `mailbox_unknown` shows only that the relay did not
+    store that attempt. An entry already tried (an earlier attempt may
+    have reached the relay, §8.3) stays tried: it keeps its `ts` when
+    it is re-addressed, so P refuses a copy for its `ts` (§8.4) once 16
+    days have passed, however long it waits behind S1, a token, a
+    demotion or `stale`, and whether or not P's dedupe still holds its
+    `id`. It is sealed again under the current epoch with the same
+    inner `id`, its kept `ts` and a new `seq`; nothing in the sealed
+    message names the mailbox it is deposited to, and a `message.attachment.deliver` whose
+    blob ended with the old mailbox is answered `missing` and uploaded
+    again (§10.5.1). A held entry already tried ends by §8.3 case 2
+    when its `ts` is 16 days old, at housekeeping, held or not
+    (`drop.undelivered_window`); one that ends at the hold's limit, or
+    with the connection (not told at the member's own removal, §8.3),
+    before that is told
+    `message.delivery_unconfirmed`, not `message.not_delivered`. Its cost: a
+    message whose first answer was lost, that P in fact never got, and
+    that waits more than 16 days, is told `message.delivery_unconfirmed`
+    instead of delivered.
 - In every other case it keeps its `ts`, as §8.3 says for an entry that
   may have reached the relay.
 
@@ -12565,6 +12739,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | (0.90.6) relay.address.update refused until rule U | §3.4.1 rule U, A5; §10.2 | relayupdate_refused_test.go: TestRelayAddressUpdateRefusedFromEveryPeer, TestRelayAddressUpdateResendAuditedOnce, TestRelayAddressUpdateFromOldCopyRedirectsNothing (tests with vettid-vault #246, #247) |
 | (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged from the unlock's drain on ((0.100.6) §12.2); at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
 | (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
+| (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s held at the last settled collect and since, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, `mailbox_unknown` after a lost answer, and a retry dropped unseen before an empty collect each run a re-deposit once; a tried entry keeps its `ts` through `mailbox_unknown` and its re-address; more than 256 tracked `id`s; the drops and `dedupe_kept` | §3.4.2 RK14 steps 1 and 2; §8.2; §7.3 | gap |
 
 ### 6.4 Connections and invitations
 
@@ -15053,6 +15228,10 @@ top of that, the vault limits each peer to:
   are dropped first, then the oldest of the rest, and a small record of the
   dropped entries tells them if they were needed (§3.4.2 RK14 step 3).
   Not scaled on staging.
+- (0.100.32) as a recipient, 4,000 inner `id`s kept for dedupe past
+  §8.2's 16 days (`dedupe_kept`, §3.4.2 RK14 step 2). Past it the
+  ones a copy of which costs little are dropped first, then the
+  oldest, each audited `dedupe_cap_dropped`. Not scaled on staging.
 
 Excess messages are acked, dropped and audited. (0.32.0) An
 attachment over `peer_attachments` is not dropped silently (over
@@ -15145,8 +15324,11 @@ Both of the following layers are REQUIRED:
    `id` is forgotten). (0.90.2) The inner `id`s a vault processed from
    one of its own rotated mailboxes are kept per connection, until 76
    days, on the vault's clock, after the relay's `201` to that
-   connection's latest `relay.mailbox.closed` for that mailbox (§3.4.2 RK14 step 2, §8.3
-   "Deposited again after a mailbox ended").
+   connection's latest `relay.mailbox.closed` for that mailbox (§8.3
+   "Deposited again after a mailbox ended"). (0.100.32) For each of
+   its mailboxes, the current one included, a vault also keeps, past
+   the 16 days, the `id`s a copy of which can still come from that
+   mailbox, as §3.4.2 RK14 step 2 says.
    This layer catches sender retransmissions, which the relay stores under
    different `msg_id`s. Responses are cached for 24 h, so a duplicate request
    gets the cached response again and is not re-executed.
@@ -15372,7 +15554,8 @@ The same applies when the connection ends while the entry waits:
    becomes `stale` (§8.6): audited `drop.undelivered_mailbox_unknown`.
    (0.90.0) Between two vaults, a vault that implements §3.4.2 holds
    such a deposit instead (RK14). It ends here at the hold's 60 days
-   (the member told `message.not_delivered`, and the connection `stale`
+   (the member told `message.not_delivered`, (0.100.32) or
+   `message.delivery_unconfirmed` for an entry already tried, and the connection `stale`
    if it is not already), or as the connection's end says. An entry the
    relay accepted into a mailbox that then ended is deposited again on
    the peer's `relay.mailbox.closed`, or, pinned 60 days after the
@@ -15458,13 +15641,18 @@ re-send, no notice"). A local `message.delete` does not unsend (§10.4,
 (0.90.0) **Deposited again after a mailbox ended** (§3.4.2 RK14).
 An entry Q deposits again because P's `relay.mailbox.closed` shows P
 never collected it (`msg_id` greater than `last_msg_id`), and a held
-entry re-addressed at a follow after `mailbox_unknown` (the relay never
-stored it), are **not tried**. Each is sealed again under the current
-epoch with the same inner `id`, and MUST take a fresh `ts` and a new
-`seq`; it is judged by "At deposit" below as not tried. P's dedupe by
-inner `id` (§8.2), kept per connection 76 days, on P's clock, past the
-relay's `201` to that connection's latest `relay.mailbox.closed` for the
-mailbox (§3.4.2 RK14 step 2), drops a copy of anything P did process.
+entry re-addressed at a follow after `mailbox_unknown` that was not
+tried before it (the relay did not store that attempt), are **not
+tried**: each is sealed again under the current epoch with the same
+inner `id`, MUST take a fresh `ts` and a new `seq`, and is judged by "At
+deposit" below as not tried. (0.100.32) A held entry already tried stays
+tried: it is sealed again with the same inner `id`, keeps its `ts`, takes
+a new `seq`, and is judged there as tried (§3.4.2 RK14 "Deposits sent
+again"). P's dedupe by
+inner `id` (§8.2), kept per connection as §3.4.2 RK14 step 2
+says, drops a copy of anything P did process, an earlier attempt of a
+re-addressed entry included (within `dedupe_kept`, §7.3; see the
+residual "Past the dedupe cap").
 Every other entry deposited again keeps its `ts`. (0.90.2) When a kept
 or pinned entry ends unconfirmed, the member's notice below applies with
 §3.4.2 RK14 step 3's "Told or audited": a `message.receipt`, a
@@ -15723,7 +15911,9 @@ are trusted, so nothing is deposited before the first successful write
 since the load (the store still says clean until then); the unlock's own
 write comes before its first drain, so normally nothing waits for it. A
 lock right after a clean load drains (nothing goes), writes not-clean,
-drains, and writes clean after that drain. **Trade-off** (accepted by the lead, GC
+drains, and writes clean after that drain. (0.100.32) An entry stored as
+held for `mailbox_unknown` (§3.4.2 RK14) and not tried stays not tried
+after an unclean end: nothing is attempted while it is held. **Trade-off** (accepted by the lead, GC
 #7805): after an unclean end a waiting message that was in fact untried
 is not stamped again, and the member is told it "may not have been
 delivered" (below) when it is deposited more than 2 days after its
@@ -15744,7 +15934,11 @@ cannot be opened"), case 10 included, is told only
 `message.delivery_unconfirmed` whatever ends it, once per inner `id`
 (its told mark, written with the crash rule of "Told when it cannot be
 opened": twice, never not at all), and not at all once a `delivered` or
-`read` receipt for it has come. A message already told
+`read` receipt for it has come. (0.100.32) A held entry already tried
+(§3.4.2 RK14 "Deposits sent again") that ends at the hold's limit, or
+with the connection, before its `ts` is 16 days old is told
+`message.delivery_unconfirmed`, not `message.not_delivered`: an earlier
+attempt may have been stored. A message already told
 `delivery_unconfirmed` at its late deposit is not told again by any later
 end of it (removal, mailbox gone, refusal, `stale`, suspension,
 `held_unsealable`, the 16-day window): that end is only audited, since
@@ -20488,7 +20682,8 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   the first message's inner `id`, `connection_id`, `connection_name`,
   `count`, priority `normal`; for each `drop.undelivered_*` or
   `drop.held_unsealable` of the member's own message to a connection, `delivery_unconfirmed` for
-  `undelivered_window` and for the late window at deposit (§8.3), and
+  `undelivered_window` and for the late window at deposit (§8.3), (0.100.32)
+  and for a held entry already tried, and
   `not_delivered` for the rest; not for the
   vault's upkeep or the member's own removal of the connection, nor again
   for a message already told `delivery_unconfirmed` at its late deposit;
@@ -22932,147 +23127,6 @@ item's settings allow for its task:
     the value; and a run whose matched entry's `write` changed (a
     different `folders` entry in the approval's `folders`) is referred
     again as a new approval.
-  - (0.101.0, draft; owner decision Q8 a of 2026-11-05,
-    AGENT-SEPARATE-ACCOUNT §6, GC #15815; not built) **Hardened
-    programs in member folders.** A run in a member folder is referred
-    every time (below), because a folder the agent can write steers
-    what a program does there. For a few programs the connector knows
-    how to stop that: it runs them with fixed settings, refuses every
-    option it doesn't know, and holds the files that could steer them
-    unchanged while they run. For those, the member can let later runs
-    in a folder go unasked once they have approved the folder's control
-    files, and be asked again when one changes.
-    - **The setting.** A `programs` entry may hold `profile`, a name
-      from the list of profiles, `git`, `ssh` or `curl` in 0.101.0
-      (AGENT-PLAN §4.9 "Hardened programs in a member folder" defines
-      each). It is set by the member with `leash.item.set`, and only on
-      an entry whose `program`'s last element, compared as for the
-      `shell` flag (without case and without a final `.exe`), equals
-      the name; otherwise `bad_request`. An unknown name is
-      `bad_request`. Adding a `profile` widens the settings; removing it
-      narrows, and drops the entry's `control` pins. Changing the
-      entry's `program` drops `profile` and `control`. The catalog's
-      `programs` entries carry `profile` (never `control`), so the
-      connector knows which profile to run; an entry with `profile` is
-      the signal that a vault is 0.101.0 or later.
-    - **The pins of the control files.** An entry with `profile` may
-      also hold `control` (0–16), recorded by the vault, never by an
-      app, as `sha256` and `path` are: `[{cwd, folder, version, files:
-      [{name, sha256, keys?}], hosts, host_keys}]`, at most one per
-      `cwd`.
-      - `cwd` is the run's `cwd` exactly, compared as a string with
-        case: the connector sends the final path of the folder it holds
-        (AGENT-PLAN §4.9), so one folder always gives one string; a run
-        whose `cwd` differs only in case from a pin's is
-        `control_unrecorded`, which asks again and never skips a check.
-      - `folder` is the matched `folders` entry, `{path, write}`, as the
-        approval that recorded the pin showed it. A pin applies only
-        while the entry's `folders` has an entry equal to it; a change of
-        that entry's `write`, or its removal, drops every pin whose
-        `folder.path` it is, in the same `leash.item.set`, so an entry
-        removed and added back starts with no pin.
-      - `version` is the connector's profile version (`git/1`).
-      - Each `files` entry is a control file's name relative to `cwd`
-        (`/`-separated, as AGENT-PLAN §4.9 names them, at most 16 entries,
-        0 for a profile that reads no file of the folder), the SHA-256 of
-        what the profile defines for it (64 lowercase hex digits), and
-        for a settings file `keys` (0–64): `[{key, sha256}]`, each
-        setting the profile accepted by its name (`remote.origin.url`)
-        and the SHA-256 of its value, so a change can be shown by name.
-      - `hosts` (0–8, names as `proxy.hosts` takes them) are the hosts
-        the control files or the run's arguments send the run to (git's
-        remotes, ssh's destination, curl's URL). A run that would reach
-        more than 8 hosts runs no profile (AGENT-PLAN §4.9), so a pin
-        never shows fewer hosts than its runs can reach.
-      - `host_keys` (0–8) are `[{host, fingerprint}]`: for an ssh
-        connection, the host key the run was allowed to accept, as
-        `SHA256:` and 43 base64 characters, as OpenSSH shows it.
-
-      A `leash.item.set` may keep `control` as recorded or leave it out,
-      which narrows; anything else is `bad_request`. Recording a
-      seventeenth `cwd` drops the oldest recorded one, in the same change,
-      announced and audited as `leash.item.changed` with the settings'
-      `version` up.
-    - **The run.** `item.run` may carry `profile: {name, version}` and
-      `control: {files, hosts, host_keys}`, both or neither. The connector sends
-      them only when it ran the program's profile in full, as AGENT-PLAN
-      §4.9 says: the program's version is one the profile was checked
-      against, every argument is on the profile's allowlist, the
-      folder's form is one the profile supports, and every control file
-      is held from its hash until the run's last process ends. In every
-      other case it sends neither, and the run is decided as any run in
-      a member folder: referred. The vault never runs a profile: it
-      checks that the member chose it for the entry and that the control
-      files are the ones the member approved.
-    - **What is no longer referred.** An `item.run` with a `cwd` and no
-      `inputs` or `output` is not referred for being in a member folder
-      when all of these hold: the matched entry has `profile` equal to
-      the run's `profile.name`; the entry has a `control` pin for the
-      run's `cwd` with the run's `profile.version`, the same `files`
-      (the same names, hashes and keys, in any order), the same `hosts`
-      and the same `host_keys`; the pin's `folder` equals the `folders`
-      entry the run's `cwd` matches now; and the program matches its pin.
-      Every other rule still refers it: `each: true`, an `ask` rule of
-      the agent, an unbound or unpinned program, a shell or an
-      interpreter, inputs or an output. A run that carries `profile` for
-      an entry without one is decided as if it carried neither. The
-      answer to such a run carries `folders` with the matched entry,
-      `{path, write}`, as it is now (the run had no approval to take it
-      from).
-    - **What still asks every time** (draft, the lead's recommendation,
-      option b; the owner decides at merge). The connector sends no
-      `profile` for a run that deletes or overwrites on a server or runs
-      a command there: a git push that may delete or overwrite on the
-      server (`--delete`, a forcing option, `--tags`, `--mirror`,
-      `--prune`, a refspec with `+` or an empty source; AGENT-PLAN §4.9
-      lists them), and an ssh run with a remote command, which is every
-      standalone `ssh` run (AGENT-PLAN §4.9). Such a run is
-      referred `member_folder` every time. Reading, commits, branches,
-      tags, merges and fast-forward pushes go unasked. With option a,
-      the connector would send `profile` for them too and the texts
-      below would say so.
-    - **Recording the pins.** A run with `profile`, for an entry with the
-      same `profile`, that has no `control` pin for its `cwd` is referred
-      with `control_unrecorded`; one whose pin differs (another version,
-      file, hash or host) with `control_changed`, and the approval also
-      carries `previous_control` (the recorded pin) and `changed` (the
-      names that differ: a file's name, or `<file>:<key>` for each
-      setting added, removed or changed in it, `version` when the
-      version does, `hosts` and `host_keys` when they do). Approving it
-      records the run's `profile.version`, `files`, `hosts` and
-      `host_keys`, with the matched `folders` entry as `folder`, for that
-      `cwd`, as approving `program_unrecorded` records the program's pin
-      (the same rules: "Pins, as built"). The held note keeps the run's
-      `profile` and `control` and the pin it was judged against (none,
-      or `previous_control`). At approval the vault compares that with
-      the pin recorded now: if another approval recorded a different pin
-      for that `cwd` in between, or the matched `folders` entry changed,
-      the run is referred again with the flag that applies now, and
-      nothing is recorded. The settings' `version` goes up and the change
-      is announced and audited as `leash.item.changed`.
-    - **What it rests on, said plainly.** The vault decides that a run
-      goes unasked, from what the member chose and approved; the
-      connector says which profile it ran and what it hashed, and the
-      vault cannot check that. So a hardened run is as trustworthy as
-      the connector and its service account (AGENT-SEPARATE-ACCOUNT §2):
-      it protects against the agent, which runs as the member and can
-      write the shared folder, not against a connector or a machine an
-      attacker controls, which already holds every value it is sent. It
-      does not cover what the program sends as data (the commits a push
-      sends, the body curl posts), the agent's choice among allowed
-      arguments (which branch to push, which path to call on a listed
-      host), or a member who approves a change without reading it. A
-      first approval shows each accepted setting by name and every host
-      and host key; since the profile accepts only settings it knows to
-      be harmless (AGENT-PLAN §4.9), what the member is asked to judge is
-      where the run connects, not whether a setting runs a program. A
-      profile changes nothing outside a member folder.
-    - **The app** shows `profile` on the entry as "Hardened" (NEW text
-      below) and offers it only for the names above; it shows a
-      `control_unrecorded` or `control_changed` approval with the folder,
-      the files with their settings' names, the hosts and the host keys,
-      and for `control_changed` the names in `changed`. An app that
-      cannot show them offers Deny only.
   - (0.85.3; owner decision of 2026-11-05, option a) **The variables
     a program may receive.** An entry's `env` (0–32 names, default
     empty) lists the names a run of that program may set in its `env`.
@@ -23206,9 +23260,8 @@ item's settings allow for its task:
   hands files in or out (owner decision a, GC #15856: a run with files
   only, no `cwd`, is referred too; letting the item's own setting decide
   such runs later needs no wire change) (AGENT-SEPARATE-ACCOUNT §6: a program in a
-  folder the agent can change runs what it finds; (0.101.0, draft) except
-  a hardened run whose control files match the pin the member approved,
-  "Hardened programs in member folders", GC #15815); an `item.proxy` always; an
+  folder the agent can change runs what it finds; hardened profiles
+  that may relax this are a later change, GC #15815); an `item.proxy` always; an
   `item.get` always, every reveal asked on its own (owner decision of
   2026-10-18; it replaces, for agents' reveals, the 2026-10-03 rule
   that `ask` means one prompt per item, not per read); and (0.100.0)
@@ -23244,7 +23297,7 @@ item's settings allow for its task:
     `approval.decide` then answers `{result: "forbidden"}`.
   - The new hold is a new approval (§6.8): the agent gets
     `approval.waiting` and no answer yet.
-- `item.run{item_id, field_id, program, sha256, argv, cwd?, how, name?, env?, inputs?, output?, profile?, control?}` ((0.101.0, draft) `profile` and `control`: "Hardened programs in member folders"):
+- `item.run{item_id, field_id, program, sha256, argv, cwd?, how, name?, env?, inputs?, output?}`:
   `program` is the absolute path the connector resolved for `argv[0]`;
   (0.85.3) `sha256` is the SHA-256 of that file as the connector
   read it, 64 lowercase hex digits; the connector runs exactly the
@@ -23477,29 +23530,6 @@ item's settings allow for its task:
   decision was, and still is, referred again.) A request referred again
   carries the new note's values (§6.8 step 4). `pending.list` carries
   the same member.
-- (0.101.0, draft) **Tests required** for hardened programs:
-  `leash.item.set` accepts `profile` only on an entry whose last element
-  equals it (`git.exe` with `git`; `gitx` with `git` and `bash` with `git`
-  refused), refuses an unknown name and a `control` the vault didn't
-  record; removing `profile` or changing `program` drops `control`. A run
-  with a `cwd` and `profile`: referred `control_unrecorded` with no pin
-  for that `cwd`; after approval, the same `files` and `hosts` in another
-  order go unasked (with `each: false`, a matched program pin, no `ask`
-  rule); one changed hash, one more file, another host or another
-  `version` is `control_changed` with `changed` naming it; a run without
-  `profile`, or with one the entry lacks, is referred `member_folder` as
-  before; `inputs` or `output`, `each: true`, an `ask` rule, a shell or an
-  unpinned program still refer it; a seventeenth `cwd` drops the oldest
-  pin (audited, `version` up); an approval judged again after the pin
-  changed is referred again; a pin recorded under a read-only `folders`
-  entry stops applying when `write` is turned on, and so does one whose
-  entry was removed and added back (the run is `control_unrecorded`); a
-  run whose `cwd` differs from a pin's only in case is
-  `control_unrecorded`; an approval referred again when another approval
-  recorded a different pin for its `cwd` first; a changed setting's
-  value is `control_changed` with `changed` naming `<file>:<key>`; a
-  changed host key is `control_changed` with `host_keys`; an unasked
-  run's answer carries `folders`.
 - (0.93.0) **Tests required** for `folders`, `inputs` and `output`
   (not built yet):
   - `leash.item.set`: `folders` up to 16 accepted, 17 refused; a root,
@@ -23706,31 +23736,6 @@ item's settings allow for its task:
     binding, which may be older. An app that cannot show a run
     approval's `folders` when it has `member_folder` or `member_files`
     offers Deny only.
-  - (0.101.0, draft) `control_unrecorded`: an `item.run` with `profile`
-    whose matched entry has the same `profile` and no `control` pin for
-    the run's `cwd`; `control_changed`: one whose pin for that `cwd`
-    differs, with `previous_control` and `changed` (above). Such an
-    approval also carries the run's `profile` and `control`. Approving
-    it records the pin ("Hardened programs in member folders", above).
-    The app's texts (NEW, plain American English):
-    - the entry's setting: "Hardened. VettID runs <program> with fixed,
-      safe settings and refuses options it doesn't know. In a shared
-      folder, runs can go without asking once you approve the folder's
-      <program> settings. If those settings change, you're asked
-      again.";
-    - `control_unrecorded`: "First hardened run of <program> in
-      <folder>. Its settings: <settings>. It can connect to: <hosts>
-      <host keys>. If you approve, later runs here won't ask while these
-      stay the same: reading, commits, and pushes that only add to the
-      server. Deleting or overwriting on the server is still asked each
-      time.";
-    - `control_changed`: "<program>'s settings in <folder> changed since
-      you approved them: <changed>. Something on your computer changed
-      them, maybe the agent. It can now connect to: <hosts> <host keys>.
-      Approve only if you made this change.";
-    - a `control_changed` whose `changed` is only `version`: "VettID's
-      hardened settings for <program> were updated. Approve to keep
-      runs in <folder> going without asking."
 
   > Decided (0.91.1), from 0.91.0's open point on **shell and
   > interpreter detection by name only**: the owner chose to extend
