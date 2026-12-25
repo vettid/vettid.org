@@ -1,7 +1,7 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.43
+version: 0.1.44
 date: 2026-12-25
 owner: Al Liebl (Mesmer)
 changelog:
@@ -439,6 +439,14 @@ changelog:
     last stored one (VAULT-MESSAGING 0.101.2 §7.5, VAULT-HOST-PROTOCOL
     0.1.17), and its alarm `vault-state-unsaved` (lib/stacks
     vault-host-stack.ts), on one report.
+  - 0.1.44: erratum, 2026-12-25 (W12 part 1, vettid.org#834). §7.1, what
+    `check:manifest` checks: only the document served now must verify
+    under every root file and a pinned key, an older one under a root
+    file of its own commit and a pinned or retired key; a commit that can
+    never pass is acknowledged in `vault/releases/<channel>.acknowledged.json`;
+    production's rules hold from its first commit on; from the cutover on,
+    no merge commit on `master`; `signed_serial` equals the last row's
+    serial.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -1686,9 +1694,12 @@ staging: its staging instance):
   (VAULT-MESSAGING §11.10.8): through the instance's TUF repository,
   with a second person checking the PR that adds one;
 - they are added and removed only by PR, with the owner's approval;
-- `check:manifest` verifies every committed served document's `tlog`
+- `check:manifest` verifies the `tlog` of the document served now
   against **every** root file of its channel, so a root file cannot land
-  before publication has moved to a log it covers;
+  before publication has moved to a log it covers. An older committed
+  document, which no app needs to accept any more, verifies under at
+  least one root file **of the commit that added it**, so a root or a key
+  that is replaced or dropped never fails the history (erratum 0.1.44);
 - **adoption order** for a new log key or shard: (1) the root file is
   added by PR first, because each app's CI requires the root it bundles
   to be a file on `master` (below); it passes `check:manifest` because
@@ -1798,14 +1809,41 @@ never has both.)
   - rows are only added or moved forward across the file's git history:
     never removed, and a filled member never changed, and only the
     moves above;
-  - serials strictly increase, with gaps allowed, and the last is at
-    most `signed_serial`;
+  - serials strictly increase, with gaps allowed, and the last equals
+    `signed_serial`: the pull request that raises it adds the row, and an
+    abandoned row stays (erratum 0.1.44);
   - a row's `sig` hashes to its `sig_sha256`, and is added in the same
     commit as the serial's served file;
   - from the cutover on, every committed version of the served file has
     a `tlog` whose entry is its serial's `logged` row, and the same
     `sig` as that row;
-  - the served `tlog` verifies under every root file of the channel;
+  - the `tlog` of the document served now verifies under every root file
+    of the channel and a key of `manifestKeys`; an older committed one
+    verifies under at least one root file of the commit that added it, and
+    a key of `manifestKeys` or of `RETIRED_MANIFEST_KEYS` (`lib/config.ts`:
+    the public keys that left `manifestKeys`, append-only, read by
+    `check:manifest` alone) (erratum 0.1.44);
+  - production's rules hold from its first commit on, before any row
+    (erratum 0.1.44): its first row is serial 1; without a row there is no
+    served document, no `signed_serial` above 0 and no entry that is not a
+    `candidate`; and a deleted `candidate` always has its record in
+    `failed_releases`. In staging that record is required from the first
+    row on;
+  - from the channel's cutover on, the first-parent history of `master`
+    has **no merge commit** (pull requests are squashed; "merge commit" in
+    this section is the one commit a pull request adds), since a merge can
+    hide what its other parent held. `HEAD` itself may be one: a pull
+    request's CI run judges GitHub's merge of it into `master`. At any
+    time, a merge commit loses nothing of the record, and lowers no
+    `signed_serial`, of any of its parents (erratum 0.1.44);
+  - **a way back** (erratum 0.1.44): these rules judge every commit of
+    `master` for good, so one that broke a rule would block every later
+    merge. `vault/releases/<channel>.acknowledged.json`, an array of
+    `{"commit": "<40 hex>", "reason": "<text>"}`, names such commits, each
+    added by PR with the owner's approval. It silences the problems
+    reported at that commit only: the state the commit left is judged as
+    it is, and the next commit against it. An entry for a commit without a
+    problem is itself a problem;
   - no file under `vault/release-log/` and no key in `lib/config.ts`
     `manifestKeys` is, or contains, the synthetic test TrustedRoot, test
     log key or test manifest key of `testdata/release-log/` (each key
