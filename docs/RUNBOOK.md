@@ -2530,6 +2530,68 @@ region = us-east-1
 # staging: [profile vault-staging-manifest-signer], account 347272280361
 ```
 
+From a channel's cutover on (production from its first manifest, staging
+from the first merged intent), use **"Through the release log"** below. The
+numbered steps after it are staging's flow before its cutover.
+
+#### Through the release log (VAULT-RELEASES §7.1)
+
+An upload to the public log is permanent. Nothing here reaches it without
+`--log-for-real`, and only while the channel has a pending row on
+`origin/master`. Needs Go (scripts/release-log), `vaultctl` with
+`sign-envelope`, and a backup folder on an encrypted medium that the owner
+keeps, not on this machine's disk (`--backup`, or `VAULT_MANIFEST_BACKUP`).
+
+1. **Intent.** Write the publication's change as a `release_patch` file,
+   for example `{"7": {"status": "active", "published_at":
+   "2027-02-01T00:00:00Z"}, "6": {"status": "deprecated"}}`. On a branch from
+   `master`:
+   `npm run vault:manifest -- intent --channel prod --patch patch.json`.
+   It checks the bytes against the served manifest's rules and the log's
+   limits, and adds the `pending` row. Do not edit `releases` for it. Open the
+   pull request from the sign step's account; the owner's merge is the
+   approval of those bytes.
+2. **Sign.** On an up-to-date `master` checkout (a new branch for the row):
+   `npm run vault:manifest -- sign --channel prod --backup /media/<medium>`
+   runs every check and signs nothing. Then the same with `--log-for-real`:
+   it signs, stamps, logs, checks the bundle offline against every root in
+   `vault/release-log/<channel>/`, and writes
+   `local/vault/<channel>/served-<s>.json`, its backup and the completed row.
+3. **Canary:** commit the row in a pull request of its own; once merged,
+   `upload --in local/vault/<channel>/served-<s>.json`, then the canary as
+   below.
+4. **Publish:** `publish --in local/vault/<channel>/served-<s>.json`, on a
+   branch from `master`: applies the patch, adds `sig`, writes the served file
+   and the log pages, and commits them. Merge, deploy the site, run the
+   manifest sync.
+
+**If `sign` stops**, run it again: `status` (and `sign` itself) says where
+the serial stands, and each step whose file exists in `local/vault/<channel>/`
+is checked and not repeated. Never delete or copy those files by hand.
+
+| It says | Do |
+|---|---|
+| no answer from the log | run it again: the entry is looked up first |
+| `STOP: the log holds entry …` | another signature of our key exists: stop, tell the owner |
+| the entry does not pass the offline check | run it again (the entry is fetched again); if it stays, the owner decides on `sign --spend` |
+| serial N is spent (a root would refuse it) | commit the row (`unserved`) in its own pull request; next `intent` |
+| the timestamp does not verify under a root | nothing was uploaded; that root lacks the authority: fix the roots by pull request, or `abandon` |
+| the served document is missing | copy it back from the backup; both lost: complete the row, then `unserve` |
+
+**Giving a serial up**, each in a pull request of its own: before the upload,
+`abandon --channel <c> --serial <s>`; after it,
+`unserve --channel <c> --serial <s>`. When its candidate failed, add
+`--failed-release <N>` (deletes N's entry and records it in
+`failed_releases`; VAULT-RELEASES §10.1 "If the canary fails"). Destroy the
+backup of an unserved document too.
+
+**Key B:** give its `key_id` to `intent --key-id`. `sign --offline
+--log-for-real` prints the first digest; sign it on the offline machine, run
+again with `--served-sig a.sig`, which prints the envelope's digest; run again
+with `--envelope-sig b.sig`.
+
+#### Staging before its cutover
+
 The script `scripts/vault/manifest.ts` (`npm run vault:manifest -- <cmd> --channel prod`)
 renders with `vaultctl manifest render`, checks with `vaultctl manifest check`,
 signs with key A (`alias/vettid-org-vault-manifest`) through `vaultctl manifest sign`,

@@ -38,10 +38,11 @@ function blob(root: string, id: string): Buffer {
   return blobCache.get(id)!;
 }
 
-const isBlob = (mode: string) => mode.startsWith('100');
+/** True for a regular file's mode. */
+export const isBlob = (mode: string) => mode.startsWith('100');
 
 /** The files of the channel's TrustedRoot folder in a commit. */
-function rootFiles(root: string, commit: string, channel: Channel): { mode: string; id: string; path: string }[] {
+export function rootFiles(root: string, commit: string, channel: Channel): { mode: string; id: string; path: string }[] {
   return git(root, ['ls-tree', '-r', '-z', commit, '--', RELEASE_ROOT_DIRS[channel]]).toString('utf8').split('\0').filter(Boolean).map((l) => {
     const [meta, path] = l.split('\t');
     const [mode, , id] = meta.split(' ');
@@ -137,7 +138,7 @@ export function listVersions(root: string, channel: Channel): ListVersion[] {
 /** git's object ID of a file's bytes. */
 const blobId = (b: Buffer) => createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
 
-interface NamedBytes {
+export interface NamedBytes {
   name: string;
   bytes: Buffer;
 }
@@ -150,9 +151,12 @@ export interface TlogCheck {
   roots: readonly NamedBytes[];
 }
 
-/** Runs the offline check: a JSON request in, a JSON answer out (scripts/release-log/check.go). */
-export const runGoVerify = (request: string): string =>
-  execFileSync('go', ['run', '.', '-verify'], { cwd: join(__dirname, '..', 'release-log'), input: request, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 2 ** 26 });
+/** Runs a mode of scripts/release-log (Go): a JSON request in, a JSON answer out. */
+export const runGo = (mode: 'verify' | 'timestamp-query' | 'check-timestamp', request: string): string =>
+  execFileSync('go', ['run', '.', `-${mode}`], { cwd: join(__dirname, '..', 'release-log'), input: request, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 2 ** 26 });
+
+/** Runs the offline check (scripts/release-log/check.go). */
+export const runGoVerify = (request: string): string => runGo('verify', request);
 
 /**
  * Checks each document offline, as an app does, under each root: the

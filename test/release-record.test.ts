@@ -12,7 +12,7 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sig
 import { LABEL, MAX_SERVED, keyId } from '../lambda/shared/manifest';
 import { RETIRED_MANIFEST_KEYS, channelVault } from '../lib/config';
 import { Acknowledged, acknowledgedPath } from '../lib/vault/acknowledged-commits';
-import { checkChannel, recordNotSupported, signProblems } from '../lib/vault/manifest-check';
+import { checkChannel, signProblems } from '../lib/vault/manifest-check';
 import {
   CHANNELS,
   Channel,
@@ -35,6 +35,7 @@ import {
   validateReleaseFile,
 } from '../lib/vault/release-list';
 import { ListVersion, RecordRules, cutoverSerial, loggedDocuments, recordHistoryProblems, rowMoveProblem, servedRowProblems } from '../lib/vault/release-record';
+import { throughRecord } from '../scripts/vault/sign-manifest';
 import { checkRecord, listVersions, recordConfig, requireFullHistory, runGoVerify, verifyTlogs } from '../scripts/vault/release-record';
 
 const ROOT = path.join(__dirname, '..');
@@ -892,11 +893,8 @@ describe('at most one candidate per channel', () => {
   });
 });
 
-test('vault:manifest sign and publish refuse a list that has a row, until they work through one (W12)', () => {
-  expect(recordNotSupported(L0)).toEqual([]);
-  expect(recordNotSupported(fail(base(), 3))).toEqual([]);
-  expect(recordNotSupported(L1).join()).toMatch(/every staging manifest from serial 4 on/);
-  expect(recordNotSupported(P0).join()).toMatch(/every prod manifest from serial 1 on/); // production's cutover serial is 1
+test('manifests go through the record from the first row on, in production always', () => {
+  expect([L0, fail(base(), 3), L1, P0].map(throughRecord)).toEqual([false, false, true, true]); // production's cutover serial is 1
 });
 
 let n = 0;

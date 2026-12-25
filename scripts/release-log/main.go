@@ -8,6 +8,9 @@
 //	go run . -verify    check served documents offline against TrustedRoots
 //	                    (a JSON request on standard input: check.go; run by
 //	                    check:manifest)
+//	go run . -timestamp-query, go run . -check-timestamp
+//	                    the sign step's RFC 3161 request, and the check of the
+//	                    answer (timestamp.go; scripts/vault/sign-manifest.ts)
 //	go run . -init-keys make any missing test key (once; changes every vector)
 //
 // Nothing here touches the network.
@@ -24,6 +27,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,10 +46,19 @@ func main() {
 	check := flag.Bool("check", false, "parse every file and compare with a fresh build; write nothing")
 	initKeys := flag.Bool("init-keys", false, "create any missing test key")
 	verify := flag.Bool("verify", false, "check the served documents of a JSON request on standard input; write the results as JSON")
+	query := flag.Bool("timestamp-query", false, "write the RFC 3161 request for the signature of a JSON request on standard input")
+	checkTimestamp := flag.Bool("check-timestamp", false, "check the RFC 3161 response of a JSON request on standard input against its roots")
 	flag.Parse()
-	if *verify {
-		if err := runVerify(os.Stdin, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "release-log verify:", err)
+	for _, c := range []struct {
+		on   bool
+		name string
+		run  func(io.Reader, io.Writer) error
+	}{{*verify, "verify", runVerify}, {*query, "timestamp-query", runTimestampQuery}, {*checkTimestamp, "check-timestamp", runCheckTimestamp}} {
+		if !c.on {
+			continue
+		}
+		if err := c.run(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "release-log %s: %v\n", c.name, err)
 			os.Exit(1)
 		}
 		return
