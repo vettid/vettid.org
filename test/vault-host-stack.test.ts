@@ -407,7 +407,7 @@ describe('VettidOrgVaultHostStack: queue, logs, alarms, refs (§8.5, §8.7)', ()
         'vettid-org-vault-active-release-down', 'vettid-org-vault-manifest-rejected', 'vettid-org-vault-manifest-not-in-bucket',
         'vettid-org-vault-unlocked-vaults', 'vettid-org-vault-relay-in-flight', 'vettid-org-vault-relay-stream-wait',
         'vettid-org-vault-relay-growth-refused', 'vettid-org-vault-relay-connection-churn', 'vettid-org-vault-relay-stream-limit',
-        'vettid-org-vault-host-time-source',
+        'vettid-org-vault-host-time-source', 'vettid-org-vault-state-unsaved',
       ]),
     );
   });
@@ -455,6 +455,7 @@ describe('VettidOrgVaultHostStack: queue, logs, alarms, refs (§8.5, §8.7)', ()
       ['vault-relay-in-flight', q('MAX', 'RelayRequestsInFlight'), 1638, 3],
       ['vault-relay-stream-wait', q('MAX', 'RelayStreamWaitMax'), 1000, 1],
       ['vault-relay-growth-refused', q('SUM', 'RelayGrowthRefused'), 0, 1],
+      ['vault-state-unsaved', q('SUM', 'VaultStateUnsaved'), 0, 1],
     ])('%s: the worst instance, by a Metrics Insights query', (name, expression, threshold, periods) => {
       expect(byName(name).Properties).toMatchObject({
         ComparisonOperator: 'GreaterThanThreshold',
@@ -482,7 +483,7 @@ describe('VettidOrgVaultHostStack: queue, logs, alarms, refs (§8.5, §8.7)', ()
 
     test('an alarm holds at most one Metrics Insights query and nothing beside it (CloudWatch refuses more: "Invalid metrics list")', () => {
       const withQuery = resources(json, 'AWS::CloudWatch::Alarm').filter((a) => (a.Properties.Metrics ?? []).some((m: any) => /^SELECT /.test(m.Expression ?? '')));
-      expect(withQuery).toHaveLength(6); // the control-queue age and the parent's five
+      expect(withQuery).toHaveLength(7); // the control-queue age and the parent's six
       for (const a of withQuery) {
         expect(a.Properties.Metrics).toHaveLength(1);
         expect(a.Properties.Metrics[0].ReturnData).toBe(true);
