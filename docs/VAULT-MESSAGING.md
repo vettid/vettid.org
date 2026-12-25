@@ -15633,10 +15633,10 @@ numbered state.
   connection's quarter).
 - The answer, `{n}`, carries the highest `n` the peer has taken: it
   confirms that state. A higher one than the vault's own (its state
-  restored from an older copy) makes it number above it and send again. Until it comes, the vault sends
-  the latest state again at most once a day (one that was lost: expired
-  at the relay, or the peer's vault away), one entry per connection,
-  replaced by a newer one. An error answer (a vault without the notice)
+  restored from an older copy) makes it number above it and send again.
+  Until the answer comes, the vault sends the latest state again at most
+  once a day (one that was lost: expired at the relay, or the peer's
+  vault away), one entry per connection, replaced by a newer one. An error answer (a vault without the notice)
   counts as confirmed. An unanswered request shows as an error to no
   member.
 - The receiving vault keeps, for each connection, the latest state, its
