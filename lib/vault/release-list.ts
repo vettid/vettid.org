@@ -508,8 +508,8 @@ export const hasRecord = (raw: unknown) => isObject(raw) && ('signed' in raw || 
 /**
  * Checks a list's `signed` and `failed_releases` (VAULT-RELEASES §7.1 "The
  * record of signed manifests"), as far as one version of the file shows:
- * every member's form, serials strictly increasing and at most
- * `signed_serial`, at most one unpublished row, and failed releases that
+ * every member's form, serials strictly increasing, the last one
+ * `signed_serial` (production's first is 1), at most one unpublished row, and failed releases that
  * name no listed entry and only a row that is spent. How the record may
  * change is lib/vault/release-record.ts. A list with neither array passes.
  */
@@ -529,7 +529,8 @@ export function validateRecord(raw: unknown, channel: Channel): void {
     if (i && r.serial <= rows[i - 1].serial) bad(`signed: serial ${r.serial} does not increase from ${rows[i - 1].serial}`);
   });
   const last = rows[rows.length - 1];
-  if (last && last.serial > (f.signed_serial as number)) bad(`signed: serial ${last.serial} is above signed_serial ${String(f.signed_serial)}`);
+  if (last && last.serial !== f.signed_serial) bad(`signed: signed_serial is ${String(f.signed_serial)}, but the last row's serial is ${last.serial}: from the cutover on they are the same`);
+  if (channel === 'prod' && rows.length && rows[0].serial !== 1) bad(`signed: the first row is serial ${rows[0].serial}: production's cutover serial is 1 (VAULT-RELEASES §7.1 "Cutover")`);
   const open = rows.filter(isUnpublished);
   if (open.length > 1) bad(`signed: serials ${open.map((r) => r.serial).join(' and ')} are both unpublished: a channel has at most one unpublished row`);
 
@@ -567,15 +568,20 @@ export function applyReleasePatch(file: ReleaseFile, patch: ReleasePatch): Relea
   };
 }
 
+type RowRender = Pick<SignedRow, 'serial' | 'issued_at' | 'release_patch'>;
+
 /**
  * The manifest a row stands for: the list with the row's `release_patch`
- * applied, valid as a release list, rendered with the row's serial and
- * `issued_at`, within the size limit. Throws otherwise. `file` is the list
- * while the row is unpublished.
+ * applied, rendered with the row's serial and `issued_at`. `file` is the
+ * list while the row is unpublished. Nothing here depends on rules that may
+ * become stricter: a past commit is judged by it for ever.
  */
-export function renderRow(file: ReleaseFile, row: Pick<SignedRow, 'serial' | 'issued_at' | 'release_patch'>, account: string, now: Date = new Date()): Buffer {
-  const patched = validateReleaseFile(applyReleasePatch(file, row.release_patch), file.channel, account, now);
-  const bytes = renderManifest(row.serial, row.issued_at, manifestEntries(patched));
+export const renderPatched = (file: ReleaseFile, row: RowRender): Buffer => renderManifest(row.serial, row.issued_at, manifestEntries(applyReleasePatch(file, row.release_patch)));
+
+/** renderPatched, and the patched list must be valid as a release list and its manifest within the size limit; throws otherwise. */
+export function renderRow(file: ReleaseFile, row: RowRender, account: string, now: Date = new Date()): Buffer {
+  validateReleaseFile(applyReleasePatch(file, row.release_patch), file.channel, account, now);
+  const bytes = renderPatched(file, row);
   if (bytes.length > RECORD_LIMITS.manifest) throw new Error(`the manifest is ${bytes.length} bytes, over ${RECORD_LIMITS.manifest}`);
   return bytes;
 }

@@ -12,24 +12,27 @@
  * the offline check of every served `tlog` (§7.1; scripts/vault/release-record.ts;
  * the latter needs Go, once a document with a `tlog` is committed).
  *
+ * A past commit that can never pass is acknowledged, with its reason, in
+ * vault/releases/<channel>.acknowledged.json (lib/vault/acknowledged-commits.ts).
+ *
  * Needs the full git history: CI checks out with fetch-depth 0. A shallow
  * clone fails.
  *
  *   npx ts-node --transpile-only scripts/vault/check-manifest.ts [prod|staging]
  */
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { channelVault } from '../../lib/config';
+import { RETIRED_MANIFEST_KEYS, channelVault } from '../../lib/config';
+import { Acknowledged } from '../../lib/vault/acknowledged-commits';
 import { HistoryVersion, checkChannel, servedManifest } from '../../lib/vault/manifest-check';
 import { CHANNELS, Channel, SERVED_PATHS, readReleaseFile } from '../../lib/vault/release-list';
 import { filesUnder, readSyntheticMaterial, syntheticProblems } from '../../lib/vault/release-log-synthetic';
 import { checkReleaseLog } from './release-log';
-import { checkRecord, requireFullHistory } from './release-record';
+import { checkRecord, git as gitIn, recordConfig, requireFullHistory } from './release-record';
 
 const ROOT = join(__dirname, '..', '..');
 
-const git = (args: string[]) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'buffer', stdio: ['ignore', 'pipe', 'pipe'] });
+const git = (args: string[]) => gitIn(ROOT, args);
 
 /** Versions of a path, oldest first; null where a commit deleted it. */
 function history(path: string): HistoryVersion[] {
@@ -59,8 +62,10 @@ function main(): number {
   for (const channel of only ? [only] : CHANNELS) {
     const { vault } = channelVault(channel);
     let file;
+    let acknowledged: Acknowledged;
     try {
       file = readReleaseFile(ROOT, channel, vault.account);
+      acknowledged = Acknowledged.read(ROOT, channel);
     } catch (e) {
       problems.push(`${channel}: ${(e as Error).message}`);
       continue;
@@ -69,8 +74,8 @@ function main(): number {
     const served = existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path)) : null;
     const h = history(path);
     const last = h[h.length - 1];
-    if (last && served && last.served && last.served.equals(served)) h.pop();
-    problems.push(...checkChannel({ channel, file, served, pinnedKeys: vault.manifestKeys, history: h }));
+    const servedAt = last && served && last.served && last.served.equals(served) ? h.pop()!.commit : undefined;
+    problems.push(...checkChannel({ channel, file, served, pinnedKeys: vault.manifestKeys, history: h, servedAt, acknowledged }));
     // Every channel's release log is current (VAULT-RELEASES §7 "Release notes on every channel").
     let manifest = null;
     try {
@@ -80,14 +85,18 @@ function main(): number {
     }
     problems.push(...checkReleaseLog(ROOT, manifest, file).map((s) => `${channel} release log: ${s}`));
     // The record of signed manifests, its history and every served tlog (VAULT-RELEASES §7.1).
-    problems.push(...checkRecord({ root: ROOT, channel, account: vault.account, manifestKeys: vault.manifestKeys }));
+    try {
+      problems.push(...checkRecord({ root: ROOT, ...recordConfig(channel), acknowledged }), ...acknowledged.unusedProblems());
+    } catch (e) {
+      problems.push(`${channel}: ${(e as Error).message}`);
+    }
     if (!problems.length) {
       console.log(`check:manifest ${channel}: ${served ? `serial ${servedManifest(served).serial}` : 'nothing published yet'}, ${file.releases.length} release(s) listed`);
     }
   }
   // The synthetic TrustedRoot and test keys of testdata/release-log/ are never pinned (VAULT-RELEASES §7.1).
   try {
-    const keys = CHANNELS.map((c) => ({ channel: c, keys: channelVault(c).vault.manifestKeys }));
+    const keys = CHANNELS.flatMap((c) => [{ channel: c, keys: channelVault(c).vault.manifestKeys }, { channel: `${c} retired`, keys: RETIRED_MANIFEST_KEYS[c] }]);
     const found = syntheticProblems(filesUnder(ROOT, 'vault/release-log'), keys, readSyntheticMaterial(ROOT));
     problems.push(...found);
     if (!found.length) console.log('check:manifest: no synthetic release log material under vault/release-log/ or in manifestKeys');

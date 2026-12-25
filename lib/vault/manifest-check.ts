@@ -27,6 +27,7 @@
  * The record of signed manifests, and how it may change, is
  * lib/vault/release-record.ts.
  */
+import type { Acknowledged } from './acknowledged-commits';
 import { ManifestError, parseManifest, verifyServed } from '../../lambda/shared/manifest';
 import {
   ManifestEntry,
@@ -61,6 +62,10 @@ export interface ChannelCheck {
    * its path), without the newest one when the working tree still has it.
    */
   history: readonly HistoryVersion[];
+  /** The commit that added the served document, where it is committed. */
+  servedAt?: string;
+  /** Commits whose problems the owner acknowledged. */
+  acknowledged?: Acknowledged;
 }
 
 interface Parsed {
@@ -108,15 +113,20 @@ export function signProblems(file: ReleaseFile, serial: number, issuedAt: string
 /**
  * From a channel's cutover on, a serial is signed and published through its
  * row (VAULT-RELEASES §7.1 "Signing"). `vault:manifest` cannot do that yet
- * (W12), so its `sign` and `publish` refuse a list that holds a row.
+ * (W12), so its `sign` and `publish` refuse a list that holds a row, and
+ * production's always: its cutover serial is 1 (§7.1 "Cutover").
  */
 export function recordNotSupported(file: ReleaseFile): string[] {
-  return file.signed?.length ? [`vault/releases/${file.channel}.json holds the record of signed manifests (its cutover serial is ${file.signed[0].serial}); this command does not sign or publish through a row yet (VAULT-RELEASES §7.1, W12)`] : [];
+  const cutover = file.signed?.[0]?.serial ?? (file.channel === 'prod' ? 1 : null);
+  return cutover === null ? [] : [`every ${file.channel} manifest from serial ${cutover} on is signed and published through its row in the record; this command cannot do that yet (VAULT-RELEASES §7.1, W12)`];
 }
 
 export function checkChannel(c: ChannelCheck): string[] {
   const out: string[] = [];
   const p = (s: string) => out.push(`${c.channel}: ${s}`);
+  const at = (commit: string | undefined, s: string) => {
+    if (commit === undefined || !c.acknowledged?.silences(commit)) p(s);
+  };
   const entries = manifestEntries(c.file);
 
   // History: every published version is a valid successor of the previous one.
@@ -129,7 +139,7 @@ export function checkChannel(c: ChannelCheck): string[] {
     try {
       versions.push({ commit: h.commit, m: servedManifest(h.served) });
     } catch (e) {
-      p(`the version at ${h.commit.slice(0, 12)} does not parse: ${(e as Error).message}`);
+      at(h.commit, `the version at ${h.commit.slice(0, 12)} does not parse: ${(e as Error).message}`);
     }
   }
 
@@ -176,11 +186,11 @@ export function checkChannel(c: ChannelCheck): string[] {
   let prev: { commit: string; m: Parsed } | null = null;
   for (const v of seq) {
     if (!v.m) {
-      if (prev) p(`the served manifest was deleted at ${v.commit.slice(0, 12)} after serial ${prev.m.serial} was published (it must stay served)`);
+      if (prev) at(v.commit, `the served manifest was deleted at ${v.commit.slice(0, 12)} after serial ${prev.m.serial} was published (it must stay served)`);
       continue;
     }
     if (prev) {
-      for (const s of successorProblems(prev.m, v.m)) p(`${v.commit === 'working tree' ? 'now' : v.commit.slice(0, 12)} after ${prev.commit.slice(0, 12)}: ${s}`);
+      for (const s of successorProblems(prev.m, v.m)) at(v.commit === 'working tree' ? c.servedAt : v.commit, `${v.commit === 'working tree' ? 'now' : v.commit.slice(0, 12)} after ${prev.commit.slice(0, 12)}: ${s}`);
     }
     prev = { commit: v.commit, m: v.m };
   }
