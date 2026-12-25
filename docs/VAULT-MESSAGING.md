@@ -10138,7 +10138,13 @@ vettid/service-vault alike).
     identity links, which rule U follows (every identity link is
     already followed), and then rotate the `ik` from Kx with an
     `identity.rotate`. RK18 makes that one message instead of two;
-    rule C and I4 still catch it against P's own link K1 to K2.
+    rule C and I4 still catch it against P's own link K1 to K2. What is
+    lost is a window: today, if P's own link K1 to K2 reaches Q between
+    the copy's two messages, rule C sees two successors of K1 and
+    suspends before the `ik` moves; with RK18 the `ik` has already
+    moved when P's link arrives, and I4 suspends then. Q's member sees
+    the same fork warning in both cases, the later one after the copy's
+    `ik` change took effect.
   - The relay gains nothing: it holds no relay key's seed.
 - **The keys.** The signing keys are P's earlier relay keys, which §3.4
   (a) already keeps until every recipient has acknowledged or become
