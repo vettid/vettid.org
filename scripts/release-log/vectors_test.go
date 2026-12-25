@@ -552,10 +552,22 @@ func TestVerifyCommand(t *testing.T) {
 		}
 	}
 	for name, edit := range map[string]func(r *verifyRequest){
-		"no documents":              func(r *verifyRequest) { r.Documents = nil },
-		"no roots":                  func(r *verifyRequest) { r.Roots = nil },
-		"no keys":                   func(r *verifyRequest) { r.ManifestKeys = nil },
-		"a root without the log":    func(r *verifyRequest) { r.Roots = []namedFile{{"staging", staging}} },
+		"no documents": func(r *verifyRequest) { r.Documents = nil },
+		"no roots":     func(r *verifyRequest) { r.Roots = nil },
+		"no keys":      func(r *verifyRequest) { r.ManifestKeys = nil },
+	} {
+		r := req
+		edit(&r)
+		if _, err := run(r); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A root that cannot be used is a result for its documents, not a failed run: it is in some commit, and only there.
+	for name, edit := range map[string]func(r *verifyRequest){
+		"a root without the log": func(r *verifyRequest) { r.Roots = []namedFile{{"staging", staging}} },
+		"a root with an unknown member": func(r *verifyRequest) {
+			r.Roots = []namedFile{{"x", bytes.Replace(rootBytes, []byte(`"mediaType"`), []byte(`"unknown": 1, "mediaType"`), 1)}}
+		},
 		"a root that is not a root": func(r *verifyRequest) { r.Roots = []namedFile{{"x", []byte("{")}} },
 		"a logId not its key's": func(r *verifyRequest) {
 			id := b64(sha256Of(t, r.ManifestKeys[0]))
@@ -568,8 +580,31 @@ func TestVerifyCommand(t *testing.T) {
 	} {
 		r := req
 		edit(&r)
-		if _, err := run(r); err == nil {
-			t.Errorf("%s: accepted", name)
+		r.Roots = append(r.Roots, namedFile{"good", rootBytes})
+		got, err := run(r)
+		if err != nil || len(got) != 2*len(r.Documents) {
+			t.Fatalf("%s: %d results, %v", name, len(got), err)
+		}
+		for _, x := range got {
+			if x.Root != "good" && (len(x.Reasons) != 1 || !strings.HasPrefix(x.Reasons[0], "root_unusable: ")) {
+				t.Errorf("%s: %s: %q", name, x.Document, x.Reasons)
+			}
+			if x.Root == "good" && strings.Join(x.Reasons, ",") != want[x.Document] {
+				t.Errorf("%s: %s under the good root: %q", name, x.Document, x.Reasons)
+			}
+		}
+	}
+	// from_serial is used: the positive document's serial is below it.
+	positive, err := os.ReadFile(filepath.Join(dir, "mutation", "positive.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := req
+	r.Documents, r.Roots = []namedFile{{"positive", positive}}, r.Roots[:1]
+	for from, reasons := range map[int]string{manifestSerial: "", manifestSerial + 1: "serial_below_cutover"} {
+		r.FromSerial = from
+		if got, err := run(r); err != nil || strings.Join(got[0].Reasons, ",") != reasons {
+			t.Errorf("from_serial %d: %q, %v", from, got, err)
 		}
 	}
 }
@@ -779,7 +814,6 @@ func TestVerifyRequestIsStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 	der384, _ := x509.MarshalPKIXPublicKey(&p384.PublicKey)
-	unknown := bytes.Replace(rootBytes, []byte(`"mediaType"`), []byte(`"unknown": 1, "mediaType"`), 1)
 	req := func(f func(r map[string]any)) string {
 		r := map[string]any{"base_url": c.LogBaseURL, "from_serial": c.FromSerial, "manifest_keys": []string{c.ManifestKeys[0].SPKI},
 			"documents": []namedFile{{"d", good}}, "roots": []namedFile{{"r", rootBytes}}}
@@ -798,9 +832,8 @@ func TestVerifyRequestIsStrict(t *testing.T) {
 		"a key in loose base64": {req(func(r map[string]any) {
 			r["manifest_keys"] = []string{strings.Replace(c.ManifestKeys[0].SPKI, "w==", "x==", 1)}
 		}), "a manifest key"},
-		"a key that is no key":          {req(func(r map[string]any) { r["manifest_keys"] = []string{"AAAA"} }), "a manifest key"},
-		"a P-384 key":                   {req(func(r map[string]any) { r["manifest_keys"] = []string{b64(der384)} }), "not ECDSA P-256"},
-		"a root with an unknown member": {req(func(r map[string]any) { r["roots"] = []namedFile{{"r", unknown}} }), "unknown field"},
+		"a key that is no key": {req(func(r map[string]any) { r["manifest_keys"] = []string{"AAAA"} }), "a manifest key"},
+		"a P-384 key":          {req(func(r map[string]any) { r["manifest_keys"] = []string{b64(der384)} }), "not ECDSA P-256"},
 	} {
 		err := runVerify(strings.NewReader(v.in), io.Discard)
 		if err == nil || !strings.Contains(err.Error(), v.want) {

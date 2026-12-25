@@ -367,11 +367,14 @@ func runVerify(in io.Reader, out io.Writer) error {
 	results := []verifyResult{}
 	for _, r := range req.Roots {
 		tlogs, err := rootTlogs(r.Bytes, req.BaseURL)
-		if err != nil {
-			return fmt.Errorf("%s: %w", r.Name, err)
-		}
 		for _, d := range req.Documents {
-			reasons := refCheckAll(d.Bytes, c, tlogs)
+			var reasons []string
+			if err != nil {
+				// A fact about the committed file, not a failure of the check.
+				reasons = []string{"root_unusable: " + err.Error()}
+			} else {
+				reasons = refCheckAll(d.Bytes, c, tlogs)
+			}
 			if reasons == nil {
 				reasons = []string{}
 			}
