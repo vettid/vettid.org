@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.30
-date: 2026-12-24
+version: 0.100.31
+date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -17,10 +17,10 @@ related:
   - MEMBER-API.md (2.14.0)
   - ANDROID-PLAN.md (0.1.149)
   - IOS-PLAN.md (0.1.91; §9.1 VA1–VA4)
-  - AGENT-PLAN.md (0.1.42; §7.3 Q3–Q5; §4.5, AV7, AV8; AG13, AG14, §4.9, AV9–AV11)
+  - AGENT-PLAN.md (0.1.46; §7.3 Q3–Q5; §4.5, AV7, AV8; AG13, AG14, §4.9, AV9–AV11)
   - ENROLLMENT-CODES.md (0.2.3, design note for 0.15.0)
   - PROTEAN-CREDENTIAL.md (0.1.2)
-  - AGENT-SEPARATE-ACCOUNT.md (0.1.19; §3 (c), §6, §9 Q1 a and Q9 a)
+  - AGENT-SEPARATE-ACCOUNT.md (0.1.20; §3 (c), §6, §9 Q1 a and Q9 a)
   - BALLOT-PROTOCOL.md (0.14.1; vettid/service-vault `docs/BALLOT-PROTOCOL.md` at be57292, not in this repository: the vote protocol §10.19 follows; the vectors of §16 are those of 0.14.1)
   - VAULT-ITEMS.md (0.1.2; 0.1.0 approved 2026-10-03)
   - VAULT-RELEASES.md (0.1.37 §7.1, the release transparency log; 0.1.6 approved 2026-10-04)
@@ -30,6 +30,16 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.31: 2026-12-25, with AGENT-PLAN 0.1.46 (card GC #15814).
+    §10.11: the answer to an `item.run` that has a `cwd`, inputs or an
+    output also carries `folders`, the matched `folders` entries as the
+    approval showed them. The connector decides on them where the
+    program may run and whether it may write, since its catalog can be
+    older than the approval, and an item whose last use the run spent is
+    no longer in the catalog. **For connectors and vaults** (vettid-vault,
+    vettid-agent); no change for an app. Also there, brought in line with
+    AGENT-PLAN §4.9: the final path is compared with case on Windows, and
+    the read-only check is on the program's token.
   - 0.100.30: erratum, 2026-12-24 (owner-approved card GC #33572, texts
     GC #33605, from al-cal's trace on #24791). §10.4: on a connection that
     is `stale` the apps show a message of the member's with no `delivered`
@@ -22758,7 +22768,8 @@ item's settings allow for its task:
       from that handle** (`GetFinalPathNameByHandle`; on POSIX the path of the
       descriptor, not `realpath` on the name) and reports it to the service,
       which checks it against the approved entry by the operating system's own
-      rules for case, short names, links and junctions. **Only on the
+      rules for case, short names, links and junctions ((0.100.31) on Windows
+      with case kept, AGENT-PLAN §4.9). **Only on the
       service's go does the process start:** on POSIX in the held folder,
       `fchdir` on the descriptor before `exec`, so nothing can be swapped
       between the check and the use (the lead's call); on Windows the handle
@@ -22794,8 +22805,8 @@ item's settings allow for its task:
       AGENT-SEPARATE-ACCOUNT §3 (c)), **and a `cwd` whose final path from the handle differs from the
       path given beyond case and separators**; and it starts the process with
       the **final path from the handle** as its working folder, never the path
-      as given (the lead's call). Such a refusal is `cwd_not_allowed` with the
-      connector's own text.
+      as given (the lead's call). Such a refusal has the
+      connector's own code and text ((0.100.31) AGENT-PLAN §4.9, §11).
     - **`write`** says whether the connector may copy files back into
       the folder, and what a run that starts there may do (owner
       decision a, GC #15855). The vault cannot stop a program in a
@@ -22808,9 +22819,9 @@ item's settings allow for its task:
       `--write`) or turns the entry's `write` on. (The lead's call,
       fail secure.) The refusal also holds when the share is not what
       grants it: for an entry with `write: false` the run is refused if
-      **the runner's token is granted any write or delete right on the
+      **the program's token (0.100.31; AGENT-PLAN §4.9) is granted any write or delete right on the
       `cwd` folder itself** (on Windows, by `AccessCheck` on the
-      runner's token for `FILE_ADD_FILE`, `FILE_ADD_SUBDIRECTORY`,
+      program's token for `FILE_ADD_FILE`, `FILE_ADD_SUBDIRECTORY`,
       `FILE_WRITE_ATTRIBUTES`, `FILE_WRITE_EA`, `FILE_DELETE_CHILD`,
       `DELETE`, `WRITE_DAC` and `WRITE_OWNER`; on POSIX, `faccessat(…, W_OK)` as
       the runner), the same NEW text, same ways out. Write access deeper
@@ -23149,8 +23160,15 @@ item's settings allow for its task:
   Otherwise `bad_request`. The
   name rule is checked first (`bad_request`), then the allowlist
   (`env_not_allowed`). An `address` field cannot be used (`not_found`). The
-  answer is `{item_id, field_id, value}`, for the connector to pass to
-  that one process only. Recorded as `leash.item.run`. (0.91.0) Members
+  answer is `{item_id, field_id, value, folders?}`, for the connector to
+  pass the value to that one process only. (0.100.31) `folders` is
+  present exactly when the run has a `cwd`, or non-empty `inputs` or an
+  `output`: `{cwd?, output?}`, each member the matched `folders` entry
+  `{path, write}`, the same as the approval of that run carried
+  (`approval.pending`, `folders`), `{}` for a run with inputs only. The vault takes it from
+  the judgment it answers on, in the same step that counts the use. The
+  connector decides on it, not on its catalog, and starts nothing in a
+  member folder without it (AGENT-PLAN §4.9). Recorded as `leash.item.run`. (0.91.0) Members
   of the body that are not listed here are ignored, as in other
   operations (§10.1).
 
@@ -23216,15 +23234,15 @@ item's settings allow for its task:
     member folder, so a relative `in/` would not do). The connector's
     own variables, they are refused as `name` and in `env`
     (`bad_request`), as `PATH` is.
-  - Neither member changes what the vault sends: the answer is still
-    `{item_id, field_id, value}`. They change the decision: they refer
+  - Neither member changes the value the vault sends; (0.100.31) the
+    answer also carries `folders`, as above. They change the decision: they refer
     the run (above) and are shown on the approval (below).
   - A binding with no `folders` refuses any (0.93.1) non-empty `inputs` or `output`
     with `cwd_not_allowed` (`where` `"input"` or `"output"`).
 
   (0.91.1; owner decision a, GC #14595) An
   `item.run` answer is cached as `{item_id, field_id}` (0.92.0: with
-  `withheld: true`), without `value` (§8.2): a retransmission of the
+  `withheld: true`), without `value` or (0.100.31) `folders` (§8.2): a retransmission of the
   same request id within 24
   hours gets that copy and is not handled again (no new audit line,
   no pin; the pin stays as the first handling recorded it). A
@@ -23348,6 +23366,12 @@ item's settings allow for its task:
     again at approval, never answered with the value.
   - A retransmission of an `item.run` with these members is answered
     as before (cached, `withheld: true`).
+  - (0.100.31) The answer's `folders`: with a `cwd`, an `output`, both,
+    and inputs only (`{}`); absent for a run with none of them; equal to
+    the approval's; after `write` changed while the run waited, the value
+    comes only on the new approval, with the new `write`; a run that
+    spends the item's last use carries it, and the next catalog no longer
+    lists the item; absent in the cached copy.
   - (0.93.1) An element made only of dots and spaces (`.. `, `. `,
     `...`, ` `) refused (`bad_request`) in a `folders` path, a `cwd`,
     an input and `output.folder`, as the last element and earlier
@@ -23842,7 +23866,7 @@ grant set carries a `grant_seq`:
 | `leash.grant.updated` (V→D, to the agent) | — | `{grants: [<grant>], suspended, grant_seq}`: all of its grants, after every change and at suspension and resumption; (0.41.0) `grant_seq` is the set's (above) |
 | `leash.agent.resume` (app) | `{agent_id}` | `{}`; `not_found` unless the agent is suspended |
 | `leash.status.get` (agent) | `{grant_id}` | `{grant_id, status, status_sig, rotations?}`; `not_found`, `forbidden` (suspended), `owner_check_required` (the vault is held, §3.6.3) |
-| `agent.request` (agent) | `{op: "catalog"}`, `{op: "item.get", item_id, fields?}` or `{op: "item.use", item_id, field_id, action: "hmac-sha256", data}`; (0.42.0) `{op: "item.run", item_id, field_id, program, sha256 (0.85.3), argv, cwd (0.93.0: optional), how, name?, env?, inputs? (0.93.0), output? (0.93.0)}` or `{op: "item.proxy", item_id, field_id, host, seconds?}` | `{items}`, `{item_id, name, category, fields, notes?}` or `{item_id, field_id, action, result}`; (0.42.0) `{item_id, field_id, value}` or `{item_id, field_id, value, header, prefix, host, expires_at}`; (0.92.0) a retransmission's cached copy of an `item.get`, `item.run` or `item.proxy` answer carries `withheld: true` and no secret value (§8.2); `way_not_allowed` (body `{ways}`), `program_not_allowed`, (0.85.3) `env_not_allowed` (body `{names}`), (0.93.0) `cwd_not_allowed` (body `{where, path}`) |
+| `agent.request` (agent) | `{op: "catalog"}`, `{op: "item.get", item_id, fields?}` or `{op: "item.use", item_id, field_id, action: "hmac-sha256", data}`; (0.42.0) `{op: "item.run", item_id, field_id, program, sha256 (0.85.3), argv, cwd (0.93.0: optional), how, name?, env?, inputs? (0.93.0), output? (0.93.0)}` or `{op: "item.proxy", item_id, field_id, host, seconds?}` | `{items}`, `{item_id, name, category, fields, notes?}` or `{item_id, field_id, action, result}`; (0.42.0) `{item_id, field_id, value, folders? (0.100.31)}` or `{item_id, field_id, value, header, prefix, host, expires_at}`; (0.92.0) a retransmission's cached copy of an `item.get`, `item.run` or `item.proxy` answer carries `withheld: true` and no secret value (§8.2); `way_not_allowed` (body `{ways}`), `program_not_allowed`, (0.85.3) `env_not_allowed` (body `{names}`), (0.93.0) `cwd_not_allowed` (body `{where, path}`) |
 | `leash.item.set` (app; widening within the unlock window) | `{agent_id, item_id, version?, ways, run?, proxy?}` (0.42.0; (0.93.0) `run` may hold `folders`); `version` required to replace existing settings (`conflict`) | `<item_ways>`; `not_found` unless a rule of the agent includes the item, with or without a use left (§10.11 "An item with no use left"); `credential_locked` for a widening outside the window; `bad_request`, (0.93.2) with `error.message` naming the member and the rule (§10.11 "Why a setting is refused") |
 | `leash.item.list` (app, desktop) | `{agent_id, item_id?}` (0.42.0) | `{items: [<item_ways>]}`: each item the agent's rules include, (0.91.0) with or without a use left, with or without settings (shown as `{agent_id, item_id, ways: ["use"]}` when it has none) |
 

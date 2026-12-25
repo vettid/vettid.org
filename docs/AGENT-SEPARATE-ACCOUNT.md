@@ -1,15 +1,23 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.19
-date: 2026-12-20
+version: 0.1.20
+date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.41) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
-  - VAULT-MESSAGING.md (0.100.2) §10.11 "Ways to use a secret"
+  - AGENT-PLAN.md (0.1.46) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - VAULT-MESSAGING.md (0.100.31) §10.11 "Ways to use a secret"
 changelog:
+  - 0.1.20: 2026-12-25, erratum with AGENT-PLAN 0.1.46 (card #15814,
+    vettid/vettid-agent#181): §3 (d), the service decides on the working
+    folder's final path and the read-only check on the early report,
+    before the value is written to the secret pipe, and for every run
+    again on the final report. Said plainly there: the early decision
+    rests on the launcher's report. (d) also names an operator's `--run-env` and the
+    request's `env`, which the launcher has from its creation. (f)'s list
+    of failures gains the two.
   - 0.1.19: 2026-12-20, erratum (owner, GC #31516; card #31495,
     vettid/vettid-agent#166): §3 "Logs": the one event that records a
     run ended because the member was found to hold Administrators
@@ -1961,7 +1969,10 @@ alone. The open
   the final path and is refused, but a mount point there, or a reparse
   tag that does not rename (a cloud-file placeholder), is not seen, and
   the final-path compare there ignores case, so a case-sensitive parent
-  can hide a junction to a sibling folder differing only in case. A
+  can hide a junction to a sibling folder differing only in case
+  ((0.1.20) for a member folder the service then compares with the entry
+  and the share with case, AGENT-PLAN §4.9, and refuses such a sibling
+  in an element of either). A
   folder above `cwd` contains `cwd`, so it is not empty and cannot
   become a junction or symbolic link while the hold stands (refused on
   `cwd` itself in #89; above it, inferred).
@@ -2021,11 +2032,12 @@ alone. The open
   **exits**. **For an `env` secret and for the runner-owned key file
   (§2) only,** before it starts the
   program it reports its logon SID and the results of its steps so far
-  and waits; the service compares the SID with the token's, runs the
+  and waits; the service compares the SID with the token's, (0.1.20)
+  decides on the working folder (below), runs the
   hive check before the pipe write (§2 step 6), and writes the value
   to the secret pipe, once, only if that early report shows every
-  step succeeded, the SID matched and that check passed, then closes
-  the pipe,
+  step succeeded, the SID matched, the folder was accepted and that
+  check passed, then closes the pipe,
   before the program's resume; for `env` the launcher builds the
   program's environment block with it, and for the key file it writes
   the file in `key/` with its list (§2) before the program exists; then
@@ -2066,6 +2078,26 @@ alone. The open
   vettid/vettid-agent#60: the job holds only the program, and output
   from the launcher and the program reaches the service after the
   launcher exits; to be re-measured on this path).
+  **The working folder is decided by the service** (0.1.20;
+  vettid/vettid-agent#181): the reported final path must be in the
+  folder the run may start in (its `work/`, or for a member folder the
+  entry and the share of AGENT-PLAN §4.9), and for a read-only run the
+  `AccessCheck` ((e)) must be reported as made and as finding no right.
+  It is decided on the early report where there is one, before the value
+  is written, so a run refused there never has its secret in the
+  launcher; and for every run on the final report, before the
+  program is resumed. For an `env` secret and the key file a
+  refusal on the final report, or by §3 (c)'s check before the resume,
+  comes after the hand-over to the launcher; the program is still never
+  resumed. (A `file` secret's grant and a `stdin` value come after
+  both.) A final report that differs from an accepted early one in the
+  path or the read-only result refuses the run as "the launcher's
+  report". **Said plainly:** the early decision rests on the launcher's
+  report, made as the runner; the service's own reading of the folder,
+  through the program's handle (§3 (c) (1)), comes only after the
+  hand-over. And an operator's `--run-env` values and the request's
+  `env` are in the launcher's environment from its creation, before
+  either report; only the secret waits for the decision.
   (e) The read-only folder check (`AccessCheck`) uses the program's
   token, not the launcher's.
   (f) **Order in the launcher.** After its token lock,
@@ -2082,8 +2114,11 @@ alone. The open
   not measured). The order (0.1.6, design): open its
   token handle; read its logon SID; lock its token; build the restricted
   token; set the program token's default list and own list on it; open
-  and hold `cwd` and (0.1.7) one entry in it ((c)); for an `env` secret or the runner-owned key file
-  (§2), report its logon SID and receive the value ((d)); for the key
+  and hold `cwd` and (0.1.7) one entry in it ((c)); (0.1.20) for a
+  read-only run make the `AccessCheck` of (e) on the restricted token;
+  for an `env` secret or the runner-owned key file (§2), report its
+  logon SID, (0.1.20) the folder's final path and the read-only result,
+  and receive the value ((d)); for the key
   file, write it in `key/` with its list; start the program
   suspended, with its process and
   first-thread lists; check with `AccessCheck` that the program's
@@ -2144,8 +2179,8 @@ alone. The open
   handle value in the program, volume serial number and file id, or the
   reason none is held, and whether the listing was read to its end;
   the entry's name is read by the service, §3 (c)); for an `env` secret or the
-  runner-owned key file its logon SID comes first, before the program
-  starts ((d)). Measured on the seclogon
+  runner-owned key file its logon SID, (0.1.20) the folder's final path
+  and the read-only result come first, before the program starts ((d)). Measured on the seclogon
   path with the runner's entry (#60): another runner and a plain local
   user were refused both read and write. The rest is design. The
   report is a claim: the service verifies the ids through the job,
@@ -2165,8 +2200,8 @@ alone. The open
   `SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION`. The service checks
   `GetNamedPipeClientProcessId` against the launcher's id, and sends
   the value only if the launcher's early report shows every step
-  succeeded, the SID matched and the hive check before the pipe write
-  passed ((d)). After its one write the service
+  succeeded, the SID matched, (0.1.20) the folder was accepted and the
+  hive check before the pipe write passed ((d)). After its one write the service
   closes the pipe, before the program's resume (the program holds the
   same logon SID). The value is kept only in buffers that are wiped
   after use, in the service and in the launcher (in Go, never in a
@@ -2200,8 +2235,14 @@ alone. The open
   held entry nor a reason, or the working folder failing the check
   before or after the resume (§3 (c)); the
   program token's own list (set or read back), or the program's process
-  or first-thread list failing; the reported logon SID differing from
-  the token's (the service removes the grants it made and closes the
+  or first-thread list failing; (0.1.20) a reported final path outside
+  the folder the run may start in,
+  or a read-only check that failed (§3 (d); "the working folder" for a
+  run in `work/`; the texts of AGENT-PLAN §4.9 for one in a member
+  folder), or one not reported, or a final report that differs from the
+  early one ("the launcher's report");
+  the reported logon SID differing from the token's (the service
+  removes the grants it made and closes the
   job; if a grant's removal fails, the slot's cleanup removes the
   folders, and the slot stays out of use if that fails); the grant to
   the secret (or its writing) failing; for an `env` secret or the key file, the
