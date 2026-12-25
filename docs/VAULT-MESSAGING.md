@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.100.31
+version: 0.100.32
 date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,30 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.9, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.100.32: erratum, 2026-12-25, for the owner's approval
+    (owner-approved card GC #33805, from al-cal's test there). §3.4.2
+    RK14 step 2 and §8.2 item 2: P keeps the inner `id`s it processed
+    from a mailbox above its `last_msg_id` whatever §8.2 has forgotten,
+    and drops one only when Q can no longer deposit it again. Until now
+    step 2 kept only the ids §8.2 still held ("It needs no id §8.2 has
+    already forgotten"), which is wrong when the telling comes more than
+    16 days after the processing. **When it happens:** P locks within
+    about 2 minutes of an earlier message from that mailbox that is still
+    open (given, not yet processed, and not yet shown gone by a drain),
+    the lock lasts more than 16 days, and it covers the old mailbox's
+    stop. `last_msg_id` then stays below the open message; the unlock's
+    write forgets the later message in §8.2 before the stop is recorded;
+    and Q's re-deposit of it (step 5, a fresh `ts`) is run a second time.
+    Without such a lock it does not happen: an open message is pruned at
+    the first drain past the lease bound (2 × the visibility timeout and
+    a long-poll), and a rule T deferral lasts at most 2 × 60 s.
+    Reproduced in a scripted run of the vault's two-vault harness, with
+    the relay's 60 s visibility timeout and a real lock and unlock. The
+    two random-pair seeds first named on the card came from the model's
+    missing visibility timeout and converge now. **For vaults**
+    (vettid-vault), before relay-key rotation is turned on (GC #31344); no
+    change for Q, an app or the wire.
+    Sections: §3.4.2 RK14 steps 1 and 2; §8.2.
   - 0.100.31: 2026-12-25, with AGENT-PLAN 0.1.46 (card GC #15814).
     §10.11: the answer to an `item.run` that has a `cwd`, inputs or an
     output also carries `folders`, the matched `folders` entries as the
@@ -9338,7 +9362,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      write K is still P's current mailbox for every peer, so a telling
      then would be ignored (step 4).
    - Erring low costs nothing, because P drops a copy by its inner `id`
-     (§8.2).
+     (§8.2), and (0.100.32) step 2 keeps the ids above `last_msg_id`
+     whatever §8.2 has forgotten.
    - The relay's ULIDs are in arrival order per mailbox
      (RELAY-PROTOCOL §6.2). See the residual "Arrival order after a
      relay restart".
@@ -9362,8 +9387,24 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
    - **Dedupe after the telling.** P keeps the inner `id`s it processed
      from that mailbox for dedupe (§8.2), per connection, but only
      those whose `msg_id` is above `last_msg_id`, since only those can
-     be deposited again (step 5). It needs no id §8.2 has already
-     forgotten, and keeps these for 76 days in
+     be deposited again (step 5). (0.100.32) **It keeps them whatever
+     §8.2 has forgotten**: `last_msg_id` stays below an earlier message
+     that is still open (step 1) until a drain shows it gone, and a lock
+     stops the drains, so a message P processed more than 16 days before
+     the telling can still be above it, and Q deposits it again. The
+     ids are recorded from the processing on, for P's current mailbox
+     too, in the write of the batch that processed them, and no prune
+     of §8.2 drops them, an unlock's write included. P drops one only:
+     - **while the mailbox is P's current one and no key is pending:**
+       62 days after the relay's `deposited_at` of its message, on P's
+       own clock: Q keeps an entry 60 days after its `201` (step 3),
+       and the 2 days cover P's clock against the relay's. Q pins an
+       entry only when it follows P away from the mailbox, which comes
+       after the anchor, and an entry older than 60 days is no longer
+       there to pin;
+     - **from that mailbox's anchor on:** for no age until the
+       connection's telling for that mailbox is queued. Then it keeps
+       them for 76 days in
      real time, on P's own clock, after the relay's `201` to that
      connection's latest `relay.mailbox.closed` for it. If that
      connection's telling ends without any attempt of it that may have
@@ -9371,7 +9412,27 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      anyway, §7.4), the dedupe for that connection ends with it. If an
      attempt may have reached the relay (no answer, or a `5xx`, as in
      §8.3 "Re-sealed at a key change") and none was answered `201`,
-     the 76 days run from the last such attempt.
+     the 76 days run from the last such attempt;
+     - **at the connection's removal or a block** (§7.4), which deletes
+       Q's kept and pinned entries for P too. A `stale` connection keeps
+       them: `stale` is not final (§3.4.1), and Q's keep and its pins
+       (step 3) outlast it, so a reconnect can still bring the telling
+       and Q's re-deposits;
+     - **past the cap:** at most 4,000 ids per connection, twice Q's
+       `keep_entries` (step 3). Past it P drops first the ids of the
+       oldest `message.receipt` and `message.attachment.status`, then
+       the oldest of the rest, by the relay's `deposited_at`, as Q drops
+       its kept entries. Q keeps at most `keep_entries` entries for P,
+       chosen in the same order, so an id P drops at the cap is one Q no
+       longer keeps and never deposits again; the factor of two covers
+       the order of P's `deposited_at` against Q's `201`s.
+   - **How many there are.** Only ids above `last_msg_id`, and P's first
+     drain more than the lease bound after an open message was given
+     (2 × the relay's visibility timeout and a long-poll) moves
+     `last_msg_id` past it. So while P is unlocked the record holds
+     about what P processed in the last few minutes; a lock keeps it as
+     it was at the lock, and a backlog that fills every collect delays
+     the drain. The cap bounds the rest.
    - **Q's cutoff makes that enough.** Q deposits an entry again only
      while it is within 60 days of the `deposited_at` of the first
      telling that covered it (step 5), however many rotations follow.
@@ -15132,7 +15193,10 @@ Both of the following layers are REQUIRED:
    one of its own rotated mailboxes are kept per connection, until 76
    days, on the vault's clock, after the relay's `201` to that
    connection's latest `relay.mailbox.closed` for that mailbox (§3.4.2 RK14 step 2, §8.3
-   "Deposited again after a mailbox ended").
+   "Deposited again after a mailbox ended"). (0.100.32) Those above
+   that mailbox's `last_msg_id` are kept from their processing on,
+   whatever the 16 days above say, and dropped only as RK14 step 2
+   says.
    This layer catches sender retransmissions, which the relay stores under
    different `msg_id`s. Responses are cached for 24 h, so a duplicate request
    gets the cached response again and is not re-executed.
