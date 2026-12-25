@@ -15352,7 +15352,10 @@ escapes, the capped parts alone hold several hundred MiB.
 
 **One limit.** The whole state, as stored (the bytes the vault's JSON
 encoder writes, escapes included), may hold at most `state_limit`,
-56 MiB (proposed). The 8 MiB below the object's limit are its headroom.
+56 MiB (proposed). The rest of the object, about 8 MiB, is its
+headroom. What can pass the limit at once (the reserve below, one
+message's copies to 16 devices, the unlock's own write) is at most about
+7.3 MiB, so it fits; a test of the parent checks the sum.
 
 **How it is counted.**
 - **Measured exactly at each write.** Between two writes, what is taken
@@ -15389,7 +15392,7 @@ before it is taken in.
 - **Calls, receipts and identity rotations** (durable `call.*`,
   `message.receipt`, `identity.rotate`) pass the quarter and the limit
   within a reserve: 256 KiB past its quarter for one connection, and
-  4 MiB past the limit for all of them together (proposed), inside the
+  2 MiB past the limit for all of them together (proposed), inside the
   headroom. Past it they are dropped too.
 - **A peer's other upkeep** (§7.3: relay token messages, an address
   change, a profile) is dropped like a message: each leaves dedupe
