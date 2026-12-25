@@ -56,6 +56,10 @@ changelog:
       way;
     - the member is warned at 80% (again below 70%) and told when the
       vault or a conversation is full;
+    - the sender's vault is told that the connection can't receive
+      (`connection.receiving`, a request with a numbered state, its answer
+      confirming it, sent again at most daily until confirmed), and keeps
+      the periods;
     - a whole conversation can be deleted in one request; a removed
       peer's dedupe marks and kept answers go with it;
     - at the unlock, expired entries, then kept answers, then as a last
@@ -15478,7 +15482,8 @@ The entries:
   alone, so that no other sender can use up what the member needs
   (proposed), inside the headroom. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
   identity rotations and the rest of its upkeep (relay token messages,
-  an address change, `connection.approved`, presence); an answer to one
+  an address change, `connection.approved`, presence), and
+  `connection.receiving` ("The sender is told" below); an answer to one
   of the vault's own requests (one whose `re` names a request the vault
   sent that sender and still waits on; a message with any other `re` is
   normal, whatever its type); a service's
@@ -15613,6 +15618,48 @@ headroom:
   in the quarter, so that a copy of a deleted message does not come
   back.)
 
+**The sender is told.** A vault that drops a connection's message past
+the limit, or past the connection's quarter, tells that connection's
+vault with `connection.receiving` (new, a request): `{n, full, since,
+until?}`, a numbered state.
+- `n` grows by one with each new state; the highest `n` wins.
+- `full: true` goes at the first drop; `since` is the first dropped
+  message's own `ts`.
+- The all-clear (`full: false`, with `until`) goes as soon as one of that
+  connection's messages is taken in again.
+- The answer, `{n}`, confirms that state. Until it comes, the vault sends
+  the latest state again at most once a day (one that was lost: expired
+  at the relay, or the peer's vault away), one entry per connection,
+  replaced by a newer one. An error answer (a vault without the notice)
+  counts as confirmed. An unanswered request shows as an error to no
+  member.
+- The receiving vault keeps, for each connection, the latest state, its
+  `n` confirmed, and when it was last sent; it forgets it once an
+  all-clear is confirmed.
+- Service connections are not told.
+
+At the sender's vault, `connection.receiving` is on the reserve (see the
+gate's entries): each leaves its mark, within the sender's reserve, and
+the connection's flag. A state not newer than the last one taken changes
+nothing and is answered with its own `n`. The answer is sent once from
+memory, never kept nor queued: a lost one is asked for again a day on.
+The answer at the receiving vault is an answer to its own request, on
+the reserve too. The vault marks the connection, in `connection.list`:
+- `not_receiving: {since}` while the peer cannot receive (never later
+  than when it heard, never before the connection was made);
+- `not_received: [{from, to}]`, the last eight periods that have ended,
+  so that a message lost in one is still known after the flag clears.
+
+The period ends at an all-clear, and also at a `delivered` receipt for a
+message the member sent after `since`: the peer's vault took it. The
+vault records a feed item, at most once a day for a connection,
+`connection.not_receiving` (`ref` = the `connection_id`): "<Name> can't
+receive new messages right now. Your latest messages to <Name> may not
+have arrived." (proposed). The app shows every message to that contact
+without a `delivered` receipt, sent at or after `since` or within one of
+the periods, as not confirmed, as for a `stale` connection. What was
+lost is not named; card GC #34239 owes such messages to their sender.
+
 **Deleting.**
 - `message.delete` with `{connection_id, through}` and no `message_id`
   deletes a whole conversation in one request (new), up to and including
@@ -15653,9 +15700,11 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   lock goes at once, write or not.
 
 **Residuals.**
-- Past the limit, the sender of a dropped message is not told; its app
-  shows the message as sent. A stacked change of its own tells the
-  sender's vault (card GC #34225, the notice to the sender).
+- The sender's vault learns that the connection can't receive, not
+  which messages were lost; its app shows them as not confirmed. Past
+  the eighth ended period, an older one is forgotten. A sender's vault
+  away longer than the relay keeps a message (14 days) still gets the
+  latest state: it is sent again each day until confirmed.
 - Past the reserve, a peer's upkeep is lost too. A lost address change
   leaves the connection unreachable from this vault until a later one
   gets through, after the member has made room. A lost relay token
@@ -17310,6 +17359,13 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
               "asks": { "muted": false, "paused": false, "cooldowns": 0 },
               "relay_held": { "since": "<ts>" } }
 ```
+
+- **`not_receiving`** (0.101.2) is `{since: "<ts>"}` while the peer's
+  vault says it cannot receive new messages, and absent otherwise;
+  **`not_received`** is `[{from, to}]`, the last eight such periods that
+  have ended (§7.5 "The sender is told"). A message of the member's
+  without a `delivered` receipt, sent at or after `since` or within one
+  of the periods, shows "Not confirmed", as on a `stale` connection.
 
 - **`relay_held`** (0.90.0) is `{since: "<ts>"}` while the vault holds
   deposits to this connection after its mailbox answered
@@ -21111,7 +21167,10 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `storage.conversation_warning` (`ref` = `connection_id`, each time
   that connection's part passes 80% of its quarter) and
   `storage.conversation_full` (`ref` = `connection_id`, at most once a
-  day for that connection, at its quarter) (§7.5),
+  day for that connection, at its quarter) and
+  `connection.not_receiving` (`ref` = `connection_id`, at most once a
+  day for that connection, when the peer's vault says it cannot
+  receive) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
   (`device_id`, priority `high`: a device whose `features` lack
   `hs_confirm`, §6.3.1 "An app from before release 29"),
