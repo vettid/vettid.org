@@ -32,26 +32,27 @@ related:
 changelog:
   - 0.100.34: erratum, 2026-12-25, for the owner's approval (owner-
     approved card GC #34225; follows 0.100.33, vettid/vettid.org#831,
-    not merged yet). New §7.5 "The state's budget", a stopgap until
+    not merged yet). New §7.5 "The state's limit", a stopgap until
     conversations move out of the state (card GC #34239). The vault's one
     state object had no bound below the parent's limit: a busy or
     hostile connection could make every write fail, and a state too
     large for the unlock's own write did not open. Now:
-    - the parts without a cap of their own are counted together, at most
-      32 MiB stored, and one connection at most a quarter of it, checked
-      before anything is taken in;
-    - past it, a connection's message is dropped without a mark, and an
-      item or a send is refused with `limit`; security steps, locks and
-      deletes always go through;
+    - the whole state, as stored, may hold at most 56 MiB, measured at
+      each write and estimated from above between writes;
+    - past it, a connection's message is dropped without a mark, and a
+      device's or agent's request is refused with `limit` unless its type
+      is on the list of what goes through (reads, deletes, the security
+      steps);
+    - one connection may hold at most a quarter of it;
     - the member is warned at 80% and told when it is full;
     - a whole conversation can be deleted in one request;
     - a removed connection's dedupe marks and kept answers go with it;
     - expired entries are removed at the unlock;
     - a refused write backs off and alarms the host.
-    The numbers (32 MiB, a quarter, 80%) and the two texts are proposed,
-    for the owner. **For vaults and apps** (the feed kinds, the
-    conversation delete). Sections: §7.5 (new), §10.4 (`message.delete`),
-    §10.9 (the feed kinds, `drop.full`).
+    The numbers (56 MiB, a quarter, 80%) and the three texts are
+    proposed, for the owner. **For vaults and apps** (the feed kinds, the
+    conversation delete, `limit` `storage`). Sections: §7.5 (new), §10.4
+    (`message.delete`), §10.9 (the feed kinds, `drop.full`).
   - 0.100.32: erratum, 2026-12-25, for the owner's approval
     (owner-approved card GC #33805, from al-cal's tests there). §3.4.2
     RK14 step 2 and §8.2 item 2: a vault's dedupe after a telling
@@ -15310,7 +15311,7 @@ denylisted by `jti`, not by `sub`, so its relay key itself is not refused:
   `hs.init` of purpose `connection` from a peer whose record is `stale`
   is accepted as a new connection request for that reason.
 
-### 7.5 The state's budget
+### 7.5 The state's limit
 
 (0.100.34; card GC #34225, a stopgap until conversations move out of
 the state, card GC #34239.) The vault keeps its whole state in one
@@ -15318,35 +15319,41 @@ encrypted object, which the parent stores only up to the object's limit:
 about 64 MiB (VAULT-HOST-PROTOCOL). Before 0.100.34, nothing kept the
 state under it, and past it every write was refused. Then nothing was
 acked or answered, a lock lost everything since the last write, and a
-state too large for the unlock's own write did not open again.
+state too large for the unlock's own write did not open again. The
+parts' own caps do not keep it under: at their caps, with the worst
+escapes, the capped parts alone hold several hundred MiB.
 
-**One limit.** The parts without a cap of their own are counted
-together, as stored (the bytes the vault's JSON encoder writes, escapes
-included): messages received and sent, the keep, the outbox, dedupe
-marks (§8.2), kept answers, profiles, vote records, pending requests and
-handshakes, and items. Together they may hold at most `state_limit`,
-32 MiB (proposed). One connection may hold at most a quarter of it, its
-messages, marks, kept answers and profile together.
+**One limit.** The whole state, as stored (the bytes the vault's JSON
+encoder writes, escapes included), may hold at most `state_limit`,
+56 MiB (proposed).
 
-- **Checked before anything is taken in**, not at the write.
-- **Past the limit,** or past a connection's quarter:
-  - a connection's message is acked and dropped without a dedupe mark,
-    and audited `drop.full` with its inner `id`;
-  - an item or a `message.send` is refused with `limit`
-    (`{limit: "storage"}`).
-- **Always go through:** the vault's security steps (key and relay-key
-  changes, rekeys, recovery, the owner check), locks, deletes, and a
-  connection's `connection.removed` (once: its connection goes with it).
-  A peer's other upkeep (§7.3: a relay token message, an address change,
-  a profile, an identity rotation) is dropped like a message: each
-  leaves dedupe marks, so letting them pass would break the bound.
-
-**The sum.** The capped parts (the feed and its guides, History, the
-vault's own audit, the attachments' index, grants, location, wallets,
-leash, calls, settings) hold at most about 26 MiB at their caps, with
-the worst escapes. 32 MiB more leaves about 6 MiB below the object's
-limit for the unlock's own write, the security steps and the rounding
-of these estimates.
+- **Measured exactly at each write.** Between two writes, each input
+  counts at an upper bound: its size with the worst escapes, plus what
+  its handling adds (its dedupe marks and kept answer). Every input is
+  counted where it comes in; past the limit, a relay message leaves no
+  `msg_id` mark (§8.2 layer 1; the inner `id`'s mark still holds for a
+  message the vault handles).
+- **A connection's message** is checked before it is taken in. Past the
+  limit, or past the connection's quarter (below), it is acked and
+  dropped without a dedupe mark, and audited `drop.full` with its inner
+  `id`. A `connection.removed` passes (once: its connection goes with
+  it). A peer's other upkeep (§7.3: relay token messages, an address
+  change, a profile, an identity rotation) is dropped like a message:
+  each leaves dedupe marks, so letting them pass would break the bound.
+- **A device's or an agent's request** past the limit is refused with
+  `limit` (`{limit: "storage", max}`), unless its type is on the list of
+  what still goes through: reads; every kind of delete and removal, and
+  what only ends or declines; the steps that keep the vault safe (a lock,
+  the owner check, recovery, a changed PIN or password, revoking an
+  agent or a device, key changes). Every other type is refused. The
+  vault's code holds the list, and a test keeps every request type on
+  it, passing or refused.
+- **One connection** may hold at most a quarter of `state_limit` of its
+  own part: its conversation, its dedupe marks, the answers kept for it
+  and its record.
+- **What grows with no input** (the unlock's own records, timers) is
+  small: the 8 MiB below the object's limit hold it, and one batch's
+  estimate.
 
 **The member is told** (feed items, the texts proposed):
 - **At 80%** of `state_limit`: `storage.warning` (`ref` = `vault`), "Your
@@ -15394,6 +15401,16 @@ of every second, and reports an alarm to the host
   this vault until a later one gets through, after the member has made
   room; a lost relay token message is covered by §3.4.2 RK14's other
   ends.
+- Some parts a contact causes are not counted in its quarter, only in
+  the whole limit: the seen and done ids of actions, critical requests
+  and grants, its location shares, its grants. Some are capped only by
+  the peer's rate: actions' and critical requests' ids, kept 25 hours,
+  about 5.5 MiB a contact; ended location shares and grants, kept 30
+  days, more (about 34 MB of ended location ids for one contact). So one
+  contact can pass its quarter with them, and take a large part of the
+  whole limit. Counting
+  them per contact changes their stored form; it comes with card GC
+  #34239.
 - A state stored before 0.100.34 within the unlock's own write of the
   object's limit does not open. No vault outside the test vaults exists
   yet.
