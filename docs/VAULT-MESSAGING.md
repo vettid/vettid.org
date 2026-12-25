@@ -15389,9 +15389,12 @@ message's copies to 16 devices, the unlock's own write) is at most about
 (a connection, an app, a desktop, an agent) and of every kind (a
 request, an event, an answer, an ephemeral message), passes one check
 before anything is stored for it: before a dedupe mark, a hold, a held
-copy, its handler or a notice. Only the dedupe check and the `ts` window
-come before it, and they store nothing (their refusals write an audit
-row, bounded by the audit's 1,000 entries). Each inbound type, for each
+copy, its handler or a notice. What comes before it is bounded per peer
+or capped: the dedupe check, the `ts` window, the rate (§7.3), a
+handshake, a token or identity rotation on the "earlier, after its
+cut-off" path, and the refusals of an unknown key or a type the sender
+may not send. Their refusals write audit rows, bounded by the audit's
+1,000 entries. Each inbound type, for each
 kind of sender that may send it, has an entry in a table the vault's
 code holds, and a test over the registry fails on a type without one.
 The entries:
@@ -15403,40 +15406,77 @@ The entries:
 - **keep**: what keeps the member in charge, from an app or a desktop:
   every kind of delete, a lock, the owner check, a changed PIN or
   password, a credential lock or unlock, recovery, a reset, deleting the
-  vault, removing a device, an agent or a contact; and a connection's
-  `connection.removed`. Always admitted. Past the sender's quarter its
-  dedupe marks are bounded: at most 32 a sender, the oldest going first.
-  Each of these is safe to run twice: a delete or a removal of what is
-  gone answers `not_found`; a locked vault does not take a lock; the
-  credential requests and the owner check spend a UTK, so a second run is
-  refused `utk_invalid`.
+  vault, removing a device, an agent or a contact, blocking, stopping a
+  location share, revoking a grant, ending or denying a session,
+  declining a connection request, deciding an approval; an agent's
+  `device.session.end`; and a connection's `connection.removed`. Always
+  admitted. Past the sender's quarter or the limit its dedupe marks are
+  bounded: at most 32 a sender, the oldest going first, so that a copy of
+  one long done may run again. Each of these is safe to run twice:
+  - a delete or a removal of what is gone answers `not_found`, and so do
+    a denied session request, a declined connection request and a
+    decided approval;
+  - a whole conversation's delete and `location.history.delete` delete
+    only what was there by the request's own `ts`, so that a copy run
+    again later deletes nothing newer;
+  - a revoked grant stays revoked; a blocked identity answers `exists`;
+  - a locked vault does not take a lock; `credential.lock` ends the
+    unlock window, which a second run finds ended; ending a session is
+    the safe side: a second run at most ends a later one, which the
+    device asks for again;
+  - the owner check, PIN and password changes, `credential.unlock`,
+    `credential.reset` and `vault.delete` spend a UTK, so a second run is
+    refused `utk_invalid`; `credential.recover` is always refused here
+    (recovery completes in the open, §11.14).
+
+  What such a step sends the contact (a stop, a revoke, a removal) is
+  queued and counted with it, one entry for each share, grant or block,
+  and never waits for the reserve. An approval's decision always passes;
+  the request it starts is checked as a new one, on the measured size: if
+  it does not fit, it is answered `limit` and the decision's answer says
+  so (`{result: "limit"}`).
+- **withdrawal**: a contact's `data.revoked`, `location.stopped`,
+  `connection.authenticate.withdraw` and `intro.closed`. One that names
+  something stored (a grant not yet revoked, a running share, an open
+  challenge or a held answer to it, an introduction not yet closed) is
+  keep: what only removes is bounded by what is there, and a second run
+  finds nothing. One that names nothing is dropped and leaves nothing:
+  no mark and no audit row.
 - **reserve**: admitted past the sender's quarter and the limit within
   a reserve: 256 KiB past its quarter for one sender, and 2 MiB past the
   limit for all senders together (proposed), inside the headroom. Past it,
   as normal. On it: a connection's calls (durable `call.*`), receipts,
   identity rotations and the rest of its upkeep (relay token messages,
   an address change, `connection.approved`, presence); an answer to one
-  of the vault's own requests; an app's or a desktop's other requests
-  that still go through (settings, so that the member can turn off what
-  fills the state; a replaced push registration; marking read; a
-  device's `call.update`; decisions on what a peer asked) and its events
-  (calls, location, its features, its relay upkeep); an agent's session
-  requests, `relay.token.refresh` and its upkeep.
+  of the vault's own requests (one whose `re` names a request the vault
+  sent that sender and still waits on; any other is normal); a service's
+  `vote.closed`, which stores a result; an app's or a desktop's other
+  requests that still go through (settings, so that the member can turn
+  off what fills the state; a replaced push registration; marking read;
+  a device's `call.start` and `call.update`; decisions on what a peer
+  asked) and its events (calls, location, its features, its relay
+  upkeep); an agent's `device.session.request`, `relay.token.refresh`
+  and its upkeep. Presence (`presence.ping`, `presence.pong`) is on it
+  too: it is ephemeral, and leaves nothing durable.
 - **normal**: everything else (a connection's messages, its data and
   location shares, its introductions, its actions, its profile, a
-  service's votes; a device's writes; an agent's requests). Admitted
+  service's other votes; a device's writes; an agent's requests). Admitted
   within the limit and the sender's quarter. Past either, refused: a
   request is answered `limit` (`{limit: "storage", max}`) at once, from
   memory, the answer not kept and the request not recorded, so that a
   retry under the same inner `id` runs once there is room; any other
   message is acked and dropped, audited `drop.full` with its inner `id`,
   and leaves nothing else. `vote.cast` is normal: the owner's call.
+  `profile.update` is normal: past the limit the old profile stays until
+  the contact's next change.
 
 **What counts in a sender's part.** Everything it leaves: its dedupe
 marks, the answers kept for it, its held requests and its audit rows;
 for a connection also its conversation, its record and the outbox entries
 to it not yet delivered; for an agent its record. A device's part holds
-only that bookkeeping, never the member's own items or messages. Each
+only that bookkeeping: never the member's own items or messages, and not
+the copies queued to it, so that a device away for long still gets its
+token and its copies when it comes back. Each
 sender may hold at most a quarter of `state_limit`.
 
 **A connection at its quarter.** No receipts are queued to it (a read
@@ -15451,15 +15491,16 @@ again, on the measured size: past the limit an approved request that is
 not on the list is answered `limit` instead of running.
 
 **Order.** A message held back on the estimate keeps its place: the
-same sender's later messages in that batch wait behind it.
+same sender's later durable messages in that batch wait behind it,
+except keep requests and reads, which go at once, and ephemeral ones.
 
 **At most 16 apps and desktops** (proposed), counting the open pairing
 invitations. Each gets a copy of every message (sealed, in base64: about
 330 KB for one of the largest), so that one admitted message's copies
 stay within the headroom. A pairing for a 17th is refused `limit`
 (`{limit: "devices", max}`) at `device.pair.create`, and checked again
-when the app approves it; an expired or cancelled invitation frees its
-place. A recovery or a transfer, which replaces a phone, always works
+when the app approves it; an invitation frees its place once it is used
+or has expired. A recovery or a transfer, which replaces a phone, always works
 and is not counted twice. A vault that already has more keeps them and
 takes no further one. Agents are not counted; they get no copies.
 
