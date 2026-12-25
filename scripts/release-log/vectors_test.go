@@ -2,25 +2,19 @@ package main
 
 import (
 	"bytes"
-	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"math/big"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/verify"
@@ -64,28 +58,6 @@ func TestStagingRoot(t *testing.T) {
 	}
 }
 
-type config struct {
-	TrustedRoot  string            `json:"trusted_root"`
-	LogBaseURL   string            `json:"log_base_url"`
-	FromSerial   int               `json:"from_serial"`
-	ManifestKeys []manifestKeyJSON `json:"manifest_keys"`
-}
-
-type rootTlog struct {
-	BaseURL   string `json:"baseUrl"`
-	PublicKey struct {
-		RawBytes   []byte `json:"rawBytes"`
-		KeyDetails string `json:"keyDetails"`
-		ValidFor   struct {
-			Start time.Time  `json:"start"`
-			End   *time.Time `json:"end"`
-		} `json:"validFor"`
-	} `json:"publicKey"`
-	LogID struct {
-		KeyID []byte `json:"keyId"`
-	} `json:"logId"`
-}
-
 func loadSetting(t *testing.T) (config, []rootTlog) {
 	t.Helper()
 	var c config
@@ -109,268 +81,12 @@ func loadSetting(t *testing.T) (config, []rootTlog) {
 	return c, r.Tlogs
 }
 
-// refCheckAll is a reference implementation of the release log check
-// (VAULT-MESSAGING §11.10.1 "The check", steps 1–5) that collects every
-// rule a document breaks, in the check's order, rather than stopping at
-// the first: a vector whose set is exactly {its reason} has a single fault,
-// so no app can pass it by failing another rule first. Where a rule cannot
-// be evaluated (its input does not parse), it reports that and skips the
-// rules that need the input. Line 1 (the served signature and format) is
-// checked first, and stops.
-func refCheckAll(served []byte, c config, tlogs []rootTlog) []string {
-	var out []string
-	fail := func(r string) {
-		for _, x := range out {
-			if x == r {
-				return
-			}
-		}
-		out = append(out, r)
-	}
-	var d servedDoc
-	if strictJSON(served, &d) != nil {
-		return []string{"line1"}
-	}
-	manifest, err1 := base64.StdEncoding.Strict().DecodeString(d.Manifest)
-	sig, err2 := base64.StdEncoding.Strict().DecodeString(d.Sig)
-	var key *ecdsa.PublicKey
-	var keySPKI []byte
-	for _, mk := range c.ManifestKeys {
-		if mk.KeyID == d.KeyID {
-			keySPKI, _ = base64.StdEncoding.DecodeString(mk.SPKI)
-			pk, _ := x509.ParsePKIXPublicKey(keySPKI)
-			key, _ = pk.(*ecdsa.PublicKey)
-		}
-	}
-	if err1 != nil || err2 != nil || len(sig) != 64 || key == nil {
-		return []string{"line1"}
-	}
-	r, s := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])
-	h := sha256.Sum256(append(append([]byte(manifestLabel), 0), manifest...))
-	if !ecdsa.Verify(key, h[:], r, s) || s.Cmp(new(big.Int).Rsh(p256.Params().N, 1)) > 0 {
-		return []string{"line1"}
-	}
-	var m struct {
-		Serial int `json:"serial"`
-	}
-	if json.Unmarshal(manifest, &m) != nil {
-		return []string{"line1"}
-	}
-
-	// 1. The serial.
-	if m.Serial < c.FromSerial {
-		fail("serial_below_cutover")
-	}
-	// 2. The bundle.
-	if d.Tlog == "" {
-		fail("tlog_missing")
-		return out
-	}
-	raw, err := base64.StdEncoding.Strict().DecodeString(d.Tlog)
-	if err != nil {
-		fail("bundle_malformed")
-		return out
-	}
-	if len(raw) > 16384 {
-		fail("tlog_too_large")
-	}
-	var b protobundle.Bundle
-	if strictProto.Unmarshal(raw, &b) != nil || b.GetDsseEnvelope() == nil || len(b.GetVerificationMaterial().GetTlogEntries()) != 1 {
-		fail("bundle_malformed")
-		return out
-	}
-	if b.MediaType != bundleMediaType || b.GetVerificationMaterial().GetPublicKey() == nil {
-		fail("bundle_malformed")
-	}
-	env := b.GetDsseEnvelope()
-	if len(env.Payload) != 0 {
-		fail("payload_not_empty")
-	}
-	// 3. The envelope, with the payload restored.
-	if env.PayloadType != payloadType {
-		fail("envelope_payload_type")
-	}
-	var esig []byte
-	if len(env.Signatures) != 1 {
-		fail("envelope_signature_count")
-	}
-	if len(env.Signatures) > 0 {
-		esig = env.Signatures[0].Sig
-		if !strictLowS(esig) {
-			fail("envelope_signature_encoding")
-		}
-		ph := sha256.Sum256(pae(env.PayloadType, manifest))
-		if !ecdsa.VerifyASN1(key, ph[:], esig) {
-			fail("envelope_signature_invalid")
-		}
-	}
-	// 4. The entry is this envelope.
-	e := b.GetVerificationMaterial().GetTlogEntries()[0]
-	body := e.CanonicalizedBody
-	var bd struct {
-		APIVersion string `json:"apiVersion"`
-		Kind       string `json:"kind"`
-		Spec       struct {
-			PayloadHash struct {
-				Algorithm string `json:"algorithm"`
-				Value     string `json:"value"`
-			} `json:"payloadHash"`
-			Signatures []struct {
-				Signature string `json:"signature"`
-				Verifier  string `json:"verifier"`
-			} `json:"signatures"`
-		} `json:"spec"`
-	}
-	if json.Unmarshal(body, &bd) != nil || bd.Kind != "dsse" {
-		fail("entry_kind")
-	} else {
-		if bd.APIVersion != "0.0.1" {
-			fail("entry_api_version")
-		}
-		if bd.Spec.PayloadHash.Algorithm != "sha256" || bd.Spec.PayloadHash.Value != hexSHA256(manifest) {
-			fail("body_payload_hash")
-		}
-		if len(bd.Spec.Signatures) != 1 {
-			fail("body_signature")
-		}
-		if len(bd.Spec.Signatures) > 0 {
-			vpem, err := base64.StdEncoding.DecodeString(bd.Spec.Signatures[0].Verifier)
-			blk, _ := pem.Decode(vpem)
-			if err != nil || blk == nil || blk.Type != "PUBLIC KEY" || !bytes.Equal(blk.Bytes, keySPKI) {
-				fail("body_verifier")
-			}
-			bsig, err := base64.StdEncoding.DecodeString(bd.Spec.Signatures[0].Signature)
-			if err != nil || !bytes.Equal(bsig, esig) {
-				fail("body_signature")
-			}
-		}
-	}
-	// 5. The log. A log the root lists for another host is refused, and
-	// its entry is still checked under that log's key and host, so its
-	// other rules are shown to hold.
-	var tl *rootTlog
-	for i := range tlogs {
-		if bytes.Equal(tlogs[i].LogID.KeyID, e.LogId.KeyId) {
-			tl = &tlogs[i]
-		}
-	}
-	if tl == nil {
-		fail("log_unknown")
-		return out
-	}
-	if tl.BaseURL != c.LogBaseURL || tl.PublicKey.KeyDetails != "PKIX_ECDSA_P256_SHA_256" {
-		fail("log_not_accepted")
-	}
-	lk, err := x509.ParsePKIXPublicKey(tl.PublicKey.RawBytes)
-	logKey, ok := lk.(*ecdsa.PublicKey)
-	if err != nil || !ok {
-		return out
-	}
-	u, _ := url.Parse(tl.BaseURL)
-	host := u.Host
-	ip := e.InclusionProof
-	leaf := rfc6962.DefaultHasher.HashLeaf(body)
-	if ip.LogIndex < 0 || ip.TreeSize <= 0 || proof.VerifyInclusion(rfc6962.DefaultHasher, uint64(ip.LogIndex), uint64(ip.TreeSize), leaf, ip.Hashes, ip.RootHash) != nil {
-		fail("inclusion_proof")
-	}
-	checkpoint(ip.GetCheckpoint().GetEnvelope(), host, tl.LogID.KeyID[:4], logKey, uint64(ip.TreeSize), ip.RootHash, fail)
-	setMsg := jcs(map[string]any{
-		"body":           base64.StdEncoding.EncodeToString(body),
-		"integratedTime": e.IntegratedTime,
-		"logID":          hex.EncodeToString(e.LogId.KeyId),
-		"logIndex":       e.LogIndex,
-	})
-	sh := sha256.Sum256(setMsg)
-	if e.InclusionPromise == nil || !ecdsa.VerifyASN1(logKey, sh[:], e.InclusionPromise.SignedEntryTimestamp) {
-		fail("set_invalid")
-	}
-	at := time.Unix(e.IntegratedTime, 0)
-	if at.Before(tl.PublicKey.ValidFor.Start) || (tl.PublicKey.ValidFor.End != nil && at.After(*tl.PublicKey.ValidFor.End)) {
-		fail("log_key_not_valid")
-	}
-	return out
-}
-
-// checkpoint checks the signed note against the proof's size and root and
-// the log's host, note key ID and key, reporting every rule it breaks.
-func checkpoint(note, host string, noteKeyID []byte, logKey *ecdsa.PublicKey, size uint64, root []byte, fail func(string)) {
-	text, sigs, ok := strings.Cut(note, "\n\n")
-	if !ok {
-		fail("checkpoint_malformed")
-		return
-	}
-	text += "\n"
-	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if len(lines) < 3 {
-		fail("checkpoint_malformed")
-		return
-	}
-	for _, l := range lines[3:] {
-		if l == "" {
-			fail("checkpoint_malformed")
-		}
-	}
-	// The size and the root are compared each where it parses: one
-	// malformed line does not hide a mismatch in the other.
-	cpSize, err := strconv.ParseUint(lines[1], 10, 64)
-	sizeOK := err == nil && strconv.FormatUint(cpSize, 10) == lines[1]
-	cpRoot, err := base64.StdEncoding.Strict().DecodeString(lines[2])
-	rootOK := err == nil && len(cpRoot) == 32
-	if !sizeOK || !rootOK {
-		fail("checkpoint_malformed")
-	}
-	if (sizeOK && cpSize != size) || (rootOK && !bytes.Equal(cpRoot, root)) {
-		fail("proof_checkpoint_mismatch")
-	}
-	var match [][]byte
-	for _, l := range strings.Split(strings.TrimSuffix(sigs, "\n"), "\n") {
-		rest, ok := strings.CutPrefix(l, "— ")
-		name, sb, ok2 := strings.Cut(rest, " ")
-		raw, err := base64.StdEncoding.DecodeString(sb)
-		if !ok || !ok2 || err != nil || len(raw) < 5 {
-			fail("checkpoint_malformed")
-			continue
-		}
-		if name == host && bytes.Equal(raw[:4], noteKeyID) {
-			match = append(match, raw[4:])
-		}
-	}
-	if len(match) == 0 {
-		fail("checkpoint_no_signature")
-	}
-	if len(match) > 1 {
-		fail("checkpoint_duplicate_signature")
-	}
-	// Every matching line is verified, so two lines are refused for being
-	// two, and a bad one among them shows too.
-	th := sha256.Sum256([]byte(text))
-	for _, sig := range match {
-		if !ecdsa.VerifyASN1(logKey, th[:], sig) {
-			fail("checkpoint_no_signature")
-		}
-	}
-	if !regexp.MustCompile(`^` + regexp.QuoteMeta(host) + ` - [0-9]+$`).MatchString(lines[0]) {
-		fail("checkpoint_origin")
-	}
-}
-
 // refCheck is the check's own reason: the first rule broken, or "".
 func refCheck(served []byte, c config, tlogs []rootTlog) string {
 	if all := refCheckAll(served, c, tlogs); len(all) > 0 {
 		return all[0]
 	}
 	return ""
-}
-
-// strictLowS: strict DER (it re-encodes to the same bytes) and s ≤ n/2.
-func strictLowS(der []byte) bool {
-	var s ecdsaSig
-	rest, err := asn1.Unmarshal(der, &s)
-	if err != nil || len(rest) != 0 || s.R.Sign() <= 0 || s.S.Sign() <= 0 {
-		return false
-	}
-	re, err := asn1.Marshal(s)
-	return err == nil && bytes.Equal(re, der) && s.S.Cmp(new(big.Int).Rsh(p256.Params().N, 1)) <= 0
 }
 
 func loadExpected(t *testing.T) []expectedJSON {
@@ -775,6 +491,109 @@ func TestSigstoreGoAcceptsPassingVectors(t *testing.T) {
 		}
 		if err := verify.VerifySignature(sc, vc, tm); err != nil {
 			t.Errorf("%s: sigstore-go refuses the envelope: %v", e.File, err)
+		}
+	}
+}
+
+// `-verify` (check:manifest's offline check) gives each vector's reasons
+// under the synthetic root, one result per document and root, and refuses
+// a request or a root it cannot check against.
+func TestVerifyCommand(t *testing.T) {
+	c, _ := loadSetting(t)
+	rootBytes, err := os.ReadFile(filepath.Join(dir, "synthetic", c.TrustedRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging, err := os.ReadFile(filepath.Join("..", "..", "vault", "release-log", "staging", "trusted_root.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := verifyRequest{BaseURL: c.LogBaseURL, FromSerial: c.FromSerial, ManifestKeys: []string{c.ManifestKeys[0].SPKI}, Roots: []namedFile{{"a", rootBytes}, {"b", rootBytes}}}
+	want := map[string]string{}
+	for _, v := range loadExpected(t) {
+		b, err := os.ReadFile(filepath.Join(dir, v.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Documents = append(req.Documents, namedFile{v.File, b})
+		if v.Reason != nil {
+			want[v.File] = *v.Reason
+		}
+	}
+	run := func(r verifyRequest) ([]verifyResult, error) {
+		in, _ := json.Marshal(r)
+		var out bytes.Buffer
+		if err := runVerify(bytes.NewReader(in), &out); err != nil {
+			return nil, err
+		}
+		var res struct {
+			Results []verifyResult `json:"results"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		return res.Results, nil
+	}
+	got, err := run(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2*len(req.Documents) {
+		t.Errorf("%d results for %d documents and 2 roots", len(got), len(req.Documents))
+	}
+	for _, r := range got {
+		if strings.Join(r.Reasons, ",") != want[r.Document] {
+			t.Errorf("%s under %s: %q, want %q", r.Document, r.Root, r.Reasons, want[r.Document])
+		}
+	}
+	for name, edit := range map[string]func(r *verifyRequest){
+		"no documents":              func(r *verifyRequest) { r.Documents = nil },
+		"no roots":                  func(r *verifyRequest) { r.Roots = nil },
+		"no keys":                   func(r *verifyRequest) { r.ManifestKeys = nil },
+		"a root without the log":    func(r *verifyRequest) { r.Roots = []namedFile{{"staging", staging}} },
+		"a root that is not a root": func(r *verifyRequest) { r.Roots = []namedFile{{"x", []byte("{")}} },
+		"a logId not its key's": func(r *verifyRequest) {
+			id := b64(sha256Of(t, r.ManifestKeys[0]))
+			var tr map[string]any
+			_ = json.Unmarshal(rootBytes, &tr)
+			tr["tlogs"].([]any)[0].(map[string]any)["logId"] = map[string]any{"keyId": id}
+			b, _ := json.Marshal(tr)
+			r.Roots = []namedFile{{"x", b}}
+		},
+	} {
+		r := req
+		edit(&r)
+		if _, err := run(r); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func sha256Of(t *testing.T, s string) []byte {
+	t.Helper()
+	h := sha256.Sum256([]byte(s))
+	return h[:]
+}
+
+// An entry without a proof or a log ID is refused, not a crash.
+func TestEntryWithoutProofOrLogID(t *testing.T) {
+	c, tlogs := loadSetting(t)
+	good, err := os.ReadFile(filepath.Join(dir, "mutation", "positive.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for member, want := range map[string]string{"inclusionProof": "inclusion_proof", "logId": "log_unknown", "inclusionPromise": "set_invalid"} {
+		var d servedDoc
+		_ = json.Unmarshal(good, &d)
+		raw, _ := base64.StdEncoding.DecodeString(d.Tlog)
+		var b map[string]any
+		_ = json.Unmarshal(raw, &b)
+		delete(b["verificationMaterial"].(map[string]any)["tlogEntries"].([]any)[0].(map[string]any), member)
+		nb, _ := json.Marshal(b)
+		d.Tlog = base64.StdEncoding.EncodeToString(nb)
+		doc, _ := json.Marshal(d)
+		if got := strings.Join(refCheckAll(doc, c, tlogs), ","); got != want {
+			t.Errorf("without %s: %q, want %q", member, got, want)
 		}
 	}
 }

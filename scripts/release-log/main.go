@@ -5,6 +5,9 @@
 //
 //	go run .            write the vectors
 //	go run . -check     parse every file and compare it with a fresh build (CI)
+//	go run . -verify    check served documents offline against TrustedRoots
+//	                    (a JSON request on standard input: check.go; run by
+//	                    check:manifest)
 //	go run . -init-keys make any missing test key (once; changes every vector)
 //
 // Nothing here touches the network.
@@ -38,7 +41,15 @@ func main() {
 	dir := flag.String("dir", filepath.Join("..", "..", "testdata", "release-log"), "the vectors' directory")
 	check := flag.Bool("check", false, "parse every file and compare with a fresh build; write nothing")
 	initKeys := flag.Bool("init-keys", false, "create any missing test key")
+	verify := flag.Bool("verify", false, "check the served documents of a JSON request on standard input; write the results as JSON")
 	flag.Parse()
+	if *verify {
+		if err := runVerify(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "release-log verify:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(*dir, *check, *initKeys); err != nil {
 		fmt.Fprintln(os.Stderr, "release-log vectors:", err)
 		os.Exit(1)
