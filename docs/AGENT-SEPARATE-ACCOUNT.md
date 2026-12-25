@@ -1969,7 +1969,9 @@ alone. The open
   the final path and is refused, but a mount point there, or a reparse
   tag that does not rename (a cloud-file placeholder), is not seen, and
   the final-path compare there ignores case, so a case-sensitive parent
-  can hide a junction to a sibling folder differing only in case. A
+  can hide a junction to a sibling folder differing only in case
+  ((0.1.20) the service then compares with case, AGENT-PLAN §4.9, and
+  refuses that sibling). A
   folder above `cwd` contains `cwd`, so it is not empty and cannot
   become a junction or symbolic link while the hold stands (refused on
   `cwd` itself in #89; above it, inferred).
@@ -2083,9 +2085,13 @@ alone. The open
   It is decided on the early report where there is one, before the value
   is written, so a run refused there never has its secret in the
   launcher; and for every run on the final report, before the
-  program is resumed. A refusal on the final report, or by §3 (c)'s
-  check before the resume, comes after the hand-over to the launcher;
-  the program is still never resumed. **Said plainly:** the early decision rests on the launcher's
+  program is resumed. For an `env` secret and the key file a
+  refusal on the final report, or by §3 (c)'s check before the resume,
+  comes after the hand-over to the launcher; the program is still never
+  resumed. (A `file` secret's grant and a `stdin` value come after
+  both.) A final report that differs from an accepted early one in the
+  path or the read-only result refuses the run as "the launcher's
+  report". **Said plainly:** the early decision rests on the launcher's
   report, made as the runner; the service's own reading of the folder,
   through the program's handle (§3 (c) (1)), comes only after the
   hand-over. And an operator's `--run-env` values and the request's
@@ -2107,8 +2113,11 @@ alone. The open
   not measured). The order (0.1.6, design): open its
   token handle; read its logon SID; lock its token; build the restricted
   token; set the program token's default list and own list on it; open
-  and hold `cwd` and (0.1.7) one entry in it ((c)); for an `env` secret or the runner-owned key file
-  (§2), report its logon SID and receive the value ((d)); for the key
+  and hold `cwd` and (0.1.7) one entry in it ((c)); (0.1.20) for a
+  read-only run make the `AccessCheck` of (e) on the restricted token;
+  for an `env` secret or the runner-owned key file (§2), report its
+  logon SID, (0.1.20) the folder's final path and the read-only result,
+  and receive the value ((d)); for the key
   file, write it in `key/` with its list; start the program
   suspended, with its process and
   first-thread lists; check with `AccessCheck` that the program's
@@ -2169,8 +2178,8 @@ alone. The open
   handle value in the program, volume serial number and file id, or the
   reason none is held, and whether the listing was read to its end;
   the entry's name is read by the service, §3 (c)); for an `env` secret or the
-  runner-owned key file its logon SID comes first, before the program
-  starts ((d)). Measured on the seclogon
+  runner-owned key file its logon SID, (0.1.20) the folder's final path
+  and the read-only result come first, before the program starts ((d)). Measured on the seclogon
   path with the runner's entry (#60): another runner and a plain local
   user were refused both read and write. The rest is design. The
   report is a claim: the service verifies the ids through the job,
@@ -2190,8 +2199,8 @@ alone. The open
   `SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION`. The service checks
   `GetNamedPipeClientProcessId` against the launcher's id, and sends
   the value only if the launcher's early report shows every step
-  succeeded, the SID matched and the hive check before the pipe write
-  passed ((d)). After its one write the service
+  succeeded, the SID matched, (0.1.20) the folder was accepted and the
+  hive check before the pipe write passed ((d)). After its one write the service
   closes the pipe, before the program's resume (the program holds the
   same logon SID). The value is kept only in buffers that are wiped
   after use, in the service and in the launcher (in Go, never in a
@@ -2227,9 +2236,10 @@ alone. The open
   program token's own list (set or read back), or the program's process
   or first-thread list failing; (0.1.20) a reported final path outside
   the folder the run may start in,
-  or a read-only check that failed or was not reported (§3 (d); "the
-  working folder" for a run in `work/`, `cwd_not_allowed` for one in a
-  member folder, AGENT-PLAN §4.9);
+  or a read-only check that failed (§3 (d); "the working folder" for a
+  run in `work/`; the texts of AGENT-PLAN §4.9 for one in a member
+  folder), or one not reported, or a final report that differs from the
+  early one ("the launcher's report");
   the reported logon SID differing from the token's (the service
   removes the grants it made and closes the
   job; if a grant's removal fails, the slot's cleanup removes the
