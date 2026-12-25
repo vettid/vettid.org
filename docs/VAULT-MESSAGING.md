@@ -23234,8 +23234,8 @@ item's settings allow for its task:
     member folder, so a relative `in/` would not do). The connector's
     own variables, they are refused as `name` and in `env`
     (`bad_request`), as `PATH` is.
-  - Neither member changes what the vault sends: the answer is still
-    `{item_id, field_id, value}` ((0.100.31) with `folders`). They change the decision: they refer
+  - Neither member changes the value the vault sends; (0.100.31) the
+    answer also carries `folders`, as above. They change the decision: they refer
     the run (above) and are shown on the approval (below).
   - A binding with no `folders` refuses any (0.93.1) non-empty `inputs` or `output`
     with `cwd_not_allowed` (`where` `"input"` or `"output"`).
