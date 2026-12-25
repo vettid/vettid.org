@@ -15331,7 +15331,7 @@ denylisted by `jti`, not by `sub`, so its relay key itself is not refused:
 (0.101.2; card GC #34225, a stopgap until conversations move out of
 the state, card GC #34239.) The vault keeps its whole state in one
 encrypted object, which the parent stores only up to the object's limit:
-about 64 MiB (VAULT-HOST-PROTOCOL). Before 0.100.34, nothing kept the
+about 64 MiB (VAULT-HOST-PROTOCOL). Before 0.101.2, nothing kept the
 state under it, and past it every write was refused. Then nothing was
 acked or answered, a lock lost everything since the last write, and a
 state too large for the unlock's own write did not open again. The
@@ -15461,7 +15461,7 @@ of every second, and reports an alarm to the host
   again from the kept copy.
 - An approval that runs a request held past the limit, when the request
   is on the list of what goes through, has its answer sent from memory.
-- A state stored before 0.100.34 within the unlock's own write of the
+- A state stored before 0.101.2 within the unlock's own write of the
   object's limit does not open. No vault outside the test vaults exists
   yet.
 
