@@ -23167,7 +23167,7 @@ item's settings allow for its task:
       other field or form is `bad_request`. A missing or oversized field
       is `bad_request`, never a match. The connector builds the command
       line; the agent names only these fields. `git` is refused
-      (`bad_request`) for a matched entry that cannot hold transfer pins
+      (`bad_request`) for a matched entry that is not a git entry
       (below).
     - **The URL's canonical form** (both sides check it; the vault
       compares it as a string, byte for byte):
@@ -23215,17 +23215,20 @@ item's settings allow for its task:
       `agent/a/b`, not `agent` or `agents/x`). A bare `*` and any other
       use of `*` are refused. Tags are not transfers: a tag push is a
       run like any other and asks.
-    - **Transfer pins.** A `programs` entry whose `program`'s last
-      element, compared as for the `shell` flag (without case and
-      without a final `.exe`), is `git`, and which has a `sha256` pin,
-      may hold `git` (0–16): `[{op, url, branch, user?}]`, recorded by
-      the vault on the member's approval (below), never by an app, as
-      `sha256` and `path` are. `branch` here is a branch pattern; the
+    - **Transfer pins.** A **git entry** is a `programs` entry whose
+      `program`'s last element, compared as for the `shell` flag
+      (without case and without a final `.exe`), is `git`. It may hold
+      `git` (0–16): `[{op, url, branch, user?}]`, recorded by the vault
+      on the member's approval (below), never by an app, as `sha256` and
+      `path` are; a transfer pin applies only while the entry has its
+      program pin (`sha256`), which the first approval records too. `branch` here is a branch pattern; the
       vault records the exact branch of the approved run, and the member
       may widen it to `<prefix>/*` or narrow it, and set `user`, with
       `leash.item.set` (the app shows what a pattern matches, below).
       `user` (1–64 bytes of `A–Z a–z 0–9 . _ -`, default
-      `x-access-token`) is the user name sent next to the secret. A
+      `x-access-token`) is the user name sent next to the secret; the
+      app shows it with each pin ("signs in as <user>"), since it
+      decides who the server takes the push or fetch to be. A
       `leash.item.set` may keep a pin, remove it, change its `branch`
       between an exact name and a pattern whose prefix that name has, or
       set `user`; adding a pin or changing its `op` or `url` is
@@ -23241,16 +23244,29 @@ item's settings allow for its task:
       locked, a suspended agent, and every limit of §10.11 apply as to
       any run. A run with `git` is never `member_folder` or
       `member_files` (it has neither `cwd` nor `inputs` nor `output`).
-    - **Recording a pin.** A run with `git` whose matched entry can hold
-      pins and has none that matches is referred with `git_unrecorded`
-      (below). Its approval carries the run's `git`, without `id` and
-      `have`. Approving it records `{op, url, branch}` with the run's
-      exact branch on that entry, if the entry still has the same
-      `program` and `sha256` and still has fewer than 16 pins; otherwise
-      the run is referred again and nothing is recorded. A pin that
-      would equal one already there is not added twice. The settings'
-      `version` goes up and the change is announced and audited as
-      `leash.item.changed`. Deny records nothing.
+    - **Recording a pin.** A run with `git` for a git entry that has no
+      matching transfer pin is referred with `git_unrecorded` (below),
+      its approval carrying the run's `git` without `id` and `have`:
+      - **The first transfer.** When the entry has no `sha256` yet, the
+        run is also `program_unrecorded` (or `program_changed` when it
+        differs), and the one approval records both: the program pin,
+        then the transfer pin. Its text names both (below).
+      - Approving records `{op, url, branch}`, with the run's exact
+        branch, on that entry, if the entry still has the same `program`
+        and the `sha256` the approval showed (else the run is referred
+        again and nothing is recorded, as an approval judged again). A
+        pin equal to one already there is not added twice.
+      - **Sixteen pins already.** The approval then also carries
+        `git_pins_full`; approving runs this transfer once and records
+        no transfer pin, and its text says so: the next one asks again.
+        It never refers the run again for that reason.
+      - **Every run asks anyway.** Under `each: true`, or an `ask` rule
+        of the agent, the run is referred for that reason, without
+        `git_unrecorded`; approving it runs this transfer once and
+        records no transfer pin (a program pin as for any run). Its text
+        makes no promise about later runs (below).
+      - A recorded pin raises the settings' `version`, announced and
+        audited as `leash.item.changed`. Deny records nothing.
     - **What it rests on, said plainly.** The vault compares `op`, `url`
       and `branch` with what the member approved; that is all it can
       see. That a push sends only the commits in the agent's bundle, to
@@ -23690,7 +23706,12 @@ item's settings allow for its task:
   `agent/*` is refused (prefix not of that name) and `agent/x` to
   `agent/*` accepted; changing the entry's `sha256` drops its pins; an
   approval judged after the entry changed is referred again and records
-  nothing; a seventeenth pin is not recorded (referred again).
+  nothing; a first transfer for an entry without `sha256` carries
+  `program_unrecorded` and `git_unrecorded`, and its approval records
+  both; with 16 pins the approval carries `git_pins_full`, the run goes
+  through once, nothing is recorded and the next one is referred again;
+  under `each: true` or an `ask` rule the run is referred without
+  `git_unrecorded` and its approval records no transfer pin.
 - (0.93.0) **Tests required** for `folders`, `inputs` and `output`
   (not built yet):
   - `leash.item.set`: `folders` up to 16 accepted, 17 refused; a root,
@@ -23897,24 +23918,37 @@ item's settings allow for its task:
     binding, which may be older. An app that cannot show a run
     approval's `folders` when it has `member_folder` or `member_files`
     offers Deny only.
-  - (0.101.0, draft) `git_unrecorded`: an `item.run` with `git` whose
-    matched entry can hold transfer pins and has none that matches
-    ("Git transfers", above). Such an approval also carries `git:
-    {op, url, branch}`. Approving it records the pin. The app's texts
+  - (0.101.0, draft) `git_unrecorded`: an `item.run` with `git` for a
+    git entry that has no transfer pin that matches and is not referred
+    for every run anyway ("Git transfers", above). Such an approval also
+    carries `git: {op, url, branch, user}` and, with 16 pins already,
+    `git_pins_full`. Approving it records the pin (not with
+    `git_pins_full`). The app's texts
     (NEW, plain American English; the owner approves them):
     - a push: "<agent> wants to push commits to the branch <branch> of
-      <url>, using <item>. If you approve, later pushes to <branch>
-      there won't ask, whatever commits they send. A push can only add
-      commits: it can't delete or overwrite anything on the server.";
+      <url>, signing in as <user> with <item>. If you approve, later
+      pushes to <branch> there won't ask, whatever commits they send. A
+      push can only add commits: it can't delete or overwrite anything
+      on the server.";
     - a fetch: "<agent> wants to fetch the branch <branch> from <url>,
-      using <item>. If you approve, later fetches of <branch> from there
-      won't ask.";
-    - under each, when the entry has `each: true` or an `ask` rule
-      applies: "Runs of <program> still ask each time under this
-      agent's settings.";
+      signing in as <user> with <item>. If you approve, later fetches of
+      <branch> from there won't ask.";
+    - before either, for the first transfer (`program_unrecorded` or
+      `program_changed` too): "This also trusts the program at <path>
+      (fingerprint <first 8 hex>) as <program> from now on.";
+    - with `git_pins_full`, in place of the "If you approve" sentence:
+      "You've already approved 16 places for <program>, so this runs
+      once and asks again next time. To keep it, remove another in the
+      item's settings.";
+    - a transfer referred because every run asks (`each: true` or an
+      `ask` rule): "<agent> wants to <push commits to the branch
+      <branch> of | fetch the branch <branch> from> <url>, signing in as
+      <user> with <item>. This agent's settings ask before every run, so
+      this approves this one only." (and, for a push, the sentence on
+      adding only);
     - in the item's settings, a pin: "<Pushes to | Fetches from> <url>,
-      branch <branch>" and, for a pattern, "branches whose names start
-      with <prefix>/";
+      branch <branch>, signs in as <user>" and, for a pattern, "branches
+      whose names start with <prefix>/";
     - in the item's settings, under the program, always: "Other <program>
       commands, and runs in your folders, still ask each time: settings
       in a folder can make <program> start other programs with this
