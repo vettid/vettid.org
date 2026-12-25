@@ -17074,9 +17074,12 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
     inner `id`, not a `message_id`, so the app MUST NOT infer from them
     which messages in the chat they mean. The feed item tells the member;
     the messages stay "Not confirmed", which is true of them too.
+    (0.101.3) Each message's own `outcome` (§8.3 "Each message's
+    outcome") names which: the chat shows it.
   - **Afterwards.** When the connection is active again and `relay_held`
-    is not set, the usual state is shown. Residual: a message that was
-    lost then shows as sent again.
+    is not set, the usual state is shown. (0.101.3) A message with an
+    `outcome`, stored or computed, keeps it (until then, a lost message
+    showed as sent again).
     A new invitation makes a new connection: what still waits is not sent
     on it, and ends as §8.3 "Not delivered", case 4, says.
   - **With `relay_held` set too,** this line is shown, not
