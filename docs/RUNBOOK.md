@@ -2873,7 +2873,8 @@ every staging run takes its full time, as it can while the first backlog is read
    its binary, above) and `releaseMonitorPingsSecretArn` (what step 2 printed)
    into `cdk.json`. **No `releaseMonitorSchedules` yet.** First check that anyone
    can pull the image, or no run starts: `skopeo inspect --no-creds
-   docker://<releaseMonitorImage>` must show it.
+   --override-arch arm64 docker://<releaseMonitorImage>` must show it (the image
+   is for arm64 only; without the option an x86 computer finds none).
 4. **Deploy,** in a checkout of `master` after `npm ci`:
    `npx cdk diff --exclusively VettidOrgReleaseMonitorStack`, then
    `npx cdk deploy --exclusively VettidOrgReleaseMonitorStack`. Without
@@ -2939,7 +2940,8 @@ scheduled run is under way, the later of the two to save is refused: start it ag
 *A new version:* a PR with the new digest, compared and pulled without a login
 first (step 3), then the diff and the deploy as in step 4.
 
-*Changing the mailbox:* `aws ssm put-parameter --overwrite` as in step 2, then
+*Changing the mailbox* (`cdk diff` shows nothing for it, since only the
+parameter's value changes; deploy all the same)*:* `aws ssm put-parameter --overwrite` as in step 2, then
 the diff and the deploy as in step 4: CloudFormation reads the parameter then, makes a new
 subscription, and removes the one that it made before. Confirm the new one as in step 5. Until
 then the mails wait, and there is no heartbeat. **Then look for one made by hand** (after a clicked
@@ -2998,11 +3000,12 @@ vettid-org-release-monitor`). Take all three values out of `cdk.json` (PR). Then
 commands above, and by hand any subscription made by hand, the secret, the
 parameter and the two checks. **The bucket with the states and the log group stay.**
 
-*Making it again.* Their names are taken, so CloudFormation has to take
+*Making it again.* First copy the two states away: AWS doesn't say what a
+rolled-back creation does to what it took over. Their names are taken, so CloudFormation has to take
 them over: put the values back without the schedules, and deploy with
 `npx cdk deploy --exclusively --import-existing-resources VettidOrgReleaseMonitorStack`.
 Then go on from step 5; in step 6 without `-bootstrap`, since the states are there. (Not
-tried yet. If it is refused, copy the two states away, delete the bucket with
+tried yet. If it is refused, delete the bucket with
 its versions and the log group, deploy, and put the states back with `--if-none-match '*'`.)
 
 **What a run does.** It reads the pinned keys (`lib/config.ts`
@@ -3085,13 +3088,14 @@ confirm-subscription --topic-arn <topic> --token <token>
 --authenticate-on-unsubscribe true`. With the link, anyone who has one of the
 mails could end the subscription. If you confirm it before the name's next run,
 that run can't know that it was suspended, and sends nothing again: read what
-may be lost under `went` in the state before you confirm (`jq -r '.went[] |
-.title, .body' <name>.json`). An alarm comes again anyway, 24 hours after it was
+may be lost under `went` in the state before you confirm (`aws s3 cp
+"s3://$B/$N.json" - | jq -r '.went[] | .title, .body'`, with `B` and `N` as
+in the section above). An alarm comes again anyway, 24 hours after it was
 last sent, as long as it is open; a notice does not.
 
 If a kept text doesn't come within a day of its short one, the channels won't
 take that text at all, and you have to read it yourself: it is under `kept` in
-the state (`jq -r '.kept[] | .title, .body' <name>.json`). It is also in the
+the state (`aws s3 cp "s3://$B/$N.json" - | jq -r '.kept[] | .title, .body'`). It is also in the
 output of the run that gave it up, and every run's output names it with its ID.
 Once you have read it, `-channel <name> -drop-kept <ID>` drops it (the output
 has it once more). For an alarm that is still open, the next reminder brings it
