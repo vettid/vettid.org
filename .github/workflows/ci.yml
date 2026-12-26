@@ -50,3 +50,7 @@ jobs:
       # The release log check's vectors (testdata/release-log/): every file
       # parses and the generator rebuilds them byte for byte (Go).
       - run: npm run check:release-log
+      # scripts/scan-findings (the scheduled checks' findings, read from
+      # GitHub): vet and its tests, which use no network.
+      - run: go vet ./... && go test ./...
+        working-directory: scripts/scan-findings
