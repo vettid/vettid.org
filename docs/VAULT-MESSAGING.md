@@ -15844,7 +15844,12 @@ bounded:
 contacts with half of them answering runs with every build). In 60
 simulated days with 1,000 contacts of a full vault (rekeys daily, a
 relay down for 14 of the days, a device away, an identity rotation, 200
-withdrawals), checked after every write: MEASURED_RESULT
+withdrawals), checked after every write: the
+accounts added up, each stayed within its bound and content within L;
+at the end nothing was owed to a contact that answers, with none, half
+or all of them answering. A contact that answers waited as long as the
+relay's outage lasted, and after it at most 4 hours 30 minutes with half
+of them silent and 10 hours 30 minutes with all answering.
 
 **The member is told** (feed items, the texts proposed):
 - **At 80%** of `state_limit`: `storage.warning` (`ref` = `vault`), "Your
