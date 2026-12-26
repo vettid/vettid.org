@@ -7,25 +7,34 @@
 //   - active workflows whose latest scheduled run failed.
 //
 // It only reads GitHub, through the gh CLI and the login of whoever runs
-// it, and it asks GitHub which repositories the account has: an
-// organization's that the login can see, or a user's public ones together
-// with those of its that the login can read. Archived ones are skipped. A
-// repository the login cannot read is not checked; the last line says how
-// many were.
+// it, and it asks GitHub which repositories the account has: for an
+// organization, those the login can see; for a user, the public ones and
+// the others the login can read. Archived ones are skipped. A repository
+// the login cannot read is not checked; the last line says how many were.
 //
 // Each finding is printed once. The state file, kept outside the
-// repository at the path given, remembers what was printed; a finding
+// repository at the path given, remembers what was printed. A finding
 // that has gone (its issue closed, its workflow's latest scheduled run no
-// longer failed) is printed once as cleared and forgotten. A workflow
-// whose latest scheduled run is still running, was cancelled or skipped
-// keeps its earlier state.
+// longer failed) is printed once as CLEARED and forgotten. A finding that
+// can no longer be seen is not called cleared:
+//   - one whose repository is no longer checked (archived, disabled, or out
+//     of the login's sight) is printed once as UNCHECKED and forgotten;
+//   - one whose workflow is not active, whose latest scheduled run is
+//     still running, was cancelled or skipped, or whose repository has
+//     issues turned off, keeps its earlier state.
+//
+// An issue with the scan's title that the scan did not open (anyone can
+// open one on a public repository) is reported, saying who opened it.
 //
 // A query that fails, or an answer that cannot be read, is an error: the
 // command exits 1, names what failed, prints no findings and leaves the
 // state file as it was, so a broken run never looks like "nothing found".
+// The state is written only after the output was written in full; if
+// writing either fails, it exits 1, and the findings show again next time.
 //
-// Output: one line per finding, "NEW ..." or "CLEARED ...", then a last
-// line "checked N repositories: ..." that every successful run prints.
+// Output: one line per finding, "NEW ...", "CLEARED ..." or
+// "UNCHECKED ...", then a last line "checked N repositories: ..." that
+// every successful run prints.
 //
 //	go run . -owner <account> -state <file outside the repository>
 package main
@@ -48,6 +57,9 @@ import (
 // ScanIssueTitle is the title of the issue a repository's scheduled
 // vulnerability scan opens.
 const ScanIssueTitle = "security: vulnerability scan findings"
+
+// ScanIssueAuthor is the login the scan's workflow opens its issue with.
+const ScanIssueAuthor = "github-actions[bot]"
 
 // stateVersion is the state file's format.
 const stateVersion = 1
@@ -116,8 +128,15 @@ type repo struct {
 	Owner struct {
 		Login string `json:"login"`
 	} `json:"owner"`
-	Archived bool `json:"archived"`
-	Disabled bool `json:"disabled"`
+	Archived  bool  `json:"archived"`
+	Disabled  bool  `json:"disabled"`
+	HasIssues *bool `json:"has_issues"`
+}
+
+// checked is a repository to check: its name, and whether it has issues.
+type checked struct {
+	Name   string
+	Issues bool
 }
 
 type issue struct {
@@ -125,6 +144,9 @@ type issue struct {
 	Title       string          `json:"title"`
 	HTMLURL     string          `json:"html_url"`
 	PullRequest json.RawMessage `json:"pull_request"`
+	User        struct {
+		Login string `json:"login"`
+	} `json:"user"`
 }
 
 type workflow struct {
@@ -144,10 +166,10 @@ type wfRun struct {
 // redConclusions are the conclusions of a failed run.
 var redConclusions = map[string]bool{"failure": true, "timed_out": true, "startup_failure": true}
 
-// listRepos returns the names of the account's repositories that are not
-// archived: an organization's, or a user's public ones and those of its
-// the login can read.
-func listRepos(gh runner, owner string) ([]string, error) {
+// listRepos returns the account's repositories that are neither archived
+// nor disabled: for an organization, those the login can see; for a user,
+// the public ones and the others the login can read.
+func listRepos(gh runner, owner string) ([]checked, error) {
 	out, err := gh("api", "users/"+owner)
 	if err != nil {
 		return nil, fmt.Errorf("looking up the account: %w", err)
@@ -175,7 +197,7 @@ func listRepos(gh runner, owner string) ([]string, error) {
 		return nil, fmt.Errorf("an account of type %q", acct.Type)
 	}
 	seen := map[string]bool{}
-	var names []string
+	var names []checked
 	for _, p := range paths {
 		out, err := gh("api", "--paginate", p)
 		if err != nil {
@@ -186,12 +208,15 @@ func listRepos(gh runner, owner string) ([]string, error) {
 				if !strings.EqualFold(r.Owner.Login, owner) {
 					continue // the login's other repositories
 				}
-				if !repoName.MatchString(r.Name) {
+				if !repoName.MatchString(r.Name) || r.Name == "." || r.Name == ".." {
 					return fmt.Errorf("an unexpected repository name %q", r.Name)
+				}
+				if r.HasIssues == nil {
+					return fmt.Errorf("no has_issues field for %q", r.Name)
 				}
 				if !r.Archived && !r.Disabled && !seen[r.Name] {
 					seen[r.Name] = true
-					names = append(names, r.Name)
+					names = append(names, checked{Name: r.Name, Issues: *r.HasIssues})
 				}
 			}
 			return nil
@@ -203,34 +228,84 @@ func listRepos(gh runner, owner string) ([]string, error) {
 	if len(names) == 0 {
 		return nil, errors.New("no repositories that are not archived")
 	}
-	sort.Strings(names)
+	sort.Slice(names, func(i, j int) bool { return names[i].Name < names[j].Name })
 	return names, nil
 }
 
-// scan asks GitHub for the account's findings. keep lists the keys whose
-// state is unknown this run (a scheduled run not finished), which keep
+// scope is what one run saw: the repositories it checked, and the keys,
+// and the key prefixes, whose state it could not learn and which keep
 // their earlier state.
-func scan(gh runner, org string) (found []finding, keep []string, repos int, err error) {
-	names, err := listRepos(gh, org)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	for _, name := range names {
-		full := org + "/" + name
-		f, k, err := scanRepo(gh, full)
-		if err != nil {
-			return nil, nil, 0, fmt.Errorf("%s: %w", full, err)
-		}
-		found = append(found, f...)
-		keep = append(keep, k...)
-	}
-	return found, keep, len(names), nil
+type scope struct {
+	repos    map[string]bool
+	keep     map[string]bool
+	keepPfx  []string
+	repoSeen int
 }
 
-func scanRepo(gh runner, full string) (found []finding, keep []string, err error) {
+func (sc scope) kept(key string) bool {
+	if sc.keep[key] {
+		return true
+	}
+	for _, p := range sc.keepPfx {
+		if strings.HasPrefix(key, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// keyRepo is the repository ("owner/name") a finding's key belongs to.
+func keyRepo(key string) string {
+	f := strings.Fields(key)
+	if len(f) < 2 {
+		return ""
+	}
+	r, _, _ := strings.Cut(f[1], "#")
+	return r
+}
+
+func issueKeyPrefix(full string) string { return "issue " + full + "#" }
+
+// scan asks GitHub for the account's findings, and says what it saw.
+func scan(gh runner, org string) (found []finding, sc scope, err error) {
+	sc = scope{repos: map[string]bool{}, keep: map[string]bool{}}
+	names, err := listRepos(gh, org)
+	if err != nil {
+		return nil, sc, err
+	}
+	for _, r := range names {
+		full := org + "/" + r.Name
+		sc.repos[full] = true
+		if !r.Issues {
+			sc.keepPfx = append(sc.keepPfx, issueKeyPrefix(full))
+		}
+		f, k, err := scanRepo(gh, full, r.Issues)
+		if err != nil {
+			return nil, sc, fmt.Errorf("%s: %w", full, err)
+		}
+		found = append(found, f...)
+		for _, key := range k {
+			sc.keep[key] = true
+		}
+	}
+	sc.repoSeen = len(names)
+	return found, sc, nil
+}
+
+func scanRepo(gh runner, full string, issues bool) (found []finding, keep []string, err error) {
+	if issues {
+		found, err = scanIssues(gh, full)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return scanWorkflows(gh, full, found)
+}
+
+func scanIssues(gh runner, full string) (found []finding, err error) {
 	out, err := gh("api", "--paginate", "repos/"+full+"/issues?state=open&per_page=100")
 	if err != nil {
-		return nil, nil, fmt.Errorf("listing open issues: %w", err)
+		return nil, fmt.Errorf("listing open issues: %w", err)
 	}
 	err = decodeAll(out, func(page []issue) error {
 		for _, i := range page {
@@ -238,19 +313,26 @@ func scanRepo(gh runner, full string) (found []finding, keep []string, err error
 				continue // the issues list includes pull requests
 			}
 			if i.Title == ScanIssueTitle {
+				by := ""
+				if i.User.Login != ScanIssueAuthor {
+					by = fmt.Sprintf(" (opened by %q, not by the scan)", i.User.Login)
+				}
 				found = append(found, finding{
-					Key:  fmt.Sprintf("issue %s#%d", full, i.Number),
-					Text: fmt.Sprintf("%s#%d is open, %q: %s", full, i.Number, i.Title, i.HTMLURL),
+					Key:  fmt.Sprintf("%s%d", issueKeyPrefix(full), i.Number),
+					Text: fmt.Sprintf("%s#%d is open, %q%s: %s", full, i.Number, i.Title, by, i.HTMLURL),
 				})
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading open issues: %w", err)
+		return nil, fmt.Errorf("reading open issues: %w", err)
 	}
+	return found, nil
+}
 
-	out, err = gh("api", "--paginate", "repos/"+full+"/actions/workflows?per_page=100")
+func scanWorkflows(gh runner, full string, found []finding) (_ []finding, keep []string, err error) {
+	out, err := gh("api", "--paginate", "repos/"+full+"/actions/workflows?per_page=100")
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing workflows: %w", err)
 	}
@@ -268,10 +350,11 @@ func scanRepo(gh runner, full string) (found []finding, keep []string, err error
 		return nil, nil, fmt.Errorf("reading workflows: %w", err)
 	}
 	for _, wf := range wfs {
+		key := fmt.Sprintf("red %s %s", full, wf.Path)
 		if wf.State != "active" {
+			keep = append(keep, key) // disabled: its last state stands
 			continue
 		}
-		key := fmt.Sprintf("red %s %s", full, wf.Path)
 		out, err := gh("api", fmt.Sprintf("repos/%s/actions/workflows/%d/runs?event=schedule&per_page=1", full, wf.ID))
 		if err != nil {
 			return nil, nil, fmt.Errorf("the latest scheduled run of %s: %w", wf.Path, err)
@@ -354,8 +437,8 @@ func writeState(path string, st state) error {
 }
 
 // update compares this run's findings with the state: what is new, what
-// has cleared, and the state to keep.
-func update(old state, found []finding, keep []string) (added, cleared []finding, next state) {
+// has cleared, what is no longer checked, and the state to keep.
+func update(old state, found []finding, sc scope) (added, cleared, unchecked []finding, next state) {
 	next = state{Version: stateVersion, Org: old.Org, Findings: map[string]string{}}
 	now := map[string]bool{}
 	for _, f := range found {
@@ -370,21 +453,22 @@ func update(old state, found []finding, keep []string) (added, cleared []finding
 			added = append(added, f)
 		}
 	}
-	for _, k := range keep {
-		if text, ok := old.Findings[k]; ok && !now[k] {
-			next.Findings[k] = text
-			now[k] = true
-		}
-	}
 	for k, text := range old.Findings {
-		if !now[k] {
+		switch {
+		case now[k]:
+		case !sc.repos[keyRepo(k)]:
+			unchecked = append(unchecked, finding{Key: k, Text: text})
+		case sc.kept(k):
+			next.Findings[k] = text
+		default:
 			cleared = append(cleared, finding{Key: k, Text: text})
 		}
 	}
 	byKey := func(s []finding) { sort.Slice(s, func(i, j int) bool { return s[i].Key < s[j].Key }) }
 	byKey(added)
 	byKey(cleared)
-	return added, cleared, next
+	byKey(unchecked)
+	return added, cleared, unchecked, next
 }
 
 func run(gh runner, args []string, stdout, stderr io.Writer) int {
@@ -404,24 +488,33 @@ func run(gh runner, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "scan-findings: reading the state:", err)
 		return 1
 	}
-	found, keep, repos, err := scan(gh, *org)
+	found, sc, err := scan(gh, *org)
 	if err != nil {
 		fmt.Fprintln(stderr, "scan-findings: not checked, nothing reported:", err)
 		return 1
 	}
-	added, cleared, next := update(old, found, keep)
-	if err := writeState(*statePath, next); err != nil {
-		fmt.Fprintln(stderr, "scan-findings: writing the state, nothing reported:", err)
-		return 1
-	}
+	added, cleared, unchecked, next := update(old, found, sc)
+	var out bytes.Buffer
 	for _, f := range added {
-		fmt.Fprintln(stdout, "NEW", f.Text)
+		fmt.Fprintln(&out, "NEW", f.Text)
 	}
 	for _, f := range cleared {
-		fmt.Fprintln(stdout, "CLEARED", f.Text)
+		fmt.Fprintln(&out, "CLEARED", f.Text)
 	}
-	fmt.Fprintf(stdout, "checked %d repositories: %d new, %d cleared, %d still open\n",
-		repos, len(added), len(cleared), len(next.Findings))
+	for _, f := range unchecked {
+		fmt.Fprintln(&out, "UNCHECKED", f.Text, "(its repository is no longer checked)")
+	}
+	fmt.Fprintf(&out, "checked %d repositories: %d new, %d cleared, %d unchecked, %d still open\n",
+		sc.repoSeen, len(added), len(cleared), len(unchecked), len(next.Findings))
+	// The output first: a finding is recorded as shown only once it was.
+	if _, err := stdout.Write(out.Bytes()); err != nil {
+		fmt.Fprintln(stderr, "scan-findings: writing the output, the state is unchanged:", err)
+		return 1
+	}
+	if err := writeState(*statePath, next); err != nil {
+		fmt.Fprintln(stderr, "scan-findings: writing the state, so these show again next time:", err)
+		return 1
+	}
 	return 0
 }
 

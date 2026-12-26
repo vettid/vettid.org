@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,14 +44,14 @@ func runsPath(r, id string) string {
 	return "repos/example-org/" + r + "/actions/workflows/" + id + "/runs?event=schedule&per_page=1"
 }
 
-const scanIssue = `{"number":7,"title":"security: vulnerability scan findings","html_url":"https://example.test/alpha/issues/7"}`
+const scanIssue = `{"number":7,"title":"security: vulnerability scan findings","html_url":"https://example.test/alpha/issues/7","user":{"login":"github-actions[bot]"}}`
 
 // world is a small organization: alpha has the scan's issue open and a
 // failed scheduled workflow, beta is clean, gamma is archived.
 func world() map[string]string {
 	return map[string]string{
 		// Two pages, as gh api --paginate writes them.
-		reposPath:              `[{"name":"alpha","owner":{"login":"example-org"}},{"name":"gamma","archived":true,"owner":{"login":"example-org"}}]` + "\n" + `[{"name":"beta","owner":{"login":"example-org"}}]`,
+		reposPath:              `[{"name":"alpha","owner":{"login":"example-org"},"has_issues":true},{"name":"gamma","archived":true,"owner":{"login":"example-org"},"has_issues":true}]` + "\n" + `[{"name":"beta","owner":{"login":"example-org"},"has_issues":true}]`,
 		acctPath:               `{"login":"example-org","type":"Organization"}`,
 		issuesPath("alpha"):    `[` + scanIssue + `,{"number":8,"title":"something else","html_url":"x"},{"number":9,"title":"security: vulnerability scan findings","html_url":"y","pull_request":{"url":"z"}}]`,
 		issuesPath("beta"):     `[]`,
@@ -64,8 +65,22 @@ func world() map[string]string {
 
 func runOnce(t *testing.T, f *fakeGH, state string) (code int, out, errOut string) {
 	t.Helper()
+	return runTo(t, f, state, nil)
+}
+
+// failWriter fails every write.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+func runTo(t *testing.T, f *fakeGH, state string, w *failWriter) (code int, out, errOut string) {
+	t.Helper()
 	var o, e bytes.Buffer
-	code = run(f.run, []string{"-owner", org, "-state", state}, &o, &e)
+	var stdout io.Writer = &o
+	if w != nil {
+		stdout = w
+	}
+	code = run(f.run, []string{"-owner", org, "-state", state}, stdout, &e)
 	return code, o.String(), e.String()
 }
 
@@ -83,7 +98,7 @@ func TestEachFindingOnce(t *testing.T) {
 	want := []string{
 		`NEW example-org/alpha#7 is open, "security: vulnerability scan findings": https://example.test/alpha/issues/7`,
 		`NEW example-org/alpha: the scheduled workflow "roots" (.github/workflows/roots.yml) failed (failure, 2026-12-20T06:17:00Z): https://example.test/alpha/runs/11`,
-		`checked 2 repositories: 2 new, 0 cleared, 2 still open`,
+		`checked 2 repositories: 2 new, 0 cleared, 0 unchecked, 2 still open`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("first run:\n%s\nwant:\n%s", out, strings.Join(want, "\n"))
@@ -99,7 +114,7 @@ func TestEachFindingOnce(t *testing.T) {
 	w[runsPath("alpha", "1")] = `{"workflow_runs":[{"status":"completed","conclusion":"failure","html_url":"https://example.test/alpha/runs/12","created_at":"2026-12-21T06:17:00Z"}]}`
 	f.answers = w
 	code, out, errOut = runOnce(t, f, state)
-	if code != 0 || out != "checked 2 repositories: 0 new, 0 cleared, 2 still open\n" {
+	if code != 0 || out != "checked 2 repositories: 0 new, 0 cleared, 0 unchecked, 2 still open\n" {
 		t.Fatalf("second run: exit %d, %q %s", code, out, errOut)
 	}
 }
@@ -121,11 +136,11 @@ func TestClearedOnceThenNewAgain(t *testing.T) {
 		t.Fatal(errOut)
 	}
 	got := lines(out)
-	if len(got) != 3 || !strings.HasPrefix(got[0], "CLEARED example-org/alpha#7 ") || !strings.HasPrefix(got[1], "CLEARED example-org/alpha: the scheduled workflow \"roots\"") || got[2] != "checked 2 repositories: 0 new, 2 cleared, 0 still open" {
+	if len(got) != 3 || !strings.HasPrefix(got[0], "CLEARED example-org/alpha#7 ") || !strings.HasPrefix(got[1], "CLEARED example-org/alpha: the scheduled workflow \"roots\"") || got[2] != "checked 2 repositories: 0 new, 2 cleared, 0 unchecked, 0 still open" {
 		t.Fatalf("cleared run:\n%s", out)
 	}
 	code, out, _ = runOnce(t, f, state)
-	if code != 0 || out != "checked 2 repositories: 0 new, 0 cleared, 0 still open\n" {
+	if code != 0 || out != "checked 2 repositories: 0 new, 0 cleared, 0 unchecked, 0 still open\n" {
 		t.Fatalf("after clearing: %q", out)
 	}
 
@@ -151,7 +166,7 @@ func TestUnfinishedRunKeepsItsState(t *testing.T) {
 		w[runsPath("alpha", "1")] = `{"workflow_runs":[` + r + `]}`
 		f.answers = w
 		code, out, errOut := runOnce(t, f, state)
-		if code != 0 || out != "checked 2 repositories: 0 new, 0 cleared, 2 still open\n" {
+		if code != 0 || out != "checked 2 repositories: 0 new, 0 cleared, 0 unchecked, 2 still open\n" {
 			t.Fatalf("%s: exit %d, %q %s", r, code, out, errOut)
 		}
 	}
@@ -161,8 +176,10 @@ func TestUnfinishedRunKeepsItsState(t *testing.T) {
 // standard output, and the state file as it was.
 func TestFailedQueryIsAnError(t *testing.T) {
 	cases := map[string]func(map[string]string){
-		"repositories fail":        func(w map[string]string) { delete(w, reposPath) },
-		"repositories cut short":   func(w map[string]string) { w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"}},` },
+		"repositories fail": func(w map[string]string) { delete(w, reposPath) },
+		"repositories cut short": func(w map[string]string) {
+			w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"},"has_issues":true},`
+		},
 		"no repositories":          func(w map[string]string) { w[reposPath] = `[]` },
 		"empty answer":             func(w map[string]string) { w[issuesPath("beta")] = `` },
 		"issues fail":              func(w map[string]string) { delete(w, issuesPath("beta")) },
@@ -175,9 +192,15 @@ func TestFailedQueryIsAnError(t *testing.T) {
 		"account fails":            func(w map[string]string) { delete(w, acctPath) },
 		"account of another name":  func(w map[string]string) { w[acctPath] = `{"login":"someone-else","type":"Organization"}` },
 		"account of no known type": func(w map[string]string) { w[acctPath] = `{"login":"example-org","type":"Bot"}` },
-		"an odd repository name":   func(w map[string]string) { w[reposPath] = `[{"name":"../x","owner":{"login":"example-org"}}]` },
+		"no has_issues field":      func(w map[string]string) { w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"}}]` },
+		"an odd name among good": func(w map[string]string) {
+			w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"},"has_issues":true},{"name":"..","owner":{"login":"example-org"},"has_issues":true}]`
+		},
+		"an odd repository name": func(w map[string]string) {
+			w[reposPath] = `[{"name":"../x","owner":{"login":"example-org"},"has_issues":true}]`
+		},
 		"a second page cut short": func(w map[string]string) {
-			w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"}}]` + "\n" + `[{"name":"be`
+			w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"},"has_issues":true}]` + "\n" + `[{"name":"be`
 		},
 	}
 	for name, change := range cases {
@@ -257,16 +280,114 @@ func TestUserAccount(t *testing.T) {
 	w := world()
 	w[acctPath] = `{"login":"example-org","type":"User"}`
 	delete(w, reposPath)
-	w["users/example-org/repos?per_page=100&type=owner"] = `[{"name":"beta","owner":{"login":"example-org"}}]`
-	w["user/repos?per_page=100&affiliation=owner,collaborator,organization_member"] = `[{"name":"alpha","owner":{"login":"example-org"}},{"name":"beta","owner":{"login":"example-org"}},{"name":"mine","owner":{"login":"the-login"}},{"name":"gamma","archived":true,"owner":{"login":"example-org"}}]`
+	w["users/example-org/repos?per_page=100&type=owner"] = `[{"name":"beta","owner":{"login":"example-org"},"has_issues":true}]`
+	w["user/repos?per_page=100&affiliation=owner,collaborator,organization_member"] = `[{"name":"alpha","owner":{"login":"example-org"},"has_issues":true},{"name":"beta","owner":{"login":"example-org"},"has_issues":true},{"name":"mine","owner":{"login":"the-login"},"has_issues":true},{"name":"gamma","archived":true,"owner":{"login":"example-org"},"has_issues":true}]`
 	f := &fakeGH{t: t, answers: w}
 	code, out, errOut := runOnce(t, f, filepath.Join(t.TempDir(), "state.json"))
-	if code != 0 || !strings.HasSuffix(out, "checked 2 repositories: 2 new, 0 cleared, 2 still open\n") {
+	if code != 0 || !strings.HasSuffix(out, "checked 2 repositories: 2 new, 0 cleared, 0 unchecked, 2 still open\n") {
 		t.Fatalf("exit %d, %q %s", code, out, errOut)
 	}
 	for _, c := range f.calls {
 		if strings.Contains(c, "/mine/") || strings.Contains(c, "/gamma/") {
 			t.Errorf("asked about a repository not to check: %s", c)
 		}
+	}
+}
+
+// What goes out of sight is not called cleared: a repository no longer
+// listed is UNCHECKED once; a disabled workflow, an unfinished run or a
+// repository with issues turned off keeps its state.
+func TestOutOfSightIsNotCleared(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state.json")
+	f := &fakeGH{t: t, answers: world()}
+	if code, _, errOut := runOnce(t, f, state); code != 0 {
+		t.Fatal(errOut)
+	}
+
+	// Issues turned off in alpha, its workflow disabled.
+	w := world()
+	w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"},"has_issues":false},{"name":"beta","owner":{"login":"example-org"},"has_issues":true}]`
+	delete(w, issuesPath("alpha"))
+	w[wfsPath("alpha")] = `{"workflows":[{"id":1,"name":"roots","path":".github/workflows/roots.yml","state":"disabled_inactivity"}]}`
+	f.answers = w
+	f.calls = nil
+	code, out, errOut := runOnce(t, f, state)
+	if code != 0 || out != "checked 2 repositories: 0 new, 0 cleared, 0 unchecked, 2 still open\n" {
+		t.Fatalf("out of sight: exit %d, %q %s", code, out, errOut)
+	}
+	for _, c := range f.calls {
+		if c == issuesPath("alpha") {
+			t.Errorf("asked for the issues of a repository without issues")
+		}
+	}
+
+	// alpha archived (or disabled, or out of sight): UNCHECKED once.
+	for i, repos := range []string{
+		`[{"name":"alpha","archived":true,"owner":{"login":"example-org"},"has_issues":true},{"name":"beta","owner":{"login":"example-org"},"has_issues":true}]`,
+		`[{"name":"beta","owner":{"login":"example-org"},"has_issues":true}]`,
+	} {
+		w = world()
+		w[reposPath] = repos
+		f.answers = w
+		code, out, errOut = runOnce(t, f, state)
+		got := lines(out)
+		if i == 0 {
+			if code != 0 || len(got) != 3 || !strings.HasPrefix(got[0], "UNCHECKED example-org/alpha#7 ") ||
+				!strings.HasPrefix(got[1], "UNCHECKED example-org/alpha: the scheduled workflow") ||
+				!strings.HasSuffix(got[1], "(its repository is no longer checked)") ||
+				got[2] != "checked 1 repositories: 0 new, 0 cleared, 2 unchecked, 0 still open" {
+				t.Fatalf("archived: exit %d, %q %s", code, out, errOut)
+			}
+		} else if code != 0 || out != "checked 1 repositories: 0 new, 0 cleared, 0 unchecked, 0 still open\n" {
+			t.Fatalf("gone: exit %d, %q %s", code, out, errOut)
+		}
+	}
+}
+
+func TestDisabledRepositoryAndRedConclusions(t *testing.T) {
+	for _, c := range []string{"timed_out", "startup_failure"} {
+		w := world()
+		w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"},"has_issues":true},{"name":"beta","owner":{"login":"example-org"},"has_issues":true},{"name":"delta","disabled":true,"owner":{"login":"example-org"},"has_issues":true}]`
+		w[runsPath("beta", "4")] = `{"workflow_runs":[{"status":"completed","conclusion":"` + c + `","html_url":"u","created_at":"t"}]}`
+		f := &fakeGH{t: t, answers: w}
+		code, out, errOut := runOnce(t, f, filepath.Join(t.TempDir(), "state.json"))
+		if code != 0 || !strings.Contains(out, `NEW example-org/beta: the scheduled workflow "scan" (.github/workflows/scan.yml) failed (`+c+`, t): u`) ||
+			!strings.HasSuffix(out, "checked 2 repositories: 3 new, 0 cleared, 0 unchecked, 3 still open\n") {
+			t.Fatalf("%s: exit %d, %q %s", c, code, out, errOut)
+		}
+		for _, call := range f.calls {
+			if strings.Contains(call, "/delta/") {
+				t.Errorf("asked about a disabled repository: %s", call)
+			}
+		}
+	}
+}
+
+// Anyone can open an issue with the scan's title: it is reported, with
+// who opened it.
+func TestIssueNotOpenedByTheScan(t *testing.T) {
+	w := world()
+	w[issuesPath("beta")] = `[{"number":3,"title":"security: vulnerability scan findings","html_url":"https://example.test/beta/issues/3","user":{"login":"someone"}}]`
+	f := &fakeGH{t: t, answers: w}
+	code, out, errOut := runOnce(t, f, filepath.Join(t.TempDir(), "state.json"))
+	want := `NEW example-org/beta#3 is open, "security: vulnerability scan findings" (opened by "someone", not by the scan): https://example.test/beta/issues/3`
+	if code != 0 || !strings.Contains(out, want+"\n") || strings.Contains(out, "alpha#7 is open, \"security: vulnerability scan findings\" (opened") {
+		t.Fatalf("exit %d, %q %s", code, out, errOut)
+	}
+}
+
+// Output that cannot be written is not recorded as shown.
+func TestOutputFailureLeavesTheState(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state.json")
+	f := &fakeGH{t: t, answers: world()}
+	code, _, errOut := runTo(t, f, state, &failWriter{})
+	if code != 1 || !strings.Contains(errOut, "writing the output, the state is unchanged") {
+		t.Fatalf("exit %d, %q", code, errOut)
+	}
+	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the state was written: %v", err)
+	}
+	if code, out, _ := runOnce(t, f, state); code != 0 || !strings.Contains(out, "2 new") {
+		t.Fatalf("the next run: %d %q", code, out)
 	}
 }
