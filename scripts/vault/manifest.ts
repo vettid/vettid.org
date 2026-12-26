@@ -50,7 +50,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { AppConfig, channelVault, resourceName } from '../../lib/config';
-import { checkChannel, servedManifest, signProblems } from '../../lib/vault/manifest-check';
+import { checkChannel, recordNotSupported, servedManifest, signProblems } from '../../lib/vault/manifest-check';
 import {
   CHANNELS,
   Channel,
@@ -184,7 +184,7 @@ function sign(c: Ctx, flags: Record<string, string | true>): void {
   const serial = Math.max(prev?.serial ?? 0, file.signed_serial) + 1;
   const issuedAt = typeof flags['issued-at'] === 'string' ? flags['issued-at'] : nowSeconds();
   const ours = renderManifest(serial, issuedAt, entries);
-  const problems = signProblems(file, serial, issuedAt, prev);
+  const problems = [...recordNotSupported(file), ...signProblems(file, serial, issuedAt, prev)];
   if (problems.length) throw new Error(`refusing to sign:\n  ${problems.join('\n  ')}`);
 
   // vaultctl renders and checks too; both renders must agree byte for byte.
@@ -252,7 +252,10 @@ function publish(c: Ctx, flags: Record<string, string | true>): void {
     throw new Error(`${doc.path} is not a render of vault/releases/${c.channel}.json as it is now (sign again after editing it)`);
   }
   const served = currentServed(c);
-  const problems = checkChannel({ channel: c.channel, file, served: doc.bytes, pinnedKeys: c.pinned, history: served ? [{ commit: 'served', served }] : [] });
+  const problems = [
+    ...recordNotSupported(file),
+    ...checkChannel({ channel: c.channel, file, served: doc.bytes, pinnedKeys: c.pinned, history: served ? [{ commit: 'served', served }] : [] }),
+  ];
   if (problems.length) throw new Error(`refusing to publish:\n  ${problems.join('\n  ')}`);
 
   upload(c, doc); // the bucket copy first (M1)

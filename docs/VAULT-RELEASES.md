@@ -1,8 +1,8 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.42
-date: 2026-12-22
+version: 0.1.44
+date: 2026-12-25
 owner: Al Liebl (Mesmer)
 changelog:
   - 0.1.0: V5 plan. Release pipeline, keys, infrastructure, release
@@ -433,6 +433,30 @@ changelog:
     until used or no longer usable, and the STUN URLs they learned;
     TURN and STUN are separate cases. (0.1.41 also added `calls_stun` to
     §8.4 Control 1's promotion list.)
+  - 0.1.43: 2026-12-25 (card GC #34225). §8.7: a new metric,
+    `VaultStateUnsaved`, the count of vaults' `alarm.state_unsaved`
+    reports, each the first refused write of a vault's state since its
+    last stored one (VAULT-MESSAGING 0.101.2 §7.5, VAULT-HOST-PROTOCOL
+    0.1.17), and its alarm `vault-state-unsaved` (lib/stacks
+    vault-host-stack.ts), on one report.
+  - 0.1.44: erratum, 2026-12-25 (W12 part 1, vettid.org#834). §7.1, what
+    `check:manifest` checks: only the document served now must verify
+    under every root file on `master` and a pinned key, an older one under
+    every root file of its own commit and a pinned or retired key; a commit
+    that changes the served file to a document with a `tlog` leaves the root
+    files alone; a commit that
+    can never pass is acknowledged in
+    `vault/releases/<channel>.acknowledged.json`, and the last good version
+    then comes back byte for byte, what the commit used being burned;
+    production's
+    rules hold from its first commit on; no merge commit on `master`, from
+    the cutover on in staging and from the list's first commit on in
+    production; `signed_serial` equals the last row's serial; the commit
+    that adds a row changes no rendered member of `releases`, and spends
+    and publishes no other row; a completed row's `dsse_sig` is verified; a
+    candidate that a row names does not change; the full validation is
+    judged for the last commit only, which needs `check:manifest` required
+    on `master`.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -1543,7 +1567,7 @@ earlier step:
    `host`, `log`, `notes`, `signed_serial` or `signed`). For example
    `{"7": {"status": "active", "published_at": "2027-02-01T00:00:00Z"},
    "6": {"status": "deprecated"}}`. **The intent PR does not change
-   `releases` itself**, so until publication the served document stays
+   the rendered members of `releases`** (below), so until publication the served document stays
    an exact render of the release list on `master` (§7 "As built"), and
    nothing the site generates from it shows N `active`. `check:manifest`
    takes the release list at **the commit that adds the row** (the
@@ -1584,8 +1608,10 @@ earlier step:
    approval; its serial is spent. If the row's patch makes a candidate
    N `active` (a hotfix H during N's canary, say), that PR also deletes
    N's entry and records it in `failed_releases`, as for a failed canary
-   (§10.1), before H's entry is added: H's key may not admit N, and a
-   channel has at most one `candidate` at a time (below). The owner approves and merges the
+   (§10.1), before H's entry is added, or in the commit that adds it: H's
+   key may not admit N, and a
+   channel has at most one `candidate` at a time (below). H's intent comes
+   in a later commit (erratum 0.1.44). The owner approves and merges the
    intent PR (**The record's approval**, below).
 3. **Check `master`, before every signing.** Fetch `origin/master` and
    confirm it holds the row with `state` `pending`, this `serial`, this
@@ -1680,9 +1706,15 @@ staging: its staging instance):
   (VAULT-MESSAGING §11.10.8): through the instance's TUF repository,
   with a second person checking the PR that adds one;
 - they are added and removed only by PR, with the owner's approval;
-- `check:manifest` verifies every committed served document's `tlog`
+- `check:manifest` verifies the `tlog` of the document served now
   against **every** root file of its channel, so a root file cannot land
-  before publication has moved to a log it covers;
+  before publication has moved to a log it covers. An older committed
+  document, which no app needs to accept any more, verifies under every
+  root file **of the commit that added it**, which is what that commit's
+  own run required, so a root or a key that is replaced or dropped later
+  never fails the history. A commit that changes the served file to a
+  document with a `tlog` does not change the channel's root files (erratum
+  0.1.44);
 - **adoption order** for a new log key or shard: (1) the root file is
   added by PR first, because each app's CI requires the root it bundles
   to be a file on `master` (below); it passes `check:manifest` because
@@ -1792,14 +1824,124 @@ never has both.)
   - rows are only added or moved forward across the file's git history:
     never removed, and a filled member never changed, and only the
     moves above;
-  - serials strictly increase, with gaps allowed, and the last is at
-    most `signed_serial`;
+  - serials strictly increase, with gaps allowed, and the last equals
+    `signed_serial`: the pull request that raises it adds the row, and an
+    abandoned row stays (erratum 0.1.44);
   - a row's `sig` hashes to its `sig_sha256`, and is added in the same
     commit as the serial's served file;
   - from the cutover on, every committed version of the served file has
     a `tlog` whose entry is its serial's `logged` row, and the same
     `sig` as that row;
-  - the served `tlog` verifies under every root file of the channel;
+  - the `tlog` of the document served now verifies under every root file
+    of the channel and a key of `manifestKeys`; an older committed one
+    verifies under every root file of the commit that added it, and
+    a key of `manifestKeys` or of `RETIRED_MANIFEST_KEYS` (`lib/config.ts`:
+    the public keys that left `manifestKeys`, append-only, read by
+    `check:manifest` alone). A commit that changes the served file to a
+    document with a `tlog` leaves the channel's root files as its first
+    parent has them. What remains: whoever holds the manifest key and can
+    push to an unguarded `master` can first replace a root file, then publish a document logged only in a log of their own, and
+    then put the root back; the history passes afterwards. No app with a
+    real root accepts that document, the monitor looks for its entry, and
+    the ruleset (**The record's approval**, below) closes it (erratum
+    0.1.44);
+  - when the offline check cannot run, or does not answer for exactly the
+    documents and root files it was given, that is one problem of the
+    channel, never of a commit, and cannot be acknowledged; a root file
+    that cannot be used is a result, for the documents under it (erratum
+    0.1.44);
+  - production's rules hold from its first commit on, before any row
+    (erratum 0.1.44): its first row is serial 1, or, where acknowledged
+    commits burned serials (**a way back**, below), the next one above
+    them, its cutover serial staying 1; without a row there is no served
+    document, no `signed_serial` above 0 and no entry that is not a
+    `candidate`; and a deleted `candidate` always has its record in
+    `failed_releases`. In staging that record is required from the first
+    row on;
+  - the first-parent history of `master` has **no merge commit**, in
+    staging from the cutover on, in production from the first commit of
+    its release list on (pull requests are squashed; "merge commit" in
+    this section is the one commit a pull request adds), since a merge can
+    hide what its other parent held. `HEAD` itself may be one: a pull
+    request's CI run judges GitHub's merge of it into `master`. So a merge
+    pushed as `master`'s newest commit passes until the next one; the
+    ruleset closes that. At any time, a merge commit loses nothing of the
+    record, and lowers no `signed_serial`, of any of its parents (erratum
+    0.1.44);
+  - (erratum 0.1.44) the commit that adds a row changes no rendered member
+    of `releases`, and spends and publishes no other row: the list before
+    it, with the row's patch applied, already renders to the row's
+    `manifest_sha256`. Members that are not rendered may change in it
+    (§10.3 step 2 drops `host` there);
+  - (erratum 0.1.44) when a row is completed, its `dsse_sig` verifies over
+    the envelope of the rendered manifest under the key of its `key_id`,
+    since a filled member can never be corrected;
+  - (erratum 0.1.44) a `candidate` that any row's `release_patch` names
+    keeps its number, PCRs and `seal_key`: it is published, deleted with
+    its record in `failed_releases`, or left as it is for another serial;
+  - (erratum 0.1.44) the document served now is the newest published row's;
+  - (erratum 0.1.44) **what is judged for good, and what only now.** A past
+    commit is judged by the form of its record, the step from its first
+    parent, and the hash of its unpublished row's render. That the patched
+    list passes the release-list validation and the size limit, that it may
+    be signed after the served manifest (as `vault:manifest sign` checks),
+    and that the unpublished row's `key_id` is in `manifestKeys`, is judged
+    for the last commit only, so a rule made stricter later does not fail
+    the history. This relies on every commit of `master` having been the
+    last one in a CI run that passed, which needs `check:manifest` as a
+    required check, branches up to date before merging, and squash merges
+    (**The record's approval**, below). Until that ruleset is on, the
+    maintainer sees to it;
+  - **a way back** (erratum 0.1.44): these rules judge every commit of
+    `master` for good, so one that broke a rule would block every later
+    merge. `vault/releases/<channel>.acknowledged.json`, an array of
+    `{"commit": "<40 hex>", "reason": "<text>"}`, names such commits, each
+    added by PR with the owner's approval:
+    - after an acknowledged commit, or several in a row, the next commit
+      that changes the list or the served file must bring **both back byte
+      for byte** as the last good version had them, and change nothing else
+      in them. A folder or a submodule in the place of either file is a
+      version that cannot be read, and is undone the same way. From there
+      the history goes on by the normal rules. Commits that leave both as
+      the acknowledged commit left them need no entry, but the state
+      checked in now is always judged, so an entry alone is refused: the
+      entry and the return go into one pull request;
+    - what an acknowledged commit used is **burned**: with the serials (its
+      rows' and `signed_serial`) and the release numbers (its entries' and
+      `failed_releases`') that are in its list or its served document, and
+      not in the last good version, a new serial and a new entry's number
+      are above the highest of them. If the list cannot be read as JSON,
+      they are looked for in the served document only;
+    - a release number stands for one image there too: a `candidate` whose
+      number an acknowledged commit has with another PCR0 (in the same
+      places) is in no new row's `release_patch`. It is deleted with its
+      record in `failed_releases`, and its replacement has a higher number;
+    - an absurd number (a release 9999, a serial near 2^53) leaves no
+      higher one. `master` is then reset as for a merge commit (below),
+      with the owner's approval;
+    - so a manifest that was signed or published in such a commit has no
+      row, unless the last good version already had it: then the row comes
+      back with the list, and is completed as usual. Without a row, its
+      serial is spent, the entry's `reason` names it with its log entry,
+      and the monitor reads this file for that. Until the next publication
+      the site serves the older document, which an app that has seen the
+      newer one ignores;
+    - a **merge commit cannot be acknowledged**: what its other parent held
+      is not judged here. If one lands on `master` that these rules refuse,
+      `master` is reset to the commit before it, with the owner's approval,
+      before anything else is merged. With the ruleset on, none can land;
+    - an entry for a commit without a problem is itself a problem;
+    - if time has passed a window since the last good version, the exact
+      return is red for that alone: it still carries `rescue: true` after
+      the rescue's window (§10.3 step 3), or a candidate without a key
+      whose `admitted_pcr0s` names a removed release after that release's
+      window. With the ruleset on, a red return cannot be merged. The
+      owner then either lifts the ruleset for that one merge, and puts it
+      back at once, or has `master` reset as for a merge commit. After a
+      red return, the next commit takes out what has ended, and passes;
+  - (erratum 0.1.44) a rule that judges the history is only made stricter
+    **from a stated serial on**. Undoing a commit that is found bad late
+    would give up every publication after it;
   - no file under `vault/release-log/` and no key in `lib/config.ts`
     `manifestKeys` is, or contains, the synthetic test TrustedRoot, test
     log key or test manifest key of `testdata/release-log/` (each key
@@ -2800,6 +2942,12 @@ release_starting`. The `vault-scaler` Lambda (host stack):
     another connection, since the record before). The four `Relay…`
     metrics come from the enclave (VAULT-MESSAGING §12.2.1 "Counts") and
     are missing from a record written without an enclave.
+    (0.1.43) `VaultStateUnsaved` (the vaults' `alarm.state_unsaved`
+    reports since the record before: each a vault's first refused write
+    of its state since its last stored one, VAULT-MESSAGING §7.5,
+    VAULT-HOST-PROTOCOL 0.1.17); its alarm `vault-state-unsaved` fires on
+    a sum of 1 or more in a minute, and names the host log line to look
+    at.
   - **Plain fields of the record** (searchable in the log, not
     metrics): `relay_conns`, `relay_dialed`, `relay_streams` (the stream
     limit the relay announced), `relay_waiting`,

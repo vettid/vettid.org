@@ -1,8 +1,8 @@
 ---
 title: VAULT-HOST-PROTOCOL
 status: approved by the owner 2026-10-12 (H1–H9 as recommended)
-version: 0.1.16
-date: 2026-10-25
+version: 0.1.17
+date: 2026-12-25
 owner: Al Liebl (Mesmer)
 component: vault enclave (supervisor), parent (host process)
 related:
@@ -12,6 +12,12 @@ related:
   - VAULT-RELAY-SCALING.md (0.1.2) §6, §10
   - vettid-vault `internal/hostproto`, `enclave/supervisor`, `enclave/egress`, `parent`, docs/V3-NOTES.md "Enclave ↔ parent", docs/SMOKE.md
 changelog:
+  - 0.1.17: with VAULT-MESSAGING 0.101.2 (card GC #34225). A new
+    lifecycle event, `alarm.state_unsaved`: the vault reports at once that
+    a write of its state was refused (§7.5 there). The parent accepts it,
+    logs it with the `vault_id` and counts it in a new metric,
+    `VaultStateUnsaved` (VAULT-RELEASES §8.7); it writes nothing to the
+    vault table and emails nobody. Sections: §7.2.
   - 0.1.16: with VAULT-MESSAGING 0.61.0; as built in vettid-vault #149
     (main 1347c87); owner decision of 2026-10-25: bind to the lease; for the
     owner's approval. §5.7: every live `AppKeyNext` (both modes) is
@@ -943,7 +949,7 @@ a slot that was never written.
 
 | Field | Form |
 |---|---|
-| `event` | `enrolled`, `unlocked`, `locked`, `moved`, `deleted`, `app_key`, `app_key_next` (0.1.10), `app_key_assert`, `app_key_next_clear` (the last two from 0.1.15; these four `app_key` events carry a key), `credential_backup`, `account_name`, `alarm.credential_clone` |
+| `event` | `enrolled`, `unlocked`, `locked`, `moved`, `deleted`, `app_key`, `app_key_next` (0.1.10), `app_key_assert`, `app_key_next_clear` (the last two from 0.1.15; these four `app_key` events carry a key), `credential_backup`, `account_name`, `alarm.credential_clone`, `alarm.state_unsaved` (0.1.17) |
 | `vault_id` | 1 to 128 characters of `a-z`, `0-9`, `-`, `_`, `.` |
 | `release`, `vault_version` | 96 lowercase hex characters |
 | `state_version` | decimal |
@@ -959,6 +965,14 @@ The parent keeps its set of running vaults from these (`unlocked` adds
 a vault; `locked` and `deleted` remove it), renews the leases of that
 set, and writes each event to the vault table in the order received
 (VAULT-MESSAGING §11.5). (0.1.15: `app_key_assert` is the exception, below.)
+
+**`alarm.state_unsaved` (0.1.17).** The vault sends it at once, not
+after a write, at the first refused write of its state since its last
+stored one (VAULT-MESSAGING §7.5); it carries no app key. The parent writes nothing to the vault
+table for it and emails nobody: it logs `vault state write refused`
+with the `vault_id`, and counts it in `VaultStateUnsaved`
+(VAULT-RELEASES §8.7). Like every lifecycle frame it never names a
+member.
 
 **Events added in 0.1.15.** `app_key_next_clear` carries `app_key`, `app_key_seq` and the attempted step-1 `header_seq`; the parent writes it as the exact clear below and nothing else. `app_key_assert` carries `app_key` and `app_key_seq`; the parent writes it as an `app_key` event and changes nothing else on the row. Either with no `app_key`, or with `next_cleared` set, is refused as a malformed frame; any other new event name is refused as before.
 

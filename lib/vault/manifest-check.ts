@@ -21,7 +21,11 @@
  *    removed release that can still be rescued is admitted by the newest
  *    active release's key; a published release that is removed carries
  *    its `ends_at` (the rescue window counts from it); a rescue in
- *    progress is within its window.
+ *    progress is within its window;
+ *  - a channel has at most one candidate (§7.1).
+ *
+ * The record of signed manifests, and how it may change, is
+ * lib/vault/release-record.ts.
  */
 import { ManifestError, parseManifest, verifyServed } from '../../lambda/shared/manifest';
 import {
@@ -30,6 +34,7 @@ import {
   consistencyProblems,
   manifestEntries,
   admittedExtraProblems,
+  candidateProblems,
   renderManifest,
   rescueOverdueProblems,
   rescueTargetProblems,
@@ -52,8 +57,9 @@ export interface ChannelCheck {
   now?: Date;
   pinnedKeys: readonly string[];
   /**
-   * Earlier versions of the served file, oldest first (from the history of
-   * its path), without the newest one when the working tree still has it.
+   * Earlier versions of the served file, oldest first, without the
+   * acknowledged commits (servedHistory, release-record.ts). A version with
+   * the bytes of the one before it is no new version.
    */
   history: readonly HistoryVersion[];
 }
@@ -95,8 +101,20 @@ export function signProblems(file: ReleaseFile, serial: number, issuedAt: string
     ...consistencyProblems(entries, issuedAt),
     ...rescueTargetProblems(file, issuedAt),
     ...admittedExtraProblems(file, now),
+    ...candidateProblems(file),
     ...(prev ? successorProblems(prev, { serial, releases: entries }) : []),
   ];
+}
+
+/**
+ * From a channel's cutover on, a serial is signed and published through its
+ * row (VAULT-RELEASES §7.1 "Signing"). `vault:manifest` cannot do that yet
+ * (W12), so its `sign` and `publish` refuse a list that holds a row, and
+ * production's always: its cutover serial is 1 (§7.1 "Cutover").
+ */
+export function recordNotSupported(file: ReleaseFile): string[] {
+  const cutover = file.signed?.[0]?.serial ?? (file.channel === 'prod' ? 1 : null);
+  return cutover === null ? [] : [`every ${file.channel} manifest from serial ${cutover} on is signed and published through its row in the record; this command cannot do that yet (VAULT-RELEASES §7.1, W12)`];
 }
 
 export function checkChannel(c: ChannelCheck): string[] {
@@ -106,7 +124,10 @@ export function checkChannel(c: ChannelCheck): string[] {
 
   // History: every published version is a valid successor of the previous one.
   const versions: { commit: string; m: Parsed | null }[] = [];
+  let last: Buffer | null = null;
   for (const h of c.history) {
+    if (h.served ? last?.equals(h.served) : versions[versions.length - 1]?.m === null) continue;
+    last = h.served ?? last;
     if (!h.served) {
       versions.push({ commit: h.commit, m: null });
       continue;
@@ -154,10 +175,11 @@ export function checkChannel(c: ChannelCheck): string[] {
       }
     }
   }
-  for (const s of [...rescueOverdueProblems(c.file, c.now), ...admittedExtraProblems(c.file, c.now)]) p(s);
+  for (const s of [...rescueOverdueProblems(c.file, c.now), ...admittedExtraProblems(c.file, c.now), ...candidateProblems(c.file)]) p(s);
 
   // The sequence of published versions, ending with the current one.
-  const seq = [...versions, { commit: 'working tree', m: c.served ? (current ?? safeParse(c.served)) : null }];
+  const unchanged = !!c.served && !!last?.equals(c.served);
+  const seq = unchanged ? versions : [...versions, { commit: 'working tree', m: c.served ? (current ?? safeParse(c.served)) : null }];
   let prev: { commit: string; m: Parsed } | null = null;
   for (const v of seq) {
     if (!v.m) {
@@ -170,6 +192,19 @@ export function checkChannel(c: ChannelCheck): string[] {
     prev = { commit: v.commit, m: v.m };
   }
   return out;
+}
+
+/** How the served document `next` may not follow `prev`, the version before it; a document that does not parse follows nothing. */
+export function successionProblems(prev: Buffer | null, next: Buffer): string[] {
+  if (prev?.equals(next)) return [];
+  let m: Parsed;
+  try {
+    m = servedManifest(next);
+  } catch (e) {
+    return [(e as Error).message];
+  }
+  const before = prev && safeParse(prev);
+  return before ? successorProblems(before, m) : [];
 }
 
 function safeParse(served: Buffer): Parsed | null {
