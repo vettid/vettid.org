@@ -29,10 +29,12 @@ export const RELEASE_MONITOR_MAIL_PARAM = '/vettid-org/release-monitor/mail';
 const MINUTE: Record<(typeof RELEASE_MONITOR_NAMES)[number], number> = { staging: 23, repository: 53 };
 
 /**
- * Hours without a sign of life until the alarm. Between two healthy runs
- * there are at most 60 + 56 minutes (a short run, then one at its limit,
+ * Whole clock hours without a sign of life until the alarm, which so comes 3
+ * to 4 hours after the last one. Between two healthy runs there are at most
+ * 60 + 56 minutes (a short run, then one at its limit,
  * scripts/release-log-monitor aws.go), and 176 with one failed run between
- * them: so one bad run raises none. Two in a row can, and three do.
+ * them, which is less than three whole hours: so one bad run raises none.
+ * Two in a row can, and three do.
  */
 export const RELEASE_MONITOR_SILENT_HOURS = 3;
 
@@ -63,6 +65,9 @@ export class VettidOrgReleaseMonitorStack extends cdk.Stack {
     const { config, monitor } = props;
     const name = resourceName(config, 'release-monitor');
 
+    // Kept for life, but not when the deploy that creates them fails: their names would block the next one.
+    const retainOnceCreated = cdk.RemovalPolicy.RETAIN_ON_UPDATE_OR_DELETE;
+
     // ---- State ----------------------------------------------------------------
     const states = new s3.Bucket(this, 'States', {
       bucketName: `${name}-${this.account}`,
@@ -71,7 +76,7 @@ export class VettidOrgReleaseMonitorStack extends cdk.Stack {
       enforceSSL: true,
       objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       versioned: true,
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      removalPolicy: retainOnceCreated,
       lifecycleRules: [{ noncurrentVersionExpiration: OLD_STATES, abortIncompleteMultipartUploadAfter: cdk.Duration.days(1) }],
     });
     states.addToResourcePolicy(new iam.PolicyStatement({
@@ -129,7 +134,7 @@ export class VettidOrgReleaseMonitorStack extends cdk.Stack {
     const logGroup = new logs.LogGroup(this, 'Runs', {
       logGroupName: `/vettid-org/${config.stage}/release-monitor`,
       retention: logs.RetentionDays.THREE_MONTHS,
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      removalPolicy: retainOnceCreated,
     });
     const container = taskDef.addContainer(CONTAINER, {
       image: ecs.ContainerImage.fromRegistry(monitor.image),
@@ -200,13 +205,15 @@ export class VettidOrgReleaseMonitorStack extends cdk.Stack {
 
       const alarm = new cloudwatch.Alarm(this, `${cid}Silent`, {
         alarmName: resourceName(config, `job-silent-release-monitor-${n}`),
-        alarmDescription: `The release log monitor has given no sign of life for "${n}" for ${RELEASE_MONITOR_SILENT_HOURS} hours: it is not started, fails, or could not check, save or send. Meanwhile nobody may be told of a use of a manifest key. It is in ALARM until the first good run and while the schedule is off, by design (RUNBOOK "Release log monitor"). OK when a run is good.`,
+        alarmDescription: `The release log monitor has given no sign of life for "${n}" for ${RELEASE_MONITOR_SILENT_HOURS} whole clock hours (so 3 to 4 hours): it is not started, fails, or could not check, save or send. Meanwhile nobody may be told of a use of a manifest key. It is in ALARM until the first good run and while the schedule is off, by design (RUNBOOK "Release log monitor"). OK when a run is good.`,
         metric: new cloudwatch.Metric({ namespace: METRIC_NAMESPACE, metricName: 'Heartbeat', dimensionsMap: { Name: n }, statistic: 'SampleCount', period: cdk.Duration.hours(1) }),
         threshold: 1,
         comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
         evaluationPeriods: RELEASE_MONITOR_SILENT_HOURS,
         datapointsToAlarm: RELEASE_MONITOR_SILENT_HOURS,
         treatMissingData: cloudwatch.TreatMissingData.BREACHING,
+        // Exactly these hours. A sliding window looks further back than its periods where data is missing, and so alarms later.
+        evaluationWindow: cloudwatch.EvaluationWindow.wallClockWindow(),
       });
       alarm.addAlarmAction(action);
       alarm.addOkAction(action);

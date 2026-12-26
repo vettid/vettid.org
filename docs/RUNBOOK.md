@@ -104,7 +104,7 @@ run finishes. `job-silent-…` reads its absence, so **a new one is in ALARM
 from its first deploy until the task's first finished run**: minutes, but up
 to a day for the two daily tasks. The `…-waiting` and `vault-notices-refused`
 alarms read a count that every run writes, and keep their state between runs. The release log
-monitor's `job-silent-release-monitor-<name>` read its heartbeats instead (3 hours) and stay in ALARM
+monitor's `job-silent-release-monitor-<name>` read its heartbeats instead (3 whole clock hours) and stay in ALARM
 while its schedule is off ("Release log monitor"). The pause watcher has its own alarm
 (`vault-service-watch-silent`), and the mailing list's sweep alarms on
 errors ("Mailing list").
@@ -2859,7 +2859,7 @@ every staging run takes its full time, as it can while the first backlog is read
 *First start* (all by the owner; nothing here runs by itself until step 8):
 
 1. **Healthchecks.io:** a check for `staging` and one for `repository`, each
-   with a period of 1 hour and a grace time of 2 hours, telling you by mail. A
+   with a period of 1 hour and a grace time of 2 hours 30 minutes, telling you by mail. A
    check that was never pinged does not alarm: step 6 pings both.
 2. **The secret and the mailbox,** so that neither gets into the shell's history:
 
@@ -2871,10 +2871,16 @@ every staging run takes its full time, as it can while the first backlog is read
    ```
 3. **A PR** that puts `releaseMonitorImage` (the digest, once you have compared
    its binary, above) and `releaseMonitorPingsSecretArn` (what step 2 printed)
-   into `cdk.json`. **No `releaseMonitorSchedules` yet.**
+   into `cdk.json`. **No `releaseMonitorSchedules` yet.** First check that anyone
+   can pull the image, or no run starts: `skopeo inspect --no-creds
+   docker://<releaseMonitorImage>` must show it.
 4. **Deploy,** in a checkout of `master` after `npm ci`:
-   `npx cdk diff VettidOrgReleaseMonitorStack`, then
-   `npx cdk deploy VettidOrgReleaseMonitorStack`. The two alarms
+   `npx cdk diff --exclusively VettidOrgReleaseMonitorStack`, then
+   `npx cdk deploy --exclusively VettidOrgReleaseMonitorStack`. Without
+   `--exclusively` the security alerts' stack (`VettidOrgAuditStack`) is deployed too.
+   The diff also has CDK's own
+   Lambda `CustomVpcRestrictDefaultSG…` and its role, which close the VPC's
+   default security group. The two alarms
    `vettid-org-job-silent-release-monitor-staging` and `…-repository` go to
    ALARM at once and mail the security alerts. **That is by design, until the first
    good run.**
@@ -2884,14 +2890,20 @@ every staging run takes its full time, as it can while the first backlog is read
 
    ```
    out() { aws cloudformation describe-stacks --stack-name VettidOrgReleaseMonitorStack --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
-   T=$(out TopicArn); B=$(out Bucket); NET=$(out Network)
+   T=$(out TopicArn); B=$(out Bucket); NET=$(out Network)     # again in each new shell: all of this section uses them
    SUB=$(aws sns confirm-subscription --topic-arn "$T" --token <token> --authenticate-on-unsubscribe true --query SubscriptionArn --output text)
    aws sns get-subscription-attributes --subscription-arn "$SUB" --query Attributes.ConfirmationWasAuthenticated
    ```
 
    It must say `"true"`. If you did click the link: `aws sns unsubscribe
    --subscription-arn <ARN>`, then `aws sns subscribe --topic-arn "$T" --protocol
-   email --notification-endpoint <mailbox>`, and confirm the new mail this way.
+   email --notification-endpoint <mailbox>`, and confirm the new mail this way. The
+   same if the token has expired, without the unsubscribe. **The stack does not know a
+   subscription made by hand:** see "Changing the mailbox" below.
+
+   Then check that the bucket refuses a put without a condition:
+   `aws s3api put-object --bucket "$B" --key x.json` must answer `AccessDenied`. If
+   it doesn't, stop: two runs could undo each other's work.
 6. **The first run of each name by hand:**
 
    ```
@@ -2905,22 +2917,42 @@ every staging run takes its full time, as it can while the first backlog is read
 
    Expect `"heartbeat": true` for both, `mail goes to confirmed mailboxes: 1`
    under `checked`, the test message in the mailbox (from `repository`), a ping
-   in each of the two checks, both alarms back to OK, and two objects in the
-   bucket. `scan lag` stays open on staging until the backlog is read (about 8 days).
+   in each of the two checks, and two objects in the bucket. Both alarms are OK
+   after the next full hour, since they read whole hours. `scan lag` stays open on staging until the backlog is read (about 8 days).
 7. **Drill, once per name,** with the schedules still off: two hours after step 6,
-   `run -channel staging` once more. An hour or two later `repository` alone
-   must be reported silent, by Healthchecks and by the security alerts, and
-   `staging` about two hours after it, by both. If the wrong name is
+   `run -channel staging` once more. After a name's last good run, Healthchecks
+   reports it after 3 hours 30 minutes, and the security alerts after 3 to 4 hours, at
+   a full hour. So `repository` alone must come first, 1 to 2 hours after this
+   run, by both, and `staging` 2 hours after it, by both. If the wrong name is
    reported, or only one of the two mails comes, repair that first.
 8. **On:** a PR with `"releaseMonitorSchedules": "staging,repository"` in
-   `cdk.json`, then deploy. Within 2 hours both alarms are OK again.
+   `cdk.json`, then deploy (with `--exclusively`). Within 3 hours the security
+   alerts must mail that both alarms are **OK**. They are in ALARM since the
+   drill, and mail nothing new if no run starts: **a missing OK mail means that it isn't
+   running.** Then look at the first scheduled run of each name (`aws logs tail
+   /vettid-org/prod/release-monitor --since 3h`): its output has that one
+   `"name"`, and not three.
 
 *A step the owner starts* (below) is `run -channel <name> <option>` there. If a
 scheduled run is under way, the later of the two to save is refused: start it again.
 
-*A new version:* a PR with the new digest, compared first, then deploy.
+*A new version:* a PR with the new digest, compared and pulled without a login
+first (step 3), then the diff and the deploy as in step 4.
 
-*Switching off:* `npx cdk deploy -c releaseMonitorSchedules= VettidOrgReleaseMonitorStack`
+*Changing the mailbox:* `aws ssm put-parameter --overwrite` as in step 2, then
+the diff and the deploy as in step 4: CloudFormation reads the parameter then, makes a new
+subscription, and removes the one that it made before. Confirm the new one as in step 5. Until
+then the mails wait, and there is no heartbeat. **Then look for one made by hand** (after a clicked
+link, or an expired token): it stays on the old address, still gets every mail, and counts as a mailbox.
+
+```
+aws sns list-subscriptions-by-topic --topic-arn "$T" --query 'Subscriptions[].[SubscriptionArn,Endpoint]' --output text
+aws sns unsubscribe --subscription-arn <the old address's>
+```
+
+Only the new address may be left, once.
+
+*Switching off:* `npx cdk deploy --exclusively -c releaseMonitorSchedules= VettidOrgReleaseMonitorStack`
 at once, and a PR that takes the names out of `cdk.json`, or the next deploy
 switches it on again. A run that is under way ends by itself. The state
 stays, and the next run goes on from it. **Both silence alarms then come and stay,
@@ -2942,9 +2974,36 @@ aws s3api put-object --bucket "$B" --key "$N.json" --body /tmp/state.json --cont
 The bucket refuses a put without `--if-match`, or, if the object is gone,
 `--if-none-match '*'`.
 
-*If the first deploy fails,* the empty bucket and the log group
-`/vettid-org/prod/release-monitor` stay, and a second try finds their names
-taken: delete both by hand, after a look that they are empty.
+*If the first deploy fails,* the stack is in `ROLLBACK_COMPLETE` and has to be
+deleted before the next try, which its termination protection prevents. It holds
+nothing, and the bucket and the log group go with the rollback:
+
+```
+S=VettidOrgReleaseMonitorStack
+aws cloudformation describe-stacks --stack-name $S --query 'Stacks[0].StackStatus' --output text      # ROLLBACK_COMPLETE, or stop here
+aws cloudformation describe-stack-events --stack-name $S --output text \
+  --query 'StackEvents[?ResourceStatus==`DELETE_SKIPPED` || ResourceStatus==`DELETE_FAILED`].[ResourceType,PhysicalResourceId]'      # prints nothing
+aws cloudformation update-termination-protection --stack-name $S --no-enable-termination-protection
+aws cloudformation delete-stack --stack-name $S
+aws cloudformation wait stack-delete-complete --stack-name $S
+```
+
+If the second one prints something, look at it, and remove it by hand if it is empty
+("Recovering from a failed first deployment of the data stack").
+
+*Removing the stack.* Taking `releaseMonitorImage` out of `cdk.json` alone removes
+nothing: the stack stays in the account as it is. Switch the schedules off,
+and wait until no run is under way (`aws ecs list-tasks --cluster
+vettid-org-release-monitor`). Take all three values out of `cdk.json` (PR). Then the last three
+commands above, and by hand any subscription made by hand, the secret, the
+parameter and the two checks. **The bucket with the states and the log group stay.**
+
+*Making it again.* Their names are taken, so CloudFormation has to take
+them over: put the values back without the schedules, and deploy with
+`npx cdk deploy --exclusively --import-existing-resources VettidOrgReleaseMonitorStack`.
+Then go on from step 5; in step 6 without `-bootstrap`, since the states are there. (Not
+tried yet. If it is refused, copy the two states away, delete the bucket with
+its versions and the log group, deploy, and put the states back with `--if-none-match '*'`.)
 
 **What a run does.** It reads the pinned keys (`lib/config.ts`
 `manifestKeys`), the rows, the trusted roots and the acknowledged list from
