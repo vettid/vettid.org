@@ -1909,9 +1909,9 @@ alone. The open
     opens relative to it, with the program's restricted token, reach
     nothing that the same token doesn't reach by path;
   - AGENT-PLAN A3.10c's tests for the link-holding code (a class not
-    measured, another file system, the order and the 4,096, and the
-    launcher's report "only reparse points", sent when none of the links can be
-    held, which the service refuses).
+    measured, another file system, the order and the 4,096, and a
+    report that gives "only reparse points" as the reason nothing is
+    held, which the service always refuses).
 
   The rule about a refusal and its control is for the rows that try to
   change the entry; the other rows assert their own stated result. The
