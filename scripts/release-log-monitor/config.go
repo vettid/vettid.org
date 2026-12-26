@@ -43,8 +43,9 @@ type limits struct {
 	// SearchTime and ScanTime bound the same two parts.
 	SearchRequests, ScanRequests int
 	SearchTime, ScanTime         time.Duration
-	// SendTime bounds one try of one channel.
-	SendTime time.Duration
+	// SendTime bounds one try of one channel. FailTime is how long its failures
+	// may take together before a run tries it no more.
+	SendTime, FailTime time.Duration
 	// AttemptTime bounds one attempt of a request; LoadTime one reading of
 	// master, its fetch included; RulesTime the reading of the rules.
 	AttemptTime, LoadTime, RulesTime time.Duration
@@ -71,7 +72,7 @@ type limits struct {
 }
 
 var defaults = limits{SearchRequests: 300, ScanRequests: 700, SearchTime: 4 * time.Minute, ScanTime: 8 * time.Minute, AttemptTime: 20 * time.Second,
-	SendTime: 20 * time.Second, LoadTime: 2 * time.Minute, RulesTime: 2 * time.Minute, RowSearches: 40, HoleAsks: 20, MaxOthers: 200_000, MaxHoles: 5_000, MaxPassed: 20_000,
+	SendTime: 20 * time.Second, FailTime: 30 * time.Second, LoadTime: 2 * time.Minute, RulesTime: 2 * time.Minute, RowSearches: 40, HoleAsks: 20, MaxOthers: 200_000, MaxHoles: 5_000, MaxPassed: 20_000,
 	FloodNames: 3_000, MaxItems: 5_000, MaxKept: 64 << 10, MaxKeptAll: 4 << 20, MaxMessage: 200_000, MaxOutbox: 4 << 20, MaxKeptTexts: 1 << 20}
 
 const (
