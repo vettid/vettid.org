@@ -44,18 +44,24 @@ changelog:
       links), measured at
       each write and adding up to it exactly, with a door for each that
       takes or refuses before anything is stored;
-    - each contact holds a fixed reservation in content (42,986 bytes:
+    - each contact holds a fixed reservation in content (47,226 bytes:
       its record and upkeep with its newest identity link, a rekey's and
-      a reconnect's answer, one rotation not followed); work within it is
-      never refused, and a new connection without room for one is
-      refused;
+      a reconnect's answer, one rotation not followed, the replay marks
+      of a daily rekey, one `hs.confirm`); work within it is never
+      refused, it does not grow with what is measured, and a new
+      connection without room for one is refused;
+    - completing a handshake is never refused: `hs.fin` takes the room
+      of the record it replaces;
     - a contact's identity link is always followed at once; its earlier
       ones are content, with content full in a link term of their own (4
-      a contact), past which the connection is suspended for storage;
+      a contact), past which the connection is paused for storage; the
+      pause ends by itself when the contact's links come again and there
+      is room, checked as ever;
     - the vault's own work that does not fit is owed, not stored, and
       served as room comes; a withdrawal owes no body, only a mark on the
-      record that is there anyway; `connection.removed` is tried as any
-      outbox entry;
+      record that is there anyway; a revocation the queue does not take
+      is owed and queued again; `connection.removed` is tried as any
+      outbox entry; no answer of a door is ignored;
     - a contact's rekey answers are kept per line, at most 4, and those
       that are fork evidence have a term of their own, so that a full
       vault still notices a copy; epoch records and token records are
@@ -71,7 +77,7 @@ changelog:
       every inbound type and sender (read, keep, reserve, normal);
     - a stranger's connection request keeps only its names until
       approved; handshake tokens at most 1 KiB; at most 128 requests each
-      way;
+      way, their term holding 128 for both, past which one is refused;
     - the member is warned at 80% (again below 70%) and told when the
       vault or a conversation is full, or a connection could not be
       added;
@@ -15253,9 +15259,11 @@ denylisted when the request or pairing ends without one (§7.4).
   denial (the relay keeps a denial for the longest token lifetime, so it
   outlives the token), then the oldest that no handshake protects; never
   one §6.3.1 protects (an open handshake's, the newest handshake's, the
-  newest re-mint). A denial the relay has not taken is owed: the token's
-  record keeps a mark, is not pruned, and housekeeping sends the denial
-  again. With nothing it may drop, a peer's refresh is answered
+  newest re-mint). A denial the queue has not taken (§7.5: no room) is
+  owed: the token's record keeps a mark, is not pruned, and housekeeping
+  queues the denial again; an open token, which has no record, gets one
+  for its denial, and a relay key's denial is kept in a list of its own
+  until it is taken. With nothing it may drop, a peer's refresh is answered
   `too_soon` an hour on.
   (0.97.1) The hourly bound also limits the vault's answer to an update
   (§3.4.1 rule U), which carries fresh tokens, from a connection or a
@@ -15428,7 +15436,7 @@ terms (17,503,616 bytes in all):
 | The member's app's own reserve (256 KiB), a level on content | 262,144 |
 | **Copies**: one admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each), and each device's record with its token records (5 KiB a device; 3,883 measured) | 5,338,496 |
 | The unlock's own write (256 KiB), a level on content | 262,144 |
-| **Requests**: strangers' pending connection requests (128 at most 8.5 KiB each: at worst 8,281 bytes measured while one waits for `hs.fin`, with what it adds: its queued `hs.resp`, its tokens' records, a feed item, the most features of the longest names; 7,909 as a request) | 1,114,112 |
+| **Requests**: strangers' pending connection requests (128 at most 8.5 KiB each: at worst 8,281 bytes measured while one waits for `hs.fin`, with what it adds: its queued `hs.resp`, its tokens' records, a feed item, the most features of the longest names; 7,909 as a request). 128 requests' worth for both ways together: the caps allow 128 each way, and a request (made, accepted or answered) or an approval that finds no room in the term is refused below them (`limit`, `storage`), keeping nothing of it | 1,114,112 |
 | **Own work** U (3 MiB): the vault's own handshakes, re-mints and tellings in flight, and its own bookkeeping (its keys, its identity chain, its counters and flags) | 3,145,728 |
 | **Withdrawals** M (3 MiB): the member's withdrawals and removals on their way | 3,145,728 |
 | **The feed**: 1,000 items of at most 1 KiB as stored | 1,024,000 |
@@ -15470,19 +15478,28 @@ content, counted in full from the moment it is added, used or not:
   queued beside it while the relay has not taken it), one reconnect
   answer (10,240; 9,968 measured), and one rotation of the vault's own
   that the contact has not followed (4,586: a rotation statement of 1,968
-  bytes and a relay link of 325, in both answers). It is fixed: rotations
-  in a row do not grow it.
+  bytes and a relay link of 325, in both answers);
+- the **replay marks** of its answered `hs.init`s beyond those two, each
+  kept 16 days and 5 minutes (§6.6 "Replay"): an epoch between vaults is
+  rekeyed daily, so 17 of them, at most 144 bytes each (132 measured):
+  2,448 bytes;
+- the responder's **`hs.confirm`**, one queued at a time (§6.3.1): 1,792
+  bytes as its door counts it.
 
-That is 42,986 bytes a contact. What a contact really holds is less:
+It is fixed: rotations in a row do not grow it, nor do the answers and
+marks measured. What goes past it is content, at content's door (its
+quarter and L), or waits, or takes the spare term.
+
+That is 47,226 bytes a contact. What a contact really holds is less:
 about 3 to 5 KB (its record of about 3 KB, a few epochs, two tokens),
 measured in a 60-day run. Work within its reservation is never refused
 for room. With L at 47 MiB:
 
 | Contacts | Reserved | Share of L | Held in practice | Left for content |
 |---|---|---|---|---|
-| 100 | 4.30 MB | 8.7% | 0.3 to 0.5 MB | 45.0 MB |
-| 500 | 21.5 MB | 43.6% | 1.5 to 2.5 MB | 27.8 MB |
-| 1,000 | 43.0 MB | 87.2% | 3 to 5 MB | 6.3 MB |
+| 100 | 4.72 MB | 9.6% | 0.3 to 0.5 MB | 44.6 MB |
+| 500 | 23.6 MB | 47.9% | 1.5 to 2.5 MB | 25.7 MB |
+| 1,000 | 47.2 MB | 95.8% | 3 to 5 MB | 2.06 MB |
 
 
 **How it is counted.**
@@ -15503,7 +15520,8 @@ for room. With L at 47 MiB:
   anything is spent or deleted for it (a UTK, a named blob, an agent's
   rate), and a connection's message gives back its rate token (§7.3), so
   that it comes again intact. A message's own `msg_id` mark is not
-  counted against it.
+  counted against it. A door whose no would suspend a contact (a link's,
+  below) measures the state once before saying it.
 - **Kept answers go first.** Before a message is dropped or a request
   refused for the whole limit, the answers kept for copies (§8.2) are
   evicted, oldest first, and the limit checked again. A later copy is
@@ -15740,8 +15758,12 @@ fill, as a whole (the answer's record, its queued `hs.resp` and the
   (`evidence_answer_dropped`); if that is the incoming contact and it
   holds nothing more, its answer is not kept. One contact's large
   answers never push out another's smaller ones.
-- **Replay marks** stay their 16 days and 5 minutes (§6.6 "Replay"), in
-  their answer's account. Only in the evidence and the spare terms, a
+- **Replay marks** stay their 16 days and 5 minutes (§6.6 "Replay"). A
+  contact's are in its reservation (its two answers' and 17 more, above);
+  past that they are content, at content's door, and a rekey whose mark
+  finds no room is not answered. A line the cap of 3 pushes out leaves
+  an audit entry (`rekey_line_dropped`). Only in the evidence and the
+  spare terms, a
   mark goes with its answer however the answer ends (taken over,
   dropped, expired, finished), so that marks never clog a shared term: a replayed `hs.init` whose mark is gone gets a new answer,
   which only the holder of the initiator's keys can finish (a copy that
@@ -15768,16 +15790,42 @@ followed at once, at the position of the message that carries it
 - Each link a newer one pushes out of that place is **content in the
   contact's quarter**, taken at a door.
 - **With content full** it goes into the link term (512 KiB, about 250
-  links), at most 4 a contact. When there is room again, they count as
-  content and the term is free.
+  links), at most 4 a contact. Once there is room again, housekeeping
+  moves them back to content and frees the term.
 - **Past that** (a contact's fifth link past the limit, or the term
-  full), the connection is **suspended** instead of followed, by the
+  full), the connection is **paused** instead of followed, by the
   suspension §3.4.1 already has (nothing sent or accepted, its
   handshakes abandoned and their tokens denied, its waiting messages
-  told), with its own reason, `storage`, which is not fork evidence. The
-  member is told (`connection.suspended_storage`, below); the way out
-  is the one of any suspended connection, a new invitation, once there
-  is room.
+  told), with its own reason, `storage`, which is not fork evidence. A
+  link's door measures the state before this no, so a pause never rests
+  on the estimate alone. The member is told
+  (`connection.suspended_storage`, below).
+- **The pause names the links it refused**: each one's old and new `ik`,
+  and whether it was to be followed or kept as seen, at most 8, in the
+  contact's record (within its flat upkeep: 23,090 bytes measured with 8
+  named), so neither the contact nor anyone else can push them out.
+- **It ends by itself** when the contact's links come again and there is
+  room, and only then:
+  - only a pause for `storage` of an active connection with no conflict
+    recorded ends so; evidence replaces the reason `storage`, never the
+    other way round, whatever order they come in, and a suspension on
+    evidence, a block, a removal or a revocation stays as it is;
+  - the links come in an `identity.rotate` or a rekey `hs.init` under the
+    contact's current epoch, or in a reconnect `hs.init` from the new
+    `ik` of the last refused link, which passes every check of an
+    ordinary reconnect and ends the pause only at its `hs.fin`, once
+    `sig_I` proves that key; the carrier brings no rights of its own;
+  - every refused link comes again, exactly and in order; another
+    successor of a refused link's old `ik` is fork evidence, in an
+    `hs.init` too; if one is missing or differs, nothing changes;
+  - the links pass the same checks as ever, and are stored, and the
+    pause ends, in one write, all or nothing; if the room is short again,
+    the pause stays exactly as it was;
+  - the member is told (`connection.resumed_storage`), in the place of
+    the pause's item: turns of both are one item;
+  - the way back lasts while the contact holds a valid standing token
+    from the vault (a paused contact gets no re-mint, §7.2); after that
+    only a new invitation helps, as for any suspended connection.
 
 **A service's epoch history** (§6.6) is content in the contact's
 quarter at its own door: with content full, a new entry takes its room
@@ -15790,20 +15838,29 @@ those denied once the relay has confirmed the denial, then the oldest
 not protected; never one §6.3.1 protects (an open handshake's, the
 newest handshake's, the newest re-mint). A revocation the relay has not
 taken is owed: its record keeps a mark and is not pruned until it is
-taken.
+taken (an open token gets a record for it; a relay key's denial a list
+of its own).
 
 **What must not be lost** is stored in the withdrawals' account (M):
-`data.revoked`, `location.stopped`, `connection.approved` and
-`connection.removed`. A withdrawal owes no body: what is owed is a
-**"not told" mark** on the record that is there anyway (a grant's
+`data.revoked`, `location.stopped`, and a deletion's `connection.removed`
+to each contact. A withdrawal owes no body: what is owed is a **"not
+told" mark** on the record that is there anyway (a grant's
 `revoke_untold`, a share's stop mark, the token record's revocation
 mark, a mark per recipient for a deletion), and housekeeping sends it
-again from the record. A removal's notice is sealed before the keys go,
-into the removed contact's reservation, whose open answers go first so
-that it always finds room; it is tried as any outbox entry for up to 14
-days (§7.4), and the tokens' revocations at the relay bind at once. Every
-accepted withdrawal reaches its end through content full, a relay's
-outage and a crash (TestStateWithdrawalsArrive).
+again from the record. The same holds for an answer the member decided
+that finds no room: a denied or expired `data.decided`, an
+`intro.closed`, a rule grant's `data.shared` and a held neutral answer
+keep a "not told" mark and are sent again; a revoked grant is not
+pruned before it is told. `connection.approved` is in the requests'
+term: with no room there the approval is refused (`limit`) and nothing
+of it is kept. A removal's notice is sealed before the keys go, into the
+removed contact's reservation, whose open answers go first so that it
+always finds room; it is tried as any outbox entry for up to 14 days
+(§7.4), and the tokens' revocations are queued with it, owed if the queue
+does not take them. Every accepted withdrawal reaches its end through
+content full, a relay's outage and a crash (TestStateWithdrawalsArrive).
+No answer of a door is ignored: what was not taken is refused, owed or
+told, and a test fails on any call whose answer is dropped.
 
 **While it waits:** an owed rekey leaves the current epoch in use, so
 messages go on both ways; an owed reconnect leaves the member's messages
@@ -15818,7 +15875,7 @@ no promise of a time, only measured ones (below, "Measured").
 **A new contact needs room.** Since each contact holds its reservation
 from the moment it is added, a new connection is refused where it is
 committed to, before anything is kept, unless content as counted plus
-one reservation (42,986 bytes) is within L: making an invitation, the
+one reservation (47,226 bytes) is within L: making an invitation, the
 vault's own accept of one, and the member's approval of a request are
 answered `limit` (`{limit: "storage", max}`), the same code as elsewhere,
 so the apps need one text. Several open invitations do not each reserve
@@ -15826,7 +15883,7 @@ room: the check at the commit is what counts. A first-contact `hs.init`
 on an invitation made while there was room is not answered when the room
 went in between: the invitation stays unused, the vault audits
 `connection_refused_storage`, and the member gets the feed item below.
-With nothing else stored, L holds at most 1,146 contacts. A removal
+With nothing else stored, L holds at most 1,043 contacts. A removal
 always goes through in a full vault and frees the contact's reservation,
 less its removal notice until that is sent: it is the member's way out
 with many contacts.
@@ -15867,11 +15924,16 @@ of them silent and 10 hours 30 minutes with all answering.
 - **When it is full**, at most once a day: `storage.full` (`ref` =
   `vault`), "Your vault is full. New messages can't be received until
   you delete old conversations."
-- **When a connection is suspended for want of room** for its identity
+- **When a connection is paused for want of room** for its identity
   link (above): `connection.suspended_storage` (`ref` = `storage`,
-  `connection_id`, priority high), "<Name> changed their keys, and your
-  vault is too full to keep up. To go on with <Name>, free up space,
-  then connect again with a new invitation."
+  `connection_id`, priority high), "The connection with <name> is
+  paused: your vault had no room to store their new key. Once there is
+  room, it can resume by itself. If it doesn't, invite <name> again."
+  (placeholder, for the owner).
+- **When it resumes** (above): `connection.resumed_storage` (`ref` =
+  `storage`, `connection_id`), in the place of the pause's item, "The
+  connection with <name> works again. Their new key is stored now."
+  (placeholder, for the owner).
 - **When a new connection could not be added** for want of room (its
   `hs.init` came after the room went): `storage.connection_refused`
   (`ref` = `vault`), "A new connection could not be added because your
@@ -21415,7 +21477,9 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `storage.connection_refused` (`ref` = `vault`, a first contact's
   `hs.init` not answered for want of room) and
   `connection.suspended_storage` (`ref` = `storage`, priority `high`: a
-  connection suspended because its identity link found no room) (§7.5),
+  connection paused because its identity link found no room) and
+  `connection.resumed_storage` (`ref` = `storage`: the pause ended, in
+  the pause item's place) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
   (`device_id`, priority `high`: a device whose `features` lack
   `hs_confirm`, §6.3.1 "An app from before release 29"),
