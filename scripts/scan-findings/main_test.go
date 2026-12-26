@@ -136,7 +136,7 @@ func TestClearedOnceThenNewAgain(t *testing.T) {
 		t.Fatal(errOut)
 	}
 	got := lines(out)
-	if len(got) != 3 || !strings.HasPrefix(got[0], "CLEARED example-org/alpha#7 ") || !strings.HasPrefix(got[1], "CLEARED example-org/alpha: the scheduled workflow \"roots\"") || got[2] != "checked 2 repositories: 0 new, 2 cleared, 0 unchecked, 0 still open" {
+	if len(got) != 3 || !strings.HasPrefix(got[0], "CLEARED example-org/alpha#7 was open, ") || !strings.HasPrefix(got[1], "CLEARED example-org/alpha: the scheduled workflow \"roots\"") || got[2] != "checked 2 repositories: 0 new, 2 cleared, 0 unchecked, 0 still open" {
 		t.Fatalf("cleared run:\n%s", out)
 	}
 	code, out, _ = runOnce(t, f, state)
@@ -470,5 +470,23 @@ func TestWorkflowGoneIsUnchecked(t *testing.T) {
 				t.Fatalf("exit %d, %q %s", code, out, errOut)
 			}
 		})
+	}
+}
+
+// Only an issue's text is put in the past when it clears; a red
+// workflow's is left as it is, even when its name holds the words.
+func TestClearedText(t *testing.T) {
+	for _, c := range []struct {
+		f    finding
+		want string
+	}{
+		{finding{Key: issueKeyPrefix("example-org/alpha") + "7", Text: `example-org/alpha#7 is open, "door is open, shut": u`},
+			`example-org/alpha#7 was open, "door is open, shut": u`},
+		{finding{Key: "red example-org/alpha .github/workflows/door.yml", Text: `example-org/alpha: the scheduled workflow "door is open, shut" (.github/workflows/door.yml) failed (failure, t): u`},
+			`example-org/alpha: the scheduled workflow "door is open, shut" (.github/workflows/door.yml) failed (failure, t): u`},
+	} {
+		if got := clearedText(c.f); got != c.want {
+			t.Errorf("clearedText(%q):\n got %q\nwant %q", c.f.Key, got, c.want)
+		}
 	}
 }
