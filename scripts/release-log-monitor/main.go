@@ -141,6 +141,7 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 		fs.StringVar(&m.Admin.BootstrapReplaces, "bootstrap-replaces", "", "with -bootstrap: the SHA-256 of the unreadable state to replace")
 		fs.StringVar(&m.Admin.Pin.AcceptShard, "accept-shard", "", "owner-run: accept the log's new tree ID")
 		fs.StringVar(&m.Admin.Pin.ResetPin, "reset-pin", "", "owner-run: replace the recorded checkpoint <size>:<root hash>")
+		fs.StringVar(&m.Admin.DropKept, "drop-kept", "", "owner-run: drop the message (its ID) that no channel takes; read it first")
 		fs.StringVar(&m.Admin.AcceptRules, "accept-rules", "", "owner-run: accept the repository's rules as they are now, by their hash")
 		fs.StringVar(&m.Admin.AcceptMaster, "accept-master", "", "owner-run: accept a master whose history was replaced, by its commit")
 		fs.StringVar(&m.Admin.AcceptKeyRemoval, "accept-key-removal", "", "owner-run: stop watching the key (key_id) that left lib/config.ts")
@@ -151,7 +152,7 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 			return usage("usage: -repo <clone> -dir <folder> | -host aws [-clone] [-fetch] [-channel <channel>]")
 		}
 		a := m.Admin
-		if (a.Pin != (rekor.Admin{}) || a.AcceptMaster+a.AcceptKeyRemoval+a.AcceptLogKey+a.ForgetShard != "") && ch == nil || m.Admin.AcceptRules != "" && *only != repositoryName || m.Admin.BootstrapReplaces != "" && (!m.Admin.Bootstrap || *only == "") || a.Unread != 0 && a.AcceptLogKey == "" {
+		if (a.Pin != (rekor.Admin{}) || a.AcceptMaster+a.AcceptKeyRemoval+a.AcceptLogKey+a.ForgetShard != "") && ch == nil || a.DropKept != "" && *only == "" || m.Admin.AcceptRules != "" && *only != repositoryName || m.Admin.BootstrapReplaces != "" && (!m.Admin.Bootstrap || *only == "") || a.Unread != 0 && a.AcceptLogKey == "" {
 			return usage("an owner-run step needs -channel, and is for that one alone")
 		}
 		m.Source = src

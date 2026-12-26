@@ -2817,7 +2817,8 @@ start. It takes from the environment:
 | Variable | What it is |
 |---|---|
 | `MONITOR_BUCKET` | The bucket of the states, one object per name: `prod.json`, `staging.json`, `repository.json`. Each is written only over the version that was read (`If-Match`; the first with `If-None-Match`), so of two runs at once the later one to save fails and sends nothing that it found. |
-| `MONITOR_TOPIC` | The SNS topic (its ARN) that mails the owner. Every run reads its subscriptions (`sns:ListSubscriptionsByTopic`). While none is confirmed, or one was ended by the link in a mail, SNS would take the mails and nobody get them: they wait, `unchecked` says so, and there is no heartbeat. |
+| `MONITOR_TOPIC` | The SNS topic (its ARN) that mails the owner. Every run reads its subscriptions (`sns:ListSubscriptionsByTopic`) and says under `checked` how many mailboxes are confirmed. If none is, for example since the link in a mail ended it, SNS would take the mails and nobody get them: they wait, `unchecked` says so, and there is no heartbeat. |
+| `MONITOR_MAILBOXES` | How many confirmed mailboxes the topic must have (default 1). With fewer, the mails go out, but `unchecked` says so and there is no heartbeat. |
 | `MONITOR_PINGS` | **Secret:** the addresses of the Healthchecks.io checks, `{"prod": "https://hc-ping.com/<uuid>", "staging": …, "repository": …}`. Who has one can fake that sign of life. No output, error or message names it. Each name needs a check of its own: names with the same address get no sign of life there, and an alarm says so. |
 
 The heartbeats go to those checks and to CloudWatch (namespace
@@ -2910,19 +2911,21 @@ says `Read it in <channel>` only if that channel has the whole text.
 
 | What happens | What you get, and when |
 |---|---|
-| A channel is down | Nothing there until it is back, and then everything, with the next run. The other channel has the alarms at once. No heartbeat meanwhile, so the silence alarms come. |
+| A channel is down | Nothing there until it is back, and then everything, with the next run. The other channel has the alarms at once: a channel that gives no answer within 20 seconds is not tried again in that run. While a message waits there is no heartbeat, so the silence alarms come. With nothing to send, only a mail subscription that is gone, or that can't be read, shows at once; a dead phone shows with the monthly test message. |
 | It is back after 3 hours or more, and one more try fails | The short one, and the message itself right after it. |
 | One channel refuses the message, and another one has it | The short one on the first, which names the other. The other one is told too. |
-| No channel takes it: the only one, or each of them, refuses it, or fails with it for 3 hours while a short one gets through | The short one on each, which says that the monitor keeps the text. **It is sent again with every run,** on every channel, also a notice that is for mail only, until one takes it. For an alarm the short one comes again every 24 hours; for a notice it comes once. The heartbeat goes on, since everything else does; only a reminder that fails without a reason holds it back for 3 hours. |
-| The phone takes only the beginning of a long text (10 parts), and mail refuses it | As above: the beginning is not the text, and only mail is tried again. |
+| No channel takes it: the only one, or each of them, refuses it, or fails with it for 3 hours while a short one gets through | The short one on each, which says that the monitor keeps the text. **It is sent again with every run,** on every channel, also a notice that is for mail only, until one takes it. For an alarm the short one comes again every 24 hours, in place of each reminder; for a notice it comes once. The heartbeat goes on, since everything else does. |
+| The phone takes only the beginning of a long text (10 parts), and mail refuses it | As above: the beginning is not the text, and only mail is tried again. Parts that arrived are not sent twice. |
 | Over 1 MB of such texts are kept | A further one is not replaced by a short one. It waits, and with it the heartbeat, so the silence alarms come. Nothing is dropped. |
 | The run ends after sending and before it saves | The next run sends the same again: twice, but not never. |
 
 If a kept text doesn't come within a day of its short one, the channels won't
 take that text at all, and you have to read it yourself: it is under `kept` in
 the state (`jq -r '.kept[] | .title, .body' <name>.json`). It is also in the
-output of the run that gave it up, and every run's output names it. A clean
-start (`-bootstrap`) forgets it, so read it first.
+output of the run that gave it up, and every run's output names it with its ID.
+Once you have read it, `-channel <name> -drop-kept <ID>` drops it (the output
+has it once more). For an alarm that is still open, the next reminder brings it
+back: acknowledge that first. A clean start (`-bootstrap`) forgets all of them.
 
 | Alarm | What it means | What the owner does |
 |---|---|---|

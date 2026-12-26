@@ -488,7 +488,7 @@ func TestNobodyGetsTheMail(t *testing.T) {
 			w, f, _ := onFake(t, "prod")
 			n := len(f.metrics)
 			f.subs = subs
-			if r := w.run(); r.Heartbeat || !contains(r.Unchecked, "whether mail reaches you: the topic has no confirmed subscription") || len(f.metrics) != n {
+			if r := w.run(); r.Heartbeat || !contains(r.Unchecked, "whether mail reaches you: the topic has no confirmed mailbox") || len(f.metrics) != n {
 				t.Errorf("%+v", r)
 			}
 			id := w.log.id(w.published(41).index)
@@ -515,9 +515,26 @@ func TestNobodyGetsTheMail(t *testing.T) {
 
 // What a run on this host may take.
 func TestRunTimes(t *testing.T) {
+	mailboxes := ""
+	env := func(n string) string {
+		if n == "MONITOR_MAILBOXES" {
+			return mailboxes
+		}
+		return "x"
+	}
 	m := &monitor{Now: time.Now}
-	if err := m.useAWS(func(string) string { return "x" }); err != nil {
+	for v, want := range map[string]int{"": 1, "2": 2, "0": 0, "-1": 0, "two": 0} {
+		mailboxes = v
+		if err := m.useAWS(env); (err == nil) != (want > 0) || err == nil && m.Notifiers[0].(snsMail).mailboxes != want {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	mailboxes = ""
+	if err := m.useAWS(env); err != nil {
 		t.Fatal(err)
+	}
+	if defaults.SendTime != 20*time.Second {
+		t.Error(defaults.SendTime)
 	}
 	if m.RunTime != 48*time.Minute || m.KillTime != 56*time.Minute || m.Kill == nil {
 		t.Errorf("%v %v", m.RunTime, m.KillTime)
@@ -561,5 +578,260 @@ func TestHangingRunIsEnded(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if exit := (*exec.ExitError)(nil); !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), "hangs, 0 beats") || !strings.Contains(string(out), "is ended now") {
 		t.Errorf("%v: %s", err, out)
+	}
+}
+
+// ---- a channel that doesn't answer ---------------------------------------------------------------
+
+// hanging answers nothing, as a service behind a dead line.
+type hanging struct{ tries *int }
+
+func (hanging) Name() string { return "mail" }
+func (h hanging) Send(ctx context.Context, _ *message) error {
+	*h.tries++
+	<-ctx.Done()
+	return errDown // and not what the context says
+}
+
+// The phone gets the first alarm in the same run, and mail is asked once.
+func TestMailHangs(t *testing.T) {
+	w := newWorld(t, "prod")
+	w.limit(func(l *limits) { l.SendTime = 30 * time.Millisecond })
+	n := 0
+	w.mon.Notifiers = []notifier{hanging{&n}, w.phone}
+	var ids []string
+	for range 5 {
+		ids = append(ids, w.log.id(w.unknown(pemOf(w.key))))
+	}
+	for run := 1; run <= 6; run++ {
+		if r := w.run(); r.Heartbeat || n != run {
+			t.Fatalf("run %d: %d tries, %+v", run, n, r)
+		}
+		for _, id := range ids {
+			if firstOf(w.phone.got, id) != 1 {
+				t.Errorf("run %d: the phone was told %d times", run, firstOf(w.phone.got, id))
+			}
+		}
+	}
+	// Also if the state can't be written.
+	w.store.fail, n = errDown, 0
+	if w.run(); n != 1 {
+		t.Errorf("%d tries", n)
+	}
+}
+
+// The end of the time for all sends is not one channel's silence.
+func TestTimeIsUp(t *testing.T) {
+	w := newWorld(t, "prod")
+	mail := ways(w, "mail")[0]
+	mail.how = func(*message) error { return errDown }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := &report{}
+	if err := w.mon.send(ctx, "mail", &message{}, r); err == nil || len(r.off) != 0 {
+		t.Errorf("%v %v", err, r.off)
+	}
+}
+
+func TestSubscriptionsHang(t *testing.T) {
+	w, f, p := onFake(t, "prod")
+	w.limit(func(l *limits) { l.SendTime = 50 * time.Millisecond })
+	id := w.log.id(w.unknown(pemOf(w.key)))
+	f.hang = true
+	r := w.run()
+	if r.Heartbeat || firsts(p.got, id) != 1 || f.listed != 2 || !contains(r.Unchecked, "whether mail reaches you") {
+		t.Errorf("listed %d times, %+v", f.listed, r)
+	}
+	f.hang = false
+	if r := w.run(); !r.Heartbeat || firsts(f.mails, id) != 1 || f.listed != 3 { // once a run
+		t.Errorf("listed %d times, %+v", f.listed, r)
+	}
+}
+
+// ---- who gets the mails -----------------------------------------------------------------------------
+
+func TestMailboxes(t *testing.T) {
+	w, f, _ := onFake(t, "prod")
+	if r := w.run(); !r.Heartbeat || !contains(r.Checked, "mail goes to confirmed mailboxes: 1") {
+		t.Errorf("%+v", r)
+	}
+	f.protocol = "sqs"
+	if r := w.run(); r.Heartbeat || !contains(r.Unchecked, "whether mail reaches you: the topic has no confirmed mailbox") {
+		t.Errorf("%+v", r)
+	}
+	f.protocol = "email"
+	mail := w.mon.Notifiers[0].(snsMail)
+	mail.mailboxes = 2
+	w.mon.Notifiers[0] = mail
+	id := w.log.id(w.unknown(pemOf(w.key)))
+	if r := w.run(); r.Heartbeat || !contains(r.Unchecked, "whether mail reaches you: the topic has 1 confirmed mailboxes, and not 2") || firsts(f.mails, id) != 1 {
+		t.Errorf("%+v", r)
+	}
+	// It is no check of the log: a run with nothing else in it checked nothing.
+	w.src.err = errDown
+	mail.mailboxes = 1
+	w.mon.Notifiers[0] = mail
+	if r := w.run(); contains(r.Checked, "mail goes") && len(r.Checked) == 1 {
+		t.Errorf("%+v", r)
+	}
+}
+
+// ---- a text that a channel doesn't take, again and again ------------------------------------------------
+
+// The reminders of an alarm whose text never goes through without a reason
+// don't hold the heartbeat back, whether another channel has it or not.
+func TestRemindersDontWait(t *testing.T) {
+	for _, names := range [][]string{{"mail"}, {"mail", "phone"}} {
+		t.Run(strings.Join(names, " "), func(t *testing.T) {
+			w := newWorld(t, "prod")
+			y := ways(w, names...)
+			id := w.log.id(w.unknown(pemOf(w.key)))
+			last := y[len(y)-1]
+			last.how = func(m *message) error {
+				if strings.Contains(m.Body, id) {
+					return errDown
+				}
+				return nil
+			}
+			for run := 1; run <= 10*24; run++ {
+				if r := w.run(); r.Heartbeat != (run >= 4) {
+					t.Fatalf("run %d: %+v", run, r)
+				}
+			}
+			if n := strings.Count(last.shorts(), "did not take message"); n < 9 {
+				t.Errorf("%d short ones", n)
+			}
+			// It is up to the channel again once the text went through.
+			last.how = nil
+			for range 25 {
+				w.run()
+			}
+			if n := len(w.state().GaveWay); n != 0 {
+				t.Errorf("%d are remembered", n)
+			}
+		})
+	}
+}
+
+func TestGaveWayIsForgotten(t *testing.T) {
+	w := newWorld(t, "prod")
+	mail := ways(w, "mail")[0]
+	mail.how = notText(errNever)
+	s := newState("prod")
+	w.outbox(s, &message{Title: "T", Body: "x", To: []string{"mail"}})
+	w.clock = w.clock.Add(2 * remind)
+	w.outbox(s)
+	if len(s.GaveWay) != 1 {
+		t.Error("forgotten too early")
+	}
+	w.clock = w.clock.Add(2 * remind)
+	w.outbox(s)
+	if len(s.GaveWay) != 0 {
+		t.Error("remembered for ever")
+	}
+}
+
+// The phone always refuses the third part of a text that mail refuses too.
+type thirdPart struct {
+	*memPush
+	broken bool
+}
+
+func (p *thirdPart) Push(ctx context.Context, severity, title, text string) error {
+	if p.broken && strings.Contains(title, "(3/") {
+		return errNever
+	}
+	return p.memPush.Push(ctx, severity, title, text)
+}
+
+func TestPartsAreSentOnce(t *testing.T) {
+	w := newWorld(t, "prod")
+	mail, p := ways(w, "mail")[0], &thirdPart{&memPush{limit: 500}, true}
+	w.mon.Notifiers = append(w.mon.Notifiers, phone{p})
+	mail.how = notText(errNever)
+	s := newState("prod")
+	w.outbox(s, &message{Title: "T", Body: strings.Repeat("x", 2250), To: []string{"mail", "phone"}})
+	for range 20 {
+		b := jsonOf(s) // as from one run to the next
+		var err error
+		if s, err = parseState(b, "prod"); err != nil {
+			t.Fatal(err)
+		}
+		w.outbox(s)
+	}
+	count := func(part string) int { return strings.Count(strings.Join(p.got, "\n"), part) }
+	if count("T (1/5)") != 1 || count("T (2/5)") != 1 || count("T (3/5)") != 0 || len(s.Kept) != 1 {
+		t.Errorf("%q", p.got)
+	}
+	p.broken = false
+	if w.outbox(s); count("T (1/5)") != 1 || count("T (3/5)") != 1 || count("T (5/5)") != 1 || len(s.Kept) != 0 {
+		t.Errorf("%q", p.got)
+	}
+	// More text in the same message: from its beginning.
+	s.Outbox = []*message{{Joined: true, Severity: sevAlarm, To: []string{"phone"}, Parts: map[string]int{"phone, 100": 3}}}
+	s.post(w.clock, sevAlarm, "T", "y", []string{"phone"}, limits{MaxMessage: 1000})
+	if len(s.Outbox) != 1 || s.Outbox[0].Parts != nil {
+		t.Errorf("%+v", s.Outbox[0])
+	}
+}
+
+// The owner read it and drops it.
+func TestDropKept(t *testing.T) {
+	w := newWorld(t, "prod")
+	mail := ways(w, "mail")[0]
+	mail.how = notText(errNever)
+	id := w.log.id(w.published(41).index)
+	w.run()
+	kept := w.state().Kept
+	if len(kept) != 1 {
+		t.Fatal(len(kept))
+	}
+	w.mon.Admin.DropKept = "0123456789abcdef"
+	if r := w.run(); !strings.Contains(r.Error, "no message with this ID is kept") || len(w.state().Kept) != 1 {
+		t.Errorf("%+v", r)
+	}
+	w.mon.Admin.DropKept = kept[0].ID
+	if r := w.run(); r.Error != "" || len(w.state().Kept) != 0 || !strings.Contains(strings.Join(r.Warnings, "\n"), id) {
+		t.Errorf("%+v", r)
+	}
+	var out, errs strings.Builder
+	if code := command(context.Background(), []string{"-dir", t.TempDir(), "-drop-kept", "x"}, &out, &errs); code != 2 {
+		t.Errorf("without a name: %d", code)
+	}
+}
+
+// Nothing is kept where there is no state to keep it in.
+func TestShortOneWithoutState(t *testing.T) {
+	w := newWorld(t, "prod")
+	mail := ways(w, "mail")[0]
+	mail.how = notText(errNever)
+	w.store.docs = map[string][]byte{}
+	r := w.run()
+	if s := mail.shorts(); !strings.Contains(s, "There is no state to keep it in") || strings.Contains(s, "keeps it") || strings.Contains(strings.Join(r.Warnings, "\n"), "is kept in the state") {
+		t.Errorf("%q\n%q", s, r.Warnings)
+	}
+}
+
+// A start that says "ended" under a dropped log key: the line names the key.
+func TestEndedCantBeProven(t *testing.T) {
+	w := newWorld(t, "staging")
+	id := dropped(t, w)
+	size := uint64(len(w.log.shards[0].entries))
+	w.mon.Admin.AcceptLogKey = id
+	w.run()
+	w.mon.Admin = admin{}
+	w.open(w.run())
+	k := mustKey(newKey(t))
+	w.rec.Keys = append(slices.Clone(w.rec.Keys), k)
+	w.rec.Start.Keys = append(w.rec.Start.Keys, keyStart{KeyID: k.ID, Shards: []shardStart{{TreeID: "1001", Start: size, Ended: true, unproven: id}}})
+	line := fmt.Sprintf("the scan of tree 1001: its log key left the roots, and %d of its entries were never read. The start of key %s says that the tree had ended", size, k.ID)
+	if r := w.run(); !contains(r.Unchecked, line) {
+		t.Errorf("%q", r.Unchecked)
+	}
+	w.mon.Admin = admin{AcceptLogKey: id, Unread: size}
+	w.run()
+	w.mon.Admin = admin{}
+	if r := w.run(); len(r.Unchecked) != 0 {
+		t.Errorf("%q", r.Unchecked)
 	}
 }

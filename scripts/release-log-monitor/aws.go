@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ import (
 )
 
 // awsRunTime is when a run on the AWS host stops itself. What it has still to
-// write and send then takes at most six minutes more. One that is still there
+// write and send then takes at most seven minutes more. One that is still there
 // at awsKillTime hangs where nothing stops it, and is ended: under the hour in all.
 const awsRunTime, awsKillTime = 48 * time.Minute, 56 * time.Minute
 
@@ -47,12 +48,19 @@ func (m *monitor) useAWS(env func(string) string) error {
 	if missing != nil {
 		return fmt.Errorf("-host aws needs %s in the environment", strings.Join(missing, ", "))
 	}
+	mailboxes := 1
+	if v := env("MONITOR_MAILBOXES"); v != "" {
+		var err error
+		if mailboxes, err = strconv.Atoi(v); err != nil || mailboxes < 1 {
+			return errors.New("MONITOR_MAILBOXES is no number above 0")
+		}
+	}
 	m.onAWS(aws.Config{Region: region, HTTPClient: &http.Client{Timeout: 30 * time.Second},
-		Credentials: aws.NewCredentialsCache(endpointcreds.New("http://169.254.170.2" + role))}, bucket, topic, env("MONITOR_PINGS"))
+		Credentials: aws.NewCredentialsCache(endpointcreds.New("http://169.254.170.2" + role))}, bucket, topic, mailboxes, env("MONITOR_PINGS"))
 	return nil
 }
 
-func (m *monitor) onAWS(c aws.Config, bucket, topic, pings string) {
+func (m *monitor) onAWS(c aws.Config, bucket, topic string, mailboxes int, pings string) {
 	m.RunTime, m.KillTime = awsRunTime, awsKillTime
 	m.Kill = func() {
 		fmt.Fprintln(os.Stderr, "release-log-monitor: the run did not end by itself and is ended now")
@@ -61,7 +69,7 @@ func (m *monitor) onAWS(c aws.Config, bucket, topic, pings string) {
 	m.Store = s3Store{s3.NewFromConfig(c), bucket}
 	// The phone's service is not chosen yet. It goes here, as
 	// phone{service}, after the mail.
-	m.Notifiers = []notifier{snsMail{sns.NewFromConfig(c), topic}}
+	m.Notifiers = []notifier{snsMail{sns.NewFromConfig(c), topic, mailboxes}}
 	m.Hearts = []heartbeat{cloudWatchBeat{cloudwatch.NewFromConfig(c), m.Now}, newPings(pings)}
 }
 
@@ -148,37 +156,39 @@ func (s s3Store) Save(ctx context.Context, name string, raw []byte, was string) 
 // ---- mail, through SNS -------------------------------------------------------------------
 
 type snsMail struct {
-	client *sns.Client
-	topic  string
+	client    *sns.Client
+	topic     string
+	mailboxes int // that the owner has there
 }
 
 // SNS takes 262,144 bytes and a subject of less than 100 characters.
 const maxMail = 250_000
 
-var errNobody = errors.New("the topic has no confirmed subscription, so what is sent to it reaches nobody")
-
 func (snsMail) Name() string { return "mail" }
 
 // Reaches reads the topic's subscriptions: SNS takes messages also when there
 // is none, or one that nobody confirmed or that was ended by its mails' link.
-func (n snsMail) Reaches(ctx context.Context) error {
+func (n snsMail) Reaches(ctx context.Context) (string, error) {
 	o, err := n.client.ListSubscriptionsByTopic(ctx, &sns.ListSubscriptionsByTopicInput{TopicArn: &n.topic})
 	if err != nil {
-		return awsError("SNS", err)
+		return "", awsError("SNS", err)
 	}
+	confirmed := 0
 	for _, s := range o.Subscriptions {
-		if strings.HasPrefix(aws.ToString(s.SubscriptionArn), "arn:") { // else "PendingConfirmation" or "Deleted"
-			return nil
+		if aws.ToString(s.Protocol) == "email" && strings.HasPrefix(aws.ToString(s.SubscriptionArn), "arn:") { // else "PendingConfirmation" or "Deleted"
+			confirmed++
 		}
 	}
-	return errNobody
+	if confirmed == 0 {
+		return "", errNobody
+	}
+	if confirmed < n.mailboxes {
+		return "", fmt.Errorf("the topic has %d confirmed mailboxes, and not %d", confirmed, n.mailboxes)
+	}
+	return fmt.Sprintf("mail goes to confirmed mailboxes: %d", confirmed), nil
 }
 
 func (n snsMail) Send(ctx context.Context, m *message) error {
-	// If the subscriptions can't be read, the message goes out all the same.
-	if err := n.Reaches(ctx); errors.Is(err, errNobody) {
-		return err
-	}
 	title := printable(m.Title)
 	subject := strings.Map(func(r rune) rune {
 		if r < ' ' || r > '~' {

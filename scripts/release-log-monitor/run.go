@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -46,6 +47,7 @@ type admin struct {
 	Bootstrap         bool
 	BootstrapReplaces string // the SHA-256 of a state that can't be read
 	Pin               rekor.Admin
+	DropKept          string // the ID of a message that no channel takes (state.Kept)
 	AcceptRules       string // the hash of the repository's rules as they are now
 	AcceptMaster      string // the commit of a master that was rewritten
 	AcceptKeyRemoval  string // the key_id of a key that left lib/config.ts
@@ -88,6 +90,15 @@ type report struct {
 	// blind: not one search of the log had an answer, or no key is pinned to
 	// search it for.
 	blind bool
+	// off are the channels that this run tries no more, and why.
+	off map[string]error
+}
+
+func (r *report) giveUp(channel string, err error) {
+	if r.off == nil {
+		r.off = map[string]error{}
+	}
+	r.off[channel] = err
 }
 
 func isUnavailable(err error) bool { return errors.Is(err, rekor.ErrUnavailable) }
@@ -134,6 +145,16 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		return r
 	}
 	keep, saved = noState == nil, s.Saved
+	s.lost = !keep
+	if id := m.Admin.DropKept; id != "" {
+		i := slices.IndexFunc(s.Kept, func(k *message) bool { return k.ID == id })
+		if i < 0 {
+			r.Error = fmt.Sprintf("-drop-kept %s: no message with this ID is kept", id)
+			return r
+		}
+		r.Warnings = append(r.Warnings, fmt.Sprintf("message %s is dropped, as you asked, and not sent any more: %s\n%s", id, s.Kept[i].Title, s.Kept[i].Body))
+		s.Kept = slices.Delete(s.Kept, i, i+1)
+	}
 
 	res := check(ctx, s, r)
 	if res.refused != nil {
@@ -141,12 +162,24 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		return r
 	}
 	for _, n := range m.Notifiers {
-		if c, ok := n.(interface{ Reaches(context.Context) error }); ok {
-			if err := c.Reaches(ctx); err != nil {
-				r.Unchecked = append(r.Unchecked, fmt.Sprintf("whether %s reaches you: %v", n.Name(), err))
-				r.silent = true
-			}
+		c, ok := n.(interface {
+			Reaches(context.Context) (string, error)
+		})
+		if !ok {
+			continue
 		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.limits().SendTime)
+		who, err := c.Reaches(rctx)
+		if err != nil {
+			r.Unchecked = append(r.Unchecked, fmt.Sprintf("whether %s reaches you: %v", n.Name(), err))
+			r.silent = true
+			if errors.Is(err, errNobody) || rctx.Err() != nil {
+				r.giveUp(n.Name(), err)
+			}
+		} else if len(r.Checked) > 0 { // alone, it is no check of the log
+			r.Checked = append(r.Checked, who)
+		}
+		cancel()
 	}
 	now := m.Now()
 	if noState != nil {
@@ -204,9 +237,9 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		msg := &message{ID: version([]byte(name + now.UTC().Format(time.RFC3339Nano)))[:16], At: now.UTC(), Severity: sevAlarm,
 			Title: "ALARM VettID release log, " + name + ": state not written", Body: r.Error + ". What this run found was not sent; the next run looks again."}
 		step(time.Minute, func(ctx context.Context) {
-			for _, n := range m.Notifiers {
-				if err := n.Send(ctx, msg); err != nil {
-					r.Warnings = append(r.Warnings, fmt.Sprintf("%s could not be told either: %v", n.Name(), err))
+			for _, name := range m.to() {
+				if err := m.send(ctx, name, msg, r); err != nil {
+					r.Warnings = append(r.Warnings, fmt.Sprintf("%s could not be told either: %v", name, err))
 				}
 			}
 		})
@@ -251,11 +284,21 @@ func (m *monitor) save(ctx context.Context, s *state, was string) (string, error
 	return m.Store.Save(ctx, s.Name, b, was)
 }
 
-// send brings a message to a channel, and notes on it what arrived there.
-func (m *monitor) send(ctx context.Context, name string, msg *message) error {
+// send brings a message to a channel, and notes on it what arrived there. A
+// channel that gives no answer in time is not tried again in this run: its
+// waiting would use up the other one's time.
+func (m *monitor) send(ctx context.Context, name string, msg *message, r *report) error {
+	if err := r.off[name]; err != nil {
+		return err
+	}
 	i := slices.IndexFunc(m.Notifiers, func(n notifier) bool { return n.Name() == name })
-	err := m.Notifiers[i].Send(ctx, msg)
+	sctx, cancel := context.WithTimeout(ctx, m.limits().SendTime)
+	defer cancel()
+	err := m.Notifiers[i].Send(sctx, msg)
 	if err != nil && !errors.Is(err, errCut) {
+		if sctx.Err() != nil && ctx.Err() == nil {
+			r.giveUp(name, fmt.Errorf("it gave no answer in time (%w)", err))
+		}
 		return err
 	}
 	if msg.Took == nil {
@@ -268,7 +311,8 @@ func (m *monitor) send(ctx context.Context, name string, msg *message) error {
 // deliver sends what waits. A message that a channel refuses for good, or
 // that has waited for shortAfter, gives way there to a short one that names
 // it, so that it does not hold up the rest; but only once the short one has
-// arrived, which it does not while the channel is down. What no channel has
+// arrived, which it does not while the channel is down. A text that gave way
+// once does so again without the wait, when it is sent as a reminder. What no channel has
 // whole then is kept, and sent again by every run until one takes it. Without
 // room for that it goes on waiting, and so holds back the heartbeat.
 func (m *monitor) deliver(ctx context.Context, s *state, r *report) {
@@ -291,24 +335,27 @@ func (m *monitor) deliver(ctx context.Context, s *state, r *report) {
 		}
 		failed := map[string]error{} // each has had its try before a short one says who has it
 		for _, name := range msg.To {
-			failed[name] = m.send(ctx, name, msg)
+			failed[name] = m.send(ctx, name, msg, r)
 		}
 		var to []string
 		for _, name := range msg.To {
 			err := failed[name]
 			if err == nil {
+				delete(s.GaveWay, msg.on(name))
 				continue
 			}
-			refused := errors.Is(err, errRefused)
+			_, before := s.GaveWay[msg.on(name)]
+			refused := errors.Is(err, errRefused) || before
 			if (refused || m.Now().Sub(msg.At) >= shortAfter) && !down[name] && (msg.whole() != nil || s.canKeep(msg, m.limits().MaxKeptTexts)) {
 				others := slices.DeleteFunc(m.to(), func(n string) bool { return n == name })
-				short := msg.short(s.Name, name, err)
-				if down[name] = m.send(ctx, name, short) != nil; !down[name] {
+				short := msg.short(s, name, err)
+				if down[name] = m.send(ctx, name, short, r) != nil; !down[name] {
 					// The channel is there. Unless it said that it never will, it
 					// may take the message now: the failure may have been a passing one.
-					if !refused && m.send(ctx, name, msg) == nil {
+					if !refused && m.send(ctx, name, msg, r) == nil {
 						continue
 					}
+					s.GaveWay[msg.on(name)] = m.Now().UTC()
 					warn("%s did not take message %s (%v), and got a short one instead. The message: %s\n%s", name, msg.ID, err, msg.Title, msg.Body)
 					if !msg.Short && len(others) > 0 {
 						short.To = others
@@ -327,11 +374,15 @@ func (m *monitor) deliver(ctx context.Context, s *state, r *report) {
 		}
 	}
 	s.Outbox, r.Unsent = left, len(left)
+	maps.DeleteFunc(s.GaveWay, func(_ string, at time.Time) bool { return m.Now().Sub(at) > 3*remind }) // no more reminders
 	s.Kept = slices.DeleteFunc(s.Kept, func(msg *message) bool {
 		for _, name := range all {
-			if _, had := msg.Took[name]; !had && m.send(ctx, name, msg) == nil && msg.Took[name] {
+			if _, had := msg.Took[name]; !had && m.send(ctx, name, msg, r) == nil && msg.Took[name] {
 				return true
 			}
+		}
+		if s.lost {
+			return false
 		}
 		warn("message %s of %s (%s) is kept in the state: no channel has taken it whole yet", msg.ID, msg.At.UTC().Format(time.RFC3339), msg.Title)
 		return false

@@ -866,8 +866,8 @@ func TestTimeAfterTheCheck(t *testing.T) {
 	w.src.loads = 0
 	w.src.on = func(int, *fakeSource) { time.Sleep(10 * time.Millisecond); checked = time.Now() }
 	w.run()
-	for _, what := range []string{"save", "send", "beat"} {
-		if d.at[what].Before(checked.Add(time.Minute)) {
+	for what, least := range map[string]time.Duration{"save": time.Minute, "send": defaults.SendTime, "beat": time.Minute} {
+		if d.at[what].Before(checked.Add(least)) {
 			t.Errorf("%s has until %v; the check ended at %v", what, d.at[what], checked)
 		}
 	}

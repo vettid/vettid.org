@@ -79,7 +79,13 @@ func (c *channelRun) scan(ctx context.Context) {
 		n, start := c.unread(&sh, c.keys)
 		if sh.closed {
 			if more, _ := c.unaccepted(&sh); more > 0 {
-				c.unchecked("the scan of tree %s: its log key left the roots, and %d of its entries were never read", sh.cp.TreeID, n)
+				why := ""
+				for _, k := range c.keys {
+					if a := c.s.Unread[sh.cp.TreeID]; (a == nil || !slices.Contains(a.Keys, k.ID)) && c.rec.Start.saysEnded(k.ID, sh.cp.TreeID) {
+						why += fmt.Sprintf(". The start of key %s says that the tree had ended before that key was made, which can't be proven without the log key", k.ID)
+					}
+				}
+				c.unchecked("the scan of tree %s: its log key left the roots, and %d of its entries were never read%s", sh.cp.TreeID, n, why)
 			} else if n > 0 {
 				c.warn("%d entries of tree %s were never read: its log key left the roots, and you accepted that", n, sh.cp.TreeID)
 			}

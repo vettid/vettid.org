@@ -83,6 +83,9 @@ type state struct {
 	// Kept are the messages that no channel took whole, and that no channel
 	// waits for any more (deliver).
 	Kept []*message `json:"kept,omitempty"`
+	// GaveWay is when a text last gave way to a short one, by channel and text.
+	GaveWay map[string]time.Time `json:"gave_way,omitempty"`
+	lost    bool                 // there is no state, and this one is not written
 	// Keys are the SPKIs (base64) of the keys that the log was last read
 	// for, and that are watched until the owner accepts that one is gone.
 	Keys []string `json:"keys,omitempty"`
@@ -261,10 +264,15 @@ type message struct {
 	Body     string    `json:"body"`
 	To       []string  `json:"to"`
 	// Took are the channels that it arrived on: whole, or (false) only its beginning.
-	Took   map[string]bool `json:"took,omitempty"`
-	Joined bool            `json:"joined,omitempty"` // of several (post)
-	Short  bool            `json:"short,omitempty"`  // stands for one that a channel did not take
+	Took map[string]bool `json:"took,omitempty"`
+	// Parts are how many of its parts arrived, by channel and its limit (phone).
+	Parts  map[string]int `json:"parts,omitempty"`
+	Joined bool           `json:"joined,omitempty"` // of several (post)
+	Short  bool           `json:"short,omitempty"`  // stands for one that a channel did not take
 }
+
+// on names its text on a channel.
+func (m *message) on(channel string) string { return channel + " " + version([]byte(m.Body))[:32] }
 
 // size is about how many bytes it has in the state.
 func (m *message) size() int { return len(m.Title) + len(m.Body) + 200 }
@@ -282,7 +290,8 @@ func (m *message) whole() (names []string) {
 
 // short is what a channel gets, and then the others, for a message that it
 // does not take.
-func (m *message) short(name, channel string, err error) *message {
+func (m *message) short(s *state, channel string, err error) *message {
+	name := s.Name
 	title := fmt.Sprintf("VettID release log, %s: %s did not take a message", name, channel)
 	if m.Severity == sevAlarm {
 		title = "ALARM " + title
@@ -292,6 +301,8 @@ func (m *message) short(name, channel string, err error) *message {
 		what = "itself a short one" // nothing of it is said again
 	} else if has != nil {
 		where = " Read it in " + strings.Join(has, ", ") + "."
+	} else if s.lost {
+		where = " No channel has taken it whole yet. There is no state to keep it in: the next run finds it again."
 	} else {
 		where = fmt.Sprintf(" No channel has taken it whole yet. The monitor keeps it in its state (%s.json) and sends it again with every run until one does.", name)
 	}
@@ -321,7 +332,7 @@ func (s *state) keep(m *message) {
 
 // stateV is the state's format. It changes with every change of its members:
 // there is no conversion.
-const stateV = 5
+const stateV = 6
 
 func newState(name string) *state {
 	s := &state{V: stateV, Name: name}
@@ -353,6 +364,9 @@ func (s *state) fill() {
 	}
 	if s.PassedBy == nil {
 		s.PassedBy = map[string]*passedOver{}
+	}
+	if s.GaveWay == nil {
+		s.GaveWay = map[string]time.Time{}
 	}
 	if s.Unread == nil {
 		s.Unread = map[string]*neverRead{}
@@ -575,6 +589,7 @@ func (s *state) post(now time.Time, severity, title, body string, to []string, l
 			s.Outbox = append(s.Outbox, &message{At: now.UTC(), Severity: severity, Title: t, To: []string{name}, Joined: true})
 		}
 		m := s.Outbox[i]
+		m.Parts = nil
 		m.Body = strings.TrimPrefix(m.Body+"\n"+title+"\n"+body, "\n")
 		id(m)
 	}
@@ -718,6 +733,9 @@ var errRefused = errors.New("refused for good")
 
 // errCut: only the message's beginning fits the channel, and that arrived.
 var errCut = errors.New("only its beginning was sent")
+
+// errNobody: what is sent on this channel reaches nobody.
+var errNobody = errors.New("the topic has no confirmed mailbox, so what is sent to it reaches nobody")
 
 var errConflict = errors.New("another run has changed the state meanwhile")
 

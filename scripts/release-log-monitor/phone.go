@@ -28,7 +28,13 @@ const (
 func (phone) Name() string { return "phone" }
 func (p phone) Send(ctx context.Context, m *message) error {
 	texts := parts(printable(m.Body), p.service.Limit(), maxParts)
+	// What arrived is not sent again, or a later part that never does would
+	// bring the first ones with every run.
+	k := fmt.Sprintf("phone, %d", p.service.Limit())
 	for i, text := range texts {
+		if i < m.Parts[k] {
+			continue
+		}
 		title := printable(m.Title)
 		if len(texts) > 1 {
 			title += fmt.Sprintf(" (%d/%d)", i+1, len(texts))
@@ -36,6 +42,10 @@ func (p phone) Send(ctx context.Context, m *message) error {
 		if err := p.service.Push(ctx, m.Severity, title, text); err != nil {
 			return err
 		}
+		if m.Parts == nil {
+			m.Parts = map[string]int{}
+		}
+		m.Parts[k] = i + 1
 	}
 	if len(texts) == maxParts && strings.HasSuffix(texts[maxParts-1], seeMail) {
 		return errCut

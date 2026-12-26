@@ -59,25 +59,28 @@ type object struct {
 // fakeAWS stands for S3, SNS, CloudWatch and Healthchecks, each at its own
 // host name. No request leaves this machine: toFake answers them all.
 type fakeAWS struct {
-	t       *testing.T
-	mu      sync.Mutex
-	dropped bool // no answer
-	noETag  bool
-	refuse  string // SNS takes no message with this in it
-	code    string // and says this
-	subs    string // the topic's subscription (its ARN)
-	list    string // an error code instead of it
-	docs    map[string]object
-	puts    int
-	down    map[string]string // by service: "refused", "lost" (done, but not answered) or an error code
-	mails   []string          // subject, a line break, text
-	metrics []string
-	pinged  []string
-	answer  string // Healthchecks' instead of OK
+	t        *testing.T
+	mu       sync.Mutex
+	dropped  bool // no answer
+	noETag   bool
+	refuse   string // SNS takes no message with this in it
+	code     string // and says this
+	subs     string // the topic's subscription (its ARN)
+	protocol string
+	hang     bool // SNS
+	listed   int
+	list     string // an error code instead of it
+	docs     map[string]object
+	puts     int
+	down     map[string]string // by service: "refused", "lost" (done, but not answered) or an error code
+	mails    []string          // subject, a line break, text
+	metrics  []string
+	pinged   []string
+	answer   string // Healthchecks' instead of OK
 }
 
 func newFakeAWS(t *testing.T) *fakeAWS {
-	return &fakeAWS{t: t, docs: map[string]object{}, down: map[string]string{}, code: "InvalidParameter", subs: testTopic + ":0123"}
+	return &fakeAWS{t: t, docs: map[string]object{}, down: map[string]string{}, code: "InvalidParameter", subs: testTopic + ":0123", protocol: "email"}
 }
 
 // toFake brings a request to a handler here or, if there is a URL, to the
@@ -102,6 +105,10 @@ func (d toFake) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	w := httptest.NewRecorder()
 	d.to.ServeHTTP(w, c)
+	if f, ok := d.to.(*fakeAWS); ok && f.hang && strings.HasPrefix(c.Host, "sns.") {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
 	if f, ok := d.to.(*fakeAWS); ok && f.dropped {
 		f.dropped = false
 		return nil, io.ErrUnexpectedEOF
@@ -124,7 +131,7 @@ func fakeConfig(d toFake) aws.Config {
 // use puts a monitor on the stand-in, with a phone.
 func (f *fakeAWS) use(m *monitor, p *memPush) { toFake{to: f}.use(m, p) }
 func (d toFake) use(m *monitor, p *memPush) {
-	m.onAWS(fakeConfig(d), testBucket, testTopic, testPings())
+	m.onAWS(fakeConfig(d), testBucket, testTopic, 1, testPings())
 	h := m.Hearts[1].(pings)
 	h.http.Transport, h.pause = d, 0
 	m.Hearts[1] = h
@@ -182,12 +189,13 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "sns":
 		q, err := queryOf(body)
 		if q["Action"] == "ListSubscriptionsByTopic" && q["TopicArn"] == testTopic {
+			f.listed++
 			if f.list != "" {
 				w.WriteHeader(403)
 				fmt.Fprintf(w, "<ErrorResponse><Error><Code>%s</Code><Message>x</Message></Error></ErrorResponse>", f.list)
 				return
 			}
-			fmt.Fprintf(w, "<ListSubscriptionsByTopicResponse><ListSubscriptionsByTopicResult><Subscriptions><member><SubscriptionArn>%s</SubscriptionArn><Endpoint>%s</Endpoint><Protocol>email</Protocol></member></Subscriptions></ListSubscriptionsByTopicResult></ListSubscriptionsByTopicResponse>", f.subs, testMailbox)
+			fmt.Fprintf(w, "<ListSubscriptionsByTopicResponse><ListSubscriptionsByTopicResult><Subscriptions><member><SubscriptionArn>%s</SubscriptionArn><Endpoint>%s</Endpoint><Protocol>%s</Protocol></member></Subscriptions></ListSubscriptionsByTopicResult></ListSubscriptionsByTopicResponse>", f.subs, testMailbox, f.protocol)
 			return
 		}
 		if err != nil || q["Action"] != "Publish" || q["TopicArn"] != testTopic || len(q["Subject"]) == 0 || len(q["Subject"]) > 99 || len(q["Message"]) > 262144 {

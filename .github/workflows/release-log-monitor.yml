@@ -21,8 +21,8 @@ on:
 
 permissions: {}
 
-# One after the other, in the order of the pushes, so that :master never goes
-# back to an older commit.
+# One after the other. Of several that wait, GitHub keeps the newest alone, so a
+# commit in between can stay without an image.
 concurrency:
   group: release-log-monitor-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -137,9 +137,7 @@ jobs:
           sbom: true
           build-args: BUILDKIT_SYNTAX=${{ env.BUILDKIT_SYNTAX }}
           build-contexts: ${{ env.BASES }}
-          tags: |
-            ghcr.io/vettid/release-log-monitor:sha-${{ github.sha }}
-            ghcr.io/vettid/release-log-monitor:master
+          tags: ghcr.io/vettid/release-log-monitor:sha-${{ github.sha }}
       # What was pushed is a build of its own. Its digest is told only if it has
       # the binary that the image job built twice.
       - name: the published image has the same binary
@@ -153,3 +151,15 @@ jobs:
           sha256sum --check <<<"$BINARY  $RUNNER_TEMP/published"
           echo "Published $IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "Its binary: sha256 $BINARY" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Not from an old run that is started again: only if master still has
+      # this monitor.
+      - name: it is :master, unless master has another one by now
+        env:
+          IMAGE: ghcr.io/vettid/release-log-monitor@${{ steps.push.outputs.digest }}
+        run: |
+          git fetch --quiet --depth=1 origin refs/heads/master
+          if git diff --quiet HEAD FETCH_HEAD -- scripts/release-log-monitor .github/workflows/release-log-monitor.yml; then
+            docker buildx imagetools create --tag ghcr.io/vettid/release-log-monitor:master "$IMAGE"
+          else
+            echo ":master is left as it is: master has another monitor by now" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
