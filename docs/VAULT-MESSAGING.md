@@ -16083,7 +16083,11 @@ the relay's own error body, `429` included, does not set it, except
 and the feed kind wherever §8.3, §3.4.2 RK14 or §10.9 chooses it by
 whether a text message was tried. How an entry is sealed, stamped,
 deposited or ended still goes by that entry's own tried mark. The end of
-one copy does not end a message with another copy still open. At the first load of a state from before 0.101.3 the
+one copy does not end a message with another copy still open. Such an
+end waits in memory only: after a restart in between, the message shows
+`not_confirmed` at its deadline rather than its outcome at once (late,
+never wrong). It goes when the contact says it processed the open copy
+(§3.4.2 RK14 step 5). At the first load of a state from before 0.101.3 the
 fact is set on every outgoing message without a receipt, and after an
 open that is not certainly of the newest state (a load without §8.3's
 clean end, a recovery; a direct transfer to a new phone keeps the
@@ -16122,9 +16126,13 @@ the newer state had sent.)
   only from `DrainPointAfter` (180 seconds) after an unlock, since
   receipts can still be leased to the process before; earlier, only for
   messages 17 days past their deadline, so that a vault only ever opened
-  for short times gets its answer too (nothing about them can still wait
-  at the relay). A batch's receipts are taken before anything is judged
-  by it, the 14-day end included. If none completes, the deadline plus 14 days moves it
+  for short times gets its answer too (such a message can no longer wait
+  at the relay, though its receipt can: `not_confirmed` says only that no
+  confirmation came, and a later receipt always wins). That point only
+  selects the messages: what is owed or held is asked of the collect's
+  own start. A batch's receipts are taken before anything is judged by
+  it, the 14-day end included, and its definite ends are decided first,
+  so that the computed case skips a message one of them decides. If none completes, the deadline plus 14 days moves it
   too (the bound for a contact whose messages stay held), but never in the
   first 240 seconds after an unlock (a receipt waiting at the relay is
   taken in first). It is written, and the event sent, only when it newly
@@ -16132,7 +16140,8 @@ the newer state had sent.)
   end without a complete collect moves it to now less 14 days. A
   `confirmed_through` later than now counts as now, and is brought back
   to now at the next judgment, so that a clock that jumped forward and
-  back does not mark later messages without telling. It starts at the
+  back does not mark later messages without telling; so is the time of
+  the connection's last feed item. It starts at the
   upgrade to 0.101.3, so that older messages without a receipt make no
   feed item then.
 - **A message without a receipt and without a stored outcome shows
@@ -16170,7 +16179,8 @@ an outcome.
 nothing for each message: a waiting entry with no copy tried ends as
 `not_delivered` (case 4), and every other message without a receipt
 shows `not_confirmed` by the computed rule (its deadline counts as
-passed). The member's own removal makes no feed item. This holds once
+passed). The member's own removal makes no feed item, also for an end
+noted before it and not yet told. This holds once
 the record is gone too: a message without a receipt and without a
 stored outcome, whose connection has no record, shows `not_confirmed`.
 
@@ -16188,7 +16198,9 @@ stored outcome, whose connection has no record, shows `not_confirmed`.
   path: its notice is decided once, at the end of the write, from the
   final state (a receipt, an open copy, told already), with what will be
   gone by then (the contact's name, the member's delete) noted when its
-  end is.
+  end is. The one notice beside it is the keep's drop record (§3.4.2
+  RK14 step 3 "When it tells"), which counts the messages dropped at the
+  cap without naming them.
 - **Devices** get one `sync.event{kind: "conversation.changed",
   connection_id}` ("read this conversation again") when an outcome or
   `confirmed_through` changes, from memory when room is short (§7.5); a
