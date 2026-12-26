@@ -1,15 +1,19 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.21
-date: 2026-12-25
+version: 0.1.22
+date: 2026-12-26
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.47) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.49) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.101.0) §10.11 "Ways to use a secret", "Git transfers"
 changelog:
+  - 0.1.22: 2026-12-26, erratum with AGENT-PLAN 0.1.49 (card GC #15815;
+    vettid/vettid-agent#192): §2, both places that say "never the
+    runner's SID": one exception, each slot's runner's read-attributes
+    entry on `runs` and on its own `runs\<k>` while git transfers are on.
   - 0.1.21: draft, 2026-12-25, with VAULT-MESSAGING 0.101.0 and AGENT-PLAN
     0.1.47 (card GC #15815; owner's answer a of 2026-12-25, GC #34208):
     §6 and §9: decision 8 a is narrowed. Hardened profiles and pinned
@@ -247,7 +251,8 @@ changelog:
     unreachable from other logons** (but for what a run locks with its
     own list under wbl, and the runner-owned key file while it exists:
     below), granting that run's own logon SID,
-    never the runner's SID, each list set before or as its object is
+    never the runner's SID ((0.1.22) one exception, on the folders above
+    the run's: below), each list set before or as its object is
     made (decision 6 a's "confirmed gone" is met by the two together,
     but for the residual; §9). **How a run starts:** the service makes
     the job with its UI limits and the output pipes; calls `LogonUser`
@@ -565,6 +570,13 @@ in this mode.
     start is not relied on: measured in 0.1.6's earlier rounds, a
     process of another logon could then rewrite the program's access
     list and open most of its threads).
+    (0.1.22) **One exception:** while git transfers are on, each slot's
+    runner has an entry for its SID, read attributes only (0x80) and not
+    inherited, on `runs` and on its own `runs\<k>`, the folders above
+    the run's folders, because git reads the attributes of every folder
+    above its repository (AGENT-PLAN §4.9 "The folders' access"). The
+    entry lasts between runs, so a process of the runner that has left a
+    job can read those two folders' attributes, and nothing in them.
   - **How a run starts (0.1.6, owner's a on #22326 and #22341).**
     Labels: "measured" is #77 at 1edfce7 (#22418) unless another
     commit is named; "self-reported" is the launcher's own reads;
