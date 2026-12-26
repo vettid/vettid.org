@@ -681,3 +681,10 @@ func mustKey(k *ecdsa.PrivateKey) manifestKey {
 	}
 	return x
 }
+
+// span is the acknowledgment of the unserved entries between two global
+// indexes of one tree.
+func (w *world) span(from, to int64) acknowledgment {
+	i, first := w.log.find(from)
+	return acknowledgment{Tree: strconv.FormatInt(w.log.shards[i].tree, 10), First: uint64(first), Last: uint64(first + to - from), Finding: classUnserved}
+}

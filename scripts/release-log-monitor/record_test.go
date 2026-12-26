@@ -393,7 +393,7 @@ func TestReadChannel(t *testing.T) {
 	if c, err := load(map[string]string{ch.Acknowledged: ack(nil)}); err != nil || len(c.Acks) != 1 {
 		t.Fatal(err)
 	}
-	if c, err := load(map[string]string{ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": 7})}); err != nil || c.Acks[0].key() != "index 7" {
+	if c, err := load(map[string]string{ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": 0, "tree_id": "1", "first": 7, "last": 9})}); err != nil || c.Acks[0].key() != "tree 1 from 7 to 9" {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]map[string]string{
@@ -413,10 +413,12 @@ func TestReadChannel(t *testing.T) {
 		"ack: no reason":        {ch.Acknowledged: ack(m{"reason": " "})},
 		"ack: hole, negative":   {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": -1})},
 		"ack: hole, payload":    {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "payload_sha256": hex("a", 64)})},
-		"ack: range, back":      {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": 7, "log_index_to": 7})},
-		"ack: range, wide":      {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index_to": maxRange + 1})},
-		"ack: range, an ID":     {ch.Acknowledged: ack(m{"finding": classUnserved, "log_index": 0, "log_index_to": 9})},
-		"ack: range, others":    {ch.Acknowledged: ack(m{"log_index_to": 9})},
+		"ack: range, back":      {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": 0, "payload_sha256": "", "tree_id": "1", "first": 7, "last": 6})},
+		"ack: range, index":     {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": 7, "payload_sha256": "", "tree_id": "1", "last": 7})},
+		"ack: range, payload":   {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": 0, "payload_sha256": hex("a", 64), "tree_id": "1", "last": 7})},
+		"ack: range, no tree":   {ch.Acknowledged: ack(m{"finding": classUnserved, "log_index": 0, "payload_sha256": "", "last": 7})},
+		"ack: range, an ID":     {ch.Acknowledged: ack(m{"finding": classUnserved, "log_index": 0, "payload_sha256": "", "tree_id": "1", "last": 9})},
+		"ack: range, others":    {ch.Acknowledged: ack(m{"uuid": "", "log_index": 0, "payload_sha256": "", "tree_id": "1", "last": 9})},
 		"ack: no ID":            {ch.Acknowledged: ack(m{"uuid": ""})},
 		"ack: short ID":         {ch.Acknowledged: ack(m{"uuid": hex("c", 64)})},
 		"ack: date":             {ch.Acknowledged: ack(m{"acknowledged_at": "today"})},

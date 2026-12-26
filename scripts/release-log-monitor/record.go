@@ -52,8 +52,12 @@ type row struct {
 type acknowledgment struct {
 	UUID     string `json:"uuid"`
 	LogIndex int64  `json:"log_index"`
-	// LogIndexTo makes it a range, both ends included, of unserved entries.
-	LogIndexTo     int64  `json:"log_index_to,omitempty"`
+	// Tree, First and Last name unserved entries that the scan met, which have
+	// no ID here: a tree's ID and the indexes in that tree, both included. A
+	// global index would name another entry once a tree is forgotten.
+	Tree           string `json:"tree_id,omitempty"`
+	First          uint64 `json:"first,omitempty"`
+	Last           uint64 `json:"last,omitempty"`
 	PayloadSHA256  string `json:"payload_sha256"`
 	Finding        string `json:"finding"`
 	Reason         string `json:"reason"`
@@ -62,51 +66,35 @@ type acknowledgment struct {
 
 // acknowledgeable are the findings about one entry that the log itself
 // proves. An answer that fails the log's checks is never acknowledged.
-// For an unserved entry it names what the alarm names: the ID, or an empty ID
-// and the global index.
+// For an unserved entry it names what the alarm names: the ID, or the tree and
+// the index in it.
 var acknowledgeable = []string{classUnknown, classSecond, classElsewhere, classIndexGap, classMissing, classUnserved}
 
 // key is what the finding it acknowledges is about.
 func (a *acknowledgment) key() string {
-	if a.Finding == classUnserved && a.UUID == "" {
-		if a.LogIndexTo > 0 {
-			return fmt.Sprintf("index %d to %d", a.LogIndex, a.LogIndexTo)
-		}
-		return indexKey(a.LogIndex)
+	if a.Tree != "" {
+		return fmt.Sprintf("tree %s from %d to %d", a.Tree, a.First, a.Last)
 	}
 	return a.UUID
 }
 
-// maxRange is the widest range of unserved entries in one acknowledgment.
-const maxRange = 1_000_000
-
-// unserved says whether it acknowledges the unserved entry: by its ID, or its
-// global index if it has none.
-func (a *acknowledgment) unserved(id string, index int64) bool {
-	if a.Finding != classUnserved || a.UUID != id {
-		return false
-	}
-	return id != "" || index == a.LogIndex || index > a.LogIndex && index <= a.LogIndexTo
-}
-
+// unservedAck: the owner acknowledged the unserved entry by its ID. What the
+// scan met is acknowledged by ranges (state.Acked).
 func (c *channelRecord) unservedAck(h *hole) bool {
-	return h.Class == classUnserved && slices.ContainsFunc(c.Acks, func(a acknowledgment) bool { return a.unserved(h.ID, h.Index) })
+	return h.ID != "" && slices.ContainsFunc(c.Acks, func(a acknowledgment) bool { return a.Finding == classUnserved && a.UUID == h.ID })
 }
 
 func (a *acknowledgment) valid() bool {
 	if _, err := time.Parse(time.DateOnly, a.AcknowledgedAt); err != nil || strings.TrimSpace(a.Reason) == "" || !slices.Contains(acknowledgeable, a.Finding) || a.LogIndex < 0 {
 		return false
 	}
-	if a.LogIndexTo != 0 && (a.Finding != classUnserved || a.UUID != "" || a.LogIndexTo <= a.LogIndex || a.LogIndexTo-a.LogIndex >= maxRange) {
-		return false
+	if a.Tree != "" {
+		return a.Finding == classUnserved && a.UUID == "" && a.LogIndex == 0 && a.PayloadSHA256 == "" && a.First <= a.Last
 	}
-	if a.Finding == classUnserved {
-		return a.PayloadSHA256 == "" && (a.UUID == "" || hexID.MatchString(a.UUID) && a.LogIndex == 0)
-	}
-	return hexID.MatchString(a.UUID)
+	return hexID.MatchString(a.UUID) && a.First == 0 && a.Last == 0 && (a.Finding != classUnserved || a.LogIndex == 0 && a.PayloadSHA256 == "")
 }
 
-func indexKey(global int64) string { return fmt.Sprintf("index %d", global) }
+func indexKey(tree string, i uint64) string { return fmt.Sprintf("tree %s index %d", tree, i) }
 
 // channelRecord is what master holds for a channel. Err is set, and nothing
 // else is to be used, if any of it can't be read.

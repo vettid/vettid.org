@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	crand "crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -46,7 +47,9 @@ type channelRun struct {
 	complete    map[string]bool   // searches that answered, by results.in's name
 	what        map[string]string // what each was for
 	hold        map[string]bool   // the trees that the scan leaves alone in this run
+	began       map[string]uint64 // where the scan of each tree stood before this run
 	passedAgain int               // holes that could not even be counted for good
+	retiredLeft bool              // a search for a retired key did not get to its end
 	torn        int               // OpenPGP entries that could not be decoded whole
 	masterOK    bool              // this master descends from the last one, or was accepted
 }
@@ -131,7 +134,10 @@ func (m *monitor) base(host string) string {
 func (m *monitor) checkChannel(ch channel) func(ctx context.Context, s *state, r *report) runResult {
 	return func(ctx context.Context, s *state, r *report) runResult {
 		c := &channelRun{m: m, ch: ch, s: s, r: r, ctx: ctx, now: m.Now(), done: map[string]bool{},
-			results: results{ids: map[string]bool{}, in: map[string]map[string]bool{}}, complete: map[string]bool{}, what: map[string]string{}}
+			results: results{ids: map[string]bool{}, in: map[string]map[string]bool{}}, complete: map[string]bool{}, what: map[string]string{}, began: map[string]uint64{}}
+		for tree, p := range s.Scan {
+			c.began[tree] = p.To
+		}
 		res := runResult{complete: c.done, acked: func(finding) bool { return false }}
 		rec, err := m.Source.Load(ctx, s.Commit)
 		if !c.record(rec, err) {
@@ -167,8 +173,8 @@ func (m *monitor) checkChannel(ch channel) func(ctx context.Context, s *state, r
 		}
 		r.Warnings = append(r.Warnings, rec.Warnings...)
 		c.others(rec)
-		c.holes()
 		covers := c.acknowledged()
+		c.holes()
 		items := slices.Collect(maps.Values(s.Items))
 		explained := map[string]bool{}
 		for _, it := range items {
@@ -182,7 +188,6 @@ func (m *monitor) checkChannel(ch channel) func(ctx context.Context, s *state, r
 		res.acked = func(f finding) bool { return f.ID != "" && covers[f.Class+" "+f.ID] }
 		res.settle = func(s *state) {
 			s.settle(v.settled, m.limits().MaxOthers)
-			s.cut(v, m.limits().MaxItems)
 		}
 		res.findings = c.out
 		return res
@@ -195,38 +200,77 @@ func (m *monitor) checkChannel(ch channel) func(ctx context.Context, s *state, r
 func (c *channelRun) memory(v verdict, acked func(finding) bool) {
 	l, s := c.m.limits(), c.s
 	var why []string
-	full := len(s.Others)/32 >= l.MaxOthers
+	full := s.known() >= l.MaxOthers
 	if full {
-		why = append(why, fmt.Sprintf("%d entries that need no more looking at are remembered, and no more can be", len(s.Others)/32))
+		why = append(why, fmt.Sprintf("%d entries that need no more looking at are remembered, and no more can be", s.known()))
 	}
 	if n := s.waiting(); n >= l.MaxOutbox {
 		full = true
 		why = append(why, fmt.Sprintf("%d messages wait to be sent", len(s.Outbox)))
 	}
-	room := l.MaxItems
-	quiet := map[string]bool{} // no notice: left out, or here before and left out then
+	// The entries of ours that are alarms have one each, up to MaxItems.
+	own, room := map[string]bool{}, l.MaxItems
 	for _, o := range s.Open {
 		if o.Scope == scopeEntries {
+			own[o.ID] = true
 			room--
 		}
-		if it := s.Items[o.ID]; s.Cut && it != nil && !it.Told {
-			quiet[o.ID] = true
+	}
+	if s.Cut && room > 0 && c.view != nil {
+		// There is room again: the scan's come back by reading, the index's by
+		// their names.
+		s.Cut = false
+		maps.DeleteFunc(s.Scan, func(tree string, _ *scanned) bool { sh := c.view.shard(tree); return sh == nil || !sh.closed })
+	}
+	left := map[string]bool{}
+	stays := map[string]bool{} // not bounded here: the owner's list is
+	for _, f := range v.findings {
+		switch {
+		case f.Severity != sevAlarm || f.Scope != scopeEntries || f.ID == "":
+		case acked(f):
+			stays[f.ID] = true
+		case s.Open[f.Key] == nil:
+			if room--; room < 0 {
+				s.Cut, left[f.Key], left[f.ID] = true, true, true
+			} else {
+				own[f.ID] = true
+			}
 		}
+	}
+	// The rest gives way to those: not the rows' own, nor what settle moves.
+	var ids []string
+	for id := range s.Items {
+		if !v.settled[id] && !v.main[id] && !stays[id] {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b string) int {
+		if own[a] != own[b] {
+			if own[a] {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(s.Items[a].LogIndex, s.Items[b].LogIndex)
+	})
+	gone := map[string]bool{}
+	for _, id := range ids[min(len(ids), l.MaxItems):] {
+		gone[id] = true
+		delete(s.Items, id)
 	}
 	untold := 0
 	for _, f := range v.findings {
 		it := s.Items[f.ID]
 		switch {
-		case f.Severity == sevAlarm && f.Scope == scopeEntries && it != nil && s.Open[f.Key] == nil && !acked(f):
-			if room--; room < 0 {
-				s.Cut, quiet[f.ID] = true, true
+		case f.Severity == sevAlarm || f.Severity == sevLow:
+			if left[f.Key] {
 				continue
 			}
-		case f.Severity != sevAlarm && quiet[f.ID]:
-			continue
-		case full && it != nil && v.settled[f.ID]:
+		case left[f.ID]:
+			continue // told with its alarm, once there is room
+		case gone[f.ID], full && v.settled[f.ID]:
 			// Anyone's: it would be told of again in every run.
-			if !it.Told {
+			if it == nil || !it.Told {
 				untold++
 			}
 			continue
@@ -239,17 +283,15 @@ func (c *channelRun) memory(v verdict, acked func(finding) bool) {
 	if full {
 		maps.DeleteFunc(s.Items, func(id string, _ *item) bool { return v.settled[id] })
 	}
-	s.Cut = s.Cut || len(s.cuts(v)) > l.MaxItems
 	if s.Cut {
-		why = append(why, fmt.Sprintf("there were more than %d unexplained entries of ours, and not each of them has an alarm of its own", l.MaxItems))
-		c.done[scopeEntries] = false // one that is not here any more may still be in the log
+		why = append(why, fmt.Sprintf("more than %d entries of ours are unexplained, and not each of them has an alarm of its own", l.MaxItems))
 	}
 	if len(why) > 0 {
 		c.find(classFlood, sevAlarm, "memory", "memory", "%s: the monitor's memory is full: %s. Alarms are still raised (docs/RUNBOOK.md, \"index flooded\")", c.ch.Host, strings.Join(why, "; "))
 	}
 	c.done["memory"] = true
 	// The log's answers: the rows' own first, then the oldest.
-	ids := slices.SortedFunc(maps.Keys(s.Items), func(a, b string) int {
+	ids = slices.SortedFunc(maps.Keys(s.Items), func(a, b string) int {
 		if v.main[a] != v.main[b] {
 			if v.main[a] {
 				return -1
@@ -378,14 +420,22 @@ func (c *channelRun) keySet(rec *record) {
 		k, _ := parseKey(spki)
 		c.retired = append(c.retired, k)
 	}
-	if fresh {
-		// The new key was not looked for in what is known.
-		c.s.forgetOthers()
-		for _, it := range c.s.Items {
-			it.Again = it.Entry == nil
-		}
-	}
+	c.s.Fresh = c.s.Fresh || fresh
 	c.others(rec)
+}
+
+// fresh has what is known read again for a key that was pinned since. What is
+// in a tree that can't be read any more stays as it is known.
+func (c *channelRun) fresh() {
+	if !c.s.Fresh {
+		return
+	}
+	readable := func(tree string) bool { sh := c.view.shard(tree); return sh == nil || !sh.closed }
+	maps.DeleteFunc(c.s.Others, func(tree string, _ []byte) bool { return readable(tree) })
+	c.s.others, c.s.Fresh = nil, false
+	for id, it := range c.s.Items {
+		it.Again = it.Entry == nil && readable(treeOf(id))
+	}
 }
 
 // others takes the other channels' keys, which the scan looks for too: it
@@ -415,8 +465,11 @@ func (c *channelRun) log(ctx context.Context) error {
 	pinAdmin := c.m.Admin.Pin
 	pinAdmin.Bootstrap = c.m.Admin.Bootstrap
 	if len(c.keys) == 0 {
-		c.unchecked("the log %s: lib/config.ts pins no manifest key for this channel, so there is nothing to look for", c.ch.Host)
-		return nil
+		c.r.silent = true
+		c.unchecked("the log %s: lib/config.ts pins no manifest key for this channel, so there is nothing to look for but the %d keys whose removal you accepted, and those only by searching", c.ch.Host, len(c.retired))
+		if len(c.retired) == 0 {
+			return nil
+		}
 	}
 	l := c.m.limits()
 	c.client = c.m.client(c.ch.Host, l.SearchRequests)
@@ -445,6 +498,7 @@ func (c *channelRun) log(ctx context.Context) error {
 	if err := c.unreadRest(); err != nil {
 		return err
 	}
+	c.fresh()
 	c.stored(ctx)
 	c.search(sctx)
 	if len(c.complete) == 0 {
@@ -473,9 +527,9 @@ func (c *channelRun) unreadRest() error {
 	rest, trees, sum := map[string]uint64{}, []string{}, uint64(0)
 	for i := range c.view.shards {
 		sh := &c.view.shards[i]
-		if n := c.unread(sh); sh.closed && n > c.s.Unread[sh.cp.TreeID] {
+		if n, from := c.unread(sh); sh.closed && n > c.s.Unread[sh.cp.TreeID] {
 			rest[sh.cp.TreeID] = n
-			trees = append(trees, fmt.Sprintf("%d of tree %s", n, sh.cp.TreeID))
+			trees = append(trees, fmt.Sprintf("%d of tree %s, counted from %s", n, sh.cp.TreeID, from))
 			sum += n
 		}
 	}
@@ -585,8 +639,9 @@ func (c *channelRun) pin(ctx context.Context, a rekor.Admin) error {
 	if a.ResetPin != "" {
 		// What was read of this tree was read in another one.
 		tree := c.view.current().TreeID
-		delete(c.s.Scan, tree)
-		maps.DeleteFunc(c.s.Holes, func(_ string, h *hole) bool { return h.Tree == tree })
+		c.s.drop(tree)
+		delete(c.s.Acked, tree)
+		delete(c.began, tree)
 	}
 	whole, err := c.inventory()
 	if err != nil {
@@ -615,8 +670,7 @@ func (c *channelRun) inventory() (bool, error) {
 			return false, fmt.Errorf("-forget-shard names %s, which is no tree that the log stopped listing", t)
 		}
 		delete(c.s.Shards, t)
-		delete(c.s.Scan, t)
-		maps.DeleteFunc(c.s.Holes, func(_ string, h *hole) bool { return h.Tree == t })
+		c.s.drop(t)
 		c.moveUp(gone)
 	}
 	for tree := range c.s.Shards {
@@ -661,20 +715,13 @@ func (c *channelRun) moveUp(gone savedShard) {
 		if sh == nil || was.Offset <= gone.Offset || was.Offset != sh.offset+size {
 			continue
 		}
-		c.find(classMoved, sevNotice, "", tree, "with the forgotten tree gone, tree %s begins at index %d and no longer at %d: the recorded indexes of its entries were moved by %d. The indexes in the record's rows, in the acknowledged list and in the scan's start are as they were", tree, sh.offset, was.Offset, size)
+		c.find(classMoved, sevNotice, "", tree, "with the forgotten tree gone, tree %s begins at index %d and no longer at %d: the recorded indexes of its entries were moved by %d. The indexes in the record's rows and in the scan's start are as they were, and so are those of acknowledged entries, but for ranges, which name the tree", tree, sh.offset, was.Offset, size)
 		was.Offset = sh.offset
 		c.s.Shards[tree] = was
 		for _, it := range c.s.Items {
 			if treeOf(it.ID) == tree {
 				it.LogIndex -= int64(size)
 				it.Entry = nil // it says the index of before; the ID holds its hash
-			}
-		}
-		for _, key := range slices.Collect(maps.Keys(c.s.Holes)) {
-			if h := c.s.Holes[key]; h.Tree == tree && h.ID == "" {
-				delete(c.s.Holes, key)
-				h.Index -= int64(size)
-				defer func() { c.s.Holes[indexKey(h.Index)] = h }()
 			}
 		}
 	}
@@ -696,6 +743,12 @@ func (c *channelRun) search(ctx context.Context) {
 		}
 		if errors.Is(err, errFlood) && c.gone(name) {
 			c.unchecked("the search for %s: %v", what, err) // no alarm, for a key that is no longer in use
+			return true
+		}
+		if errors.Is(err, errFlood) && !strings.Contains(name, " ") {
+			c.r.silent = true
+			c.unchecked("the search for %s: %v", what, err)
+			c.find(classFlood, sevAlarm, scopeFlood, name, "%s: the search for %s: %v. Who else signed or logged this manifest is no longer seen by it. The searches for the keys go on and have alarms of their own", c.ch.Host, what, err)
 			return true
 		}
 		if err != nil {
@@ -762,6 +815,7 @@ func (c *channelRun) search(ctx context.Context) {
 	live := ok // a flood under a key that is no longer in use keeps no alarm open
 	for _, k := range c.retired {
 		ofKey(k)
+		c.retiredLeft = c.retiredLeft || !c.complete[k.ID+" hash"] || !c.complete[k.ID+" key"]
 	}
 	asked := 0
 	for _, w := range c.rec.Rows {
@@ -777,6 +831,12 @@ func (c *channelRun) search(ctx context.Context) {
 		c.again(ctx)
 	}
 	left = c.names(ctx)
+	if silent == 0 { // an outage has its own alarm
+		if c.retiredLeft && !c.s.RetiredCut {
+			c.find(classFlood, sevNotice, "", "retired", "%s: the searches for the keys whose removal you accepted no longer get to their end, so a use of one may go unseen; the run's output says why. You are told once each time that this begins", c.ch.Host)
+		}
+		c.s.RetiredCut = c.retiredLeft
+	}
 	c.done[scopeSearch] = live && left == 0
 	c.done[scopeFlood] = live && left == 0
 }
@@ -798,7 +858,7 @@ func (c *channelRun) names(ctx context.Context) int {
 	var ids []string
 	for id := range c.results.ids {
 		it := c.s.Items[id]
-		known := it != nil && !it.Again || len(id) == 64 && leaves[id] || c.s.other(id) || c.s.Holes[id] != nil || c.s.passedSet()[passKey(classUnserved, id)]
+		known := it != nil && !it.Again || len(id) == 64 && leaves[id] || c.s.other(id) || c.s.Holes[id] != nil || c.s.passedSet()[sha256.Sum256([]byte(id))]
 		if sh := c.view.shard(treeOf(id)); known {
 			continue
 		} else if sh != nil && sh.closed {
@@ -859,6 +919,7 @@ func (c *channelRun) names(ctx context.Context) int {
 	most := c.m.limits()
 	if n := min(left, olds); n > 0 && ends(err) {
 		c.unchecked("%d entries that the index names for a key whose removal you accepted", n)
+		c.retiredLeft = true
 		if left -= n; left == 0 {
 			err = nil
 		}
@@ -953,7 +1014,7 @@ func (c *channelRun) take(ctx context.Context, id string, e *rekor.Entry, scanne
 		c.warn("entry %s is not JSON: no key can be looked for in it", v.ID)
 	}
 	if !scanned && it == nil {
-		c.s.addOther(leafHash(v.ID), c.m.limits().MaxOthers)
+		c.s.addOther(treeOf(v.ID), leafHash(v.ID), c.m.limits().MaxOthers)
 	}
 	return v, nil
 }
@@ -973,7 +1034,7 @@ func (c *channelRun) hole(id, why string) {
 	case len(by) > 3:
 		by = append(by[:3], fmt.Sprintf("%d more", len(by)-3))
 	}
-	c.addHole(id, &hole{Class: classUnserved, ID: id, Index: -1, Tree: treeOf(id), By: strings.Join(by, ", "), Why: why})
+	c.addHole(id, &hole{Class: classUnserved, ID: id, Tree: treeOf(id), By: strings.Join(by, ", "), Why: why})
 }
 
 // addHole records an entry that was passed over. Beyond MaxHoles that the
@@ -981,6 +1042,11 @@ func (c *channelRun) hole(id, why string) {
 // on behind them, whatever their number.
 func (c *channelRun) addHole(key string, h *hole) {
 	h.Why, h.Since = h.Why[:min(len(h.Why), 200)], c.now
+	if a := c.s.Acked[h.Tree]; h.ID == "" && h.Class == classUnserved && a.holds(h.Index, h.Index) {
+		a.Met++
+		a.Count = max(a.Count, a.Met)
+		return
+	}
 	if was := c.s.Holes[key]; was != nil {
 		h.Since, h.Told = was.Since, was.Told
 	} else if !c.rec.unservedAck(h) {
@@ -991,7 +1057,7 @@ func (c *channelRun) addHole(key string, h *hole) {
 			}
 		}
 		if n >= c.m.limits().MaxHoles {
-			if !c.s.pass(key, h, c.m.limits().MaxPassed) {
+			if !c.s.pass(h, c.m.limits().MaxPassed) {
 				c.passedAgain++
 			}
 			return
@@ -1008,12 +1074,13 @@ func (c *channelRun) again(ctx context.Context) {
 		key := keys[(from+i)%len(keys)]
 		h := c.s.Holes[key]
 		w := want{id: h.ID}
-		if h.ID == "" {
-			w.index = h.Index
-		}
-		if sh := c.view.shard(h.Tree); sh != nil && sh.closed {
+		sh := c.view.shard(h.Tree)
+		if sh != nil && sh.closed || sh == nil && h.ID == "" {
 			c.s.HolePlace = key + "\x00"
 			continue
+		}
+		if h.ID == "" {
+			w.index = int64(sh.offset + h.Index)
 		}
 		got, err := c.client.entries(ctx, []want{w}, 1)
 		if ends(err) || tooFast(err) {
@@ -1021,7 +1088,7 @@ func (c *channelRun) again(ctx context.Context) {
 		}
 		c.s.HolePlace = key + "\x00" // after this one
 		for id, e := range got {
-			if !validID(id) || h.ID != "" && !sameEntry(id, h.ID) || h.ID == "" && e.LogIndex != h.Index {
+			if !validID(id) || h.ID != "" && !sameEntry(id, h.ID) || h.ID == "" && e.LogIndex != w.index {
 				continue
 			}
 			if _, err := c.take(ctx, id, e, h.ID == ""); err == nil {
@@ -1032,13 +1099,14 @@ func (c *channelRun) again(ctx context.Context) {
 }
 
 // holes: each is an alarm until the log serves it or the owner acknowledges
-// it. One that was acknowledged before it was met is told of once.
+// it. One whose ID was acknowledged before it was met is told of once.
 func (c *channelRun) holes() {
 	host := "https://" + c.ch.Host
+	asked, counted, acked := 0, uint64(0), uint64(0)
 	for key, h := range c.s.Holes {
 		what := "entry " + h.ID
 		if h.ID == "" {
-			what = fmt.Sprintf("entry at index %d", h.Index)
+			what = fmt.Sprintf("entry %d of tree %s (index %d)", h.Index, h.Tree, c.s.Shards[h.Tree].Offset+h.Index)
 		}
 		said := fmt.Sprintf("%s gives no usable answer for the %s, and does for others (%s)", host, what, h.Why)
 		if strings.HasPrefix(h.Why, errBody.Error()) {
@@ -1046,58 +1114,118 @@ func (c *channelRun) holes() {
 		}
 		said += fmt.Sprintf(". Found by %s. It was passed over: nobody knows what is in it", h.By)
 		if !c.rec.unservedAck(h) {
+			asked++
 			c.find(h.Class, sevAlarm, scopeHoles, key, "%s", said)
 			c.out[len(c.out)-1].ID = key
-		} else if !h.Told {
+		} else if acked++; !h.Told {
 			c.find(h.Class, sevNotice, "", key, "%s. You acknowledged it beforehand", said)
 		}
 		h.Told = true
 	}
+	for tree, a := range c.s.Acked {
+		acked += a.Count
+		if a.Count == 0 {
+			c.warn("%s names a range of tree %s in which no entry is unserved", c.ch.Acknowledged, tree)
+		} else if a.Count != a.Told {
+			c.find(classUnserved, sevNotice, "", "acknowledged "+tree, "%s: the ranges that you acknowledged in tree %s stand for %d entries without a usable answer. They have no alarm and are not asked for again: nobody knows what is in them", host, tree, a.Count)
+			a.Told = a.Count
+		}
+	}
+	rest := map[string]uint64{}
 	for name, p := range c.s.PassedBy {
-		n := p.Count - c.passedAcked(p)
-		if n <= 0 {
+		n := c.passedAcked(p)
+		acked += n
+		rest[name] = p.Count - n
+		counted += p.Count - n
+	}
+	least := ""
+	if len(c.s.Passed)/32 >= c.m.limits().MaxPassed {
+		least = "at least " // a search's beyond that can't be told apart from run to run
+	}
+	numbers := fmt.Sprintf("without a usable answer: %d entries that are asked for again, %s%d that are only counted, %d that you acknowledged", asked, least, counted, acked)
+	for name, p := range c.s.PassedBy {
+		if rest[name] == 0 {
 			continue
 		}
-		where := fmt.Sprintf("their indexes are from %d to %d", p.Low, p.High)
-		if p.LowID != "" {
-			where = fmt.Sprintf("their leaf hashes are from %s to %s", p.LowID, p.HighID)
+		key, atLeast := "more: "+name, ""
+		by := fmt.Sprintf("the scan; their indexes in tree %s are from %d to %d", p.Tree, p.Low, p.High)
+		if p.Tree == "" {
+			by, atLeast = fmt.Sprintf("a search; their leaf hashes are from %s to %s", p.LowID, p.HighID), least
 		}
-		c.find(p.Class, sevAlarm, scopeHoles, "more: "+name, "%s: %d more entries without a usable answer, beyond the %d that have an alarm of their own. Found by %s; %s. They were passed over and are not asked for again: nobody knows what is in them", host, n, c.m.limits().MaxHoles, p.By, where)
+		c.find(p.Class, sevAlarm, scopeHoles, key, "%s: %s%d more entries without a usable answer, beyond those that have an alarm of their own. Found by %s. They were passed over and are not asked for again, also not once the log serves them: nobody knows what is in them, and only a clean start reads them. In all, %s", host, atLeast, rest[name], by, numbers)
+		c.out[len(c.out)-1].ID = key
+		if p.Count >= 2*p.Told {
+			p.Told = p.Count
+			if o := c.s.Open[p.Class+" "+key]; o != nil {
+				o.Sent = time.Time{} // say it now, not with the daily reminder
+			}
+		}
 	}
 	if c.passedAgain > 0 {
 		c.unchecked("%d entries without a usable answer that the index names can't be remembered any more, and are asked for in every run", c.passedAgain)
 	}
-	if n := len(c.s.Holes) + len(c.s.Passed)/32; n > 0 {
-		c.warn("%d entries were passed over, since the log does not serve them", n)
+	if asked > 0 || counted+acked > 0 {
+		c.warn("%s", numbers)
 	}
 }
 
-// passedAcked is how many of the holes without a record of their own the
-// owner acknowledged.
-func (c *channelRun) passedAcked(p *passedOver) int {
-	if p.Class != classUnserved {
-		return 0
-	}
-	set, seen := c.s.passedSet(), map[[32]byte]bool{}
-	add := func(key string) {
-		if k := passKey(p.Class, key); set[k] {
-			seen[k] = true
+// passedAcked is how many of a search's holes without a record of their own
+// the owner acknowledged.
+func (c *channelRun) passedAcked(p *passedOver) (n uint64) {
+	for _, a := range c.rec.Acks {
+		if p.Tree == "" && a.Finding == classUnserved && a.UUID != "" && c.s.passedSet()[sha256.Sum256([]byte(a.UUID))] {
+			n++
 		}
 	}
+	return n
+}
+
+// ranges takes the acknowledged ranges into the state, and takes what they
+// hold out of the holes. One range counts only if the scan had passed all of
+// it before this run: so it never holds an entry that was logged later, and
+// every entry in it had its alarm. Several count as their union. It gives the
+// keys of the holes that they covered.
+func (c *channelRun) ranges() (covered []string) {
+	listed := map[string][]span{}
 	for _, a := range c.rec.Acks {
-		switch {
-		case a.Finding != classUnserved || (a.UUID != "") != (p.LowID != ""):
-		case a.UUID != "":
-			add(a.UUID)
-		case a.LogIndex <= p.Low && max(a.LogIndex, a.LogIndexTo) >= p.High:
-			return p.Count // also those that no hash is kept of
-		default:
-			for i := max(a.LogIndex, p.Low); i <= min(max(a.LogIndex, a.LogIndexTo), p.High); i++ {
-				add(indexKey(i))
+		if a.Tree == "" {
+			continue
+		}
+		t := c.s.Acked[a.Tree]
+		if !t.holds(a.First, a.Last) && a.Last >= c.began[a.Tree] {
+			c.find(classAck, sevAlarm, scopeRecord, a.key(), "%s names the unserved entries of tree %s from %d to %d, and before this run the scan had read that tree only up to %d: the range covers nothing", c.ch.Acknowledged, a.Tree, a.First, a.Last, c.began[a.Tree])
+			continue
+		}
+		if t == nil {
+			t = &ackedTree{}
+			c.s.Acked[a.Tree] = t
+		}
+		x := span{a.First, a.Last}
+		t.Spans, listed[a.Tree] = join(t.Spans, x), join(listed[a.Tree], x)
+	}
+	for tree, t := range c.s.Acked {
+		for _, x := range t.Spans {
+			if !within(listed[tree], x) {
+				c.find(classAck, sevAlarm, scopeRecord, "left "+tree, "%s no longer names all of the unserved entries of tree %s from %d to %d that you acknowledged. They have no alarm, and get none again: put the range back", c.ch.Acknowledged, tree, x.First, x.Last)
 			}
 		}
 	}
-	return len(seen)
+	take := func(tree, key string, first, last, n uint64) bool {
+		t := c.s.Acked[tree]
+		if !t.holds(first, last) {
+			return false
+		}
+		t.Count += n
+		covered = append(covered, key)
+		return true
+	}
+	maps.DeleteFunc(c.s.Holes, func(key string, h *hole) bool {
+		return h.ID == "" && h.Class == classUnserved && take(h.Tree, key, h.Index, h.Index, 1)
+	})
+	maps.DeleteFunc(c.s.PassedBy, func(name string, p *passedOver) bool {
+		return p.Tree != "" && p.Class == classUnserved && take(p.Tree, "more: "+name, p.Low, p.High, p.Count)
+	})
+	return covered
 }
 
 // rows asks the log for each logged row's entry, in every run.
@@ -1242,33 +1370,23 @@ func (c *channelRun) canary() {
 // which findings it covers. One that could not be checked covers nothing yet.
 func (c *channelRun) acknowledged() map[string]bool {
 	covers := map[string]bool{}
+	for _, key := range c.ranges() {
+		covers[classUnserved+" "+key] = true
+	}
 	for _, a := range c.rec.Acks {
 		ok := false
 		switch it := c.s.Items[a.UUID]; {
+		case a.Tree != "":
+			continue // ranges
 		case a.Finding == classUnserved:
-			met := false
-			for key, h := range c.s.Holes {
-				if a.unserved(h.ID, h.Index) {
-					met = true
-					if ok = ok || h.Class == classUnserved; h.Class == classUnserved {
-						covers[a.Finding+" "+key] = true
-					}
+			h := c.s.Holes[a.UUID]
+			if h == nil && !c.s.passedSet()[sha256.Sum256([]byte(a.UUID))] {
+				if len(c.keys) > 0 {
+					c.warn("%s names the unserved %s, which the log serves now, or never failed to", c.ch.Acknowledged, a.UUID)
 				}
-			}
-			for _, p := range c.s.PassedBy {
-				if p.Class == classUnserved && !met {
-					one := *c.rec
-					one.Acks = []acknowledgment{a}
-					was := c.rec
-					c.rec = &one
-					met = c.passedAcked(p) > 0
-					c.rec, ok = was, ok || met
-				}
-			}
-			if !met && len(c.keys) > 0 {
-				c.warn("%s names the unserved %s, which the log serves now, or never failed to", c.ch.Acknowledged, a.key())
 				continue
 			}
+			ok = h == nil || h.Class == classUnserved
 		case a.Finding == classMissing:
 			ok = slices.ContainsFunc(c.rec.Rows, func(w row) bool {
 				return w.EntryID == a.UUID && w.LogIndex == a.LogIndex && w.ManifestSHA256 == a.PayloadSHA256

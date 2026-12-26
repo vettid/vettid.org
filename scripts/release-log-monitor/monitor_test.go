@@ -542,7 +542,7 @@ func TestSearchCap(t *testing.T) {
 	}
 	w.log.alsoNames = ids
 	w.open(w.run())
-	if n := len(w.state().Others) / 32; n != 40 {
+	if n := w.state().known(); n != 40 {
 		t.Fatalf("%d remembered", n)
 	}
 	before := w.log.calls["/api/v1/log/entries/retrieve"]
@@ -557,8 +557,8 @@ func TestSearchCap(t *testing.T) {
 	if c.view, err = readLog(context.Background(), c.client, w.ch, w.rec.Logs, func(string) string { return "" }, w.mon.Now); err != nil {
 		t.Fatal(err)
 	}
-	if left, err := c.fetch(context.Background(), ids, func(string) {}); left != 20 || !ends(err) || len(c.s.Others) != 20*32 {
-		t.Errorf("%d left (%v), %d taken", left, err, len(c.s.Others)/32)
+	if left, err := c.fetch(context.Background(), ids, func(string) {}); left != 20 || !ends(err) || c.s.known() != 20 {
+		t.Errorf("%d left (%v), %d taken", left, err, c.s.known())
 	}
 }
 
@@ -926,7 +926,7 @@ func TestNewKeyInKnownEntries(t *testing.T) {
 	p := []byte("x")
 	w.log.alsoNames = []string{w.log.id(w.log.add(dsseBody(sha(p), signDSSE(t, b, p), pemOf(b)), w.clock))}
 	w.open(w.run())
-	if len(w.state().Others) != 32 {
+	if w.state().known() != 1 {
 		t.Fatal("not remembered")
 	}
 	k, _ := parseKey(b64(spkiOf(b)))

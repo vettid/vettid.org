@@ -76,13 +76,13 @@ func TestEntryNotServed(t *testing.T) {
 				}
 				// Asked for again in each run; the owner's word ends it.
 				w.open(w.run(), want...)
-				w.rec.Acks = []acknowledgment{{UUID: w.log.id(bad), Finding: classUnserved}, {LogIndex: bad, Finding: classUnserved}}
+				w.rec.Acks = []acknowledgment{{UUID: w.log.id(bad), Finding: classUnserved}, w.span(bad, bad)}
 				want = slices.DeleteFunc(want, func(c string) bool { return c == classUnserved })
 				if !w.ch.Scan {
 					w.rec.Acks = w.rec.Acks[:1]
 				}
 				w.open(w.run(), want...)
-				// Served after all: what is in it counts.
+				// Served after all: what is in it counts, unless a range holds it.
 				delete(what(w.log), bad)
 				w.open(w.run(), append(want, classUnknown)...)
 				if len(w.state().Holes) != 0 {
@@ -166,31 +166,34 @@ func TestTooManyHoles(t *testing.T) {
 	w.unknown(certOf(t, w.key))
 	r := w.run()
 	w.open(r, classUnserved, classUnserved, classUnserved, classUnknown)
-	if more := strings.Join(r.Open, "\n"); r.Behind != 0 || !strings.Contains(more, "2 more entries without a usable answer") || !strings.Contains(more, fmt.Sprintf("from %d to %d", from+5, from+6)) || !strings.Contains(more, "Found by the scan") {
+	if more := strings.Join(r.Open, "\n"); r.Behind != 0 || !strings.Contains(more, "2 more entries without a usable answer") || !strings.Contains(more, fmt.Sprintf("in tree 1001 are from %d to %d", from+5, from+6)) || !strings.Contains(more, "Found by the scan") {
 		t.Errorf("%+v", r)
 	}
-	ack := func(from, to int64) {
-		w.rec.Acks = append(w.rec.Acks, acknowledgment{LogIndex: from, LogIndexTo: to, Finding: classUnserved})
+	if more := strings.Join(r.Open, "\n"); !strings.Contains(more, "2 entries that are asked for again, 2 that are only counted, 0 that you acknowledged") {
+		t.Errorf("%s", more)
 	}
-	// The acknowledged ones leave the count, one by one or as a range, and
-	// make room for the next.
-	ack(from+3, 0)
-	ack(from+5, 0)
+	// Those acknowledged leave their alarms and make room for the next. The
+	// counted ones do once all of them are.
+	w.rec.Acks = []acknowledgment{w.span(from+3, from+3), w.span(from+5, from+5)}
 	r = w.run()
 	w.open(r, classUnserved, classUnserved, classUnknown)
-	if !strings.Contains(strings.Join(r.Open, "\n"), "1 more entries") || !contains(classesOf(w.mail.got), classUnserved+" (acknowledged)") {
+	if !strings.Contains(strings.Join(r.Open, "\n"), "1 entries that are asked for again, 2 that are only counted, 1 that you acknowledged") || !contains(classesOf(w.mail.got), classUnserved+" (acknowledged)") {
 		t.Errorf("%q, %q", r.Open, classesOf(w.mail.got))
 	}
 	next := int64(len(w.log.active().entries))
 	w.log.fill(2, w.clock)
 	w.log.refuse[next] = true
 	w.open(w.run(), classUnserved, classUnserved, classUnserved, classUnknown)
-	if w.state().Holes[indexKey(next)] == nil {
+	if w.state().Holes[indexKey("1001", uint64(next))] == nil {
 		t.Error("no room was made")
 	}
-	w.rec.Acks = nil
-	ack(from+3, next)
-	w.open(w.run(), classUnknown)
+	// Several count as their union.
+	w.rec.Acks = append(w.rec.Acks, w.span(from+6, next), w.span(from+4, from+4))
+	r = w.run()
+	w.open(r, classUnknown)
+	if s := w.state(); len(s.Holes)+len(s.PassedBy) != 0 || len(s.Acked["1001"].Spans) != 1 || s.Acked["1001"].Count != 5 || !contains(r.Warnings, "without a usable answer: 0 entries that are asked for again, 0 that are only counted, 5 that you acknowledged") {
+		t.Errorf("%+v, %q", s.Acked["1001"], r.Warnings)
+	}
 }
 
 // The same with entries that the index names, whatever their number.
@@ -285,16 +288,15 @@ func TestOutageAmongHoles(t *testing.T) {
 
 // A new one is told of once, also if it was acknowledged beforehand.
 func TestAcknowledgedBeforehand(t *testing.T) {
-	w := newWorld(t, "staging")
+	w := newWorld(t, "prod")
 	w.limit(func(l *limits) { l.MaxHoles = 0 }) // it needs no room among the others
-	at := int64(len(w.log.active().entries))
-	w.log.fill(3, w.clock)
+	at := w.unknown(pemOf(w.key))
 	w.log.refuse[at] = true
-	w.rec.Acks = []acknowledgment{{LogIndex: at, Finding: classUnserved}}
+	w.rec.Acks = []acknowledgment{{UUID: w.log.id(at), Finding: classUnserved}}
 	for range 3 {
 		w.open(w.run())
 	}
-	if s := all(w.mail.got); strings.Count(s, "You acknowledged it beforehand") != 1 || !strings.Contains(s, fmt.Sprintf("index %d,", at)) {
+	if s := all(w.mail.got); strings.Count(s, "You acknowledged it beforehand") != 1 || !strings.Contains(s, w.log.id(at)) {
 		t.Errorf("%s", s)
 	}
 }
@@ -314,7 +316,7 @@ func TestNamesOfOthers(t *testing.T) {
 			}
 			w.run()
 			s := w.state()
-			n := len(s.Others)/32 + len(s.Items)
+			n := s.known() + len(s.Items)
 			if n == 401 {
 				break
 			}
@@ -364,10 +366,10 @@ func TestNamesOfTwoSearchesFirst(t *testing.T) {
 func TestOthersWhole(t *testing.T) {
 	s := newState("x")
 	id := strings.Repeat("ab", 40)
-	if !s.addOther(leafHash(id), 1) || !s.other(id) || s.other(id[:78]+"00") {
+	if !s.addOther(treeOf(id), leafHash(id), 1) || !s.other(id) || s.other(id[:78]+"00") {
 		t.Error("not by the whole hash")
 	}
-	if s.addOther(leafHash(id[:78]+"00"), 1) || !s.other(id) || !s.addOther(leafHash(id), 1) {
+	if s.addOther(treeOf(id), leafHash(id[:78]+"00"), 1) || !s.other(id) || !s.addOther(treeOf(id), leafHash(id), 1) {
 		t.Error("one was forgotten for another")
 	}
 }
@@ -645,8 +647,9 @@ func TestResetReadsAgain(t *testing.T) {
 	st := w.state()
 	st.Scan["1001"].To += 1000
 	w.store.docs["staging"] = jsonOf(st)
+	w.rec.Acks = []acknowledgment{{Tree: "1001", Last: 500, Finding: classUnserved}}
 	r := w.run()
-	w.open(r, classUnknown, classInconsistent)
+	w.open(r, classUnknown, classInconsistent, classAck)
 	if r.Scanned != uint64(len(w.log.active().entries)) {
 		t.Errorf("%d read again", r.Scanned)
 	}
@@ -1083,8 +1086,12 @@ func TestUnverifiedInScan(t *testing.T) {
 	if r.Behind != 0 {
 		t.Errorf("%+v", r)
 	}
-	w.rec.Acks = []acknowledgment{{LogIndex: bad, Finding: classUnserved}}
-	w.open(w.run(), classUnverified, classAck)
+	w.rec.Acks = []acknowledgment{w.span(bad, bad)}
+	r = w.run()
+	w.open(r, classUnverified)
+	if !contains(r.Warnings, w.ch.Acknowledged+" names a range of tree 1001 in which no entry is unserved") {
+		t.Errorf("%q", r.Warnings)
+	}
 }
 
 // A thief's entry that the owner acknowledged is not what a pending row is

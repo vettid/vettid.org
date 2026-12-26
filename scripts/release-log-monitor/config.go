@@ -56,12 +56,12 @@ type limits struct {
 	// of the ones beyond that, which are only counted. FloodNames is how many
 	// names may be left for later runs before the index counts as flooded.
 	MaxOthers, MaxHoles, MaxPassed, FloodNames int
-	// MaxItems bounds the entries of ours that are kept, and the open alarms
-	// about entries.
+	// MaxItems bounds the entries of ours that are kept beside the rows' own,
+	// and the open alarms about entries.
 	MaxItems int
 	// MaxKept is the largest answer (its body) kept whole, MaxKeptAll all of
 	// them together; MaxMessage the most bytes of one message, MaxOutbox of
-	// those that wait, beyond which only new alarms are added.
+	// those that wait, beyond which reminders stop and what is new is joined.
 	MaxKept, MaxKeptAll, MaxMessage, MaxOutbox int
 }
 

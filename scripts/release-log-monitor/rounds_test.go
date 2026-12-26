@@ -168,7 +168,7 @@ func TestPlaceWaitsForTheProof(t *testing.T) {
 	r := w.run()
 	w.open(r, classUnknown)
 	start := w.rec.Start.Keys[0].Shards[0].Start
-	if p := w.state().Scan["1001"]; p == nil || p.To != start || r.Scanned != 0 || r.Heartbeat || !contains(r.Unchecked, "the scan of tree 1001 waits at index") {
+	if p := w.state().Scan["1001"]; p != nil || r.Behind != uint64(len(w.log.active().entries)) || !contains(r.Unchecked, "the scan: ") || r.Scanned != 0 || r.Heartbeat || !contains(r.Unchecked, "the scan of tree 1001 waits") {
 		t.Fatalf("%+v %+v", p, r)
 	}
 	w.mon.Admin = admin{}
@@ -184,7 +184,7 @@ func TestPlaceWaitsForTheProof(t *testing.T) {
 	w.log.down, w.log.noProof = map[string]int{}, w.rec.Start.Keys[0].Shards[0].cps[0].Size
 	r = w.run() // the log's checkpoint is proven, and the evidence is not
 	w.open(r, classUnknown, classUnavailable)
-	if !contains(r.Unchecked, "the scan of tree 1001 waits at index") || r.Scanned != 0 {
+	if !contains(r.Unchecked, "the scan of tree 1001 waits") || r.Scanned != 0 {
 		t.Errorf("%+v", r)
 	}
 	w.log.noProof = 0
@@ -405,7 +405,7 @@ func TestStateOfAnotherFormat(t *testing.T) {
 	w.store.docs["staging"] = jsonOf(st)
 	r := w.run()
 	h := version(w.store.docs["staging"])
-	if !contains(r.Findings, classNoState+": the state can't be read: it is of format 1, and this program knows format 2 alone and converts none") || !strings.HasSuffix(r.Findings[0], "To start clean: -channel staging -bootstrap -bootstrap-replaces "+h) {
+	if !contains(r.Findings, classNoState+": the state can't be read: it is of format 1, and this program knows format 3 alone and converts none") || !strings.HasSuffix(r.Findings[0], "To start clean: -channel staging -bootstrap -bootstrap-replaces "+h) {
 		t.Fatalf("%q", r.Findings)
 	}
 	w.mon.Admin = admin{Bootstrap: true, BootstrapReplaces: h}
@@ -470,14 +470,17 @@ func TestMoreUsesThanAlarms(t *testing.T) {
 		if s := w.state(); len(s.Items) != 5 || len(w.mail.got) != told {
 			t.Errorf("%d items; told again: %q", len(s.Items), classesOf(w.mail.got[told:]))
 		}
-		if !strings.Contains(strings.Join(r.Open, ""), "more than 4 unexplained entries of ours") {
+		if strings.Contains(strings.Join(r.Open, ""), "not told of one by one") {
+			t.Errorf("%q", r.Open)
+		}
+		if !strings.Contains(strings.Join(r.Open, ""), "more than 4 entries of ours are unexplained") {
 			t.Errorf("%q", r.Open)
 		}
 	})
 }
 
-// An alarm whose entry was left out is not over because it is not found again.
-func TestLeftOutIsNotOver(t *testing.T) {
+// An entry whose alarm is open is not the one that gives way.
+func TestAlarmsKeepTheirEntries(t *testing.T) {
 	w := newWorld(t, "staging")
 	w.limit(func(l *limits) { l.MaxItems = 1 })
 	p := []byte("x")
@@ -488,7 +491,7 @@ func TestLeftOutIsNotOver(t *testing.T) {
 	second := w.log.add(dsseBody(sha(s.payload), signDSSE(t, w.key, s.payload), certOf(t, w.key)), w.clock)
 	w.log.unindexed[leafOf(w.log.id(second))] = true // the scan's alone
 	for range 3 {
-		w.open(w.run(), classSecond, classFlood)
+		w.open(w.run(), classSecond)
 	}
 }
 
@@ -538,7 +541,7 @@ func (w *world) mustWait() int { s := w.state(); return s.waiting() }
 func TestLargestState(t *testing.T) {
 	l := defaults
 	s := newState("prod")
-	s.Others = make([]byte, 32*l.MaxOthers)
+	s.Others["1"] = make([]byte, 32*l.MaxOthers)
 	s.Passed = make([]byte, 32*l.MaxPassed)
 	e := newWorld(t, "prod")
 	at := e.unknown(pemOf(e.key))
@@ -556,7 +559,7 @@ func TestLargestState(t *testing.T) {
 	}
 	for i := range l.MaxHoles {
 		id := fmt.Sprintf("%016x%064x", 2, i)
-		s.Holes[id] = &hole{Class: classUnserved, ID: id, Index: -1, By: strings.Repeat("b", 180), Why: strings.Repeat("w", 200), Told: true}
+		s.Holes[id] = &hole{Class: classUnserved, ID: id, By: strings.Repeat("b", 180), Why: strings.Repeat("w", 200), Told: true}
 		s.Open["h"+id] = &openAlarm{finding: finding{Class: classUnserved, Severity: sevAlarm, Key: classUnserved + " " + id, Detail: strings.Repeat("d", 650), Scope: scopeHoles, ID: id}}
 	}
 	for range l.MaxOutbox / l.MaxMessage {
@@ -725,7 +728,7 @@ func TestForgetMovesTheRest(t *testing.T) {
 	w.mon.Admin = admin{}
 	w.open(w.run(), classUnserved, classUnknown)
 	s := w.state()
-	if s.Holes[indexKey(bad-size)] == nil || s.Holes[indexKey(bad)] != nil {
+	if h := s.Holes[indexKey("1002", 2)]; h == nil || len(s.Holes) != 1 {
 		t.Errorf("%v", s.Holes)
 	}
 	for id, it := range s.Items {

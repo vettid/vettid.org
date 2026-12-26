@@ -328,7 +328,9 @@ changelog:
     - 4 (b): the monitor's scan starts from a verified checkpoint from
       before the key could first be used;
     - 5 (a): production's v1 log is watched by index search with its
-      canary, a full scan added if the canary fails;
+      canary, a full scan added if the canary fails (0.1.46: the
+      monitor can't do that scan; what follows instead is open, §7.1
+      choice 5);
     - 6 (b): the second channel is push or SMS;
     - 7 (a): the sign step's non-code-owner account opens each PR, and
       the owner approves;
@@ -488,7 +490,8 @@ changelog:
     rewritten` and `log key dropped`; which verifier counts as the key's,
     and a new report `key mentioned`; two signatures on a `pending` row; an
     abandoned row's envelope as `intoto`; copies of an acknowledged
-    signature; an acknowledgment or a row that appears later; production's
+    signature; an acknowledgment or a row that appears later; ranges of
+    unserved entries; production's
     keys in the staging scan; what the search for a scan's start can miss;
     how often an open alarm is repeated. "A way back": the form in which a
     reason names a log entry. Choice 5: the program can't scan production, so
@@ -2319,7 +2322,9 @@ The log protects members from the first production build.
   recorded in the PR that removes it. (0.1.46) The monitor doesn't take a
   key's disappearance from the file for that decision: it alarms (`key
   removed`) and watches the key until an owner-run step accepts it. After
-  that it still looks for the key, and reports its uses as notices.
+  that its searches still look for the key, also when no other key is left,
+  and it reports the key's uses as notices. If such a search can't be
+  completed, one notice says so when that begins.
 - **What is the key's** (0.1.46). An entry is under a manifest key when the
   key is the entry's **verifier**: a public key or a certificate (the first
   PEM block), or an SSH key that is that ECDSA key. Anyone can make a key of
@@ -2403,13 +2408,17 @@ open (0.1.46, chosen):
   and the scan go on past it, the monitor asks for it again in later runs,
   and it stays an alarm until it is served or acknowledged. Otherwise a
   single such entry would hide all that is logged after it. Beyond 5,000 that
-  are not acknowledged, the rest is counted under one alarm. An entry whose
-  body the monitor can't read is this alarm too.
+  are not acknowledged, the rest is counted under one alarm and read only
+  after a clean start. An acknowledged range names a tree and the indexes in
+  it, and counts only if the scan had passed all of it before the run, so it
+  never covers an entry that is logged later; what it covers is kept as a
+  number. An entry whose body the monitor can't read is this alarm too.
 - **`index flooded`** (0.1.46): the index names more entries for our keys
   than runs can read, or more than one answer may hold. Anyone can do that. The
   search then no longer covers the log, and on production nothing else
   does: what follows is choice 5's open question. The same alarm, with its own
-  text, says that the monitor's memory is full.
+  text, says that the monitor's memory is full, or that more than 5,000
+  entries of ours have an alarm.
 - **`key removed`** (0.1.46): a key left `manifestKeys` (*Keys*, above).
 - **`history rewritten`** (0.1.46): `master` doesn't descend from the commit
   that the monitor last read, so the record itself may have been

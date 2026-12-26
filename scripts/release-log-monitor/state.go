@@ -1,14 +1,17 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -31,20 +34,27 @@ type state struct {
 	// Others are SHA-256 hashes, one after the other, of what needs no more
 	// looking at: the leaf hashes of entries that the index named and that
 	// have no key of ours in them, and the hashes of the IDs of entries of
-	// ours that were told and can become nothing else (settle). None is
-	// forgotten while the watched keys stay the same.
-	Others []byte `json:"others,omitempty"`
+	// ours that were told and can become nothing else (settle). By tree. None
+	// is forgotten while the watched keys stay the same, and none of a tree
+	// that can't be read any more ever is.
+	Others map[string][]byte `json:"others,omitempty"`
 	others map[[32]byte]bool
+	// Fresh: a key was pinned, and what is known was not yet gone through for it.
+	Fresh bool `json:"fresh,omitempty"`
 	// Holes are the entries that the log gives no usable answer for, while it
-	// does for others: by ID, or by global index ("index 123").
+	// does for others: by ID, or by tree and the index in it (indexKey).
 	Holes     map[string]*hole `json:"holes,omitempty"`
 	HolePlace string           `json:"hole_place,omitempty"`
-	// Passed are the SHA-256 hashes, one after the other, of the holes beyond
-	// MaxHoles (passKey), and PassedBy what is said of them together, by class
-	// and by who came across them.
+	// PassedBy counts the holes beyond MaxHoles, by class and by who came
+	// across them: the scan of a tree, or the searches. Passed are the SHA-256
+	// hashes, one after the other, of the IDs of the latter, which the index
+	// names again in every run.
 	Passed   []byte                 `json:"passed,omitempty"`
 	PassedBy map[string]*passedOver `json:"passed_by,omitempty"`
 	passed   map[[32]byte]bool
+	// Acked are the ranges of unserved entries that the owner acknowledged, by
+	// tree, with how many entries they stand for: none has a record of its own.
+	Acked map[string]*ackedTree `json:"acked,omitempty"`
 	// Good is an entry that the log served (its ID).
 	Good string `json:"good,omitempty"`
 	// Shards is every tree that the log ever listed.
@@ -53,8 +63,8 @@ type state struct {
 	// the one among the rows that are searched for in every run.
 	RowPlace  int64 `json:"row_place,omitempty"`
 	OpenPlace int64 `json:"open_place,omitempty"`
-	// Cut: there were more entries of ours, or alarms about them, than
-	// MaxItems, so some are not here.
+	// Cut: there were more entries of ours that are alarms than MaxItems, so
+	// some have none and may not be here.
 	Cut bool `json:"cut,omitempty"`
 	// LogKeys are the log keys (their IDs) that the roots had; Dropped those
 	// whose removal the owner accepted.
@@ -73,6 +83,8 @@ type state struct {
 	// Retired are the SPKIs of the keys whose removal the owner accepted:
 	// their uses are told as notices.
 	Retired []string `json:"retired,omitempty"`
+	// RetiredCut: the last searches for those did not get to their end.
+	RetiredCut bool `json:"retired_cut,omitempty"`
 	// Runs in a row without an answer: of the log, of master.
 	LogFailures    int `json:"log_failures"`
 	RecordFailures int `json:"record_failures"`
@@ -106,8 +118,8 @@ type scanned struct {
 type hole struct {
 	Class string `json:"class"`
 	ID    string `json:"id,omitempty"`
-	Index int64  `json:"index"`
 	Tree  string `json:"tree,omitempty"`
+	Index uint64 `json:"index"` // in the tree, if there is no ID
 	// By is what came across it: the scan, or the searches that name it.
 	By    string    `json:"by"`
 	Why   string    `json:"why"`
@@ -120,17 +132,76 @@ type hole struct {
 // passedOver counts holes that have no record of their own.
 type passedOver struct {
 	Class string `json:"class"`
-	By    string `json:"by"`
-	Count int    `json:"count"`
-	// The lowest and the highest: global indexes, or leaf hashes.
-	Low    int64     `json:"low"`
-	High   int64     `json:"high"`
-	LowID  string    `json:"low_id,omitempty"`
-	HighID string    `json:"high_id,omitempty"`
-	Since  time.Time `json:"since"`
+	Tree  string `json:"tree,omitempty"` // the scan's
+	Count uint64 `json:"count"`
+	Met   uint64 `json:"met"`  // in this reading of the tree: one that begins again meets the same ones
+	Told  uint64 `json:"told"` // the count that the owner was last told of at once
+	// The lowest and the highest: indexes in the tree, or leaf hashes.
+	Low    uint64 `json:"low"`
+	High   uint64 `json:"high"`
+	LowID  string `json:"low_id,omitempty"`
+	HighID string `json:"high_id,omitempty"`
 }
 
-const byScan, bySearch = "the scan", "a search"
+// span is a range of indexes in a tree, both ends included.
+type span struct {
+	First uint64 `json:"first"`
+	Last  uint64 `json:"last"`
+}
+
+// join adds a span to others, which stay in order and apart from each other.
+func join(spans []span, x span) []span {
+	var out []span
+	for _, s := range spans {
+		if s.Last+1 < x.First || x.Last+1 < s.First {
+			out = append(out, s)
+		} else {
+			x = span{min(x.First, s.First), max(x.Last, s.Last)}
+		}
+	}
+	out = append(out, x)
+	slices.SortFunc(out, func(a, b span) int { return cmp.Compare(a.First, b.First) })
+	return out
+}
+
+// within: joined spans hold all of x.
+func within(spans []span, x span) bool {
+	return slices.ContainsFunc(spans, func(s span) bool { return s.First <= x.First && x.Last <= s.Last })
+}
+
+// ackedTree is what the owner acknowledged in one tree, and how many unserved
+// entries that stands for.
+type ackedTree struct {
+	Spans []span `json:"spans"`
+	Count uint64 `json:"count"`
+	Met   uint64 `json:"met"`
+	Told  uint64 `json:"told"`
+}
+
+func (a *ackedTree) holds(first, last uint64) bool {
+	return a != nil && within(a.Spans, span{first, last})
+}
+
+// again: the scan of a tree begins again, and meets what it met before.
+func (s *state) again(tree string) {
+	if a := s.Acked[tree]; a != nil {
+		a.Met = 0
+	}
+	for _, p := range s.PassedBy {
+		if p.Tree == tree {
+			p.Met = 0
+		}
+	}
+}
+
+// drop forgets what the scan met in a tree.
+func (s *state) drop(tree string) {
+	delete(s.Scan, tree)
+	maps.DeleteFunc(s.Holes, func(_ string, h *hole) bool { return h.Tree == tree })
+	maps.DeleteFunc(s.PassedBy, func(_ string, p *passedOver) bool { return p.Tree == tree })
+}
+
+const byScan = "the scan"
 
 // savedShard is a tree's place in the log and, once it has ended, its final
 // checkpoint, "<size>:<root hash>".
@@ -154,11 +225,12 @@ type message struct {
 	Title    string    `json:"title"` // short: an SMS is this alone
 	Body     string    `json:"body"`
 	To       []string  `json:"to"`
+	Joined   bool      `json:"joined,omitempty"` // of several (post)
 }
 
 // stateV is the state's format. It changes with every change of its members:
 // there is no conversion.
-const stateV = 2
+const stateV = 3
 
 func newState(name string) *state {
 	s := &state{V: stateV, Name: name}
@@ -182,6 +254,12 @@ func (s *state) fill() {
 	if s.Shards == nil {
 		s.Shards = map[string]savedShard{}
 	}
+	if s.Others == nil {
+		s.Others = map[string][]byte{}
+	}
+	if s.Acked == nil {
+		s.Acked = map[string]*ackedTree{}
+	}
 	if s.PassedBy == nil {
 		s.PassedBy = map[string]*passedOver{}
 	}
@@ -201,7 +279,7 @@ func parseState(raw []byte, name string) (*state, error) {
 	if err := strict(raw, s); err != nil {
 		return nil, err
 	}
-	if s.V != stateV || s.Name != name || len(s.Others)%32 != 0 || len(s.Passed)%32 != 0 {
+	if s.V != stateV || s.Name != name || len(s.Passed)%32 != 0 {
 		return nil, errors.New("not a state of this version and name")
 	}
 	s.fill()
@@ -223,6 +301,16 @@ func parseState(raw []byte, name string) (*state, error) {
 	for k, p := range s.PassedBy {
 		if p == nil {
 			return nil, fmt.Errorf("the count of %.80q is malformed", k)
+		}
+	}
+	for tree, o := range s.Others {
+		if len(o)%32 != 0 {
+			return nil, fmt.Errorf("the remembered entries of tree %.80q are malformed", tree)
+		}
+	}
+	for tree, a := range s.Acked {
+		if a == nil {
+			return nil, fmt.Errorf("the acknowledged ranges of tree %.80q are malformed", tree)
 		}
 	}
 	for k, o := range s.Open {
@@ -247,9 +335,11 @@ func (s *state) loadedPin() rekor.LoadedState { return rekor.ParseState(s.Pin) }
 
 func (s *state) otherSet() map[[32]byte]bool {
 	if s.others == nil {
-		s.others = make(map[[32]byte]bool, len(s.Others)/32)
-		for o := s.Others; len(o) >= 32; o = o[32:] {
-			s.others[[32]byte(o)] = true
+		s.others = map[[32]byte]bool{}
+		for _, o := range s.Others {
+			for ; len(o) >= 32; o = o[32:] {
+				s.others[[32]byte(o)] = true
+			}
 		}
 	}
 	return s.others
@@ -267,9 +357,12 @@ func (s *state) other(id string) bool {
 	return set[leafHash(id)] || len(id) == 80 && set[sha256.Sum256([]byte(id))]
 }
 
+// known is how many are remembered so.
+func (s *state) known() int { return len(s.otherSet()) }
+
 // addOther remembers it, unless there are too many already; it never forgets
 // one for another, or a run would come round to the same names again.
-func (s *state) addOther(h [32]byte, most int) bool {
+func (s *state) addOther(tree string, h [32]byte, most int) bool {
 	set := s.otherSet()
 	if set[h] {
 		return true
@@ -278,12 +371,9 @@ func (s *state) addOther(h [32]byte, most int) bool {
 		return false
 	}
 	set[h] = true
-	s.Others = append(s.Others, h[:]...)
+	s.Others[tree] = append(s.Others[tree], h[:]...)
 	return true
 }
-
-// passKey is a hole's hash in Passed.
-func passKey(class, key string) [32]byte { return sha256.Sum256([]byte(class + " " + key)) }
 
 func (s *state) passedSet() map[[32]byte]bool {
 	if s.passed == nil {
@@ -298,36 +388,34 @@ func (s *state) passedSet() map[[32]byte]bool {
 // pass counts a hole that gets no record of its own. A search names the same
 // ones again in every run, so one that it named is counted only if it can be
 // remembered; false if it can't.
-func (s *state) pass(key string, h *hole, most int) bool {
-	set, k := s.passedSet(), passKey(h.Class, key)
-	if set[k] {
-		return true
-	}
-	if len(set) < most {
+func (s *state) pass(h *hole, most int) bool {
+	name, leaf := h.Class+", a search", ""
+	if h.ID == "" {
+		name = h.Class + ", tree " + h.Tree
+	} else {
+		set, k := s.passedSet(), sha256.Sum256([]byte(h.ID))
+		if set[k] {
+			return true
+		}
+		if len(set) >= most {
+			return false
+		}
 		set[k] = true
 		s.Passed = append(s.Passed, k[:]...)
-	} else if h.ID != "" {
-		return false
+		leaf = leafOf(h.ID)
 	}
-	by := byScan
-	if h.ID != "" {
-		by = bySearch
-	}
-	p := s.PassedBy[h.Class+", "+by]
+	p := s.PassedBy[name]
 	if p == nil {
-		p = &passedOver{Class: h.Class, By: by, Low: h.Index, High: h.Index, Since: h.Since}
-		s.PassedBy[h.Class+", "+by] = p
-	}
-	p.Count++
-	if h.ID == "" {
-		p.Low, p.High = min(p.Low, h.Index), max(p.High, h.Index)
-	} else {
-		leaf := leafOf(h.ID)
-		if p.LowID == "" {
-			p.LowID, p.HighID = leaf, leaf
+		p = &passedOver{Class: h.Class, Low: h.Index, High: h.Index, LowID: leaf, HighID: leaf}
+		if h.ID == "" {
+			p.Tree = h.Tree
 		}
-		p.LowID, p.HighID = min(p.LowID, leaf), max(p.HighID, leaf)
+		s.PassedBy[name] = p
 	}
+	p.Met++
+	p.Count = max(p.Count, p.Met)
+	p.Low, p.High = min(p.Low, h.Index), max(p.High, h.Index)
+	p.LowID, p.HighID = min(p.LowID, leaf), max(p.HighID, leaf)
 	return true
 }
 
@@ -339,47 +427,50 @@ func (s *state) waiting() (n int) {
 	return n
 }
 
-func (s *state) forgetOthers() { s.Others, s.others = nil, nil }
-
 // settle moves entries that the owner was told of, and that can become no
 // alarm, out of Items: anyone can log any number of those.
 func (s *state) settle(ids map[string]bool, most int) {
 	for id, settled := range ids {
-		if it := s.Items[id]; settled && it != nil && it.Told && s.addOther(sha256.Sum256([]byte(id)), most) {
+		if it := s.Items[id]; settled && it != nil && it.Told && s.addOther(treeOf(id), sha256.Sum256([]byte(id)), most) {
 			delete(s.Items, id)
 		}
 	}
 }
 
-// cuts are the entries that may be left out beyond a bound, newest first: not
-// the rows' own.
-func (s *state) cuts(v verdict) []string {
-	var ids []string
-	for id := range s.Items {
-		if !v.main[id] {
-			ids = append(ids, id)
-		}
-	}
-	sort.Slice(ids, func(i, j int) bool { return s.Items[ids[i]].LogIndex > s.Items[ids[j]].LogIndex })
-	return ids
-}
-
-// cut leaves out entries beyond the bound, after their alarms were raised.
-func (s *state) cut(v verdict, most int) {
-	ids := s.cuts(v)
-	for _, id := range ids[:max(len(ids)-most, 0)] {
-		delete(s.Items, id)
-	}
-}
-
 // post puts a message in the outbox. Alarms go out on every channel, the
-// rest on the first alone.
-func (s *state) post(now time.Time, severity, title, body string, to []string) {
+// rest on the first alone. None is ever dropped; but once l.MaxOutbox waits,
+// what comes is joined, by severity and channel, into messages of
+// l.MaxMessage, each of which still names every entry.
+func (s *state) post(now time.Time, severity, title, body string, to []string, l limits) {
 	if severity != sevAlarm && severity != sevLow && len(to) > 1 {
 		to = to[:1]
 	}
-	sum := sha256.Sum256([]byte(s.Name + "\x00" + now.UTC().Format(time.RFC3339Nano) + "\x00" + title + "\x00" + body))
-	s.Outbox = append(s.Outbox, &message{ID: hex.EncodeToString(sum[:8]), At: now.UTC(), Severity: severity, Title: title, Body: body, To: append([]string(nil), to...)})
+	id := func(m *message) {
+		sum := sha256.Sum256([]byte(s.Name + "\x00" + now.UTC().Format(time.RFC3339Nano) + "\x00" + strings.Join(m.To, " ") + "\x00" + m.Title + "\x00" + m.Body))
+		m.ID = hex.EncodeToString(sum[:8])
+	}
+	if s.waiting() < l.MaxOutbox {
+		m := &message{At: now.UTC(), Severity: severity, Title: title, Body: body, To: append([]string(nil), to...)}
+		id(m)
+		s.Outbox = append(s.Outbox, m)
+		return
+	}
+	for _, name := range to {
+		i := slices.IndexFunc(s.Outbox, func(m *message) bool {
+			return m.Joined && m.Severity == severity && m.To[0] == name && len(m.Body)+len(title)+len(body) < l.MaxMessage
+		})
+		if i < 0 {
+			i = len(s.Outbox)
+			t := fmt.Sprintf("VettID release log, %s: several findings, joined since many messages wait", s.Name)
+			if severity == sevAlarm {
+				t = "ALARM " + t
+			}
+			s.Outbox = append(s.Outbox, &message{At: now.UTC(), Severity: severity, Title: t, To: []string{name}, Joined: true})
+		}
+		m := s.Outbox[i]
+		m.Body = strings.TrimPrefix(m.Body+"\n"+title+"\n"+body, "\n")
+		id(m)
+	}
 }
 
 // merge takes a run's findings into the state and the outbox. An alarm that
@@ -459,7 +550,7 @@ func (s *state) merge(now time.Time, found []finding, complete map[string]bool, 
 		}
 		if severity != sevReport && len(details) <= maxSingles {
 			for _, d := range details {
-				s.post(now, severity, title, d, to)
+				s.post(now, severity, title, d, to, l)
 			}
 			continue
 		}
@@ -470,7 +561,7 @@ func (s *state) merge(now time.Time, found []finding, complete map[string]bool, 
 			if len(parts) > 1 {
 				t += fmt.Sprintf(" (part %d of %d)", i+1, len(parts))
 			}
-			s.post(now, severity, t, body, to)
+			s.post(now, severity, t, body, to, l)
 		}
 	}
 }

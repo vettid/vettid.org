@@ -2845,16 +2845,19 @@ log's checkpoint, whose searches and scan ended at their end or at their
 budget, and whose messages and state all went out. So it stays while there is
 an alarm, a backlog, `incomplete` or an `unserved entry`, and is held back by
 any answer that was missing or wrong, by an `index flooded` over the size
-limit, and when nothing was checked (an empty `manifestKeys`). It does **not**
+limit, while a tree waits for the evidence of where its scan starts, and
+while `manifestKeys` is empty. It does **not**
 show that the log holds nothing against us, and not that the scan is up to
 date: read `behind` and the open alarms for that.
 
-**Messages.** Alarms go to both channels at once and again every 24 hours
-while they are open; `(over)` says that one cleared. Notices and reports go
-to mail only, once. More than 10 of one kind in a run go out together, in as
-many messages as it takes to name every entry. If the state can't be written,
-one message says so and nothing found in that run is sent: the next run finds
-it again.
+**Messages.** Alarms go to both channels at once and again every 24 hours while
+they are open; `(over)` says that one cleared. Notices and reports go to mail
+only, once. More than 10 of one kind in a run go out together, in as many
+messages as it takes to name every entry. No message that waits is ever
+dropped: once 4 MB of them wait, reminders stop, and what is new is joined into
+larger ones (up to 200 kB each), which still name every entry. If the state
+can't be written, one message says so and nothing found in that run is sent:
+the next run finds it again.
 
 | Alarm | What it means | What the owner does |
 |---|---|---|
@@ -2866,9 +2869,9 @@ it again.
 | `unpublished` | A serial was logged over 7 days ago and is neither published nor `unserved`. | Publish it, or `unserve` it. |
 | `scan lag` | The staging scan ended more than 15,000 entries (about a day) behind for 3 runs. Staging's alarms are late by as much. | Expected while the first backlog is read. Otherwise run a catch-up (below). |
 | `search unavailable` | One of two: the log, or a part of it, gave no answer in 3 runs in a row; or an endpoint is gone, or answered with something that is no answer (at once). The alarm says which. | Look at Sigstore's status page. If the endpoint is gone for good, the monitor needs a change. |
-| `unserved entry` | The log answers for other entries and not for this one, or leaves it out. Or the monitor can't read its body, or its log key left the roots. The run went on past it, and nobody knows what is in it. The alarm says what came across it. **Found by a search for one of our keys, on either channel:** the index has it under our key, so our key may have signed it. **By a search for a manifest:** someone logged something over that manifest's hash. **By the scan** (staging only): it can be anyone's, and most likely is. | Ask for it by hand: `https://<log>/api/v1/log/entries/<ID>`, or `…/entries?logIndex=<index>`. One found under our key: treat it as `unknown manifest` until Sigstore can say what it is. Then acknowledge it (below); on staging the same entry can be open twice, by its ID and by its index. **More than 5,000 that are not acknowledged:** the rest is counted under one more alarm, `<n> more entries`, with the lowest and highest index (or leaf hash). Those are not asked for again. Acknowledged ones leave the count: by a range of indexes for the scan's, by ID for the searches'. |
-| `index flooded` | The index's list is over the size limit, or names more entries than the runs can work off (over 3,000 left, or some left for 3 runs in a row). The search no longer covers this log. | Production: see "When production's index fails" below. Staging: the scan still reads every entry; nothing but the canary is lost. |
-| `index flooded`, "the monitor's memory is full" | One of: 200,000 entries that need no more looking at are remembered; over 4 MB of messages wait to be sent; or there were more than 5,000 unexplained entries of ours. Every entry is still judged, and an unknown one is still an alarm. What anyone can log (copies, mentions, forgeable entries) is no longer told one by one, only counted. | Messages waiting: repair the mail or phone channel, and it clears. Remembered entries: a PR that raises `MaxOthers` in `config.go` (43 bytes of state each). Over 5,000 unexplained entries: the key is lost (`unknown manifest`), and the alarm stays for as long as this state is used. |
+| `unserved entry` | The log answers for other entries and not for this one, or leaves it out. Or the monitor can't read its body, or its log key left the roots. The run went on past it, and nobody knows what is in it. The alarm says what came across it. **Found by a search for one of our keys, on either channel:** the index has it under our key, so our key may have signed it. **By a search for a manifest:** someone logged something over that manifest's hash. **By the scan** (staging only): it can be anyone's, and most likely is. | Ask for it by hand: `https://<log>/api/v1/log/entries/<ID>`, or `…/entries?logIndex=<index>`. One found under our key: treat it as `unknown manifest` until Sigstore can say what it is. Then acknowledge it (below); on staging the same entry can be open twice, by its ID and by its index. **More than 5,000 that are not acknowledged:** see "Entries that are only counted" below. |
+| `index flooded` | The index's list is over the size limit, or names more entries than the runs can work off (over 3,000 left, or some left for 3 runs in a row). The search no longer covers this log. If the alarm names a manifest's search, only that one is over the limit, and those for the keys go on. | Production: see "When production's index fails" below. Staging: the scan still reads every entry; nothing but the canary is lost. |
+| `index flooded`, "the monitor's memory is full" | One of: 200,000 entries that need no more looking at are remembered; over 4 MB of messages wait to be sent; more copies of an open row's envelope than there is room for; or more than 5,000 entries of ours are unexplained alarms. Every entry is still judged, and an unknown one is still an alarm. What anyone can log (copies, mentions, forgeable entries) is no longer told one by one, only counted. | Messages waiting: repair the mail or phone channel, and it clears. Remembered entries: a PR that raises `MaxOthers` in `config.go` (43 bytes of state each). Copies: it clears by itself. Over 5,000 unexplained entries: the key is lost (`unknown manifest`). Only entries with an alarm count here, not what anyone can log. It clears once enough of them are acknowledged; the log is then read again for those that had no alarm yet. |
 | `index gap` | Rekor's index does not name an entry of ours that it should. | Production: see "When production's index fails" below. Staging: the scan still sees everything; acknowledge it. |
 | `incomplete` | The run's requests or its time were used up before the searches (or the scan's first entry) were done; what is left waits for the next run. | Nothing if it clears in the next runs. If not, someone may be filling the index with our key (`index flooded` follows), or the log is slow: raise `SearchRequests` or `SearchTime` in `config.go`. |
 | `unverified` | The log gave an entry, or an answer, that does not verify, or left out one it must have. The scan goes on past such an entry and asks for it again. | If it stays for a second run, ask Sigstore. It can't be acknowledged. |
@@ -2876,14 +2879,39 @@ it again.
 | `shard changed` | The log began a new tree, or no longer lists one that it listed before. | A new one: check Sigstore's announcement and that the apps' roots cover it, then `-accept-shard`. One that is gone: ask Sigstore; `-forget-shard` only after an explanation. Meanwhile the search goes on, and staging's scan waits with its place kept, so do it soon. |
 | `stale` | The log did not grow between the last runs, so it may be showing an old tree. | Nothing if it clears. |
 | `no state` | No state, one that can't be read, one of another format, or one that was changed. | First run: `-bootstrap`. Another format (after an update of the program): nothing converts it; start clean with the options that the alarm gives, and what is in the log is told once more. Otherwise find out who changed it, restore it, or bootstrap again. |
-| `no scan start` | A staging key has no start in `scan-start/staging.json`, the file names an ended shard that the log shows otherwise, or its evidence is under a log key that the roots don't list. In the last case the tree is not read any further. | Run `find-start` (below) and merge the file. |
+| `no scan start` | A staging key has no start in `scan-start/staging.json`, the file names an ended shard that the log shows otherwise, or its evidence is under a log key that the roots don't list. In the last case the tree is not read any further, nothing of that start is recorded, and there is no heartbeat. | Run `find-start` (below) and merge the file. |
 | `record unreadable` | `master` could not be read for 3 runs, or holds something the monitor can't read (at once). | Fix the file named in the alarm. |
-| `acknowledged list` | An acknowledgment names an entry that is not in the log as it says. | Correct the list; until then it covers nothing. |
+| `acknowledged list` | An acknowledgment names an entry that is not in the log as it says, or a range that the scan had not passed whole before the run. Or a range that was in force left the list. | Correct the list; until then it covers nothing. A range that left: put it back, since its entries have no alarm any more. |
 | `key removed` | A key left `manifestKeys`. It is still watched. | Restore it, unless you removed it on purpose and no supported build pins it any more (§7.1 "Keys"): then `-accept-key-removal <key_id>`. It is still looked for after that, and its uses are notices. |
 | `history rewritten` | `master` does not descend from the commit the monitor last read: its history was replaced. | Find out who did it, and compare the record with an older clone. Then `-accept-master <commit>`. |
 | `log key dropped` | The trusted root in `vault/release-log/<channel>/` no longer has a log key that it had. Entries under it can't be verified any more. | Restore it, unless the owner decided it: then `-accept-log-key <log ID>`, before which staging's scan should have read the tree to its end (below). If the log still signs with that key, nothing can be checked, and that stays an alarm. |
 | `rules changed` | What anyone can read of the repository's rulesets or `master`'s protection changed. It stays open even when they are changed back. | Look at the change and who made it, then `-accept-rules <hash>`. |
 | `rules unreadable` | GitHub gave no whole answer for 3 runs. | Nothing if it clears. |
+
+**Entries that are only counted.** Beyond 5,000 unserved entries with an alarm
+each, further ones are counted under one more alarm, `<n> more entries`, with
+the lowest and highest index in the tree (the scan's) or leaf hash (the
+searches'). The alarm and the run's output name three numbers: those **asked
+for again**, those **only counted**, and those **acknowledged**. "At least" means
+a lower bound: beyond 20,000 IDs from the searches the monitor can't tell a
+new one from one it saw before, and asks for those in every run. When the count
+has doubled, that is told at once, not with the daily reminder. **The counted
+ones are never asked for again, also not once the log serves them. Only a clean
+start reads them:**
+
+1. Wait until the log serves entries again: ask for a few by hand.
+2. Keep a copy of the state file. Its open alarms are told again if they still
+   hold.
+3. Remove the state file and run with `-bootstrap` for that channel. (With the
+   file still there, `-bootstrap` is refused.) What only the state knew is gone
+   with it: the recorded checkpoint, and the keys whose removal was accepted,
+   which are not searched for any more. Don't do this for a channel after
+   `-accept-log-key`: without the old state the ended trees under that key
+   can't be verified, and no run gets past that.
+4. Let the runs finish. On staging the scan begins again at its start (about 8
+   days of hourly runs, or a day of catch-up). Entries that others logged as
+   copies are told once more. Ranges in the acknowledged list are refused with
+   `acknowledged list` until the scan has passed them again.
 
 **When production's index fails** (`index flooded` or `index gap` there): from
 then on production's log is **not watched for that key**, beyond the searches
@@ -2901,9 +2929,11 @@ anyone), `forgeable` (a `hashedrekord` that needs no key), `key mentioned` (our
 key is in an entry, and nothing shows that it signed it; of an OpenPGP entry
 the monitor doesn't judge who signed it), `key set changed` (a new key is
 watched) and `trees moved` (after `-forget-shard`). Also `unserved entry`, for
-one that was acknowledged before the monitor met it. The uses of a key whose
-removal was accepted are `new entry` notices that say so; if you see one that
-you can't explain, builds that still pin the key are at risk.
+one whose ID was acknowledged before the monitor met it and for the number of
+those that acknowledged ranges cover, and `index flooded`, when a search for a
+key whose removal was accepted can't be completed any more. The uses of a key
+whose removal was accepted are `new entry` notices that say so; if you see one
+that you can't explain, builds that still pin the key are at risk.
 
 **What the rules check can't see.** It reads GitHub's public API without a
 token: the rulesets' names, targets, rules and time of change, and whether
@@ -2925,25 +2955,31 @@ nothing.
   its start.
 - **A tree the log no longer lists:** `-channel <c> -forget-shard <tree ID>`.
   The trees after it then begin at a lower index: those that moved by exactly
-  its size are taken there, with the recorded indexes of their entries and
-  holes, and a notice says so (`trees moved`). One that moved otherwise stays an
-  alarm. The indexes in the record's rows, in the acknowledged list and in the
-  start file don't move: those rows are `missing entry` until corrected, and
-  on staging the start has to be made again (below), as it names the tree.
+  its size are taken there, with the recorded indexes of their entries, and a
+  notice says so (`trees moved`). One that moved otherwise stays an alarm.
+  Unserved entries and acknowledged ranges name the tree and the index in it, so
+  they mean the same as before; leave the forgotten tree's ranges in the list. The
+  `log_index` of the record's rows, of acknowledged entries and in the start
+  file doesn't move: those rows are `missing entry` until corrected, and on
+  staging the start has to be made again (below), as it names the tree.
 - **A key that left `manifestKeys`:** `-channel <c> -accept-key-removal <key_id>`.
   The searches, and staging's scan, go on looking for it; what they find is a
-  notice, not an alarm, and it comes last if the requests run out.
+  notice, not an alarm, and it comes last if the requests run out. If a search
+  for it can't be completed, a notice says so once, when that begins, and
+  `unchecked` in every run. Once no key is left in `manifestKeys`, the searches
+  still go on, but staging's scan does not, and there is no heartbeat.
 - **A replaced `master`:** `-channel <c> -accept-master <commit>`, the full
   commit in the alarm.
 - **A dropped log key:** `-channel <c> -accept-log-key <log ID>`. The ended
   shards under it are then taken as they were recorded, and not read or
-  verified any more. If staging's scan had not read them to their end, the
-  step is refused and gives the number of unread entries: put the key back and
-  let the runs finish, or add `-unread <number>`. The number is in the answer
-  and in a notice, and a warning in every run after that. What nobody read,
-  nobody will be told of. The committed evidence of the scan's start under
-  that key can't be verified any more either: it is not used, and the next
-  `find-start` replaces it.
+  verified any more. If staging's scan had not read them to their end, the step
+  is refused and gives the number of unread entries: put the key back and let
+  the runs finish, or add `-unread <number>`. It is counted from the last place
+  that the scan reached from a proven start, or else from the tree's beginning,
+  and the answer says which. The number is in the answer and in a notice, and a
+  warning in every run after that. What nobody read, nobody will be told of.
+  The committed evidence of the scan's start under that key can't be verified
+  any more either: it is not used, and the next `find-start` replaces it.
 - **Rules:** `-channel repository -accept-rules <hash in the alarm>`. The
   public API does not show who may bypass a ruleset, only that it was
   updated, so look at the bypass list in GitHub's settings yourself.
@@ -2952,14 +2988,20 @@ nothing.
   to `scripts/release-log-monitor/acknowledged/<channel>.json`. It covers
   `unknown manifest`, `second signature`, `key used elsewhere`, `index gap`,
   `missing entry` and `unserved entry`, for that entry and that finding only.
-  For an `unserved entry`, `payload_sha256` is empty; one known by its ID has
-  `log_index` 0, and one known by its index an empty `uuid`. With
-  `log_index_to` as well, such a one covers every unserved entry from
-  `log_index` to it, both included (at most 1,000,000 of them). An acknowledgment
-  that can't be compared with the log yet covers nothing. Other entries of an
-  acknowledged signature over the same payload are notices. An `intoto`
-  envelope over it is one only if what was acknowledged is a `dsse` or `intoto`
-  entry itself.
+  For an `unserved entry`, `payload_sha256` is empty and `log_index` 0. One known by
+  its ID has that as `uuid`. **What the scan met** has an empty `uuid` and
+  instead `"tree_id", "first", "last"`: the tree and the indexes **in that
+  tree**, both included, as the alarm gives them ("entry 5 of tree 123 (index
+  70)": first and last are 5). Such a range covers every unserved entry in it;
+  several count as their union. It is refused as a whole, with an alarm, if the
+  scan had not passed all of it before the run, so it never covers an entry
+  that is logged later. The entries that are only counted are covered once the
+  ranges hold all indexes from the lowest to the highest. What a range covers
+  has no alarm, is not asked for again, and is told once, as a number. Never
+  take a range out of the list again. An acknowledgment that can't be compared
+  with the log yet covers nothing. Other entries of an acknowledged signature
+  over the same payload are notices. An `intoto` envelope over it is one only
+  if what was acknowledged is a `dsse` or `intoto` entry itself.
 - **A burned serial** (an entry without a row, after a commit that
   `check:manifest` acknowledges): that commit's `reason` has to name the
   entry as `entry <its 80 hex characters> (index <number>)`; both have to be
@@ -2990,26 +3032,30 @@ on the date in docs/AWS-ACCOUNTS.md, not on KMS. Compare it with
 (read-only): if the key is older than 2026-10-04T00:00Z, make the start again.
 
 **Figures** (measured 2026-12-26 on `rekor.sigstage.dev`): about 14,200 new
-entries a day (590 an hour); 10 entries a request, the log's own maximum;
-0.5 to 0.7 seconds a request, of which 0.25 seconds are the pause before each. An hourly run needs about 60 requests, under a
-minute; a day takes about 1,420 requests, 12 to 17 minutes. The first backlog
-is about 1.21 million entries: at the cap of 700 scan requests a run it
-clears in about 8 days of hourly runs, or in about a day of catch-up.
-`scan lag` is raised until then. Caps per run and log: 300 requests and
-4 minutes for everything but the scan, repeats included, and 700 requests and
-8 minutes for the scan (`config.go`). **The longest a run of all three names can
-take is about 41 minutes:** production 13 (two readings of `master` at 2
-minutes each, its `git fetch` included, 4 for the searches, and 5 to save,
-send, save again and put the heartbeat), staging 21 (the same and 8 for the
-scan) and the rules 7 (2 to read them and those 5). Give the job more than
-that; a normal run takes a minute or two. A failed request is repeated after 1, 2, 4
-and 8 seconds, so a log without answers costs a run about 2 minutes. Production
-is only searched: a handful of requests a run, plus one per open row and up to
-40 for the others. An entry that is not served costs about 8 requests once, and
-no pause after the first. The state is a few kilobytes; one that remembers
-200,000 entries of others is about 9 MB, and with every bound in `config.go`
-reached at once it is about 43 MB (measured 2026-12-26 with a made-up state):
-what keeps it has to take that much.
+entries a day (590 an hour); 10 entries a request, the log's own maximum; 0.5
+to 0.7 seconds a request, of which 0.25 seconds are the pause before each. An
+hourly run needs about 60 requests, under a minute; a day takes about 1,420
+requests, 12 to 17 minutes. The first backlog is about 1.21 million entries: at
+the cap of 700 scan requests a run it clears in about 8 days of hourly runs, or
+in about a day of catch-up. `scan lag` is raised until then. Caps per run and
+log: 300 requests and 4 minutes for everything but the scan, repeats included,
+and 700 requests and 8 minutes for the scan (`config.go`). **The longest a run
+of all three names can take is about 41 minutes:** production 13 (two readings
+of `master` at 2 minutes each, its `git fetch` included, 4 for the searches,
+and 5 to save, send, save again and put the heartbeat), staging 21 (the same
+and 8 for the scan) and the rules 7 (2 to read them and those 5). Give the job
+more than that; a normal run takes a minute or two. A failed request is
+repeated after 1, 2, 4 and 8 seconds, so a log without answers costs a run
+about 2 minutes. Production is only searched: a handful of requests a run, plus
+one per open row and up to 40 for the others. The first entry of a run that is
+not served costs about 11 requests and 15 to 18 seconds of waiting; each
+further one 7 to 10 requests, with only the usual pause before each. The state
+is a few kilobytes; one that remembers 200,000 entries of others is about 9 MB,
+and with the limits in `config.go` reached at once it was about 43 MB (measured
+2026-12-26 with a made-up state). **That is no maximum.** On top can come:
+waiting messages during a long outage of a channel, which are never dropped;
+the rows' own entries; and acknowledged entries. What keeps the state should
+have room to spare.
 
 **Tests:** `npm run check:release-log` (against a stand-in log, never a real one).
 

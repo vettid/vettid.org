@@ -49,16 +49,21 @@ func (c *channelRun) scan(ctx context.Context) {
 			delete(c.s.Scan, tree)
 			continue
 		}
+		if c.hold[tree] {
+			continue // nothing of a start that is not proven goes into the state
+		}
 		slices.Sort(ids)
 		p := c.s.Scan[tree]
 		if p != nil && p.To > sh.cp.Size {
 			c.find(classInconsistent, sevAlarm, "place", tree, "the scan of tree %s stood at %d, and the tree has %d entries: it is read again from its start", tree, p.To, sh.cp.Size)
 			p = nil
+			delete(c.began, tree)
 		}
 		// A key that the entries read so far were not searched for, or a start
 		// before theirs: they are read again.
 		if p == nil || lowest < p.From || slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(p.Keys, id) }) {
 			p = &scanned{From: lowest, To: lowest}
+			c.s.again(tree)
 			c.s.Scan[tree] = p
 		}
 		// Only those that the entries from here on are searched for: one that
@@ -71,19 +76,18 @@ func (c *channelRun) scan(ctx context.Context) {
 	for i := len(c.view.shards) - 1; i >= 0 && !trouble; i-- {
 		sh := c.view.shards[i]
 		p := c.s.Scan[sh.cp.TreeID]
-		if p != nil && sh.closed {
-			if n := sh.cp.Size - p.To; n > c.s.Unread[sh.cp.TreeID] {
+		n, start := c.unread(&sh)
+		if sh.closed {
+			if n > c.s.Unread[sh.cp.TreeID] {
 				c.unchecked("the scan of tree %s: its log key left the roots, and %d of its entries were never read", sh.cp.TreeID, n)
 			} else if n > 0 {
 				c.warn("%d entries of tree %s were never read: its log key left the roots, and you accepted that", n, sh.cp.TreeID)
 			}
 			continue
 		}
-		if p != nil && c.hold[sh.cp.TreeID] {
-			if p.To < sh.cp.Size {
-				held = true
-				c.unchecked("the scan of tree %s waits at index %d: the evidence of where it starts is not proven to be this log's", sh.cp.TreeID, p.To)
-			}
+		if c.hold[sh.cp.TreeID] {
+			held = true
+			c.unchecked("the scan of tree %s waits: the evidence of where it starts is not proven to be this log's. %d entries are unread, counted from %s", sh.cp.TreeID, n, start)
 			continue
 		}
 		for p != nil && p.To < sh.cp.Size {
@@ -134,8 +138,8 @@ func (c *channelRun) scan(ctx context.Context) {
 func (c *channelRun) behind() {
 	c.r.Behind = 0
 	for _, sh := range c.view.shards {
-		if p := c.s.Scan[sh.cp.TreeID]; p != nil && !sh.closed && p.To < sh.cp.Size {
-			c.r.Behind += sh.cp.Size - p.To
+		if n, _ := c.unread(&sh); !sh.closed {
+			c.r.Behind += n
 		}
 	}
 }
@@ -153,7 +157,8 @@ func (c *channelRun) batch(ctx context.Context, l *logClient, sh shard, p *scann
 		return 0, fmt.Errorf("%w: the log returns none of its entries from %d to %d", rekor.ErrUnverified, wants[0].index, wants[n-1].index)
 	}
 	hole := func(i int, class, why string) {
-		c.addHole(indexKey(wants[i].index), &hole{Class: class, Index: wants[i].index, Tree: sh.cp.TreeID, By: byScan, Why: why})
+		at := p.To + uint64(i)
+		c.addHole(indexKey(sh.cp.TreeID, at), &hole{Class: class, Index: at, Tree: sh.cp.TreeID, By: byScan, Why: why})
 	}
 	for i, g := range got {
 		switch g.state {
@@ -231,12 +236,14 @@ func (c *channelRun) starts(ctx context.Context) (map[string]map[string]uint64, 
 	return from, len(from) > 0
 }
 
-// unread is how many entries of a tree the scan has not come to.
-func (c *channelRun) unread(sh *shard) uint64 {
+// unread is how many entries of a tree the scan has not come to, and from
+// where that is counted. A start that is not proven counts for nothing: then it
+// is the place that a proven one led to, or the tree's beginning.
+func (c *channelRun) unread(sh *shard) (uint64, string) {
 	if !c.ch.Scan {
-		return 0
+		return 0, ""
 	}
-	tree, lowest, any := sh.cp.TreeID, sh.cp.Size, false
+	tree, lowest, from := sh.cp.TreeID, sh.cp.Size, ""
 	p := c.s.Scan[tree]
 	again := p == nil
 	for _, k := range c.keys {
@@ -247,23 +254,32 @@ func (c *channelRun) unread(sh *shard) uint64 {
 		if ks == nil {
 			continue
 		}
-		start := uint64(0)
+		read := p != nil && slices.Contains(p.Keys, k.ID)
+		start, where := uint64(0), "the tree's beginning"
 		if i := slices.IndexFunc(ks.Shards, func(s shardStart) bool { return s.TreeID == tree }); i >= 0 {
-			if ks.Shards[i].Ended {
+			switch s := ks.Shards[i]; {
+			case (s.unproven != "" || c.hold[tree]) && read:
+				start = p.From
+			case s.unproven != "" || c.hold[tree]:
+				where += ", since no start is proven"
+			case s.Ended:
 				continue
+			default:
+				start, where = s.Start, "the scan's start"
 			}
-			start = ks.Shards[i].Start
 		}
-		any, lowest = true, min(lowest, start)
-		again = again || lowest < p.From || !slices.Contains(p.Keys, k.ID)
+		if from == "" || start < lowest {
+			lowest, from = start, where
+		}
+		again = again || lowest < p.From || !read
 	}
 	switch {
-	case !any:
-		return 0
+	case from == "":
+		return 0, ""
 	case again:
-		return sh.cp.Size - lowest
+		return sh.cp.Size - lowest, from
 	}
-	return sh.cp.Size - min(p.To, sh.cp.Size)
+	return sh.cp.Size - min(p.To, sh.cp.Size), "the place that the scan had come to"
 }
 
 // evidence proves the checkpoints that a key's start rests on consistent with
@@ -274,11 +290,14 @@ func (c *channelRun) evidence(ctx context.Context, keyID string, ks *keyStart) {
 	ok := true
 	for _, s := range ks.Shards {
 		sh := c.view.shard(s.TreeID)
+		if sh != nil && s.unproven != "" {
+			c.hold[s.TreeID] = true
+		}
 		if sh == nil || sh.closed {
 			continue
 		}
 		if s.unproven != "" {
-			ok, c.hold[s.TreeID] = false, true
+			ok, c.r.silent = false, true
 			c.find(classNoStart, sevAlarm, "evidence "+keyID, keyID+" "+s.TreeID, "%s: the evidence of key %s's start in tree %s is under the log key %s, which the roots don't list, so it can't be verified: the tree is not read any further. The key has to come back, or find-start has to make a new start", c.ch.Start, keyID, s.TreeID, s.unproven)
 			continue
 		}
@@ -287,7 +306,7 @@ func (c *channelRun) evidence(ctx context.Context, keyID string, ks *keyStart) {
 			if err == nil {
 				continue
 			}
-			ok, c.hold[s.TreeID] = false, true
+			ok, c.hold[s.TreeID], c.r.silent = false, true, true
 			c.trouble("evidence "+keyID, fmt.Sprintf("the evidence of key %s's start in tree %s", keyID, s.TreeID), err)
 			if errors.Is(err, rekor.ErrInconsistent) {
 				c.pinOK = false

@@ -133,6 +133,8 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 	}
 	now := m.Now()
 	if noState != nil {
+		// What a checkpoint that is not there looks like says nothing more.
+		res.findings = slices.DeleteFunc(res.findings, func(f finding) bool { return f.Key == classNoState })
 		res.findings = append([]finding{*noState}, res.findings...)
 	}
 	s.merge(now, res.findings, res.complete, res.acked, m.to(), m.limits())
