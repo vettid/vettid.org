@@ -40,13 +40,18 @@ changelog:
     - the member's content may fill the state up to 47 MiB (L); every
       other byte is in an account with a fixed term above it (copies to
       16 devices, strangers' requests, the vault's own work, withdrawals,
-      the feed, fork evidence, a spare answer, the audit log), measured at
+      the feed, fork evidence, a spare answer, the audit log, identity
+      links), measured at
       each write and adding up to it exactly, with a door for each that
       takes or refuses before anything is stored;
-    - each contact holds a fixed reservation in content (36,842 bytes:
-      its record and upkeep, a rekey's and a reconnect's answer, one
-      rotation not followed); work within it is never refused, and a new
-      connection without room for one is refused;
+    - each contact holds a fixed reservation in content (42,986 bytes:
+      its record and upkeep with its newest identity link, a rekey's and
+      a reconnect's answer, one rotation not followed); work within it is
+      never refused, and a new connection without room for one is
+      refused;
+    - a contact's identity link is always followed at once; its earlier
+      ones are content, with content full in a link term of their own (4
+      a contact), past which the connection is suspended for storage;
     - the vault's own work that does not fit is owed, not stored, and
       served as room comes; a withdrawal owes no body, only a mark on the
       record that is there anyway; `connection.removed` is tried as any
@@ -80,7 +85,7 @@ changelog:
     The numbers (47 MiB, the reservation, a quarter, 80% and 70%, the
     reserves, 16 devices) and the texts are proposed, for the owner.
     **For vaults, apps and the parent.** Sections: §6.6 (epoch history,
-    replay marks of evidence), §7.2 (token records), §7.4
+    replay marks in the evidence and spare terms), §7.2 (token records), §7.4
     (`connection.removed`), §7.5 (new), §8.3, §10.1 (`storage`,
     `devices`), §10.4 (`message.delete`), §10.9 (the feed kinds,
     `drop.full`), §11.5, §13.7.
@@ -13608,16 +13613,12 @@ count at activation, so a rotation between `hs.resp` and `hs.fin` is
 not lost), and (0.100.3) its epoch signer (P's side, §3.4.1 Terms) and
 any "rejected at resolve" mark. An entry without a recorded epoch signer
 (from before 0.100.3) is dropped from the history at a resolve. The window runs from the superseding, not from the
-activation, and entries are pruned by it; (0.101.2, §7.5) at most 32
-ids per connection, the oldest superseded dropped first, never one still
-named (the current, the confirmed, a pending or an abandoned one still
-accepted, one an open handshake names, the newest usable one). Once its
-keys are gone, a superseded entry is kept slim: its id, its flags and
-its establishment, which order two epochs, not its signer nor the
-details of a destruction or demotion; like an entry from before 0.100.3
-it is dropped at a resolve. The cap costs availability only: a busy
-connection that rekeys often could push out entries still inside the
-window, and a reconnect naming one is refused.
+activation, and entries are pruned by it; at most 512
+ids per connection, the oldest dropped first. (0.101.2, §7.5) The history
+is content in the contact's quarter: with content full, a new entry
+takes its room from the oldest. The cap costs availability
+only: a busy connection that rekeys every 10,000 messages could push out
+entries still inside the window, and a reconnect naming one is refused.
 The history is part of the vault's state, so a backup holds it. Person
 connections and a service vault keep no history. (0.86.0) An
 epoch enters it only once it has been current; a pending epoch, and one
@@ -13749,9 +13750,9 @@ check comes **first**, before anything is done with the message: it is
 dropped without an answer and audited (`reconnect_refused`). The marks of
 answered `th1`s are kept at least for the durable `ts` window of §8.4 (16
 days in the past plus 5 minutes in the future). (0.101.2, §7.5) Except
-in the evidence term: the mark of an answer that is fork evidence goes
-when that answer is dropped from the term, so that a contact opening
-line after line cannot fill it with marks. A replayed `hs.init` whose
+in the evidence and spare terms: the mark of an answer there goes with
+the answer however it ends, so that a contact opening line after line
+cannot fill a shared term with marks. A replayed `hs.init` whose
 mark is gone gets a new answer, which only the holder of the
 initiator's keys can finish (a copy that does shows itself); an
 `hs.fin` to the dropped answer finds nothing; a copy older than the
@@ -15410,7 +15411,7 @@ bytes; proposed to the owner, 1 MiB below the earlier 48 so that the
 audit log has a term of its own and the object keeps room to spare).
 Every byte of the state is in one **account**, each with its own bound;
 L is content's. Above it the object holds the other accounts' fixed
-terms (16,979,328 bytes in all):
+terms (17,503,616 bytes in all):
 
 | Account or term | Bytes |
 |---|---|
@@ -15425,9 +15426,10 @@ terms (16,979,328 bytes in all):
 | **Evidence**: answers that are fork evidence, for all contacts (below) | 262,144 |
 | **Spare**: one contact's reconnect answer past its reservation (below) | 65,536 |
 | **The audit log**: bounded in bytes, its own oldest entries first | 262,144 |
-| **Sum** | **16,979,328** |
+| **Links**: a contact's further identity links followed while content is full (below), at most 4 a contact | 524,288 |
+| **Sum** | **17,503,616** |
 
-That leaves 846,126 bytes to spare (TestStateLimitFitsMaxObject). The
+That leaves 321,838 bytes to spare (TestStateLimitFitsMaxObject). The
 reserves and the unlock's write are levels on content, not accounts:
 the waiting copies of a large message can use the app's, while the steps
 that always work (keep, below) need none. The vault's code holds the sum
@@ -15446,30 +15448,32 @@ and each is within its bound.
 
 **A contact's reservation.** Each contact holds a fixed reservation in
 content, counted in full from the moment it is added, used or not:
-- its **upkeep**, at least a flat 17 KiB: its record (all of it but the
-  name and profile it supplies, which are content in its quarter), its
-  retired epochs (at most 24, §6.3.1), its epoch records (at most 32,
-  below), its token records (at most 4 of each kind, §7.2) and its
-  replay marks. Measured at all the caps with its times set: 16,278
-  bytes;
-- its **open answers**: room for one rekey answer (4,608 bytes; 4,324
-  measured, its record and its `hs.resp` queued beside it while the
-  relay has not taken it), one reconnect answer (10,240; 9,968
-  measured), and one rotation of the vault's own that the contact has not
-  followed (4,586: a rotation statement of 1,968 bytes and a relay link
-  of 325, in both answers). It is fixed: rotations in a row do not grow
-  it.
+- its **upkeep**, at least a flat 23 KiB: its record (all of it but what
+  the contact supplies or what has a door of its own: its name and
+  profile, a service's epoch history, its identity links but the newest,
+  its seen links but the newest), its retired epochs (at most 24,
+  §6.3.1), its epoch records (at most 32, below), its token records (at
+  most 4 of each kind, §7.2), its newest identity link and its newest
+  seen link. Measured at all the caps with its times set: 22,002 bytes;
+  the rest is for its bookkeeping marks;
+- its **open answers**, with their replay marks: room for one rekey
+  answer (4,608 bytes; 4,324 measured, its record and its `hs.resp`
+  queued beside it while the relay has not taken it), one reconnect
+  answer (10,240; 9,968 measured), and one rotation of the vault's own
+  that the contact has not followed (4,586: a rotation statement of 1,968
+  bytes and a relay link of 325, in both answers). It is fixed: rotations
+  in a row do not grow it.
 
-That is 36,842 bytes a contact. What a contact really holds is less:
+That is 42,986 bytes a contact. What a contact really holds is less:
 about 3 to 5 KB (its record of about 3 KB, a few epochs, two tokens),
 measured in a 60-day run. Work within its reservation is never refused
 for room. With L at 47 MiB:
 
 | Contacts | Reserved | Share of L | Held in practice | Left for content |
 |---|---|---|---|---|
-| 100 | 3.68 MB | 7.5% | 0.3 to 0.5 MB | 45.6 MB |
-| 500 | 18.4 MB | 37.4% | 1.5 to 2.5 MB | 30.9 MB |
-| 1,000 | 36.8 MB | 74.8% | 3 to 5 MB | 12.4 MB |
+| 100 | 4.30 MB | 8.7% | 0.3 to 0.5 MB | 45.0 MB |
+| 500 | 21.5 MB | 43.6% | 1.5 to 2.5 MB | 27.8 MB |
+| 1,000 | 43.0 MB | 87.2% | 3 to 5 MB | 6.3 MB |
 
 
 **How it is counted.**
@@ -15684,8 +15688,9 @@ by what it is:
 - **own work**: what the vault starts by itself (its rekeys, reconnects,
   re-mints, refreshes, identity tellings, `hs.fin` and `hs.confirm`);
 - **requests**: a stranger's handshake;
-- **withdrawals**: `data.revoked`, `location.stopped`,
-  `connection.approved` and `connection.removed`.
+- **withdrawals**: `data.revoked`, `location.stopped` and
+  `connection.approved`; `connection.removed` is in the removed contact's
+  reservation (below).
 
 **Own work's door.** Work the vault starts by itself asks one question
 before anything is stored: does it fit in own work's account? A contact
@@ -15721,24 +15726,53 @@ fill, as a whole (the answer's record, its queued `hs.resp` and the
   comes together.
 - **The evidence term** (256 KiB for all contacts) holds the answers
   that show a copy, so that a full vault still notices one. When it is
-  full, the oldest answer of the contact holding the most goes, with an
-  audit entry (`evidence_answer_dropped`); another contact's evidence
-  stays.
+  full, the oldest answer of the contact holding the most bytes, the
+  incoming answer counted with its contact's, goes, with an audit entry
+  (`evidence_answer_dropped`); if that is the incoming contact and it
+  holds nothing more, its answer is not kept. One contact's large
+  answers never push out another's smaller ones.
 - **Replay marks** stay their 16 days and 5 minutes (§6.6 "Replay"), in
-  their answer's account. Only in the evidence term, a mark goes with
-  its answer: a replayed `hs.init` whose mark is gone gets a new answer,
+  their answer's account. Only in the evidence and the spare terms, a
+  mark goes with its answer however the answer ends (taken over,
+  dropped, expired, finished), so that marks never clog a shared term: a replayed `hs.init` whose mark is gone gets a new answer,
   which only the holder of the initiator's keys can finish (a copy that
   does shows itself); an `hs.fin` to the dropped answer finds nothing;
   and a copy older than 16 days is refused by its time.
 
-**Epoch records** (§6.6 "Epoch history") are capped at 32 a contact.
-Once its keys are gone, a superseded record keeps its id, its flags and
-its establishment, which order two epochs (about 185 bytes), not its
-signer nor the details of a destruction or demotion. Past 32 the oldest
-superseded record goes, never one still named: the current, the
-confirmed, a pending or an abandoned one still accepted, one an open
-handshake names, the newest usable one. A reconnect that names an epoch
-with no record is refused.
+**Epoch records** (the records by which §3.4.1 judges a contact's
+epochs, by their signer and position) are capped at 32 a contact. Once
+its keys are gone, a superseded record keeps its id, its flags, its
+signer (a resolve classifies every record by it) and its establishment,
+which orders two epochs (about 240 bytes), not the details of a
+destruction or demotion. Past 32 the oldest superseded record goes,
+never one still named: the current, the confirmed, a pending or an
+abandoned one still accepted, one an open handshake or an open answer
+names, one whose keys are held, the newest usable one. A reconnect that
+names an epoch with no record is refused.
+
+**Identity links.** A contact's identity link that verifies is always
+followed at once, at the position of the message that carries it
+(§3.4.1, strict F1): storage never leaves a contact on its old key.
+- Its **newest** link, and its newest seen link (§3.4.1 rule C), are in
+  its reservation: an honest contact that rotates once is followed at
+  any fill.
+- Each link a newer one pushes out of that place is **content in the
+  contact's quarter**, taken at a door.
+- **With content full** it goes into the link term (512 KiB, about 250
+  links), at most 4 a contact. When there is room again, they count as
+  content and the term is free.
+- **Past that** (a contact's fifth link past the limit, or the term
+  full), the connection is **suspended** instead of followed, by the
+  suspension §3.4.1 already has (nothing sent or accepted, its
+  handshakes abandoned and their tokens denied, its waiting messages
+  told), with its own reason, `storage`, which is not fork evidence. The
+  member is told (`connection.suspended_storage`, below); the way out
+  is the one of any suspended connection, a new invitation, once there
+  is room.
+
+**A service's epoch history** (§6.6) is content in the contact's
+quarter at its own door: with content full, a new entry takes its room
+from the oldest (the cap costs availability only, as §6.6 says).
 
 **Token records** are at most 4 a kind and peer on every path (§7.2):
 the vault's own re-mints, a handshake's tokens and a peer's refresh.
@@ -15756,8 +15790,9 @@ taken.
 `revoke_untold`, a share's stop mark, the token record's revocation
 mark, a mark per recipient for a deletion), and housekeeping sends it
 again from the record. A removal's notice is sealed before the keys go,
-into the removed contact's reservation; it is best effort (§7.4), one
-try, and the tokens' revocations at the relay are what binds. Every
+into the removed contact's reservation, whose open answers go first so
+that it always finds room; it is tried as any outbox entry for up to 14
+days (§7.4), and the tokens' revocations at the relay bind at once. Every
 accepted withdrawal reaches its end through content full, a relay's
 outage and a crash (TestStateWithdrawalsArrive).
 
@@ -15774,7 +15809,7 @@ no promise of a time, only measured ones (below, "Measured").
 **A new contact needs room.** Since each contact holds its reservation
 from the moment it is added, a new connection is refused where it is
 committed to, before anything is kept, unless content as counted plus
-one reservation (36,842 bytes) is within L: making an invitation, the
+one reservation (42,986 bytes) is within L: making an invitation, the
 vault's own accept of one, and the member's approval of a request are
 answered `limit` (`{limit: "storage", max}`), the same code as elsewhere,
 so the apps need one text. Several open invitations do not each reserve
@@ -15782,7 +15817,7 @@ room: the check at the commit is what counts. A first-contact `hs.init`
 on an invitation made while there was room is not answered when the room
 went in between: the invitation stays unused, the vault audits
 `connection_refused_storage`, and the member gets the feed item below.
-With nothing else stored, L holds at most 1,337 contacts. A removal
+With nothing else stored, L holds at most 1,146 contacts. A removal
 always goes through in a full vault and frees the contact's reservation,
 less its removal notice until that is sent: it is the member's way out
 with many contacts.
@@ -15818,6 +15853,11 @@ withdrawals), checked after every write: MEASURED_RESULT
 - **When it is full**, at most once a day: `storage.full` (`ref` =
   `vault`), "Your vault is full. New messages can't be received until
   you delete old conversations."
+- **When a connection is suspended for want of room** for its identity
+  link (above): `connection.suspended_storage` (`ref` = `storage`,
+  `connection_id`, priority high), "<Name> changed their keys, and your
+  vault is too full to keep up. To go on with <Name>, free up space,
+  then connect again with a new invitation."
 - **When a new connection could not be added** for want of room (its
   `hs.init` came after the room went): `storage.connection_refused`
   (`ref` = `vault`), "A new connection could not be added because your
@@ -15926,8 +15966,18 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   the evidence term: at most 3 other lines a contact are kept. Whether a
   contact that overflows its lines is evidence in itself is open.
 - The 80% warning counts each contact's whole reservation: with 1,000
-  contacts an empty vault stands at about 75%, and from about 1,070
+  contacts an empty vault stands at about 87%, so from about 920
   contacts it warns with little to delete. Its text is the owner's.
+- One contact can keep the spare term by sending newer reconnects while
+  it needs it; another contact's answer past its reservation waits until
+  that one ends.
+- A reconnect's tokens are minted before its answer meets its door: the
+  cap of 4 records a kind can deny the contact's oldest unprotected token
+  for an answer that is then not kept (the tokens minted for it are
+  denied too).
+- Relay links (§3.4.2: a contact's earlier relays and seen relay links,
+  up to 32 each) have no door yet. Relay-key rotation is off in every
+  release, so they stay empty; the door comes with §3.4.2.
 - A device's request refused `session_required` or
   `owner_check_required` keeps no mark (as every refusal before the
   handler): an app retries it under the same inner `id`, so that a copy
@@ -21349,7 +21399,9 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `storage.conversation_full` (`ref` = `connection_id`, at most once a
   day for that connection, at its quarter) and
   `storage.connection_refused` (`ref` = `vault`, a first contact's
-  `hs.init` not answered for want of room) (§7.5),
+  `hs.init` not answered for want of room) and
+  `connection.suspended_storage` (`ref` = `storage`, priority `high`: a
+  connection suspended because its identity link found no room) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
   (`device_id`, priority `high`: a device whose `features` lack
   `hs_confirm`, §6.3.1 "An app from before release 29"),
