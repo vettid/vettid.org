@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -174,11 +175,21 @@ type source interface {
 // gitSource reads the record from a clone with the full history.
 type gitSource struct {
 	Dir string
-	// Fetch updates origin/master first. Remote is what origin must be.
-	Fetch  bool
-	Remote *regexp.Regexp
+	// Clone makes the clone first, if there is none. Fetch updates
+	// origin/master first. Remote is what origin must be.
+	Clone, Fetch bool
+	Remote       *regexp.Regexp
+	From         string // instead of the repository on GitHub (tests)
 	// Time bounds one reading, its fetch included.
 	Time time.Duration
+}
+
+// origin is what Clone clones.
+func (g gitSource) origin() string {
+	if g.From != "" {
+		return g.From
+	}
+	return "https://github.com/vettid/vettid.org"
 }
 
 const masterRef = "refs/remotes/origin/master"
@@ -188,7 +199,8 @@ var vettidRemote = regexp.MustCompile(`^(https://github\.com/|git@github\.com:|s
 func (g gitSource) git(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "-C", g.Dir}, args...)...)
 	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "GIT_") {
+		// Nor does git get what is the monitor's own, such as its secrets.
+		if !strings.HasPrefix(e, "GIT_") && !strings.HasPrefix(e, "AWS_") && !strings.HasPrefix(e, "MONITOR_") {
 			cmd.Env = append(cmd.Env, e)
 		}
 	}
@@ -212,6 +224,16 @@ func (g gitSource) Load(ctx context.Context, last string) (*record, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	if g.Clone {
+		if _, err := os.Stat(filepath.Join(g.Dir, ".git")); errors.Is(err, os.ErrNotExist) {
+			if err := os.MkdirAll(g.Dir, 0o700); err != nil {
+				return nil, err
+			}
+			if _, err := g.git(ctx, "clone", "--quiet", "--no-tags", "--no-checkout", "--single-branch", "--branch", "master", g.origin(), "."); err != nil {
+				return nil, err
+			}
+		}
+	}
 	shallow, err := g.git(ctx, "rev-parse", "--is-shallow-repository")
 	if err != nil {
 		return nil, err

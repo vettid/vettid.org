@@ -102,6 +102,8 @@ type state struct {
 	LastWhole time.Time `json:"last_whole,omitzero"`
 	// Rules is the accepted snapshot of the repository's rules.
 	Rules *rules `json:"rules,omitempty"`
+	// Tested is the month of the last test message, and the ways it went.
+	Tested string `json:"tested,omitempty"`
 }
 
 // scanned: the shard's entries From (included) to To (not included) were
@@ -251,7 +253,7 @@ type message struct {
 
 // stateV is the state's format. It changes with every change of its members:
 // there is no conversion.
-const stateV = 4
+const stateV = 5
 
 func newState(name string) *state {
 	s := &state{V: stateV, Name: name}
@@ -458,12 +460,23 @@ func (s *state) settle(ids map[string]bool, most int) {
 	}
 }
 
-// post puts a message in the outbox. Alarms go out on every channel, the
-// rest on the first alone. None is ever dropped; but once l.MaxOutbox waits,
+// test posts the month's test message: a way to the owner that is dead shows
+// only when something has to go out on it.
+func (s *state) test(now time.Time, to []string, l limits) {
+	month, by := now.UTC().Format("January 2006"), strings.Join(to, ", ")
+	if s.Tested == month+", "+by {
+		return
+	}
+	s.Tested = month + ", " + by // a new way is tested at once
+	s.post(now, sevTest, "VettID release log: test message, "+month, fmt.Sprintf("Sent on %s by: %s. Nothing is wrong. It comes on each of these ways with the first run of a month; if one is missing, that way is broken.", now.UTC().Format("2006-01-02"), by), to, l)
+}
+
+// post puts a message in the outbox. Alarms and the test go out on every
+// channel, the rest on the first alone. None is ever dropped; but once l.MaxOutbox waits,
 // what comes is joined, by severity and channel, into messages of
 // l.MaxMessage, each of which still names every entry.
 func (s *state) post(now time.Time, severity, title, body string, to []string, l limits) {
-	if severity != sevAlarm && severity != sevLow && len(to) > 1 {
+	if severity != sevAlarm && severity != sevLow && severity != sevTest && len(to) > 1 {
 		to = to[:1]
 	}
 	id := func(m *message) {
@@ -640,6 +653,7 @@ type notifier interface {
 // it alarms when none comes: that is not the monitor's to do, since it is
 // the monitor's own silence that it shows.
 type heartbeat interface {
+	Name() string // who takes it
 	Beat(ctx context.Context, name, checked string) error
 }
 
@@ -710,6 +724,7 @@ type fileHeartbeat struct {
 	Now func() time.Time
 }
 
+func (fileHeartbeat) Name() string { return "the folder" }
 func (f fileHeartbeat) Beat(_ context.Context, name, checked string) error {
 	b, _ := json.Marshal(map[string]string{"name": name, "at": f.Now().UTC().Format(time.RFC3339), "checked": checked})
 	return rekor.WriteFileAtomic(filepath.Join(f.Dir, "heartbeat-"+name+".json"), append(b, '\n'))

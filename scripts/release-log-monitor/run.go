@@ -20,7 +20,7 @@ type monitor struct {
 	Source    source
 	Store     stateStore
 	Notifiers []notifier // the first is the main channel, the second reaches the phone
-	Heart     heartbeat
+	Hearts    []heartbeat
 	Rules     *rulesClient
 	HTTP      *http.Client
 	Now       func() time.Time
@@ -104,6 +104,9 @@ func (m *monitor) to() []string {
 // heartbeat if it did its work.
 func (m *monitor) run(ctx context.Context, name string, check func(ctx context.Context, s *state, r *report) runResult) *report {
 	r := &report{Name: name, Checked: []string{}, Unchecked: []string{}, Warnings: []string{}, Findings: []string{}, Open: []string{}}
+	if to := m.to(); len(to) == 1 {
+		r.Warnings = append(r.Warnings, to[0]+" is the only way to the owner")
+	}
 	raw, was, err := m.Store.Load(ctx, name)
 	if err != nil {
 		r.Error = "the state could not be read: " + err.Error()
@@ -145,10 +148,17 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 	for _, f := range res.findings {
 		r.Findings = append(r.Findings, f.Class+": "+f.Detail)
 	}
-	for _, o := range s.Open {
-		r.Open = append(r.Open, o.Class+": "+o.Detail)
+	if keep && name == repositoryName {
+		s.test(now, m.to(), m.limits())
 	}
-	sort.Strings(r.Open)
+	open := func() {
+		r.Open = []string{}
+		for _, o := range s.Open {
+			r.Open = append(r.Open, o.Class+": "+o.Detail)
+		}
+		sort.Strings(r.Open)
+	}
+	open()
 	r.Entries = len(s.Items)
 	whole := len(r.Unchecked) == 0 && len(r.Checked) > 0
 	if whole {
@@ -185,14 +195,29 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		})
 		return r
 	}
-	step(2*time.Minute, func(ctx context.Context) { m.deliver(ctx, s, r) })
+	deliver := func() { step(2*time.Minute, func(ctx context.Context) { m.deliver(ctx, s, r) }) }
+	deliver()
 	saved := keep && save()
 	if saved && !r.silent && len(r.Checked) > 0 && r.Unsent == 0 && r.Error == "" && ctx.Err() == nil {
-		step(time.Minute, func(ctx context.Context) { err = m.Heart.Beat(ctx, name, strings.Join(r.Checked, "; ")) })
-		if err != nil {
-			r.Error = "the heartbeat could not be put: " + err.Error()
-		} else {
-			r.Heartbeat = true
+		// Who takes them alarms when none comes, and the monitor when one of
+		// them takes none.
+		var failed []finding
+		for _, h := range m.Hearts {
+			step(time.Minute, func(ctx context.Context) { err = h.Beat(ctx, name, strings.Join(r.Checked, "; ")) })
+			if err != nil {
+				f := finding{Class: classHeartbeat, Severity: sevLow, Key: classHeartbeat + " " + h.Name(), Scope: scopeBeat,
+					Detail: fmt.Sprintf("%s did not take it, so its alarm for a silent monitor can't be relied on: %v", h.Name(), err)}
+				failed = append(failed, f)
+				r.Findings = append(r.Findings, f.Class+": "+f.Detail)
+				r.Error = "the heartbeat could not be put: " + f.Detail
+			}
+		}
+		r.Heartbeat = len(failed) == 0
+		s.merge(now, failed, map[string]bool{scopeBeat: true}, func(finding) bool { return false }, m.to(), m.limits())
+		open()
+		if len(s.Outbox) > 0 && save() {
+			deliver()
+			save()
 		}
 	}
 	if ctx.Err() != nil && r.Error == "" {

@@ -841,6 +841,7 @@ type deadlines struct {
 	at map[string]time.Time
 }
 
+func (d *deadlines) Name() string                          { return d.notifier.Name() }
 func (d *deadlines) mark(ctx context.Context, what string) { d.at[what], _ = ctx.Deadline() }
 func (d *deadlines) Save(ctx context.Context, name string, b []byte, was string) (string, error) {
 	d.mark(ctx, "save")
@@ -859,7 +860,7 @@ func (d *deadlines) Beat(ctx context.Context, name, what string) error {
 func TestTimeAfterTheCheck(t *testing.T) {
 	w := newWorld(t, "prod")
 	d := &deadlines{w.store, w.phone, w.heart, map[string]time.Time{}}
-	w.mon.Store, w.mon.Notifiers, w.mon.Heart = d, []notifier{d}, d
+	w.mon.Store, w.mon.Notifiers, w.mon.Hearts = d, []notifier{d}, []heartbeat{d}
 	w.unknown(pemOf(w.key))
 	var checked time.Time
 	w.src.loads = 0

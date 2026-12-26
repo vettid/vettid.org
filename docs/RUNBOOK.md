@@ -2787,13 +2787,12 @@ manifests only, through the release log: **Key B** above.
 `scripts/release-log-monitor` (Go) compares the public log with the record of
 signed manifests on `master` and tells the owner of every use of a manifest
 key (VAULT-RELEASES §7.1 "The monitor"). It only reads public data: it holds
-no key, needs no AWS access and can send nothing to a log.
+no key and can send nothing to a log.
 
-**It is not scheduled anywhere yet.** The program is built and tested; its
-host, the mail and phone channels and the heartbeat's alarm wait for the
-owner's decision. Until then a run is started by hand and writes its state,
-messages and heartbeats as files. **Nobody is told of an entry while no run
-is scheduled.**
+**It is not scheduled anywhere yet.** It will run hourly as an ECS task in the
+main account (`-host aws`, below). Until then a run is started by hand and
+writes its state, messages and heartbeats as files. **Nobody is told of an entry
+while no run is scheduled.**
 
 ```
 cd scripts/release-log-monitor
@@ -2810,6 +2809,23 @@ one search of a log had an answer, or no manifest key is pinned for a channel.
 The output says per name what was `checked` and what was `unchecked`. Three names
 have a state each: `prod`, `staging`, and `repository` (the rules of
 vettid/vettid.org on GitHub).
+
+**In an ECS task** (`-host aws -clone -fetch -repo <scratch folder>`) the
+program uses the task's own role and nothing else; anywhere else it refuses to
+start. It takes from the environment:
+
+| Variable | What it is |
+|---|---|
+| `MONITOR_BUCKET` | The bucket of the states, one object per name: `prod.json`, `staging.json`, `repository.json`. Each is written only over the version that was read (`If-Match`; the first with `If-None-Match`), so of two runs at once the later one to save fails and sends nothing that it found. |
+| `MONITOR_TOPIC` | The SNS topic (its ARN) that mails the owner. |
+| `MONITOR_PINGS` | **Secret:** the addresses of the Healthchecks.io checks, `{"prod": "https://hc-ping.com/<uuid>", "staging": …, "repository": …}`. Who has one can fake that sign of life. No output, error or message names it. |
+
+The heartbeats go to those checks and to CloudWatch (namespace
+`VettID/ReleaseLogMonitor`, metric `Heartbeat`, dimension `Name`). The phone's
+service is not chosen yet: until it is built in, mail is the only way, and
+every run warns of that. A run stops itself after 48 minutes, saves and sends
+what it has, and ends within the hour. For a catch-up there, use
+`-scan-time 40m`, repeated.
 
 **What a run does.** It reads the pinned keys (`lib/config.ts`
 `manifestKeys`), the rows, the trusted roots and the acknowledged list from
@@ -2858,7 +2874,10 @@ together, in as many messages as it takes to name every entry. No message that
 waits is ever dropped: once 4 MB of them wait, what is new is joined into
 larger ones (up to 200 kB each), which still name every entry. If the state
 can't be written, one message says so and nothing found in that run is sent:
-the next run finds it again.
+the next run finds it again. **The first run of each month that gets to
+`repository` sends a test message on every channel,** as does the first one
+with a new channel. If it doesn't come on one of them, that channel is broken:
+with nothing to send, the monitor can't notice it.
 
 | Alarm | What it means | What the owner does |
 |---|---|---|
@@ -2888,6 +2907,7 @@ the next run finds it again.
 | `log key dropped` | The trusted root in `vault/release-log/<channel>/` no longer has a log key that it had. Entries under it can't be verified any more. | Restore it, unless the owner decided it: then `-accept-log-key <log ID>`, before which staging's scan should have read the tree to its end (below). If the log still signs with that key, nothing can be checked, and that stays an alarm. |
 | `rules changed` | What anyone can read of the repository's rulesets or `master`'s protection changed. It stays open even when they are changed back. | Look at the change and who made it, then `-accept-rules <hash>`. |
 | `rules unreadable` | GitHub gave no whole answer for 3 runs. | Nothing if it clears. |
+| `sign of life failed` (lower) | CloudWatch or Healthchecks did not take a heartbeat, so its alarm for a silent monitor can't be relied on, or comes although the monitor runs. | Nothing if it clears. `HTTP 200, OK (not found)`: the check is gone from Healthchecks, or the secret has a wrong address. |
 
 **Entries that are only counted.** Beyond 5,000 unserved entries with an alarm
 each, further ones are counted under one more alarm, `<n> more entries`, with
@@ -3064,7 +3084,8 @@ and 700 requests and 8 minutes for the scan (`config.go`). **The longest a run
 of all three names can take is about 41 minutes:** production 13 (two readings
 of `master` at 2 minutes each, its `git fetch` included, 4 for the searches,
 and 5 to save, send, save again and put the heartbeat), staging 21 (the same
-and 8 for the scan) and the rules 7 (2 to read them and those 5). Give the job
+and 8 for the scan) and the rules 7 (2 to read them and those 5). A heartbeat
+that fails adds up to 5 each, and AWS up to 2 to read each state. Give the job
 more than that; a normal run takes a minute or two. A failed request is
 repeated after 1, 2, 4 and 8 seconds, so a log without answers costs a run
 about 2 minutes. Production is only searched: a handful of requests a run, plus
@@ -3076,7 +3097,9 @@ and with the limits in `config.go` reached at once it was about 43 MB (measured
 2026-12-26 with a made-up state). **That is no maximum.** On top can come:
 waiting messages during a long outage of a channel, which are never dropped;
 the rows' own entries; and acknowledged entries. What keeps the state should
-have room to spare.
+have room to spare. A run with that state took 384 MB of memory at its peak
+(measured 2026-12-26), and `git clone`, which it starts, took 247 MB: 1 GB is
+enough for both.
 
 **Tests:** `npm run check:release-log` (against a stand-in log, never a real one).
 
