@@ -84,24 +84,26 @@ func TestRefusedStaysRefused(t *testing.T) {
 	for range 3 {
 		r := w.run()
 		w.open(r, classAck, classUnserved)
-		if !strings.Contains(strings.Join(r.Open, ""), "acknowledge it again with a new acknowledged_at") {
+		if !strings.Contains(strings.Join(r.Open, ""), "acknowledge it again with a later acknowledged_at") {
 			t.Errorf("%q", r.Open)
 		}
 	}
-	w.rec.Acks[0].AcknowledgedAt = "2027-03-02"
+	// Taken out, its alarm ends. An older list that is restored, or an earlier
+	// date, is no fresh acknowledgment.
+	w.rec.Acks = nil
+	w.open(w.run(), classUnserved)
+	for _, day := range []string{"2027-03-01", "2027-02-28"} {
+		ahead.AcknowledgedAt = day
+		w.rec.Acks = []acknowledgment{ahead}
+		w.open(w.run(), classAck, classUnserved)
+	}
+	ahead.AcknowledgedAt = "2027-03-02"
+	w.rec.Acks = []acknowledgment{ahead}
 	w.open(w.run())
-	if s := w.state(); len(s.Refused) != 0 || s.Acked["1001"].Count != 1 {
+	if s := w.state(); s.Acked["1001"].Count != 1 {
 		t.Errorf("%+v", s)
 	}
-	// Nothing is remembered of one that is not in the list.
-	ahead.First, ahead.Last = 500, 500
-	w.rec.Acks = append(w.rec.Acks, ahead)
-	w.open(w.run(), classAck)
-	w.rec.Acks = w.rec.Acks[:1]
 	w.open(w.run())
-	if len(w.state().Refused) != 0 {
-		t.Errorf("%v", w.state().Refused)
-	}
 }
 
 // A count is a lower bound while the tree is being read again.

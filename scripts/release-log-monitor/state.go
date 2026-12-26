@@ -57,8 +57,8 @@ type state struct {
 	Acked map[string]*ackedTree `json:"acked,omitempty"`
 	// Good is an entry that the log served (its ID).
 	Good string `json:"good,omitempty"`
-	// Refused are the ranges in the list that were refused, by key, with their
-	// acknowledged_at: none takes effect later by itself.
+	// Refused are the ranges that were ever refused, by key, with the latest
+	// acknowledged_at that was: none takes effect later by itself.
 	Refused map[string]string `json:"refused,omitempty"`
 	// Shards is every tree that the log ever listed.
 	Shards map[string]savedShard `json:"shards,omitempty"`

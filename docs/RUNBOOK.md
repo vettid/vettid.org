@@ -2917,7 +2917,7 @@ them:
    copies are told once more.
 5. Take the acknowledged ranges out of the list together with the state file: a
    new state refuses each of them, and it stays refused. Add those that are still
-   needed once the scan has passed them, with a new `acknowledged_at`.
+   needed once the scan has passed them, with a later `acknowledged_at`.
 
 **When production's index fails** (`index flooded` or `index gap` there): from
 then on production's log is **not watched for that key**, beyond the searches
@@ -3008,7 +3008,8 @@ nothing.
   ranges hold all indexes from the lowest to the highest. What a range covers
   has no alarm, is not asked for again, and is told once, as a number. **A
   refused range stays refused**, also once the scan has passed it: acknowledge
-  it again with another `acknowledged_at`, and it is judged anew. A range that
+  it again with a later `acknowledged_at` (a day later at least), and it is
+  judged anew. Restoring an older list doesn't count. A range that
   is in force must not leave the list, except with the state (a clean start,
   above). An acknowledgment that can't be compared with the log yet covers
   nothing. Other entries of an acknowledged signature

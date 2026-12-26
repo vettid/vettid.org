@@ -1189,18 +1189,22 @@ func (c *channelRun) passedAcked(p *passedOver) (n uint64) {
 // hold out of the holes. One range counts only if the scan had passed all of
 // it before this run: so it never holds an entry that was logged later, and
 // every entry in it had its alarm. One that was refused stays so until it is
-// acknowledged again, with another date. Several count as their union. It gives the
+// acknowledged again, with a later date, also if it left the list meanwhile
+// (an older list may be restored). Several count as their union. It gives the
 // keys of the holes that they covered.
 func (c *channelRun) ranges() (covered []string) {
-	listed, refused := map[string][]span{}, map[string]string{}
+	listed := map[string][]span{}
 	for _, a := range c.rec.Acks {
 		if a.Tree == "" {
 			continue
 		}
 		t := c.s.Acked[a.Tree]
-		if at, was := c.s.Refused[a.key()]; !t.holds(a.First, a.Last) && (was && at == a.AcknowledgedAt || a.Last >= c.began[a.Tree]) {
-			refused[a.key()] = a.AcknowledgedAt
-			c.find(classAck, sevAlarm, scopeRecord, a.key(), "%s names the unserved entries of tree %s from %d to %d, and the scan had not passed all of them when this acknowledgment (acknowledged_at %q) was first seen. It covers nothing, and never will: once the scan has passed the whole range (before this run it was at %d), acknowledge it again with a new acknowledged_at, or take it out", c.ch.Acknowledged, a.Tree, a.First, a.Last, a.AcknowledgedAt, c.began[a.Tree])
+		if at, was := c.s.Refused[a.key()]; !t.holds(a.First, a.Last) && (was && a.AcknowledgedAt <= at || a.Last >= c.began[a.Tree]) {
+			if c.s.Refused == nil {
+				c.s.Refused = map[string]string{}
+			}
+			c.s.Refused[a.key()] = max(at, a.AcknowledgedAt)
+			c.find(classAck, sevAlarm, scopeRecord, a.key(), "%s names the unserved entries of tree %s from %d to %d, and the scan had not passed all of them when this acknowledgment (acknowledged_at %q) was first seen. It covers nothing, and never will: once the scan has passed the whole range (before this run it was at %d), acknowledge it again with a later acknowledged_at, or take it out", c.ch.Acknowledged, a.Tree, a.First, a.Last, a.AcknowledgedAt, c.began[a.Tree])
 			continue
 		}
 		if t == nil {
@@ -1210,7 +1214,6 @@ func (c *channelRun) ranges() (covered []string) {
 		x := span{a.First, a.Last}
 		t.Spans, listed[a.Tree] = join(t.Spans, x), join(listed[a.Tree], x)
 	}
-	c.s.Refused = refused
 	for tree, t := range c.s.Acked {
 		for _, x := range t.Spans {
 			if !within(listed[tree], x) {

@@ -2411,7 +2411,7 @@ open (0.1.46, chosen):
   are not acknowledged, the rest is counted under one alarm and read only
   when the log is read again. An acknowledged range names a tree and the indexes in
   it, and counts only if the scan had passed all of it before the run. One
-  that is refused stays so until it is acknowledged again with another date, so
+  that is refused stays so until it is acknowledged again with a later date, so
   it never covers an entry that is logged later. What it covers is kept as a
   number. An entry whose body the monitor can't read is this alarm too.
 - **`index flooded`** (0.1.46): the index names more entries for our keys
