@@ -24,7 +24,7 @@ var reasons = []struct{ code, step, msg, used string }{
 	{"entry_kind", "4. an entry of a kind other than `dsse` (`hashedrekord`, say)", msgFailed, "live (part 2)"},
 	{"entry_api_version", "4. a `dsse` entry of an `apiVersion` other than 0.0.1", msgUpdateApp, "mutation-only"},
 	{"body_payload_hash", "4. the body's `payloadHash` is not SHA-256 of the manifest bytes", msgFailed, "live (part 2)"},
-	{"body_signature", "4. not exactly one body signature, or its decoded bytes are not the envelope signature's", msgFailed, "live (part 2)"},
+	{"body_signature", "4. not exactly one body signature, or it is not canonical standard base64, or its decoded bytes are not the envelope signature's", msgFailed, "mutation-only; live (part 2)"},
 	{"body_verifier", "4. the verifier is not a `PUBLIC KEY` block whose SPKI is the selected manifest key (another key, a certificate)", msgFailed, "live (part 2)"},
 	{"log_unknown", "5. a `logId` the root does not list", msgUpdateApp, "live (part 2)"},
 	{"log_not_accepted", "5. a `logId` the root lists for a `baseUrl` other than the channel's, or whose `keyDetails` is not ECDSA P-256 (no vector: the synthetic root lists none)", msgUpdateApp, "mutation-only"},

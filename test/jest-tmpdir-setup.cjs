@@ -39,4 +39,14 @@ module.exports = async function globalSetup() {
   process.env.VETTID_JEST_ORIG_TMPDIR = process.env.TMPDIR ?? '';
   process.env.VETTID_JEST_TMPDIR = dir;
   process.env.TMPDIR = dir;
+
+  // No test reaches an AWS account or a real key, whatever branch the code
+  // under test takes: no profile, no credentials, no instance metadata, and
+  // a vaultctl that only plays one. (Tests set what they need themselves.)
+  for (const k of ['AWS_PROFILE', 'AWS_DEFAULT_PROFILE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN',
+    'AWS_WEB_IDENTITY_TOKEN_FILE', 'AWS_ROLE_ARN', 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI', 'AWS_CONTAINER_CREDENTIALS_FULL_URI', 'VAULT_MANIFEST_BACKUP']) delete process.env[k];
+  Object.assign(process.env, {
+    AWS_CONFIG_FILE: '/dev/null', AWS_SHARED_CREDENTIALS_FILE: '/dev/null', AWS_EC2_METADATA_DISABLED: 'true',
+    VAULTCTL: path.join(__dirname, 'fixtures', 'fake-vaultctl.cjs'),
+  });
 };
