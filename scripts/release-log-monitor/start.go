@@ -108,7 +108,7 @@ func (sh *shardStart) check(ch channel, logs rekor.Logs, t time.Time) error {
 		sh.unproven = hint + "..."
 		return nil
 	}
-	if sh.Start == 0 && len(sh.Probes) == 0 {
+	if sh.Start == 0 && len(sh.Probes) == 0 && !sh.Ended {
 		return nil // read from its beginning, which needs no evidence (findStart)
 	}
 	times := map[uint64]time.Time{}

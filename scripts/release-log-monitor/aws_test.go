@@ -62,6 +62,7 @@ type fakeAWS struct {
 	mu      sync.Mutex
 	dropped bool // no answer
 	noETag  bool
+	refuse  string // SNS takes no message with this in it
 	docs    map[string]object
 	puts    int
 	down    map[string]string // by service: "refused", "lost" (done, but not answered) or an error code
@@ -162,8 +163,12 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if down != "" && down != "lost" {
-		w.WriteHeader(403)
-		fmt.Fprintf(w, "<ErrorResponse><Error><Code>%s</Code><Message>User: arn:aws:sts::%s:assumed-role/x is not authorized with %s</Message></Error></ErrorResponse>", down, testAccount, testToken)
+		w.WriteHeader(map[bool]int{true: 409, false: 403}[down == "ConditionalRequestConflict"])
+		text := fmt.Sprintf("<Error><Code>%s</Code><Message>User: arn:aws:sts::%s:assumed-role/x is not authorized with %s</Message></Error>", down, testAccount, testToken)
+		if service != "s3" {
+			text = "<ErrorResponse>" + text + "</ErrorResponse>"
+		}
+		fmt.Fprint(w, text)
 		return
 	}
 	switch service {
@@ -174,6 +179,11 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		q, err := queryOf(body)
 		if err != nil || q["Action"] != "Publish" || q["TopicArn"] != testTopic || len(q["Subject"]) == 0 || len(q["Subject"]) > 99 || len(q["Message"]) > 262144 {
 			f.t.Errorf("%v, %.200q", err, q)
+		}
+		if f.refuse != "" && strings.Contains(q["Message"], f.refuse) {
+			w.WriteHeader(400)
+			fmt.Fprint(w, "<ErrorResponse><Error><Code>InvalidParameter</Code><Message>x</Message></Error></ErrorResponse>")
+			return
 		}
 		f.mails = append(f.mails, q["Subject"]+"\n"+q["Message"])
 		fmt.Fprint(w, "<PublishResponse><PublishResult><MessageId>1</MessageId></PublishResult></PublishResponse>")
@@ -373,6 +383,12 @@ func TestS3Store(t *testing.T) {
 			t.Errorf("%s %s %s %v", raw, is, v, err)
 		}
 		f.down["s3"] = "lost"
+	}
+	f.down["s3"] = ""
+	// Two puts at the same time.
+	f.down["s3"] = "ConditionalRequestConflict"
+	if _, err := s.Save(ctx, "x", []byte("4"), v); !errors.Is(err, errConflict) {
+		t.Errorf("409: %v", err)
 	}
 	f.down["s3"] = ""
 	delete(f.docs, "x.json")

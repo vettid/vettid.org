@@ -86,6 +86,9 @@ const (
 	unpublishedAfter = 7 * 24 * time.Hour
 	// remind is how often an open alarm is sent again.
 	remind = 24 * time.Hour
+	// shortAfter is how long a message waits for a channel before a short one
+	// is tried in its place.
+	shortAfter = 3 * time.Hour
 	// maxSingles is the most messages of one kind a run sends one by one;
 	// more go out together.
 	maxSingles = 10

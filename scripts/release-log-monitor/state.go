@@ -73,9 +73,9 @@ type state struct {
 	// whose removal the owner accepted.
 	LogKeys []string `json:"log_keys,omitempty"`
 	Dropped []string `json:"dropped,omitempty"`
-	// Unread is, by tree, how many entries of it the owner accepted as never
-	// read, with its log key.
-	Unread map[string]uint64 `json:"unread,omitempty"`
+	// Unread is, by tree, what the owner accepted as never read, with its log
+	// key. It ends when the tree can be verified again.
+	Unread map[string]*neverRead `json:"unread,omitempty"`
 	// Open are the alarms that are open, by finding key.
 	Open map[string]*openAlarm `json:"open,omitempty"`
 	// Outbox is what is still to be sent.
@@ -100,6 +100,8 @@ type state struct {
 	// everything there was to check.
 	Commit    string    `json:"commit,omitempty"`
 	LastWhole time.Time `json:"last_whole,omitzero"`
+	// Saved is when this state was written.
+	Saved time.Time `json:"saved,omitzero"`
 	// Rules is the accepted snapshot of the repository's rules.
 	Rules *rules `json:"rules,omitempty"`
 	// Tested is the month of the last test message, and the ways it went.
@@ -117,6 +119,12 @@ type scanned struct {
 	// order only roughly.
 	Newest time.Time `json:"newest,omitzero"`
 	Late   int64     `json:"late,omitempty"`
+}
+
+// neverRead: so many entries of a tree were never read for these keys (key_ids).
+type neverRead struct {
+	Count uint64   `json:"count"`
+	Keys  []string `json:"keys"`
 }
 
 // hole is an entry that the log did not serve, or not so that it verifies.
@@ -249,6 +257,26 @@ type message struct {
 	Body     string    `json:"body"`
 	To       []string  `json:"to"`
 	Joined   bool      `json:"joined,omitempty"` // of several (post)
+	Short    bool      `json:"short,omitempty"`  // stands for one that a channel did not take
+}
+
+// short is what a channel gets, and then the others, for a message that it
+// does not take.
+func (m *message) short(name, channel string, others []string, err error) *message {
+	title := fmt.Sprintf("VettID release log, %s: %s did not take a message", name, channel)
+	if m.Severity == sevAlarm {
+		title = "ALARM " + title
+	}
+	where := "the output of the monitor's run"
+	if len(others) > 0 {
+		where = strings.Join(others, ", ") + ", or in " + where
+	}
+	what := fmt.Sprintf("%.200q", m.Title)
+	if m.Short {
+		what = "itself a short one" // nothing of it is said again
+	}
+	return &message{ID: version([]byte(m.ID + channel))[:16], At: m.At, Severity: m.Severity, Short: true, Title: title,
+		Body: fmt.Sprintf("%s did not take message %s of %s: %s (%.200s). Read it in %s.", channel, m.ID, m.At.UTC().Format(time.RFC3339), what, err, where)}
 }
 
 // stateV is the state's format. It changes with every change of its members:
@@ -287,7 +315,7 @@ func (s *state) fill() {
 		s.PassedBy = map[string]*passedOver{}
 	}
 	if s.Unread == nil {
-		s.Unread = map[string]uint64{}
+		s.Unread = map[string]*neverRead{}
 	}
 }
 
@@ -334,6 +362,11 @@ func parseState(raw []byte, name string) (*state, error) {
 	for tree, a := range s.Acked {
 		if a == nil {
 			return nil, fmt.Errorf("the acknowledged ranges of tree %.80q are malformed", tree)
+		}
+	}
+	for tree, n := range s.Unread {
+		if n == nil {
+			return nil, fmt.Errorf("the unread entries of tree %.80q are malformed", tree)
 		}
 	}
 	for k, o := range s.Open {
@@ -640,10 +673,14 @@ type stateStore interface {
 	Save(ctx context.Context, name string, raw []byte, version string) (now string, err error)
 }
 
+// errRefused: a channel will never take this message, however often it is sent.
+var errRefused = errors.New("refused for good")
+
 var errConflict = errors.New("another run has changed the state meanwhile")
 
 // notifier is one way to the owner. An error means that the message may not
-// have arrived; it is sent again by the next run.
+// have arrived; it is sent again by the next run. One that wraps errRefused
+// means that sending it again is no use.
 type notifier interface {
 	Name() string
 	Send(ctx context.Context, m *message) error

@@ -11,6 +11,8 @@ import (
 type pushService interface {
 	// Limit is the most bytes of a text.
 	Limit() int
+	// Push fails with an error that wraps errRefused if the service says that
+	// it will not take this text, and not that it is down.
 	Push(ctx context.Context, severity, title, text string) error
 }
 

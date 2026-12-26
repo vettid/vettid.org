@@ -971,7 +971,7 @@ func TestMalformed(t *testing.T) {
 	w := newWorld(t, "staging")
 	good := string(w.store.docs["staging"])
 	for _, bad := range []string{
-		`"items":{"x":null}`, `"scan":{"1001":null}`, `"open":{"x":null}`, `"holes":{"x":null}`, `"outbox":[null]`, `"keys":["AAAA"]`, `"others":"AAAA"`,
+		`"items":{"x":null}`, `"scan":{"1001":null}`, `"open":{"x":null}`, `"unread":{"1001":null}`, `"holes":{"x":null}`, `"outbox":[null]`, `"keys":["AAAA"]`, `"others":"AAAA"`,
 	} {
 		var st map[string]json.RawMessage
 		_ = json.Unmarshal([]byte(good), &st)

@@ -158,7 +158,11 @@ func (n snsMail) Send(ctx context.Context, m *message) error {
 	}, title)
 	for _, text := range parts(title+"\n\n"+printable(m.Body), maxMail, 0) {
 		if _, err := n.client.Publish(ctx, &sns.PublishInput{TopicArn: &n.topic, Subject: aws.String(subject[:min(len(subject), 99)]), Message: &text}); err != nil {
-			return awsError("SNS", err)
+			told := awsError("SNS", err)
+			if api := smithy.APIError(nil); errors.As(err, &api) && slices.Contains([]string{"InvalidParameter", "ParameterValueInvalid", "ValidationException"}, api.ErrorCode()) {
+				return fmt.Errorf("%w: %w", errRefused, told)
+			}
+			return told
 		}
 	}
 	return nil

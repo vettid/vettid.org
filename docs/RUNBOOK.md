@@ -2840,6 +2840,10 @@ docker cp "$(docker create --platform linux/arm64 ghcr.io/vettid/release-log-mon
 cmp /tmp/mine /tmp/theirs
 ```
 
+Only the binary is reproducible, not the whole image: `git` and the CA
+certificates are what Alpine's package repository had on the day it was built.
+The digest fixes what runs.
+
 **What a run does.** It reads the pinned keys (`lib/config.ts`
 `manifestKeys`), the rows, the trusted roots and the acknowledged list from
 `master`; verifies the log's checkpoint and that it extends the recorded one;
@@ -2885,12 +2889,17 @@ only, once. A channel on which something waits gets no reminders until that is
 sent; the other channel still does. More than 10 of one kind in a run go out
 together, in as many messages as it takes to name every entry. No message that
 waits is ever dropped: once 4 MB of them wait, what is new is joined into
-larger ones (up to 200 kB each), which still name every entry. If the state
-can't be written, one message says so and nothing found in that run is sent:
-the next run finds it again. **The first run of each month that gets to
-`repository` sends a test message on every channel,** as does the first one
-with a new channel. If it doesn't come on one of them, that channel is broken:
-with nothing to send, the monitor can't notice it.
+larger ones (up to 200 kB each), which still name every entry. **A message that
+a channel refuses for good** (or, where the service gives no reason, that
+failed for 3 hours while a short one gets through) is replaced there by a short
+one that names it, and the other channel is told. The whole text is in the
+other channel, and in the output of that run. Until the short one has arrived,
+the message waits. If the state can't be written, one message says so and
+nothing found in that run is sent: the next run finds it again. While that
+lasts, it is told in the first hours and then once a day. **The first run of
+each month that gets to `repository` sends a test message on every channel,** as
+does the first one with a new channel. If it doesn't come on one of them, that
+channel is broken: with nothing to send, the monitor can't notice it.
 
 | Alarm | What it means | What the owner does |
 |---|---|---|
@@ -2948,7 +2957,7 @@ them:
    trees under that key are then taken as the log lists them now. On staging
    all of their entries count as never read, and the answer gives the number
    for `-unread`. It takes one log ID: with trees under two dropped keys, a
-   clean start is not possible.
+   clean start is not possible. An ID that no listed tree is under is refused.
 4. Let the runs finish. On staging the scan begins again at its start (about 8
    days of hourly runs, or a day of catch-up). Entries that others logged as
    copies are told once more.
@@ -3028,7 +3037,9 @@ nothing.
   `-accept-log-key <log ID>` too (repeated for several). It writes such a tree
   with its beginning as the start, which claims nothing. For a new key the
   tree is then unread, and every run says so under `unchecked`, until you take
-  this step again with the same log ID and `-unread <number>`.
+  this step again with the same log ID and `-unread <number>`. The number
+  holds for the keys that are watched then, so each further new key needs the step
+  again. If the log key comes back to the roots, the number is forgotten.
 - **Rules:** `-channel repository -accept-rules <hash in the alarm>`. The
   public API does not show who may bypass a ruleset, only that it was
   updated, so look at the bypass list in GitHub's settings yourself.

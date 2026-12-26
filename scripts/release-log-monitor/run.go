@@ -113,7 +113,8 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		return r
 	}
 	s := newState(name)
-	keep := true // the state can be written back
+	var saved time.Time // when the state that was read was written
+	keep := true        // the state can be written back
 	var noState *finding
 	if raw == nil || version(raw) == version([]byte{}) {
 		if !m.Admin.Bootstrap {
@@ -128,7 +129,7 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		r.Error = "-bootstrap refused: there is a state"
 		return r
 	}
-	keep = noState == nil
+	keep, saved = noState == nil, s.Saved
 
 	res := check(ctx, s, r)
 	if res.refused != nil {
@@ -184,6 +185,10 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		// Another run may have found and sent the same. What this one found
 		// is not in the state, so the next run finds it again.
 		r.Unsent = len(s.Outbox)
+		if age := now.Sub(saved); !saved.IsZero() && age >= 3*time.Hour && age%(24*time.Hour) > 65*time.Minute {
+			r.Warnings = append(r.Warnings, "nobody was told of it by this run: that is done at first, and then once a day")
+			return r
+		}
 		msg := &message{ID: version([]byte(name + now.UTC().Format(time.RFC3339Nano)))[:16], At: now.UTC(), Severity: sevAlarm,
 			Title: "ALARM VettID release log, " + name + ": state not written", Body: r.Error + ". What this run found was not sent; the next run looks again."}
 		step(time.Minute, func(ctx context.Context) {
@@ -197,8 +202,7 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 	}
 	deliver := func() { step(2*time.Minute, func(ctx context.Context) { m.deliver(ctx, s, r) }) }
 	deliver()
-	saved := keep && save()
-	if saved && !r.silent && len(r.Checked) > 0 && r.Unsent == 0 && r.Error == "" && ctx.Err() == nil {
+	if keep && save() && !r.silent && len(r.Checked) > 0 && r.Unsent == 0 && r.Error == "" && ctx.Err() == nil {
 		// Who takes them alarms when none comes, and the monitor when one of
 		// them takes none.
 		var failed []finding
@@ -227,6 +231,7 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 }
 
 func (m *monitor) save(ctx context.Context, s *state, was string) (string, error) {
+	s.Saved = m.Now().UTC()
 	b, err := json.Marshal(s)
 	if err != nil {
 		return was, err
@@ -234,15 +239,34 @@ func (m *monitor) save(ctx context.Context, s *state, was string) (string, error
 	return m.Store.Save(ctx, s.Name, b, was)
 }
 
+// deliver sends what waits. A message that a channel refuses for good, or
+// that has waited for shortAfter, gives way there to a short one that names it, so
+// that it does not hold up the rest; but only once the short one has arrived,
+// which it does not while the channel is down.
 func (m *monitor) deliver(ctx context.Context, s *state, r *report) {
 	var left []*message
-	for _, msg := range s.Outbox {
+	down := map[string]bool{} // these took no short one either
+	for i := 0; i < len(s.Outbox); i++ {
+		msg := s.Outbox[i]
 		var to []string
 		for _, name := range msg.To {
 			i := slices.IndexFunc(m.Notifiers, func(n notifier) bool { return n.Name() == name })
 			err := errors.New("no such channel")
 			if i >= 0 {
 				err = m.Notifiers[i].Send(ctx, msg)
+			}
+			if err != nil && i >= 0 && !down[name] && (errors.Is(err, errRefused) || m.Now().Sub(msg.At) >= shortAfter) {
+				others := slices.DeleteFunc(m.to(), func(n string) bool { return n == name })
+				short := msg.short(s.Name, name, others, err)
+				if m.Notifiers[i].Send(ctx, short) == nil {
+					r.Warnings = append(r.Warnings, fmt.Sprintf("%s did not take message %s (%v), and got a short one instead. The message: %s\n%s", name, msg.ID, err, msg.Title, msg.Body))
+					if !msg.Short && len(others) > 0 {
+						short.To = others
+						s.Outbox = append(s.Outbox, short)
+					}
+					continue
+				}
+				down[name] = true
 			}
 			if err != nil {
 				to = append(to, name)
