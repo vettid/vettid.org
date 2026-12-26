@@ -289,7 +289,7 @@ export interface ReleasePatchValue {
 /** The change to `releases` a serial's publication makes, by release number (a decimal string). */
 export type ReleasePatch = Readonly<Record<string, ReleasePatchValue | null>>;
 
-/** One signed serial. A `pending` row has the first six members only, and so has an `abandoned` one, or `submitted`, `sig_sha256` and `dsse_sig` with them; a `logged` one all but `sig` and `unserved`, and later one of those. `second_entry_id`: see there. */
+/** One signed serial. A `pending` row has the first six members only, and so has an `abandoned` one, or `submitted`, `sig_sha256` and `dsse_sig` with them; a `logged` one all but `sig` and `unserved`, and later one of those. `second_entry_id` and `index_down`: see there. */
 export interface SignedRow {
   readonly serial: number;
   readonly state: RowState;
@@ -315,6 +315,8 @@ export interface SignedRow {
   readonly submitted?: string;
   /** Only on an `unserved` serial, or an abandoned one with `submitted`: the ID of a log entry with another signature of the key over the same manifest, which someone else made. */
   readonly second_entry_id?: string;
+  /** Where `second_entry_id` may be, and on a served row: the log's index could not be searched for such an entry, and the owner went on without. */
+  readonly index_down?: true;
   /** Only on a serial that is never published. */
   readonly unserved?: true;
 }
@@ -485,7 +487,7 @@ function validateRow(raw: unknown, channel: Channel, bad: (what: string) => neve
   const maybe = r.state === 'abandoned' && MAYBE_MEMBERS.some((k) => r[k] !== undefined);
   if (maybe) need.push(...MAYBE_MEMBERS);
   for (const k of need) if (r[k] === undefined) at(`a ${String(r.state)} row needs ${k}`);
-  for (const k of Object.keys(r)) if (!need.includes(k) && !(logged && (k === 'sig' || k === 'unserved')) && !(k === 'second_entry_id' && (maybe || r.unserved))) at(`a ${String(r.state)} row has no member ${JSON.stringify(k)}`);
+  for (const k of Object.keys(r)) if (!need.includes(k) && !(logged && (k === 'sig' || k === 'unserved')) && !(k === 'second_entry_id' && (maybe || r.unserved)) && !(k === 'index_down' && (maybe || logged))) at(`a ${String(r.state)} row has no member ${JSON.stringify(k)}`);
   const hex = (k: string, re: RegExp, form: string) => {
     if (typeof r[k] !== 'string' || !re.test(r[k] as string)) at(`${k} must be ${form}`);
   };
@@ -493,6 +495,7 @@ function validateRow(raw: unknown, channel: Channel, bad: (what: string) => neve
   hex('manifest_sha256', HEX(64), '64 lowercase hex');
   if (!isTime(r.issued_at)) at('issued_at must be RFC 3339 in whole seconds UTC');
   validatePatch(r.release_patch, at);
+  if ('index_down' in r && r.index_down !== true) at('index_down must be true or absent');
   if (r.second_entry_id !== undefined) {
     hex('second_entry_id', HEX(80), 'Rekor\'s entry ID, 80 lowercase hex (tree ID and leaf hash)');
     if (r.second_entry_id === r.entry_id) at('second_entry_id is its own entry_id');

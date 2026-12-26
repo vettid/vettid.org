@@ -13,7 +13,7 @@
  *   npm run vault:manifest -- upload  --channel prod --in local/vault/prod/served-<serial>.json
  *   npm run vault:manifest -- publish --channel prod --in local/vault/prod/served-<serial>.json [--no-commit]
  *   npm run vault:manifest -- unserve --channel prod --serial N [--failed-release N] [--backup /media/<medium>]
- *   npm run vault:manifest -- abandon --channel prod --serial N --backup /media/<medium> [--failed-release N] [--submitted --log-for-real [--lookup-down] [--spend]]
+ *   npm run vault:manifest -- abandon --channel prod --serial N --backup /media/<medium> [--failed-release N] [--submitted --log-for-real [--lookup-down] [--index-down] [--spend]]
  *
  * Only `npm run vault:manifest` runs the .ts files that were checked, and not
  * a .js file that a build left beside them.
@@ -48,7 +48,9 @@
  *   a pending one up before its upload, or with `--submitted`, on the owner's
  *   word, 24 hours after an upload that got no answer and left no entry
  *   (`--lookup-down`: the log can no longer be asked; `--spend`: it holds
- *   another signature of our key). Each
+ *   another signature of our key). `--index-down`, here and with `sign`:
+ *   go on, on the owner's word, though the log's index can't be searched for
+ *   such a signature; the row records it. Each
  *   is a pull request of its own. Both destroy what was signed, here and on
  *   the backup medium: `abandon` needs it, `unserve` without it prints what
  *   the owner has to delete there.
@@ -236,7 +238,7 @@ async function spent(c: Ctx, flags: Record<string, string | true>, run: typeof a
   const serial = serialFlag(flags, 'serial');
   if (!serial) throw new UsageError('--serial N is required');
   await run(signContext(c, flags), serial, serialFlag(flags, 'failed-release'), {
-    submitted: flags.submitted === true, lookupDown: flags['lookup-down'] === true, spend: flags.spend === true,
+    submitted: flags.submitted === true, lookupDown: flags['lookup-down'] === true, indexDown: flags['index-down'] === true, spend: flags.spend === true,
   });
   console.log('next: commit the release list in a pull request of its own.');
 }
@@ -277,7 +279,7 @@ async function sign(c: Ctx, flags: Record<string, string | true>): Promise<void>
   const file = readReleaseFile(ROOT, c.channel, c.account);
   if (!withoutLog(c, flags)) {
     if (flags['issued-at'] !== undefined) throw new UsageError('issued_at is fixed by the approved row: give it to `intent`');
-    const r = await signManifest(signContext(c, flags), { spend: flags.spend === true });
+    const r = await signManifest(signContext(c, flags), { spend: flags.spend === true, indexDown: flags['index-down'] === true });
     console.log({
       checked: 'nothing was signed. The same command with --log-for-real signs and logs.',
       served: `next: a canary: commit ${relative(ROOT, releaseFilePath(ROOT, c.channel))} in its own pull request, and once it is merged \`upload\`; no canary: \`publish\`.`,

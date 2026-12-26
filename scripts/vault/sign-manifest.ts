@@ -72,7 +72,7 @@ import {
   whoseEntry,
   withTlog,
 } from '../../lib/vault/sign-step';
-import { LogRefused, NoAnswer, PublicLog, SwitchedOff } from './public-log';
+import { LogRefused, NoAnswer, NoIndex, PublicLog, SwitchedOff } from './public-log';
 import { NamedBytes, blob, blobId, checkRecord, git, isBlob, rootFiles, runGo, verifyTlogs } from './release-record';
 
 /** `vaultctl manifest` (vettid-vault), the one place that signs. */
@@ -323,7 +323,7 @@ const openRow = (list: ReleaseFile) => (list.signed ?? []).find(isUnpublished);
 export const throughRecord = (list: Pick<ReleaseFile, 'channel' | 'signed'>) => list.channel === 'prod' || !!list.signed?.length;
 
 /** The options that only the record's steps have. */
-const RECORD_FLAGS = ['backup', 'log-for-real', 'spend', 'offline', 'served-sig', 'envelope-sig', 'serial', 'submitted', 'lookup-down', 'failed-release'];
+const RECORD_FLAGS = ['backup', 'log-for-real', 'spend', 'offline', 'served-sig', 'envelope-sig', 'serial', 'submitted', 'lookup-down', 'index-down', 'failed-release'];
 /**
  * True for staging's flow without the log, which has to be asked for
  * (`--unlogged`) and ends with the first intent row, here or on
@@ -457,27 +457,33 @@ function mirror(c: SignContext, serial: number, steps: readonly Step[]): void {
   }
 }
 
-/** The `submitted` marker: when the first and the last upload started, and the log's shard at the first. */
+/** The `submitted` marker: when the first and the last upload started, and the log's shard at the first; and what later runs have to know. */
 interface Marker {
   readonly first: string;
   readonly last: string;
   readonly shard: string;
+  /** The last search for another signature of our key got no answer, and the owner went on. */
+  readonly index_down?: true;
+  /** Another signature of our key that a run has stopped for and named: its entry's ID. */
+  readonly second?: string;
+  /** Since when the log could not be asked for our entry. */
+  readonly lookup_failed?: string;
 }
 function readMarker(bytes: Buffer): Marker {
   try {
     const m = parseStrict(bytes.toString('utf8'), 'the marker') as Marker;
-    if ([m.first, m.last].every((t) => seconds(Date.parse(t)) === t) && /^[0-9a-f]{16}$/.test(m.shard)) return m;
+    if ([m.first, m.last, ...(m.lookup_failed === undefined ? [] : [m.lookup_failed])].every((t) => seconds(Date.parse(t)) === t) && [undefined, true].includes(m.index_down) && /^[0-9a-f]{16}$/.test(m.shard)) return m;
   } catch {
     // said below
   }
   throw new Error('the submitted marker cannot be read: an upload may have been made, so do not delete it; tell the owner');
 }
-/** The marker, of here and of the medium the one with the later upload; null before the first upload. */
+/** The marker, of the medium and of here the one with the later upload, the medium's if both have the same; null before the first upload. */
 function marker(c: SignContext, serial: number): Marker | null {
-  const found = [has(c, 'submitted', serial) && file(c, 'submitted', serial), hasCopy(c, 'submitted', serial) && copy(c, 'submitted', serial)]
+  const found = [hasCopy(c, 'submitted', serial) && copy(c, 'submitted', serial), has(c, 'submitted', serial) && file(c, 'submitted', serial)]
     .filter((x) => x !== false).map((x) => readMarker(readFileSync(x)));
   if (found.some((m) => m.first !== found[0].first || m.shard !== found[0].shard)) throw new Error("this machine's and the medium's submitted markers are of different uploads: stop, and find out which was made");
-  return found.sort((x, y) => (x.last < y.last ? 1 : -1))[0] ?? null;
+  return found.reduce<Marker | null>((x, y) => (x && x.last >= y.last ? x : y), null);
 }
 /** The medium first: what this machine knows, it knows too. */
 function writeMarker(c: SignContext, serial: number, m: Marker): void {
@@ -541,6 +547,31 @@ function restore(c: SignContext, a: Approved): void {
     c.say(`${NAMES[x](s)} was missing: brought back from ${from}`);
     if (x === 'row' && (JSON.parse(bytes.toString('utf8')) as Completion).unserved) return;
   }
+}
+
+/** The timestamp, if its file is lost here and on the medium but a served document still holds it. */
+function stampFromServed(c: SignContext, a: Approved): void {
+  const s = a.row.serial;
+  if (has(c, 'timestamp', s) || !has(c, 'envelope', s)) return;
+  const sig = envelopeSig(readFileSync(file(c, 'envelope', s)), a.manifest, a.spki);
+  for (const from of [file(c, 'served', s), ...(c.backup ? [copy(c, 'served', s)] : [])]) {
+    if (!existsSync(from)) continue;
+    try {
+      const token = Buffer.from(servedTimestamp(readFileSync(from)) ?? '', 'base64');
+      timestampTime(c, token, sig, a.roots, true);
+      writeNew(file(c, 'timestamp', s), token);
+      c.say(`${NAMES.timestamp(s)} was missing: taken from ${from}`);
+      return;
+    } catch (e) {
+      c.say(`the timestamp in ${from} is not taken: ${(e as Error).message}`);
+    }
+  }
+}
+/** The timestamp (base64) in a served document's `tlog`, or null. */
+function servedTimestamp(doc: Buffer): string | null {
+  const bundle = JSON.parse(Buffer.from((JSON.parse(doc.toString('utf8')) as { tlog?: string }).tlog ?? '', 'base64').toString('utf8') || '{}') as unknown;
+  const token = at(bundle, 'verificationMaterial', 'timestampVerificationData', 'rfc3161Timestamps', 0, 'signedTimestamp');
+  return typeof token === 'string' && token ? token : null;
 }
 
 /** Destroys the steps' files, here and on the medium; without the medium, says what the owner has to destroy. */
@@ -616,21 +647,22 @@ export interface SignResult {
 
 /**
  * Steps 3 to 8. `spend` records an entry whose evidence does not pass as
- * `unserved`, once the owner has looked into it.
+ * `unserved`, once the owner has looked into it; `indexDown` goes on though
+ * the log's index cannot be searched for another signature of our key.
  */
-export function signManifest(c: SignContext, opts: { spend?: boolean } = {}): Promise<SignResult> {
+export function signManifest(c: SignContext, opts: { spend?: boolean; indexDown?: boolean } = {}): Promise<SignResult> {
   return locked(c, async () => {
     const a = approved(c);
     const s = a.row.serial;
     try {
-      return await steps(c, a, !!opts.spend);
+      return await steps(c, a, !!opts.spend, !!opts.indexDown);
     } finally {
       c.say(`where it stands: ${standing(c, s)}`);
     }
   });
 }
 
-async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignResult> {
+async function steps(c: SignContext, a: Approved, spend: boolean, indexDown: boolean): Promise<SignResult> {
   const { row, manifest, spki, roots } = a;
   const s = row.serial;
   const path = (step: Step) => file(c, step, s);
@@ -639,6 +671,7 @@ async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignR
   if (!noBackup) restore(c, a);
   const done0 = has(c, 'row', s) ? readCompletion(c, a, row, manifest, spki, readFileSync(path('row'))) : null;
   if (done0 && (done0.unserved || has(c, 'served', s))) return finish(c, a);
+  stampFromServed(c, a);
 
   // Out of order: a file that is gone is not made again when a later one was made from it.
   const missing = ORDER.find((x) => !has(c, x, s));
@@ -668,7 +701,7 @@ async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignR
   if (missing === 'manifest') writeNew(path('manifest'), manifest);
 
   // An entry of ours that this folder knows nothing of: signed elsewhere, or the files are lost.
-  if (!has(c, 'envelope', s) && (await log().find(row.manifest_sha256, spki, null)).some((e) => whoseEntry(e, row.manifest_sha256, spki, null) === 'second')) {
+  if (!has(c, 'envelope', s) && (await search(c, log(), row, spki, indexDown))?.some((e) => whoseEntry(e, row.manifest_sha256, spki, null) === 'second')) {
     throw new Error(`the log already holds an entry of key ${row.key_id} for this manifest, but its envelope is not here: do not sign a second one`);
   }
 
@@ -717,12 +750,13 @@ async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignR
   const stamp = noStamp ? { at: NaN, problems: [{ root: '', reason: 'it is lost' }] } : checkTimestamp(c, token, dsseSig, roots);
 
   // 6. The entry: looked up first, uploaded once.
+  const complete = (e: RekorEntry, unserved: boolean): Completion => ({ ...completionOf(c.channel, sig, dsseSig, e, unserved), ...(marker(c, s)?.index_down ? { index_down: true } : {}) });
   const spent = (e: RekorEntry, second?: RekorEntry) => {
-    writeNew(path('row'), `${JSON.stringify({ ...completionOf(c.channel, sig, dsseSig, e, true), ...(second ? { second_entry_id: second.id } : {}) }, null, 2)}\n`);
+    writeNew(path('row'), `${JSON.stringify({ ...complete(e, true), ...(second ? { second_entry_id: second.id } : {}) }, null, 2)}\n`);
     return finish(c, a);
   };
   if (!has(c, 'entry', s)) {
-    const { entry: e, second } = await entryOf(c, a, log(), envelope, ours, stamp.problems.map((p) => p.reason), spend);
+    const { entry: e, second } = await entryOf(c, a, log(), envelope, ours, stamp.problems.map((p) => p.reason), spend, indexDown);
     if (second) {
       // Straight into the row: with the entry's file alone, the next run would serve the document.
       c.say(`serial ${s} is spent, on the owner's word: besides ours (${e.id}), the log holds entry ${second.id} with another signature of our key`);
@@ -740,7 +774,7 @@ async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignR
 
   // 7. Offline, as an app checks it, against every root.
   const served = withTlog(unlogged, bundleOf(dsseSig, entry, token));
-  const done = completionOf(c.channel, sig, dsseSig, entry, false);
+  const done = complete(entry, false);
   const offline = offlineReasons(c, a, served, done, sig);
   const reasons = [...offline.all, ...stampReasons(stamp, entry.integratedTime)];
   if (checkpointTree(entry.proof.checkpoint) !== entry.id.slice(0, 16)) reasons.push('entry_id_shard: its ID names another shard than its checkpoint');
@@ -794,6 +828,20 @@ function secondOf(c: SignContext, found: readonly RekorEntry[], row: SignedRow, 
 }
 const stopFor = (e: RekorEntry, row: SignedRow, then: string) => new Error(`STOP: the log holds entry ${e.id}, an envelope signature of key ${row.key_id} over this manifest that is not ours. Only the key can make one, so somebody else used it: tell the owner first. ${then}`);
 
+/** The entries of our key over this manifest, by the log's index; null if it has no whole answer and the owner goes on without. */
+async function search(c: SignContext, log: PublicLog, row: SignedRow, spki: string, indexDown: boolean): Promise<RekorEntry[] | null> {
+  try {
+    return await log.find(row.manifest_sha256, spki);
+  } catch (e) {
+    const why = `whether our key has signed this manifest elsewhere cannot be seen in the log's index: ${(e as Error).message}`;
+    // Not for an entry that the index names and the log does not return, nor once one was found.
+    const passable = e instanceof NoIndex && !marker(c, row.serial)?.second;
+    if (!indexDown || !passable) throw new Error(`${why}\n  Run again later. If it stays so: RUNBOOK "The log's index cannot be searched"`);
+    c.say(`${why}. Going on without, on the owner's word`);
+    return null;
+  }
+}
+
 /** Our entry among those of exactly this envelope (one in each shard at most), or null: the one in the shard our upload went to, never merely the oldest. */
 function pick(c: SignContext, found: readonly RekorEntry[], known: Marker | null): RekorEntry | null {
   if (found.length < 2) return found[0] ?? null;
@@ -813,7 +861,7 @@ async function lookup(log: PublicLog, row: SignedRow, envelope: Buffer, spki: st
 }
 
 /** Step 6: the envelope's entry, looked up, or uploaded. */
-async function entryOf(c: SignContext, a: Approved, log: PublicLog, envelope: Buffer, ours: Ours, stampProblems: readonly string[], spend: boolean): Promise<{ entry: RekorEntry; second?: RekorEntry }> {
+async function entryOf(c: SignContext, a: Approved, log: PublicLog, envelope: Buffer, ours: Ours, stampProblems: readonly string[], spend: boolean, indexDown: boolean): Promise<{ entry: RekorEntry; second?: RekorEntry }> {
   const { row, spki } = a;
   const s = row.serial;
   const known = marker(c, s);
@@ -826,26 +874,22 @@ async function entryOf(c: SignContext, a: Approved, log: PublicLog, envelope: Bu
   } catch (e) {
     down = e; // the index may still know our entry
   }
-  let second: RekorEntry | undefined;
-  try {
-    const indexed = await log.find(row.manifest_sha256, spki, ours);
-    second = secondOf(c, indexed, row, spki, ours);
-    for (const e of indexed) if (!found.some((f) => f.id === e.id) && whoseEntry(e, row.manifest_sha256, spki, ours) === 'ours') found.push(e);
-  } catch (e) {
-    // The index says whether our key signed elsewhere. Before the first upload that must be known; after it, the entry must still be recorded.
-    if (!known && !found.length) throw e instanceof SwitchedOff ? new Error(`${e.message}. Whether our key has signed this manifest elsewhere cannot be seen, so nothing is uploaded: tell the owner`) : e;
-    c.say(`the log's index could not be asked for other entries of our key: ${(e as Error).message}`);
-  }
+  const indexed = await search(c, log, row, spki, indexDown);
+  const second = secondOf(c, indexed ?? [], row, spki, ours);
+  for (const e of indexed ?? []) if (!found.some((f) => f.id === e.id) && whoseEntry(e, row.manifest_sha256, spki, ours) === 'ours') found.push(e);
   if (down && !found.length) throw down;
   const there = pick(c, found, known);
-  if (second && !there) throw stopFor(second, row, known ? 'Our upload is not in the log: after 24 hours the owner may give the serial up with abandon --submitted --spend' : 'Nothing of ours was uploaded: abandon the serial');
-  if (second && !spend) throw stopFor(second, row, 'Then the owner may have the serial spent: sign --spend');
   // The upload can't be taken back: first, all that the row and the served document need is on the medium.
   mirror(c, s, (['manifest', 'unlogged', 'envelope', 'timestamp'] as const).filter((x) => x !== 'timestamp' || has(c, x, s)));
-  if (there) {
-    if (!known) writeMarker(c, s, { first: seconds(begun), last: seconds(begun), shard: there.id.slice(0, 16) });
-    return { entry: there, second };
+  const noted = { ...(indexed ? {} : { index_down: true as const }), ...(second ? { second: second.id } : {}) };
+  if (there || known) {
+    const { first, last, shard } = known ?? { first: seconds(begun), last: seconds(begun), shard: there!.id.slice(0, 16) };
+    writeMarker(c, s, { first, last, shard, ...noted });
   }
+  if (second && !there) throw stopFor(second, row, known ? 'Our upload is not in the log: after 24 hours the owner may give the serial up with abandon --submitted --spend' : 'Nothing of ours was uploaded: abandon the serial');
+  // The first run always stops: the owner looks into it before the serial is spent.
+  if (second && !(spend && known?.second === second.id)) throw stopFor(second, row, 'Then the owner may have the serial spent: sign --spend');
+  if (there) return { entry: there, second };
 
   const wayOut = 'If it never appears, the owner may give the serial up 24 hours after the last upload: abandon --submitted';
   if (stampProblems.length) throw new Error(`the envelope is not found in the log, and it is not uploaded again, because the timestamp is no longer accepted (${stampProblems.join('; ')}). ${wayOut}`);
@@ -853,7 +897,7 @@ async function entryOf(c: SignContext, a: Approved, log: PublicLog, envelope: Bu
   if (known && known.shard !== shard) throw new Error(`the log has changed its shard (${known.shard} to ${shard}) since an upload that got no answer, and the envelope is not found: uploading it again could log it twice, so it is not. Run again later. ${wayOut}`);
   stillApproved(c, a);
   // From here on the serial can no longer simply be abandoned.
-  writeMarker(c, s, { first: known?.first ?? seconds(begun), last: seconds(c.now().getTime()), shard });
+  writeMarker(c, s, { first: known?.first ?? seconds(begun), last: seconds(c.now().getTime()), shard, ...noted });
   let entry: RekorEntry;
   try {
     entry = await log.submit(envelope, spki);
@@ -1017,11 +1061,10 @@ function recordedDocument(c: SignContext, m: Master, row: SignedRow, doc: Buffer
   if (row.unserved) throw new Error(`serial ${row.serial} is unserved: its document is never served`);
   const { sig } = JSON.parse(doc.toString('utf8')) as { sig: string };
   if (sha256Hex(Buffer.from(sig, 'base64')) !== row.sig_sha256) throw new Error(`the document's sig is not the one its row records`);
-  const bundle = JSON.parse(Buffer.from((JSON.parse(doc.toString('utf8')) as { tlog?: string }).tlog ?? '', 'base64').toString('utf8') || '{}') as unknown;
-  const token = at(bundle, 'verificationMaterial', 'timestampVerificationData', 'rfc3161Timestamps', 0, 'signedTimestamp');
+  const token = servedTimestamp(doc);
   const reasons = offlineReasons(c, m, doc, row as Completion, Buffer.from(sig, 'base64')).all;
   // The apps ignore the timestamp; the monitor does not.
-  if (typeof token !== 'string' || !token) reasons.push('timestamp_missing');
+  if (!token) reasons.push('timestamp_missing');
   else reasons.push(...stampReasons(checkTimestamp(c, Buffer.from(token, 'base64'), row.dsse_sig!, m.roots), Date.parse(row.integrated_time!) / 1000));
   if (reasons.length) throw new Error(`the document does not pass:\n  ${[...new Set(reasons)].join('\n  ')}`);
   return sig;
@@ -1095,7 +1138,7 @@ const GIVE_UP_AFTER_MS = 24 * 3_600_000;
  * signed is destroyed, and neither this machine nor any other with the
  * medium signs it again.
  */
-export function abandon(c: SignContext, serial: number, failed?: number, opts: { submitted?: boolean; lookupDown?: boolean; spend?: boolean } = {}): Promise<void> {
+export function abandon(c: SignContext, serial: number, failed?: number, opts: { submitted?: boolean; lookupDown?: boolean; indexDown?: boolean; spend?: boolean } = {}): Promise<void> {
   return locked(c, async () => {
     const problem = backupProblem(c);
     // Another checkout or machine may have got to the upload: only the medium knows.
@@ -1103,7 +1146,7 @@ export function abandon(c: SignContext, serial: number, failed?: number, opts: {
     const m = master(c);
     const row = openRow(m.list);
     if (row?.serial !== serial || row.state !== 'pending') throw new Error(`serial ${serial} is not a pending row on origin/master`);
-    if (!opts.submitted && (opts.lookupDown || opts.spend)) throw new Error('--lookup-down and --spend go with abandon --submitted');
+    if (!opts.submitted && (opts.lookupDown || opts.indexDown || opts.spend)) throw new Error('--lookup-down, --index-down and --spend go with abandon --submitted');
     ownMedium(c, row);
     // Decided before, and its files perhaps destroyed: the same again, the failed release included.
     const kept = either(c, 'abandoned', serial);
@@ -1129,8 +1172,11 @@ function notStarted(c: SignContext, serial: number): Partial<SignedRow> {
   return { state: 'abandoned' };
 }
 
+/** `--lookup-down` counts once the log could not be asked for this long (chosen). */
+const LOOKUP_DOWN_MS = 30 * 60_000;
+
 /** What the row says of an upload that left no entry, once the log itself has been asked. */
-async function neverLogged(c: SignContext, m: Master, row: SignedRow, opts: { lookupDown?: boolean; spend?: boolean }): Promise<Partial<SignedRow>> {
+async function neverLogged(c: SignContext, m: Master, row: SignedRow, opts: { lookupDown?: boolean; indexDown?: boolean; spend?: boolean }): Promise<Partial<SignedRow>> {
   const s = row.serial;
   const manifest = renderRow(m.list, row, c.account, c.now());
   if (sha256Hex(manifest) !== row.manifest_sha256) throw new Error(`serial ${s}: the bytes origin/master renders are not the approved ones`);
@@ -1149,27 +1195,30 @@ async function neverLogged(c: SignContext, m: Master, row: SignedRow, opts: { lo
   const ours = oursOf(envelope, envelopeSig(envelope, manifest, spki));
   if (!c.log) throw new Error('the log has to be asked for the entry first: that needs --log-for-real');
   const log = c.log(row);
-  let down = false;
+  const { lookup_failed: since, ...answered } = known;
+  let given = false;
   const there = await lookup(log, row, envelope, spki, ours).catch((e: unknown) => {
     if (!(e instanceof SwitchedOff || e instanceof NoAnswer)) throw e;
-    if (!opts.lookupDown) throw new Error(`${(e as Error).message}\n  The log cannot be asked for the entry: try again later. If it never can be again, the owner may give the serial up all the same: add --lookup-down`);
-    down = true;
-    c.say(`the log cannot be asked for the entry (${(e as Error).message}): given up on the owner's word`);
+    const now = c.now().getTime();
+    if (!since) writeMarker(c, s, { ...known, lookup_failed: seconds(now) });
+    const failed = `${(e as Error).message}\n  The log cannot be asked for the entry`;
+    // Not for a short outage: the entry may well be there.
+    if (!opts.lookupDown || !since || now < Date.parse(since) + LOOKUP_DOWN_MS) throw new Error(`${failed} (first failed try: ${since ?? seconds(now)}). Try again later; RUNBOOK "The log cannot be asked"`);
+    c.say(`${failed}, since ${since}: given up on the owner's word`);
+    given = true;
     return [];
   });
+  if (since && !given) writeMarker(c, s, answered);
   if (there.length) throw new Error(`the log holds entry ${there.map((e) => e.id).join(', ')}: run sign, then unserve it`);
-  let second: RekorEntry | undefined;
-  try {
-    const found = await log.find(row.manifest_sha256, spki, ours);
-    second = secondOf(c, found, row, spki, ours);
-    const late = found.find((e) => whoseEntry(e, row.manifest_sha256, spki, ours) === 'ours');
-    if (late) throw new Error(`STOP: the log's index holds entry ${late.id}, but its lookup did not find it: run sign`);
-  } catch (e) {
-    if (!(e instanceof SwitchedOff || (down && e instanceof NoAnswer))) throw e;
-    c.say(`the log's index cannot be asked either: ${(e as Error).message}`);
+  const found = await search(c, log, row, spki, !!opts.indexDown);
+  const late = found?.find((e) => whoseEntry(e, row.manifest_sha256, spki, ours) === 'ours');
+  if (late) throw new Error(`STOP: the log's index holds entry ${late.id}, but its lookup did not find it: run sign`);
+  const second = secondOf(c, found ?? [], row, spki, ours);
+  if (second && !(opts.spend && known.second === second.id)) {
+    writeMarker(c, s, { ...marker(c, s)!, second: second.id });
+    throw stopFor(second, row, 'Then the owner may give the serial up: abandon --submitted --spend');
   }
-  if (second && !opts.spend) throw stopFor(second, row, 'Then the owner may give the serial up: abandon --submitted --spend');
-  return { state: 'abandoned', submitted: known.last, sig_sha256: sha256Hex(sig), dsse_sig: ours.sig, ...(second ? { second_entry_id: second.id } : {}) };
+  return { state: 'abandoned', submitted: known.last, sig_sha256: sha256Hex(sig), dsse_sig: ours.sig, ...(second ? { second_entry_id: second.id } : {}), ...(found ? {} : { index_down: true as const }) };
 }
 
 // ---- vaultctl ----------------------------------------------------------------------

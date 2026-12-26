@@ -126,7 +126,9 @@ export function rowMoveProblem(prev: SignedRow, next: SignedRow): string | null 
     if (k !== 'state' && !same(v, (next as unknown as Record<string, unknown>)[k])) return `its ${k} changed: a filled member never changes`;
   }
   if (prev.state === 'abandoned' && !same(prev, next)) return 'an abandoned row is final: it gains no member';
-  if (prev.state === 'logged' && prev.second_entry_id === undefined && next.second_entry_id !== undefined) return 'it gains second_entry_id, which is written only when the row is completed or abandoned';
+  for (const k of ['second_entry_id', 'index_down'] as const) {
+    if (prev.state === 'logged' && prev[k] === undefined && next[k] !== undefined) return `it gains ${k}, which is written only when the row is completed or abandoned`;
+  }
   return null;
 }
 

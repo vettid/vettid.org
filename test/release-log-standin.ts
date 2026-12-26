@@ -42,8 +42,8 @@ export class StandIn {
     submit?: 'lost' | 'refuse' | 'down' | 'unclear' | { status: number; body: string; headers?: Record<string, string> };
     /** The search finds nothing (the index lags). */
     blind?: boolean;
-    /** The index answers so. */
-    index?: { status: number; body: unknown };
+    /** The index answers so, to every hash or to those of its keys (`sha256:<hex>`). */
+    index?: { status: number; body: unknown } | { [hash: string]: { status: number; body: unknown } };
     /** The lookup by an envelope answers with this status. */
     lookup?: number;
     /** The log finds no entry of an envelope (it was taken, and is not there yet). */
@@ -169,7 +169,9 @@ export class StandIn {
       }
       case '/api/v1/index/retrieve': {
         this.searches++;
-        if (this.faults.index) return json(this.faults.index.status, this.faults.index.body);
+        const f = this.faults.index as any;
+        const told = typeof f?.status === 'number' ? f : f?.[JSON.parse(raw.toString()).hash];
+        if (told) return json(told.status, told.body);
         // As Rekor: a `publicKey` is looked up by the bare hash of its PEM, which no `dsse` entry is indexed under.
         const { hash, publicKey, operator } = JSON.parse(raw.toString());
         const asked = [...(hash ? [hash] : []), ...(publicKey ? [sha(Buffer.from(publicKey.content, 'base64')).toString('hex')] : [])];

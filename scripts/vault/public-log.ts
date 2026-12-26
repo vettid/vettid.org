@@ -11,10 +11,12 @@
  */
 import { createHash, createPublicKey } from 'node:crypto';
 import { Channel, RELEASE_TLOG_URLS, SignedRow } from '../../lib/vault/release-list';
-import { Ours, RekorEntry, rekorEntry, whoseEntry } from '../../lib/vault/sign-step';
+import { RekorEntry, rekorEntry, whoseEntry } from '../../lib/vault/sign-step';
 
 /** No answer came, or one that does not say whether the request was carried out. */
 export class NoAnswer extends Error {}
+/** The log's index gave no whole answer: whatever its status, that proves nothing. */
+export class NoIndex extends NoAnswer {}
 /** The log answered, with its own error, that it did not take the upload. */
 export class LogRefused extends Error {}
 /** This log has the request switched off, or no longer has it: asking again does not help. */
@@ -23,8 +25,8 @@ export class SwitchedOff extends Error {}
 export interface PublicLog {
   /** The RFC 3161 response to a DER request. */
   timestamp(query: Buffer): Promise<Buffer>;
-  /** The entries of the key for a payload's SHA-256 (hex), as the log's index knows them, ours and its copies included. The index may lag, or miss one. */
-  find(payloadSha256: string, spki: string, ours: Ours | null): Promise<RekorEntry[]>;
+  /** The entries of the key for a payload's SHA-256 (hex), as the log's index knows them: all of them, or it throws. The index may lag, or miss one. */
+  find(payloadSha256: string, spki: string): Promise<RekorEntry[]>;
   /** The entries of exactly this envelope with the key as its verifier, in any of the log's shards. The log itself is asked, not its index. */
   lookup(envelope: Buffer, spki: string): Promise<RekorEntry[]>;
   /** One entry by its ID. */
@@ -42,8 +44,8 @@ export const TSA_URLS: Record<Channel, string> = {
 
 const LOOPBACK = ['127.0.0.1', '[::1]'];
 const MAX_ANSWER = 16 << 20;
-/** After so many further signatures of our key over one manifest no more entries are fetched: a single one stops the run. */
-const MAX_FOUND = 20;
+/** More entries than this are not fetched one by one: the search then has no answer. */
+const MAX_FOUND = 200;
 const ENTRIES = '/api/v1/log/entries';
 /** An entry's ID as Rekor takes and gives it: the leaf hash, with or without the shard's tree ID, in either case. */
 const ID = /^([0-9a-f]{16})?[0-9a-f]{64}$/i;
@@ -132,22 +134,36 @@ export class HttpLog implements PublicLog {
     return got[0];
   }
 
-  async find(payloadSha256: string, spki: string, ours: Ours | null): Promise<RekorEntry[]> {
-    // Rekor indexes the key of a `dsse` entry as sha256:<hash of its PEM>, which its search by `publicKey` never asks for.
-    // The payload's own index is not used: anyone can fill it. Under the key there is only what verifies under it.
-    const r = await this.json('/api/v1/index/retrieve', { hash: `sha256:${createHash('sha256').update(pemOf(spki)).digest('hex')}` });
+  /** The IDs that the index has for a hash. */
+  private async indexed(hash: string): Promise<string[]> {
+    const r = await this.json('/api/v1/index/retrieve', { hash: `sha256:${hash}` });
     HttpLog.need('the log (search)', r, 200);
     const ids = HttpLog.parse(r.bytes);
     if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string' && ID.test(x))) throw new Error("the log's search did not answer with entry IDs");
-    const all = [...new Set((ids as string[]).map((x) => x.toLowerCase()))];
+    return [...new Set((ids as string[]).map((x) => x.toLowerCase()))];
+  }
+
+  async find(payloadSha256: string, spki: string): Promise<RekorEntry[]> {
+    // Rekor names the key of a `dsse` entry sha256:<hash of its PEM>, which its search by `publicKey` never asks for.
+    // Anyone can fill either list, the key's too: with entries about the PEM as a file. So only what both name is fetched.
+    const lists: string[][] = [];
+    const errors: string[] = [];
+    for (const hash of [createHash('sha256').update(pemOf(spki)).digest('hex'), payloadSha256]) {
+      try {
+        lists.push(await this.indexed(hash));
+      } catch (e) {
+        errors.push((e as Error).message);
+      }
+    }
+    if (!lists.length) throw new NoIndex(errors.join('; '));
+    // An ID may come without its shard.
+    const both = new Set(lists.at(-1)!.map((x) => x.slice(-64)));
+    const ids = lists[0].filter((x) => both.has(x.slice(-64)));
+    if (ids.length > MAX_FOUND) throw new NoIndex([`the log's index names ${ids.length} entries, over ${MAX_FOUND}`, ...errors].join('; '));
     const out: RekorEntry[] = [];
-    let second = 0;
-    for (const id of all) {
+    for (const id of ids) {
       const e = await this.get(id);
-      const whose = whoseEntry(e, payloadSha256, spki, ours);
-      if (whose === 'other') continue; // another serial's
-      out.push(e);
-      if (whose === 'second' && ++second === MAX_FOUND) break;
+      if (whoseEntry(e, payloadSha256, spki, null) !== 'other') out.push(e);
     }
     return out;
   }

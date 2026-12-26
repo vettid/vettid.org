@@ -216,6 +216,7 @@ describe('the form of the record (VAULT-RELEASES §7.1)', () => {
     expect(() => valid(abandoned)).not.toThrow();
     expect(() => valid(maybeLogged())).not.toThrow();
     for (const l of [maybeLogged(), edited(L2, (f) => (lastRow(f).unserved = true))]) expect(() => valid(edited(l, (f) => (lastRow(f).second_entry_id = '0'.repeat(80))))).not.toThrow();
+    for (const l of [L2, maybeLogged()]) expect(() => valid(edited(l, (f) => (lastRow(f).index_down = true)))).not.toThrow();
     expect(() => valid(edited(L2, (f) => (lastRow(f).unserved = true)))).not.toThrow();
   });
 
@@ -246,6 +247,9 @@ describe('the form of the record (VAULT-RELEASES §7.1)', () => {
     ['a second entry on a plain abandoned row', L1, (r) => Object.assign(r, { state: 'abandoned', second_entry_id: '0'.repeat(80) }), /an? abandoned row has no member "second_entry_id"/],
     ['a second entry that is no ID', L2, (r) => Object.assign(r, { unserved: true, second_entry_id: '0'.repeat(64) }), /second_entry_id must be/],
     ['a second entry that is the first', L2, (r) => Object.assign(r, { unserved: true, second_entry_id: r.entry_id }), /second_entry_id is its own entry_id/],
+    ['index_down on a pending row', L1, (r) => (r.index_down = true), /a pending row has no member "index_down"/],
+    ['index_down on a plain abandoned row', L1, (r) => Object.assign(r, { state: 'abandoned', index_down: true }), /an? abandoned row has no member "index_down"/],
+    ['index_down that is not true', L2, (r) => (r.index_down = false), /index_down must be true or absent/],
     ['a logged row with a submitted time', L2, (r) => (r.submitted = '2027-03-01T11:00:00Z'), /a logged row has no member "submitted"/],
     ['a logged row without entry_id', L2, (r) => delete r.entry_id, /needs entry_id/],
     ['a logged row without sig_sha256', L2, (r) => delete r.sig_sha256, /needs sig_sha256/],
@@ -485,6 +489,9 @@ describe('the record over the list\'s history', () => {
     const two = { ...lastRow(L2), unserved: true as const, second_entry_id: '0'.repeat(80) };
     expect(rowMoveProblem(p, two)).toBeNull();
     expect(rowMoveProblem(lastRow(L2), two)).toMatch(/gains second_entry_id/);
+    expect(rowMoveProblem(p, { ...lastRow(L2), index_down: true })).toBeNull();
+    expect(rowMoveProblem(lastRow(L2), { ...lastRow(L2), index_down: true })).toMatch(/gains index_down/);
+    expect(rowMoveProblem({ ...lastRow(L2), index_down: true }, lastRow(L2))).toMatch(/index_down/);
     // What may be in the log is said when it is abandoned, or never.
     expect(rowMoveProblem(p, lastRow(maybeLogged()))).toBeNull();
     expect(rowMoveProblem({ ...p, state: 'abandoned' }, lastRow(maybeLogged()))).toMatch(/an abandoned row is final: it gains no member/);

@@ -14,7 +14,7 @@ import { KeyObject, createPublicKey, generateKeyPairSync, sign } from 'node:cryp
 import { LABEL, keyId } from '../lambda/shared/manifest';
 import { Channel, RELEASE_ROOT_DIRS, RELEASE_TLOG_URLS, ReleaseFile, SERVED_PATHS, SignedRow, manifestEntries, releaseLogUrl, renderManifest, renderPatched, sha256Hex, validateReleaseFile } from '../lib/vault/release-list';
 import { MAX_TIMESTAMP, entryFile, evidenceGood, readEntryFile, rekorEntry, spends, whoseEntry } from '../lib/vault/sign-step';
-import { HttpLog, LogRefused, NoAnswer, PublicLog, SwitchedOff, TSA_URLS, openLog } from '../scripts/vault/public-log';
+import { HttpLog, LogRefused, NoAnswer, NoIndex, PublicLog, SwitchedOff, TSA_URLS, openLog } from '../scripts/vault/public-log';
 import { runGo } from '../scripts/vault/release-record';
 import { SignContext, SigningKey, abandon, addIntent, checkCanary, publishManifest, signManifest, onThisMachine, standing, unlogged, unserve, vaultctl } from '../scripts/vault/sign-manifest';
 import { StandIn, pae, spkiOf, testKey } from './release-log-standin';
@@ -750,12 +750,8 @@ describe('the upload', () => {
     w.log.faults = {};
     w.log.gets = 0;
     await w.sign();
-    expect(w.log.gets).toBe(50);
+    expect(w.log.gets).toBe(25);
     w.once();
-    // Further signatures: enough is enough.
-    const l = new HttpLog(w.log.url, w.log.url);
-    for (let i = 0; i < 25; i++) w.log.logUnder(key, Buffer.from('m'));
-    expect(await l.find(sha256Hex(Buffer.from('m')), SPKI, null)).toHaveLength(20);
   });
   test('a real entry under a plain key, as Sigstore\'s staging log and its index gave it', async () => {
     const real = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/fixtures/rekor-dsse-plain-key.json'), 'utf8'));
@@ -765,7 +761,9 @@ describe('the upload', () => {
     const s = createServer((q, r) => {
       let body = '';
       q.on('data', (d) => (body += d)).on('end', () => {
-        const known = real.index.find((x: any) => body && JSON.stringify(x.query) === JSON.stringify(JSON.parse(body)));
+        const asked = body && JSON.parse(body);
+        // The payload's list as it was is not kept: thousands of IDs, this one among them.
+        const known = asked?.hash === `sha256:${spec.payloadHash.value}` ? { answer: ['1'.repeat(80), real.id] } : real.index.find((x: any) => JSON.stringify(x.query) === JSON.stringify(asked));
         const answer = q.url === '/api/v1/index/retrieve' ? known?.answer : q.url === `/api/v1/log/entries/${real.id}` ? { [real.id]: real.entry } : undefined;
         r.writeHead(answer ? 200 : 404).end(JSON.stringify(answer ?? {}));
       });
@@ -773,10 +771,10 @@ describe('the upload', () => {
     await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
     try {
       const u = `http://127.0.0.1:${(s.address() as { port: number }).port}`;
-      const found = await new HttpLog(u, u).find(spec.payloadHash.value, spki, null);
+      const found = await new HttpLog(u, u).find(spec.payloadHash.value, spki);
       expect(found.map((e) => e.id)).toEqual([real.id]);
       expect(whoseEntry(found[0], spec.payloadHash.value, spki, { sig: spec.signatures[0].signature, sha256: spec.envelopeHash.value })).toBe('ours');
-      expect(await new HttpLog(u, u).find('0'.repeat(64), spki, null)).toEqual([]);
+      expect(await new HttpLog(u, u).find('0'.repeat(64), spki)).toEqual([]);
     } finally {
       s.closeAllConnections();
       s.close();
@@ -793,7 +791,12 @@ describe('the upload', () => {
     w.log.faults = {};
     const [ours] = [...w.log.entries.keys()];
     const [second] = w.log.logUnder(key, w.manifest());
-    await expect(w.sign()).rejects.toThrow(/STOP: .*sign --spend/);
+    // The first run always stops, whatever it was given; without the word every other does, too.
+    for (const spend of [true, false]) await expect(w.sign({}, { spend })).rejects.toThrow(new RegExp(`STOP: .*${second}.*sign --spend`));
+    // Once it was found, the index has to answer.
+    w.log.faults = { index: { status: 503, body: {} } };
+    await expect(w.sign({}, { spend: true, indexDown: true })).rejects.toThrow(/cannot be seen in the log's index/);
+    w.log.faults = {};
     expect([w.has('entry-4.json'), w.has('row-4.json')]).toEqual([false, false]); // or the next run would go on
     await expect(abandon(w.c, S, undefined, { submitted: true, spend: true })).rejects.toThrow(/not before/);
     expect(await w.sign({}, { spend: true })).toEqual({ serial: S, outcome: 'spent' });
@@ -833,31 +836,83 @@ describe('the upload', () => {
     expect(w.said.join('\n')).toContain(id);
     expect(w.row().log_index).toBe(1002);
   });
-  test('the index: switched off, down, or flooded', async () => {
+  const KEYS = `sha256:${sha256Hex(Buffer.from(PEM))}`;
+  const payloads = (w: World) => `sha256:${sha256Hex(w.manifest())}`;
+  const many = (n: number) => ({ status: 200, body: Array.from({ length: n }, (_, i) => sha256Hex(Buffer.from(`${i}`))) });
+  const off = (status: number) => ({ status, body: {} });
+  test('the index without an answer, whatever its status: nothing is signed or uploaded, but on the owner\'s word, and the row says so', async () => {
     const w = await ready();
-    // Before the first upload it has to answer.
-    for (const [index, e] of [[{ status: 501, body: {} }, SwitchedOff], [{ status: 503, body: {} }, NoAnswer], [{ status: 200, body: ['x'] }, /did not answer with entry IDs/], [{ status: 200, body: Array.from({ length: 21 }, (_, i) => sha256Hex(Buffer.from([i]))) }, /but does not return it/], [{ status: 404, body: {} }, SwitchedOff]] as const) {
+    for (const index of [off(404), off(405), off(410), off(501), off(503), { status: 200, body: ['x'] }, many(201)]) {
       w.log.faults.index = index;
-      await expect(w.sign()).rejects.toThrow(e as any);
+      await expect(w.sign()).rejects.toThrow(/cannot be seen in the log's index/);
       w.untouched();
     }
-    // Switched off between the signing and the upload.
-    const log = (index: StandIn['faults']['index']) => () => wrapped(w, (e, k, l) => l.submit(e, k), { timestamp: (q) => {
-      w.log.faults.index = index;
+    // An entry that it names and the log does not return is no missing answer.
+    w.log.faults.index = many(200);
+    await expect(w.sign({}, { indexDown: true })).rejects.toThrow(/but does not return it/);
+    w.untouched();
+    // Off between the signing and the upload.
+    const log = () => wrapped(w, (e, k, l) => l.submit(e, k), { timestamp: (q) => {
+      w.log.faults.index = off(501);
       return new HttpLog(w.log.url, `${w.log.url}/api/v1/timestamp`).timestamp(q);
     } });
     w.log.faults = {};
-    await expect(w.sign({ log: log({ status: 501, body: {} }) })).rejects.toThrow(/cannot be seen, so nothing is uploaded/);
+    await expect(w.sign({ log })).rejects.toThrow(/cannot be seen in the log's index/);
     expect(w.log.uploads).toBe(0);
-    // After an upload, what is in the log is recorded all the same.
-    w.log.faults = { submit: 'lost' };
+    w.log.faults = { index: off(503), submit: 'lost' };
+    await expect(w.sign({}, { indexDown: true })).rejects.toThrow(NoAnswer);
+    w.log.faults = { index: off(503) };
+    await expect(w.sign()).rejects.toThrow(/cannot be seen in the log's index/);
+    expect((await w.sign({}, { indexDown: true })).outcome).toBe('served');
+    w.once();
+    expect(w.row()).toMatchObject({ state: 'logged', index_down: true });
+    expect(w.row().unserved).toBeUndefined();
+    w.merge();
+    expect(() => validateReleaseFile(w.list(), 'staging', ACCOUNT, w.now)).not.toThrow();
+  });
+  test('the word for the index counts only while it does not answer', async () => {
+    const w = await ready();
+    w.log.faults = { index: off(503), submit: 'lost' };
+    await expect(w.sign({}, { indexDown: true })).rejects.toThrow(NoAnswer);
+    expect(JSON.parse(fs.readFileSync(w.copy('submitted-4'), 'utf8')).index_down).toBe(true);
+    // The medium is written first: what only it says counts.
+    const { index_down, ...plain } = JSON.parse(fs.readFileSync(w.file('submitted-4'), 'utf8'));
+    fs.writeFileSync(w.file('submitted-4'), JSON.stringify(plain));
+    w.log.faults = { lookup: 503, blind: true };
     await expect(w.sign()).rejects.toThrow(NoAnswer);
-    for (const status of [501, 503]) {
-      w.log.faults = { index: { status, body: {} } };
-      for (const f of ['entry-4.json', 'served-4.json', 'row-4.json']) for (const p of [w.file(f), w.copy(f)]) fs.rmSync(p, { force: true });
-      w.git('checkout', '-q', '--', LIST);
-      expect((await w.sign()).outcome).toBe('served');
+    expect(JSON.parse(fs.readFileSync(w.file('submitted-4'), 'utf8')).index_down).toBe(true);
+    w.log.faults = {};
+    await w.sign({}, { indexDown: true });
+    w.once();
+    expect('index_down' in w.row()).toBe(false);
+  });
+  test('either list may be filled by others: the two together tell, or a short one alone', async () => {
+    const w = await ready();
+    w.log.faults.submit = 'lost';
+    await expect(w.sign()).rejects.toThrow(NoAnswer);
+    const manifest = sha256Hex(w.manifest());
+    const [ours] = [...w.log.entries.keys()];
+    const l = new HttpLog(w.log.url, w.log.url);
+    const flood = { status: 200, body: [...many(3000).body, ours] };
+    const find = async (key: any, payload: any) => {
+      w.log.faults = { index: { ...(key ? { [KEYS]: key } : {}), ...(payload ? { [payloads(w)]: payload } : {}) } };
+      w.log.gets = 0;
+      return (await l.find(manifest, SPKI)).map((e) => e.id);
+    };
+    for (const [k, p] of [[flood, null], [null, flood], [off(502), null], [null, off(502)], [null, off(404)]]) {
+      expect(await find(k, p)).toEqual([ours]);
+      expect(w.log.gets).toBe(1);
     }
+    for (const [k, p] of [[flood, off(502)], [off(502), flood], [flood, flood], [off(502), off(502)]]) {
+      await expect(find(k, p)).rejects.toThrow(NoIndex);
+      expect(w.log.gets).toBe(0);
+    }
+    // Named without its shard in one of them.
+    expect(await find({ status: 200, body: [ours.slice(16)] }, null)).toHaveLength(1);
+    expect(await find(null, { status: 200, body: [ours.slice(16)] })).toEqual([ours]);
+    // The flood does not stop the run.
+    w.log.faults = { index: { [KEYS]: flood } };
+    expect((await w.sign()).outcome).toBe('served');
     w.once();
   });
   test('the lookup is down: the index\'s entry is taken, and without one nothing is uploaded again', async () => {
@@ -1036,6 +1091,38 @@ describe('the offline check', () => {
       expect(w.said.join('\n')).toMatch(/its timestamp is lost, so no document is written/);
       expect(w.row()).toMatchObject({ state: 'logged', unserved: true, entry_id: [...w.log.entries.keys()][0] });
       expect([w.has('served-4.json'), w.copies().includes('unlogged-4.json')]).toEqual([false, false]);
+      w.once();
+    }
+  });
+  test('the timestamp lost, and a served document still holds it: taken from there, and served', async () => {
+    for (const where of ['here', 'medium', 'other'] as const) {
+      const w = await ready();
+      await w.sign();
+      const stamp = fs.readFileSync(w.file('timestamp-4.tsr'));
+      const row = w.row();
+      const doc = [w.file('served-4.json'), w.copy('served-4.json')];
+      for (const f of [w.file('timestamp-4.tsr'), w.copy('timestamp-4.tsr'), w.file('row-4.json'), w.copy('row-4.json'), w.file('entry-4.json'), w.copy('entry-4.json')]) fs.rmSync(f, { force: true });
+      if (where === 'medium') fs.rmSync(doc[0]);
+      if (where === 'here') fs.rmSync(doc[1]);
+      w.git('checkout', '-q', '--', LIST);
+      if (where === 'other') {
+        // Another signature's timestamp in it is not taken.
+        const served = JSON.parse(fs.readFileSync(doc[0], 'utf8'));
+        const bundle = JSON.parse(Buffer.from(served.tlog, 'base64').toString());
+        const u = await ready();
+        await u.sign();
+        bundle.verificationMaterial.timestampVerificationData.rfc3161Timestamps[0].signedTimestamp = fs.readFileSync(u.file('timestamp-4.tsr')).toString('base64');
+        served.tlog = Buffer.from(JSON.stringify(bundle)).toString('base64');
+        for (const f of doc) fs.writeFileSync(f, JSON.stringify(served));
+        await expect(w.sign()).rejects.toThrow(/timestamp-4.tsr is missing|served-4.json/);
+        expect(w.has('timestamp-4.tsr')).toBe(false);
+        continue;
+      }
+      expect((await w.sign({}, { spend: true })).outcome).toBe('served'); // the word spends nothing that can be served
+      expect(fs.readFileSync(w.file('timestamp-4.tsr'))).toEqual(stamp);
+      expect(w.said.join('\n')).toMatch(/timestamp-4.tsr was missing: taken from /);
+      expect(w.row()).toEqual(row);
+      expect(w.log.timestamps).toBe(1);
       w.once();
     }
   });
@@ -1555,7 +1642,7 @@ describe('a serial that is spent', () => {
       w.log.faults = { hidden: true };
       await expect(abandon(w.c, S, undefined, { submitted: true })).rejects.toThrow(/index holds entry/);
       w.log.faults = { hidden: true, index: { status: 503, body: {} } };
-      await expect(abandon(w.c, S, undefined, { submitted: true })).rejects.toThrow(NoAnswer);
+      await expect(abandon(w.c, S, undefined, { submitted: true })).rejects.toThrow(/cannot be seen in the log's index/);
       expect([w.row().state, w.has('envelope-4.json'), w.has('abandoned-4')]).toEqual(['pending', true, false]);
       w.log.entries.clear();
       w.log.logUnder(key, w.manifest());
@@ -1563,7 +1650,18 @@ describe('a serial that is spent', () => {
       await expect(abandon(w.c, S, undefined, { submitted: true })).rejects.toThrow(/STOP/);
       w.log.entries.clear();
       w.log.faults = { index: { status: 501, body: {} } };
-      await abandon(w.c, S, undefined, { submitted: true }); // the log itself has answered
+      // A search without a whole answer proves nothing, though the lookup has answered.
+      for (const index of [404, 405, 410, 501, 503].map((status) => ({ status, body: {} })).concat({ status: 200, body: Array.from({ length: 201 }, (_, i) => sha256Hex(Buffer.from([i]))) } as any)) {
+        w.log.faults = { index };
+        await expect(abandon(w.c, S, undefined, { submitted: true })).rejects.toThrow(/cannot be seen in the log's index/);
+        expect(w.row().state).toBe('pending');
+      }
+      // The STOP above was for an entry of our key: no word passes over it.
+      await expect(abandon(w.c, S, undefined, { submitted: true, indexDown: true })).rejects.toThrow(/cannot be seen in the log's index/);
+      const u = await stuck();
+      u.log.faults = { index: { status: 501, body: {} } };
+      await abandon(u.c, S, undefined, { submitted: true, indexDown: true });
+      expect(u.row()).toMatchObject({ state: 'abandoned', submitted: '2027-03-01T11:00:00Z', index_down: true });
       const v = await ready();
       await expect(abandon(v.c, S, undefined, { submitted: true })).rejects.toThrow(/no upload has started/);
     });
@@ -1583,31 +1681,46 @@ describe('a serial that is spent', () => {
       w.log.faults = { lookup: 501 };
       await expect(give({ lookupDown: true })).rejects.toThrow(/not before/);
       later(w);
-      await expect(give()).rejects.toThrow(/cannot be asked for the entry.*--lookup-down/);
+      const error = await give().catch((e: Error) => e.message);
+      expect(error).toMatch(/cannot be asked for the entry \(first failed try: 2027-03-02T10:00:00Z\)/);
+      expect(error).not.toMatch(/lookup-down/); // not for a short outage
       w.log.faults = { lookup: 400 }; // an answer: something is wrong with the question
       await expect(give({ lookupDown: true })).rejects.toThrow(/HTTP 400/);
       // The index still knows the entry: then it is recorded.
       const envelope = fs.readFileSync(w.file('envelope-4.json'), 'utf8');
       w.log.log(StandIn.body(envelope, Buffer.from(PEM).toString('base64')));
       w.log.faults = { lookup: 503 };
+      const minutes = (n: number) => (w.now = new Date(w.now.getTime() + n * 60_000));
+      minutes(29);
+      await expect(give({ lookupDown: true })).rejects.toThrow(/cannot be asked for the entry/);
+      minutes(1);
+      await expect(give()).rejects.toThrow(/cannot be asked for the entry/);
       await expect(give({ lookupDown: true })).rejects.toThrow(/run sign/);
       // The word does not count while the lookup answers.
       w.log.faults = { blind: true };
       await expect(give({ lookupDown: true })).rejects.toThrow(/the log holds entry/);
       expect(w.row().state).toBe('pending');
+      // An answer in between: the next outage counts from its own first failed try, which the medium knows.
       w.log.faults = { lookup: 503, index: { status: 503, body: {} } }; // the whole log
-      await give({ lookupDown: true });
-      expect(w.row()).toMatchObject({ state: 'abandoned', submitted: '2027-03-01T10:00:00Z', dsse_sig: JSON.parse(envelope).signatures[0].sig });
+      await expect(give({ lookupDown: true, indexDown: true })).rejects.toThrow(/cannot be asked for the entry/);
+      minutes(30);
+      w.noFiles();
+      await expect(give({ lookupDown: true })).rejects.toThrow(/cannot be seen in the log's index/);
+      await give({ lookupDown: true, indexDown: true });
+      expect(w.row()).toMatchObject({ state: 'abandoned', index_down: true, submitted: '2027-03-01T10:00:00Z', dsse_sig: JSON.parse(envelope).signatures[0].sig });
     });
     test('another signature of our key, and none of ours: only with --spend, and the row names it', async () => {
       const w = await stuck();
       const [second] = w.log.logUnder(key, w.manifest());
       later(w);
       await expect(w.sign({}, { spend: true })).rejects.toThrow(/STOP: .*abandon --submitted --spend/);
-      await expect(abandon(w.c, S, undefined, { submitted: true })).rejects.toThrow(/STOP: .*abandon --submitted --spend/);
-      await expect(abandon(w.c, S, undefined, { spend: true })).rejects.toThrow(/go with abandon --submitted/);
+      // Another one than the run before named: named first, too.
+      expect(w.log.entries.delete(second)).toBe(true);
+      const [other] = w.log.logUnder(key, w.manifest());
+      for (const spend of [true, false]) await expect(abandon(w.c, S, undefined, { submitted: true, spend })).rejects.toThrow(new RegExp(`STOP: .*${other}.*abandon --submitted --spend`));
+      for (const o of [{ spend: true }, { indexDown: true }]) await expect(abandon(w.c, S, undefined, o)).rejects.toThrow(/go with abandon --submitted/);
       await abandon(w.c, S, undefined, { submitted: true, spend: true });
-      expect(w.row()).toMatchObject({ state: 'abandoned', submitted: '2027-03-01T10:00:00Z', second_entry_id: second });
+      expect(w.row()).toMatchObject({ state: 'abandoned', submitted: '2027-03-01T10:00:00Z', second_entry_id: other });
     });
   });
   test('not once it is logged', async () => {
@@ -1652,7 +1765,7 @@ describe('Sigstore\'s real hosts', () => {
     expect(() => unlogged('staging', { unlogged: true }, none, () => row)).toThrow(/has an intent row/);
     expect(() => unlogged('staging', { unlogged: 'x' }, none, never)).toThrow(/takes no value/);
     expect(() => unlogged('prod', { unlogged: true }, { channel: 'prod' } as ReleaseFile, never)).toThrow(/only for staging/);
-    for (const f of ['backup', 'log-for-real', 'spend', 'offline', 'served-sig', 'envelope-sig', 'serial', 'submitted', 'lookup-down', 'failed-release']) {
+    for (const f of ['backup', 'log-for-real', 'spend', 'offline', 'served-sig', 'envelope-sig', 'serial', 'submitted', 'lookup-down', 'index-down', 'failed-release']) {
       expect(() => unlogged('staging', { unlogged: true, [f]: true }, none, never)).toThrow(/do not go together/);
     }
   });

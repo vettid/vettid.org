@@ -475,10 +475,13 @@ changelog:
     before `sig` is destroyed, and the mark of an abandoned serial, with its
     failed release. A serial has one medium, on which `intent` starts it.
     Rekor's index is asked for our key's other entries by the hash of its
-    PEM, the only name it has for the key of a `dsse` entry. On the owner's word a serial also ends when
+    PEM, the only name it has for the key of a `dsse` entry, and by the
+    payload's hash; without a whole answer nothing goes on, except on the
+    owner's word (`--index-down`; the row says so in `index_down`). On the owner's word a serial also ends when
     our key has a second entry after our upload (the row names it in
     `second_entry_id`), when the log can no longer be asked
-    (`--lookup-down`), or when the timestamp is lost after the upload.
+    (`--lookup-down`, after 30 minutes of failed tries), or when the
+    timestamp is lost after the upload, in the served document too.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -1676,18 +1679,28 @@ once it is saved, so the log never gets two signatures:
    all its shards, so neither a lagging index nor entries of others hide it.
    *Ours* is only an entry of exactly this envelope file (its
    `envelopeHash`) under the plain key, not under a certificate for it.
-   Rekor's index is asked as well, for the entries of our key, and those over
-   this payload are kept. The key is asked for as `hash`, `sha256:` and the
+   Rekor's index is asked as well, for the entries of our key over this
+   payload. The key is asked for as `hash`, `sha256:` and the
    SHA-256 of its PEM: that is how Rekor indexes the key of a `dsse` entry,
-   and its search by `publicKey` never finds one. The payload's hash is not
-   searched for, because anyone can fill that list. Another signature of our
-   key stops everything (the ways out: **A serial that cannot go on**,
+   and its search by `publicKey` never finds one. Anyone can fill that list,
+   with entries about the public PEM as a file, and the payload's list too. So
+   both are asked for, and only what is in both is fetched. If one is not
+   available or too large (16 MiB), the other is enough alone. What is to be
+   fetched may be at most 200 entries (chosen). Otherwise the index has given
+   **no answer**, and neither has one that says 404, 405, 410 or 501. That
+   proves nothing: `sign` and `abandon --submitted` stop. They go on only on
+   the owner's word (`--index-down`), and the row records it (`index_down`).
+   The word does not count for an entry that the index names and the log does
+   not return, nor once a run has found another signature. Another signature of
+   our key stops everything (the ways out: **A serial that cannot go on**,
    below); a copy of ours is shown and passed over, and does not count.
    Not seen here: an entry under a certificate for our key, which Rekor
    indexes by the certificate; the monitor's scan finds it. Before the
    first submit both the lookup and the index have to answer. If the
-   envelope is in more than one shard, all are shown, and ours is the one in
-   the shard of our submit. **Two entries of one envelope** can still arise
+   envelope is in more than one shard, all are shown, and the row takes the
+   one in the shard that the `submitted` marker names. That is how one is
+   chosen, not proof of which submit made it: anyone who has the envelope can
+   submit it. **Two entries of one envelope** can still arise
    if the log changes its shard between our question and the submit. That is
    accepted: it is one signature, over approved bytes, and the monitor gives
    a notice, not an alarm.
@@ -1811,17 +1824,31 @@ the row `pending` for good. Each ends only on the owner's word:
   `second signature` alarm, and stays one. If our entry is in the log,
   `sign --spend` completes the row as `unserved`; if it is not,
   `abandon --submitted --spend` gives the serial up as above. The row
-  names the other entry in `second_entry_id`.
+  names the other entry in `second_entry_id`; if there are several, the first
+  one found, and the run shows all. The first run that finds one always stops
+  and names it, whatever it was given: `--spend` counts from the next run on.
 - **The log can no longer be asked** for the entry: `abandon --submitted
-  --lookup-down`, after the same 24 hours, with the same row. If the lookup
+  --lookup-down`, after the same 24 hours, with the same row, and not for a
+  short outage: only once tries of `abandon --submitted` have failed over at
+  least **30 minutes** without an answer in between. The marker, on the
+  medium too, keeps the time of the first. If the lookup
   answers after all, its answer counts.
 - **The timestamp is lost** on the machine and on the medium after the
   submit: `sign --spend` completes the row as `unserved`, since a new
-  timestamp would come after the entry and nothing else is missing.
+  timestamp would come after the entry and nothing else is missing. A
+  served document, on either side, still holds the timestamp: it is looked
+  for there first, checked, and the run goes on as usual.
 
 If the envelope or the unlogged served document is lost on both sides after
 the submit, or the medium itself is lost, no command ends the serial: that is
-a decision by hand.
+a decision by hand (RUNBOOK "The medium is lost").
+
+**What a fresh machine can tell.** The serial's start is known to the
+machine and the medium, not to the approved row. So a machine without its
+files can tell that a medium's start is of this serial and manifest, but not
+that it is the medium `intent` was given: a second one with a start of the
+same row would pass. Only a machine that still has the start sees the
+difference. Hence the rule in the RUNBOOK never to start a second one.
 
 **Low s, and who signs.** `vaultctl manifest sign` (vettid-vault)
 produces both signatures, the served `sig` and the envelope, in low s,
@@ -1928,6 +1955,10 @@ never has both.)
   one with `submitted`: the ID of an entry with another signature of the key
   over this manifest. It is added in the commit that completes or abandons
   the row, or never, and it silences no alarm.
+- `index_down: true` (0.1.45) is only on a `logged` row, or an `abandoned`
+  one with `submitted`: at the last search the log's index gave no whole
+  answer, and the owner went on, so whether the key has another signature over
+  this manifest was not seen. It is added as `second_entry_id` is.
 - A `logged` row adds `sig_sha256`, `dsse_sig` and the entry.
   `log_index` is the entry's global index in the v1 log.
   Later, once, a `logged` row adds either `sig`, in its publication PR

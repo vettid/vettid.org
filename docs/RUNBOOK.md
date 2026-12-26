@@ -2598,9 +2598,10 @@ medium (`--backup`), checked. Never delete or copy those files by hand.
 | `the log already holds an entry of key …, but its envelope is not here` | it was signed elsewhere, or the files are lost: find that machine or the medium and run it there. Do not sign again; if neither exists, tell the owner |
 | `a copy of our signature` (it goes on) | nothing: someone logged ours again |
 | `which of the N entries is ours cannot be told` | tell the owner, with the IDs printed |
-| `the medium … is not the one that serial N was started on` | give the medium that `intent` was given. If that one is lost or broken: stop, tell the owner (a decision by hand) |
-| `The log cannot be asked for the entry` | try again over the next days; look at Sigstore's status page. Only if the log is gone for good, the owner decides on `--lookup-down` (below) |
-| `this log does not offer it`, `cannot be seen, so nothing is uploaded` | the log's lookup or index is off. Before the first upload: nothing was uploaded, try later. After it: the line above |
+| `the medium … is not the one that serial N was started on` | give the medium that `intent` was given. If that one is lost or broken: **"The medium is lost"** below |
+| `The log cannot be asked for the entry` | **"The log cannot be asked"** below |
+| `cannot be seen in the log's index` | **"The log's index cannot be searched"** below |
+| `this log does not offer it`, from `sign` | the log's lookup is off. Before the first upload: nothing was uploaded, try later. After it: **"The log cannot be asked"** below |
 | the entry does not pass the offline check | run it again (the entry is fetched again); if it stays, the owner decides on `sign --spend` |
 | serial N is spent (an app would refuse it) | commit the row (`unserved`) in its own pull request; next `intent` |
 | `the timestamp does not verify under …` | nothing was uploaded; that root lacks the authority: fix the roots by pull request, or `abandon` |
@@ -2610,7 +2611,7 @@ medium (`--backup`), checked. Never delete or copy those files by hand.
 | `not as on origin/master` | update the checkout, or use a fresh one without a build |
 | `the backup … is not …`, or `markers are of different uploads` | the machine and the medium hold different files: stop, find out which was used |
 | `X is missing, and its backup … is not taken` | the copy is damaged or another serial's: look for another copy; before the upload, `abandon` |
-| `timestamp-N.tsr is missing here and on the medium` | look for another copy. If there is none, the owner decides on `sign --spend`: the serial is `unserved` |
+| `timestamp-N.tsr is missing here and on the medium` | no served document holds it either (`sign` has looked). Look for another copy. If there is none, the owner decides on `sign --spend`: the serial is `unserved` |
 | `X is missing, but Y exists` | give the medium (`--backup`). Not there either: before the upload `abandon`; after it (the envelope or the unlogged document), no command helps: tell the owner, it is a decision by hand |
 | `served-N.json is missing` | run it again with the medium; `sig` lost there too: merge the row, then `unserve` |
 | `the submitted marker cannot be read` | an upload may have been made: do not delete it, tell the owner |
@@ -2628,14 +2629,61 @@ anything else is done:
   no sooner than 24 hours after the last upload: `abandon --channel <c>
   --serial <s> --backup /media/<medium> --submitted --log-for-real` (it asks the
   log once more and uploads nothing). The row then says that an entry may
-  exist, and which. If the log can no longer be asked, add `--lookup-down`: it
-  counts only while the log does not answer.
+  exist, and which.
+
+**The log cannot be asked** (its lookup does not answer). Try again over the
+next days, and look at Sigstore's status page. Only if the log is gone for
+good, the owner decides on `--lookup-down`, added to `abandon --submitted`. It
+counts only while the log does not answer, and only once tries of
+`abandon --submitted` have failed over at least 30 minutes. If the index does
+not answer either, `--index-down` is needed too.
+
+**The log's index cannot be searched** (off, overloaded, or filled with
+others' entries). It is what shows another signature of our key, so nothing
+goes on without it. Run again later, over some days if it can wait. If it
+stays so, the owner decides on `--index-down`, for `sign` or for
+`abandon --submitted`. First look at CloudTrail for `kms:Sign` on the manifest
+key (as below), because the search can't tell. The row then says `index_down`.
+The word does not help if the message says `but does not return it`, or if an
+earlier run found another signature: tell the owner.
+
+**The medium is lost** (or broken) while the row is `pending`. No command
+ends the serial, and it can't move to another medium. A `logged` row needs
+none of this: `upload`, `publish` and `unserve` work without the medium.
+
+1. Look in `local/vault/<channel>/` on every machine where `sign` ran. If
+   `submitted-<s>` is there, an upload may have happened. If a machine's files
+   are gone too, assume that one has.
+2. In a pull request of its own, which the owner merges before the next
+   `intent`, edit the serial's row in `vault/releases/<channel>.json` by hand:
+   - **no upload:** `"state": "abandoned"`, and nothing else changes;
+   - **an upload may have happened:** the same, no sooner than 24 hours after
+     it, with three more members:
+     - `submitted`: `jq -r .last submitted-<s>`;
+     - `sig_sha256`: `jq -r .sig unlogged-<s>.json | base64 -d | sha256sum`
+       (64 hex digits);
+     - `dsse_sig`: `jq -r '.signatures[0].sig' envelope-<s>.json`.
+
+     They go in now or never: an abandoned row gains no member. If the files
+     are gone, leave all three out and say so in the pull request: an entry
+     that appears later then raises the monitor's `unknown manifest` alarm;
+   - **`row-<s>.json` is there:** the entry is logged. Write `"state":
+     "logged"`, that file's members and `"unserved": true` instead.
+
+   `npm run check:manifest` has to pass.
+3. Take a new medium for the next `intent`. It gives the next serial.
+4. Once the row is merged, destroy what still holds `sig`; no command does it
+   here. On each machine, in `local/vault/<channel>/`: `unlogged-<s>.json` and
+   `served-<s>.json`, with any `.part` or `.tmp-` file of theirs, and
+   `envelope-<s>.json` and `timestamp-<s>.tsr`; for key B `a.sig` as well. The
+   lost medium holds the same as `vettid-<channel>-…`: if it turns up, destroy
+   them there and never use it for this serial.
 
 **A second signature** (`STOP: … that is not ours`). Only the signing key can
 make one, so treat the key as used by somebody else:
 
 1. Publish nothing and sign nothing more. Keep the printed entry IDs. Tell the
-   owner.
+   owner. The first run that finds one stops even with `--spend`.
 2. Find out who signed: CloudTrail of the vault account for `kms:Sign` on the
    manifest key (key B: the offline machine's log), against the times of our
    own two signatures.
