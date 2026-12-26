@@ -17,3 +17,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The release log monitor and its image. A new base digest also needs its
+  # line in .github/mirror/images.txt and in release-log-monitor.yml.
+  - package-ecosystem: gomod
+    directory: /scripts/release-log-monitor
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /scripts/release-log-monitor
+    schedule:
+      interval: weekly

@@ -33,6 +33,10 @@ type monitor struct {
 	ScanRequests int
 	ScanTime     time.Duration
 	Admin        admin
+	// RunTime is when the run stops itself, and Kill what ends it if it is
+	// still there at KillTime (0: neither).
+	RunTime, KillTime time.Duration
+	Kill              func()
 	// Read is readBody unless a test says otherwise.
 	Read func(body []byte, keys []manifestKey) (facts, bool)
 }
@@ -136,6 +140,14 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		r.Error = res.refused.Error()
 		return r
 	}
+	for _, n := range m.Notifiers {
+		if c, ok := n.(interface{ Reaches(context.Context) error }); ok {
+			if err := c.Reaches(ctx); err != nil {
+				r.Unchecked = append(r.Unchecked, fmt.Sprintf("whether %s reaches you: %v", n.Name(), err))
+				r.silent = true
+			}
+		}
+	}
 	now := m.Now()
 	if noState != nil {
 		// What a checkpoint that is not there looks like says nothing more.
@@ -185,7 +197,7 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		// Another run may have found and sent the same. What this one found
 		// is not in the state, so the next run finds it again.
 		r.Unsent = len(s.Outbox)
-		if age := now.Sub(saved); !saved.IsZero() && age >= 3*time.Hour && age%(24*time.Hour) > 65*time.Minute {
+		if age := now.Sub(saved); !saved.IsZero() && age >= 3*time.Hour && age%(24*time.Hour) >= 2*time.Hour {
 			r.Warnings = append(r.Warnings, "nobody was told of it by this run: that is done at first, and then once a day")
 			return r
 		}
@@ -239,45 +251,91 @@ func (m *monitor) save(ctx context.Context, s *state, was string) (string, error
 	return m.Store.Save(ctx, s.Name, b, was)
 }
 
+// send brings a message to a channel, and notes on it what arrived there.
+func (m *monitor) send(ctx context.Context, name string, msg *message) error {
+	i := slices.IndexFunc(m.Notifiers, func(n notifier) bool { return n.Name() == name })
+	err := m.Notifiers[i].Send(ctx, msg)
+	if err != nil && !errors.Is(err, errCut) {
+		return err
+	}
+	if msg.Took == nil {
+		msg.Took = map[string]bool{}
+	}
+	msg.Took[name] = err == nil
+	return nil
+}
+
 // deliver sends what waits. A message that a channel refuses for good, or
-// that has waited for shortAfter, gives way there to a short one that names it, so
-// that it does not hold up the rest; but only once the short one has arrived,
-// which it does not while the channel is down.
+// that has waited for shortAfter, gives way there to a short one that names
+// it, so that it does not hold up the rest; but only once the short one has
+// arrived, which it does not while the channel is down. What no channel has
+// whole then is kept, and sent again by every run until one takes it. Without
+// room for that it goes on waiting, and so holds back the heartbeat.
 func (m *monitor) deliver(ctx context.Context, s *state, r *report) {
+	all := m.to()
+	if len(all) == 0 {
+		r.Unsent = len(s.Outbox)
+		return
+	}
+	warn := func(format string, a ...any) { r.Warnings = append(r.Warnings, fmt.Sprintf(format, a...)) }
 	var left []*message
 	down := map[string]bool{} // these took no short one either
 	for i := 0; i < len(s.Outbox); i++ {
 		msg := s.Outbox[i]
+		gone := func(name string) bool { return !slices.Contains(all, name) }
+		if slices.ContainsFunc(msg.To, gone) {
+			warn("message %s waited for a channel that is no longer there (%s)", msg.ID, strings.Join(msg.To, ", "))
+			if msg.To = slices.DeleteFunc(msg.To, gone); len(msg.To) == 0 && msg.whole() == nil {
+				msg.To = all[:1:1]
+			}
+		}
+		failed := map[string]error{} // each has had its try before a short one says who has it
+		for _, name := range msg.To {
+			failed[name] = m.send(ctx, name, msg)
+		}
 		var to []string
 		for _, name := range msg.To {
-			i := slices.IndexFunc(m.Notifiers, func(n notifier) bool { return n.Name() == name })
-			err := errors.New("no such channel")
-			if i >= 0 {
-				err = m.Notifiers[i].Send(ctx, msg)
+			err := failed[name]
+			if err == nil {
+				continue
 			}
-			if err != nil && i >= 0 && !down[name] && (errors.Is(err, errRefused) || m.Now().Sub(msg.At) >= shortAfter) {
+			refused := errors.Is(err, errRefused)
+			if (refused || m.Now().Sub(msg.At) >= shortAfter) && !down[name] && (msg.whole() != nil || s.canKeep(msg, m.limits().MaxKeptTexts)) {
 				others := slices.DeleteFunc(m.to(), func(n string) bool { return n == name })
-				short := msg.short(s.Name, name, others, err)
-				if m.Notifiers[i].Send(ctx, short) == nil {
-					r.Warnings = append(r.Warnings, fmt.Sprintf("%s did not take message %s (%v), and got a short one instead. The message: %s\n%s", name, msg.ID, err, msg.Title, msg.Body))
+				short := msg.short(s.Name, name, err)
+				if down[name] = m.send(ctx, name, short) != nil; !down[name] {
+					// The channel is there. Unless it said that it never will, it
+					// may take the message now: the failure may have been a passing one.
+					if !refused && m.send(ctx, name, msg) == nil {
+						continue
+					}
+					warn("%s did not take message %s (%v), and got a short one instead. The message: %s\n%s", name, msg.ID, err, msg.Title, msg.Body)
 					if !msg.Short && len(others) > 0 {
 						short.To = others
 						s.Outbox = append(s.Outbox, short)
 					}
 					continue
 				}
-				down[name] = true
 			}
-			if err != nil {
-				to = append(to, name)
-				r.Warnings = append(r.Warnings, fmt.Sprintf("message %s was not sent by %s: %v", msg.ID, name, err))
-			}
+			to = append(to, name)
+			warn("message %s was not sent by %s: %v", msg.ID, name, err)
 		}
 		if msg.To = to; len(to) > 0 {
 			left = append(left, msg)
+		} else if msg.whole() == nil {
+			s.keep(msg)
 		}
 	}
 	s.Outbox, r.Unsent = left, len(left)
+	s.Kept = slices.DeleteFunc(s.Kept, func(msg *message) bool {
+		for _, name := range all {
+			if _, had := msg.Took[name]; !had && m.send(ctx, name, msg) == nil && msg.Took[name] {
+				return true
+			}
+		}
+		warn("message %s of %s (%s) is kept in the state: no channel has taken it whole yet", msg.ID, msg.At.UTC().Format(time.RFC3339), msg.Title)
+		return false
+	})
 }
 
 // runResult is what a check gives back to run.

@@ -2817,14 +2817,15 @@ start. It takes from the environment:
 | Variable | What it is |
 |---|---|
 | `MONITOR_BUCKET` | The bucket of the states, one object per name: `prod.json`, `staging.json`, `repository.json`. Each is written only over the version that was read (`If-Match`; the first with `If-None-Match`), so of two runs at once the later one to save fails and sends nothing that it found. |
-| `MONITOR_TOPIC` | The SNS topic (its ARN) that mails the owner. |
-| `MONITOR_PINGS` | **Secret:** the addresses of the Healthchecks.io checks, `{"prod": "https://hc-ping.com/<uuid>", "staging": …, "repository": …}`. Who has one can fake that sign of life. No output, error or message names it. |
+| `MONITOR_TOPIC` | The SNS topic (its ARN) that mails the owner. Every run reads its subscriptions (`sns:ListSubscriptionsByTopic`). While none is confirmed, or one was ended by the link in a mail, SNS would take the mails and nobody get them: they wait, `unchecked` says so, and there is no heartbeat. |
+| `MONITOR_PINGS` | **Secret:** the addresses of the Healthchecks.io checks, `{"prod": "https://hc-ping.com/<uuid>", "staging": …, "repository": …}`. Who has one can fake that sign of life. No output, error or message names it. Each name needs a check of its own: names with the same address get no sign of life there, and an alarm says so. |
 
 The heartbeats go to those checks and to CloudWatch (namespace
 `VettID/ReleaseLogMonitor`, metric `Heartbeat`, dimension `Name`). The phone's
 service is not chosen yet: until it is built in, mail is the only way, and
 every run warns of that. A run stops itself after 48 minutes, saves and sends
-what it has, and ends within the hour. For a catch-up there, use
+what it has, and ends within the hour; one that hangs is ended after 56 minutes,
+with exit code 1 and without a heartbeat. For a catch-up there, use
 `-scan-time 40m`, repeated.
 
 **The image** is `ghcr.io/vettid/release-log-monitor` (arm64, not root; it writes
@@ -2835,11 +2836,12 @@ commit and compare:
 
 ```
 cd scripts/release-log-monitor
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /tmp/mine .
+GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /tmp/mine .
 docker cp "$(docker create --platform linux/arm64 ghcr.io/vettid/release-log-monitor@<digest>)":/release-log-monitor /tmp/theirs
 cmp /tmp/mine /tmp/theirs
 ```
 
+`GOTOOLCHAIN` is the version in the Dockerfile: another one gives another binary.
 Only the binary is reproducible, not the whole image: `git` and the CA
 certificates are what Alpine's package repository had on the day it was built.
 The digest fixes what runs.
@@ -2887,19 +2889,40 @@ date: read `behind` and the open alarms for that.
 they are open; `(over)` says that one cleared. Notices and reports go to mail
 only, once. A channel on which something waits gets no reminders until that is
 sent; the other channel still does. More than 10 of one kind in a run go out
-together, in as many messages as it takes to name every entry. No message that
-waits is ever dropped: once 4 MB of them wait, what is new is joined into
-larger ones (up to 200 kB each), which still name every entry. **A message that
-a channel refuses for good** (or, where the service gives no reason, that
-failed for 3 hours while a short one gets through) is replaced there by a short
-one that names it, and the other channel is told. The whole text is in the
-other channel, and in the output of that run. Until the short one has arrived,
-the message waits. If the state can't be written, one message says so and
+together, in as many messages as it takes to name every entry. Once 4 MB of messages
+wait, what is new is joined into larger ones (up to 200 kB each), which still
+name every entry. If the state can't be written, one message says so and
 nothing found in that run is sent: the next run finds it again. While that
-lasts, it is told in the first hours and then once a day. **The first run of
+lasts, it is told in the first hours and then once a day. If a message waits
+for a channel that is no longer configured, it goes to the first one that is,
+unless another one has it; the output says so. **The first run of
 each month that gets to `repository` sends a test message on every channel,** as
 does the first one with a new channel. If it doesn't come on one of them, that
 channel is broken: with nothing to send, the monitor can't notice it.
+
+**When a channel doesn't take a message.** The text is in the state
+(`<name>.json`) from before the first try until a channel has taken all of it,
+so it does not depend on a run's output or on a run that gets to its end. If a
+channel refuses a message for good, or doesn't take it for 3 hours, it gets a
+**short one** in its place, so that the rest can go on. The short one gives the
+message's title (`unknown manifest`, `new entry`) and ID, but not the entry. It
+says `Read it in <channel>` only if that channel has the whole text.
+
+| What happens | What you get, and when |
+|---|---|
+| A channel is down | Nothing there until it is back, and then everything, with the next run. The other channel has the alarms at once. No heartbeat meanwhile, so the silence alarms come. |
+| It is back after 3 hours or more, and one more try fails | The short one, and the message itself right after it. |
+| One channel refuses the message, and another one has it | The short one on the first, which names the other. The other one is told too. |
+| No channel takes it: the only one, or each of them, refuses it, or fails with it for 3 hours while a short one gets through | The short one on each, which says that the monitor keeps the text. **It is sent again with every run,** on every channel, also a notice that is for mail only, until one takes it. For an alarm the short one comes again every 24 hours; for a notice it comes once. The heartbeat goes on, since everything else does; only a reminder that fails without a reason holds it back for 3 hours. |
+| The phone takes only the beginning of a long text (10 parts), and mail refuses it | As above: the beginning is not the text, and only mail is tried again. |
+| Over 1 MB of such texts are kept | A further one is not replaced by a short one. It waits, and with it the heartbeat, so the silence alarms come. Nothing is dropped. |
+| The run ends after sending and before it saves | The next run sends the same again: twice, but not never. |
+
+If a kept text doesn't come within a day of its short one, the channels won't
+take that text at all, and you have to read it yourself: it is under `kept` in
+the state (`jq -r '.kept[] | .title, .body' <name>.json`). It is also in the
+output of the run that gave it up, and every run's output names it. A clean
+start (`-bootstrap`) forgets it, so read it first.
 
 | Alarm | What it means | What the owner does |
 |---|---|---|
@@ -2929,7 +2952,7 @@ channel is broken: with nothing to send, the monitor can't notice it.
 | `log key dropped` | The trusted root in `vault/release-log/<channel>/` no longer has a log key that it had. Entries under it can't be verified any more. | Restore it, unless the owner decided it: then `-accept-log-key <log ID>`, before which staging's scan should have read the tree to its end (below). If the log still signs with that key, nothing can be checked, and that stays an alarm. |
 | `rules changed` | What anyone can read of the repository's rulesets or `master`'s protection changed. It stays open even when they are changed back. | Look at the change and who made it, then `-accept-rules <hash>`. |
 | `rules unreadable` | GitHub gave no whole answer for 3 runs. | Nothing if it clears. |
-| `sign of life failed` (lower) | CloudWatch or Healthchecks did not take a heartbeat, so its alarm for a silent monitor can't be relied on, or comes although the monitor runs. | Nothing if it clears. `HTTP 200, OK (not found)`: the check is gone from Healthchecks, or the secret has a wrong address. |
+| `sign of life failed` (lower) | CloudWatch or Healthchecks did not take a heartbeat, so its alarm for a silent monitor can't be relied on, or comes although the monitor runs. | Nothing if it clears. `HTTP 200, OK (not found)`: the check is gone from Healthchecks, or the secret has a wrong address. `another name has the same address`: correct the secret. |
 
 **Entries that are only counted.** Beyond 5,000 unserved entries with an alarm
 each, further ones are counted under one more alarm, `<n> more entries`, with

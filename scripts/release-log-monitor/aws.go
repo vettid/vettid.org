@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,8 +26,9 @@ import (
 )
 
 // awsRunTime is when a run on the AWS host stops itself. What it has still to
-// write and send then takes at most six minutes more: under the hour in all.
-const awsRunTime = 48 * time.Minute
+// write and send then takes at most six minutes more. One that is still there
+// at awsKillTime hangs where nothing stops it, and is ended: under the hour in all.
+const awsRunTime, awsKillTime = 48 * time.Minute, 56 * time.Minute
 
 // useAWS takes a run's surroundings from the task's environment. Credentials
 // come from the task's own role alone: outside a task there are none, so
@@ -50,6 +53,11 @@ func (m *monitor) useAWS(env func(string) string) error {
 }
 
 func (m *monitor) onAWS(c aws.Config, bucket, topic, pings string) {
+	m.RunTime, m.KillTime = awsRunTime, awsKillTime
+	m.Kill = func() {
+		fmt.Fprintln(os.Stderr, "release-log-monitor: the run did not end by itself and is ended now")
+		os.Exit(1)
+	}
 	m.Store = s3Store{s3.NewFromConfig(c), bucket}
 	// The phone's service is not chosen yet. It goes here, as
 	// phone{service}, after the mail.
@@ -147,8 +155,30 @@ type snsMail struct {
 // SNS takes 262,144 bytes and a subject of less than 100 characters.
 const maxMail = 250_000
 
+var errNobody = errors.New("the topic has no confirmed subscription, so what is sent to it reaches nobody")
+
 func (snsMail) Name() string { return "mail" }
+
+// Reaches reads the topic's subscriptions: SNS takes messages also when there
+// is none, or one that nobody confirmed or that was ended by its mails' link.
+func (n snsMail) Reaches(ctx context.Context) error {
+	o, err := n.client.ListSubscriptionsByTopic(ctx, &sns.ListSubscriptionsByTopicInput{TopicArn: &n.topic})
+	if err != nil {
+		return awsError("SNS", err)
+	}
+	for _, s := range o.Subscriptions {
+		if strings.HasPrefix(aws.ToString(s.SubscriptionArn), "arn:") { // else "PendingConfirmation" or "Deleted"
+			return nil
+		}
+	}
+	return errNobody
+}
+
 func (n snsMail) Send(ctx context.Context, m *message) error {
+	// If the subscriptions can't be read, the message goes out all the same.
+	if err := n.Reaches(ctx); errors.Is(err, errNobody) {
+		return err
+	}
 	title := printable(m.Title)
 	subject := strings.Map(func(r rune) rune {
 		if r < ' ' || r > '~' {
@@ -214,6 +244,11 @@ func (p pings) Beat(ctx context.Context, name, _ string) error {
 	if at == nil {
 		return errors.New("its address is missing or malformed")
 	}
+	for other, address := range p.urls {
+		if other != name && address == p.urls[name] { // one's signs of life would hide the other's silence
+			return errors.New("another name has the same address")
+		}
+	}
 	var err error
 	for try := range 3 {
 		if try > 0 {
@@ -230,6 +265,14 @@ func (p pings) Beat(ctx context.Context, name, _ string) error {
 	return err
 }
 
+// noAnswer is what may be told of it: any error's own text could have the address in it.
+func noAnswer(err error) error {
+	if t := net.Error(nil); errors.As(err, &t) && t.Timeout() {
+		return errors.New("no answer in time")
+	}
+	return errors.New("no connection, or no whole answer")
+}
+
 func (p pings) ping(ctx context.Context, address string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, nil)
 	if err != nil {
@@ -237,13 +280,13 @@ func (p pings) ping(ctx context.Context, address string) error {
 	}
 	res, err := p.http.Do(req)
 	if err != nil {
-		return cause(err)
+		return noAnswer(err)
 	}
 	defer res.Body.Close()
 	// "OK (not found)" and "OK (rate limited)" come with status 200 too.
 	b, err := io.ReadAll(io.LimitReader(res.Body, 100))
 	if err != nil {
-		return cause(err)
+		return noAnswer(err)
 	}
 	if text := strings.TrimSpace(string(b)); res.StatusCode != http.StatusOK || text != "OK" {
 		if !slices.Contains([]string{"OK (not found)", "OK (rate limited)"}, text) {

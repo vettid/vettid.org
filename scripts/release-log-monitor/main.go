@@ -159,9 +159,6 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 			if err := m.useAWS(os.Getenv); err != nil {
 				return usage("%v", err)
 			}
-			var stop context.CancelFunc
-			ctx, stop = context.WithTimeout(ctx, awsRunTime)
-			defer stop()
 		} else {
 			if err := os.MkdirAll(*dir, 0o700); err != nil {
 				return fail(err)
@@ -182,6 +179,12 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 
 // all runs each name in turn. One that fails does not keep the next from its run.
 func (m *monitor) all(ctx context.Context, only string) []*report {
+	if m.RunTime > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, m.RunTime)
+		defer stop()
+		time.AfterFunc(m.KillTime, m.Kill) // not stopped: the output may hang too
+	}
 	var out []*report
 	for _, ch := range channels {
 		if only == "" || only == ch.Name {

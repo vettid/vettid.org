@@ -560,11 +560,9 @@ func (c *channelRun) unreadRest() error {
 		return fmt.Errorf("-accept-log-key %s: the log lists no tree under it, so a clean start does not need it", a.AcceptLogKey)
 	}
 	rest, trees, sum, before := map[string]*neverRead{}, []string{}, uint64(0), uint64(0)
-	var ids, none []string // the keys that the scan has a start for, and the others
+	var none []string // the keys that the scan has no start for
 	for _, k := range c.keys {
-		if c.rec.Start != nil && c.rec.Start.of(k.ID) != nil {
-			ids = append(ids, k.ID)
-		} else {
+		if c.rec.Start == nil || c.rec.Start.of(k.ID) == nil {
 			none = append(none, k.ID)
 		}
 	}
@@ -577,6 +575,12 @@ func (c *channelRun) unreadRest() error {
 			n, _ = c.unread(sh, c.keys)
 			before += n
 		} else {
+			var ids []string // a key whose start says that the tree had ended before it can still get another one
+			for _, k := range c.keys {
+				if _, claims := c.unread(sh, []manifestKey{k}); claims != "" {
+					ids = append(ids, k.ID)
+				}
+			}
 			rest[sh.cp.TreeID] = &neverRead{Count: n, Keys: ids}
 			trees = append(trees, fmt.Sprintf("%d of tree %s, counted from %s", n, sh.cp.TreeID, from))
 			sum += n

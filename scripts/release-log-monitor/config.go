@@ -63,11 +63,14 @@ type limits struct {
 	// them together; MaxMessage the most bytes of one message, MaxOutbox of
 	// those that wait, beyond which what is new is joined.
 	MaxKept, MaxKeptAll, MaxMessage, MaxOutbox int
+	// MaxKeptTexts is the most bytes of the messages that no channel took whole
+	// and that are kept for it; further ones wait like any that is not sent.
+	MaxKeptTexts int
 }
 
 var defaults = limits{SearchRequests: 300, ScanRequests: 700, SearchTime: 4 * time.Minute, ScanTime: 8 * time.Minute, AttemptTime: 20 * time.Second,
 	LoadTime: 2 * time.Minute, RulesTime: 2 * time.Minute, RowSearches: 40, HoleAsks: 20, MaxOthers: 200_000, MaxHoles: 5_000, MaxPassed: 20_000,
-	FloodNames: 3_000, MaxItems: 5_000, MaxKept: 64 << 10, MaxKeptAll: 4 << 20, MaxMessage: 200_000, MaxOutbox: 4 << 20}
+	FloodNames: 3_000, MaxItems: 5_000, MaxKept: 64 << 10, MaxKeptAll: 4 << 20, MaxMessage: 200_000, MaxOutbox: 4 << 20, MaxKeptTexts: 1 << 20}
 
 const (
 	// scanLag is about a day's growth of the staging log: a scan that stays

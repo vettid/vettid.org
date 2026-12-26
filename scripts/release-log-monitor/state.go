@@ -80,6 +80,9 @@ type state struct {
 	Open map[string]*openAlarm `json:"open,omitempty"`
 	// Outbox is what is still to be sent.
 	Outbox []*message `json:"outbox,omitempty"`
+	// Kept are the messages that no channel took whole, and that no channel
+	// waits for any more (deliver).
+	Kept []*message `json:"kept,omitempty"`
 	// Keys are the SPKIs (base64) of the keys that the log was last read
 	// for, and that are watched until the owner accepts that one is gone.
 	Keys []string `json:"keys,omitempty"`
@@ -121,7 +124,8 @@ type scanned struct {
 	Late   int64     `json:"late,omitempty"`
 }
 
-// neverRead: so many entries of a tree were never read for these keys (key_ids).
+// neverRead: so many entries of a tree were never read for these keys
+// (key_ids), those that the tree was to be read for.
 type neverRead struct {
 	Count uint64   `json:"count"`
 	Keys  []string `json:"keys"`
@@ -256,27 +260,63 @@ type message struct {
 	Title    string    `json:"title"` // short: an SMS is this alone
 	Body     string    `json:"body"`
 	To       []string  `json:"to"`
-	Joined   bool      `json:"joined,omitempty"` // of several (post)
-	Short    bool      `json:"short,omitempty"`  // stands for one that a channel did not take
+	// Took are the channels that it arrived on: whole, or (false) only its beginning.
+	Took   map[string]bool `json:"took,omitempty"`
+	Joined bool            `json:"joined,omitempty"` // of several (post)
+	Short  bool            `json:"short,omitempty"`  // stands for one that a channel did not take
+}
+
+// size is about how many bytes it has in the state.
+func (m *message) size() int { return len(m.Title) + len(m.Body) + 200 }
+
+// whole are the channels that have all of it.
+func (m *message) whole() (names []string) {
+	for name, whole := range m.Took {
+		if whole {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // short is what a channel gets, and then the others, for a message that it
 // does not take.
-func (m *message) short(name, channel string, others []string, err error) *message {
+func (m *message) short(name, channel string, err error) *message {
 	title := fmt.Sprintf("VettID release log, %s: %s did not take a message", name, channel)
 	if m.Severity == sevAlarm {
 		title = "ALARM " + title
 	}
-	where := "the output of the monitor's run"
-	if len(others) > 0 {
-		where = strings.Join(others, ", ") + ", or in " + where
-	}
-	what := fmt.Sprintf("%.200q", m.Title)
-	if m.Short {
+	what, where := fmt.Sprintf("%.200q", m.Title), ""
+	if has := m.whole(); m.Short {
 		what = "itself a short one" // nothing of it is said again
+	} else if has != nil {
+		where = " Read it in " + strings.Join(has, ", ") + "."
+	} else {
+		where = fmt.Sprintf(" No channel has taken it whole yet. The monitor keeps it in its state (%s.json) and sends it again with every run until one does.", name)
 	}
 	return &message{ID: version([]byte(m.ID + channel))[:16], At: m.At, Severity: m.Severity, Short: true, Title: title,
-		Body: fmt.Sprintf("%s did not take message %s of %s: %s (%.200s). Read it in %s.", channel, m.ID, m.At.UTC().Format(time.RFC3339), what, err, where)}
+		Body: fmt.Sprintf("%s did not take message %s of %s: %s (%.200s).%s", channel, m.ID, m.At.UTC().Format(time.RFC3339), what, err, where)}
+}
+
+// keptAlready: a reminder says again what is kept.
+func (s *state) keptAlready(m *message) bool {
+	return strings.Contains(m.Title, "("+reminder+")") && slices.ContainsFunc(s.Kept, func(k *message) bool { return k.Body == m.Body })
+}
+
+// canKeep says whether there is room for it in most bytes.
+func (s *state) canKeep(m *message, most int) bool {
+	n := m.size()
+	for _, k := range s.Kept {
+		n += k.size()
+	}
+	return n <= most || s.keptAlready(m)
+}
+
+func (s *state) keep(m *message) {
+	if !s.keptAlready(m) {
+		s.Kept = append(s.Kept, m)
+	}
 }
 
 // stateV is the state's format. It changes with every change of its members:
@@ -374,9 +414,9 @@ func parseState(raw []byte, name string) (*state, error) {
 			return nil, fmt.Errorf("the open alarm %.80q is malformed", k)
 		}
 	}
-	for _, m := range s.Outbox {
+	for _, m := range append(slices.Clone(s.Outbox), s.Kept...) {
 		if m == nil {
-			return nil, errors.New("a message in the outbox is malformed")
+			return nil, errors.New("a message that waits is malformed")
 		}
 	}
 	for _, k := range append(append([]string(nil), s.Keys...), s.Retired...) {
@@ -478,7 +518,7 @@ func (s *state) pass(h *hole, most int) bool {
 // waiting is about how many bytes the outbox has.
 func (s *state) waiting() (n int) {
 	for _, m := range s.Outbox {
-		n += len(m.Title) + len(m.Body) + 200
+		n += m.size()
 	}
 	return n
 }
@@ -676,11 +716,15 @@ type stateStore interface {
 // errRefused: a channel will never take this message, however often it is sent.
 var errRefused = errors.New("refused for good")
 
+// errCut: only the message's beginning fits the channel, and that arrived.
+var errCut = errors.New("only its beginning was sent")
+
 var errConflict = errors.New("another run has changed the state meanwhile")
 
 // notifier is one way to the owner. An error means that the message may not
 // have arrived; it is sent again by the next run. One that wraps errRefused
-// means that sending it again is no use.
+// means that sending it again is no use. One that can tell whether it reaches
+// the owner at all has a method Reaches (run).
 type notifier interface {
 	Name() string
 	Send(ctx context.Context, m *message) error

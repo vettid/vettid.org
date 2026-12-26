@@ -21,6 +21,12 @@ on:
 
 permissions: {}
 
+# One after the other, in the order of the pushes, so that :master never goes
+# back to an older commit.
+concurrency:
+  group: release-log-monitor-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   BUILDKIT_SYNTAX: ghcr.io/vettid/mirror/dockerfile@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
   BASES: |
@@ -83,14 +89,17 @@ jobs:
           sha256sum "$RUNNER_TEMP/in-image" "$RUNNER_TEMP/outside"
           cmp "$RUNNER_TEMP/in-image" "$RUNNER_TEMP/outside"
           echo "sha256=$(sha256sum < "$RUNNER_TEMP/outside" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      # Without a task's environment the program refuses to start (exit code
-      # 2); git and the certificates are there; it is not root.
+      # Without a task's environment the program refuses to start and says what
+      # is missing (any wrong option gives exit code 2 too). It is not root, and
+      # as that user git clones over TLS as the program does (record.go).
       - name: it starts, with a read-only root
         run: |
           run() { docker run --rm --platform linux/arm64 --read-only "$@"; }
-          code=0; run release-log-monitor:ci || code=$?
+          code=0; said=$(run release-log-monitor:ci 2>&1) || code=$?
+          echo "$said"
           [ "$code" = 2 ]
-          run --entrypoint /bin/sh release-log-monitor:ci -c 'id -u && [ "$(id -u)" = 65532 ] && touch /work/x && ! touch /x 2>/dev/null && git --version && git ls-remote --heads https://github.com/vettid/vettid.org master'
+          grep -qxF -- '-host aws needs AWS_REGION, AWS_CONTAINER_CREDENTIALS_RELATIVE_URI, MONITOR_BUCKET, MONITOR_TOPIC in the environment' <<<"$said"
+          run --entrypoint /bin/sh release-log-monitor:ci -c 'id -u && [ "$(id -u)" = 65532 ] && touch /work/x && ! touch /x 2>/dev/null && git clone --quiet --no-tags --no-checkout --single-branch --branch master https://github.com/vettid/vettid.org.git /work/vettid.org && [ "$(git -C /work/vettid.org rev-parse --is-shallow-repository)" = false ]'
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -131,10 +140,16 @@ jobs:
           tags: |
             ghcr.io/vettid/release-log-monitor:sha-${{ github.sha }}
             ghcr.io/vettid/release-log-monitor:master
-      - name: digest
+      # What was pushed is a build of its own. Its digest is told only if it has
+      # the binary that the image job built twice.
+      - name: the published image has the same binary
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          IMAGE: ghcr.io/vettid/release-log-monitor@${{ steps.push.outputs.digest }}
           BINARY: ${{ needs.image.outputs.binary }}
         run: |
-          echo "Published ghcr.io/vettid/release-log-monitor@$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Its binary, as built twice before: sha256 $BINARY" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker pull --quiet --platform linux/arm64 "$IMAGE"
+          docker cp "$(docker create --platform linux/arm64 "$IMAGE")":/release-log-monitor "$RUNNER_TEMP/published"
+          [ -n "$BINARY" ]
+          sha256sum --check <<<"$BINARY  $RUNNER_TEMP/published"
+          echo "Published $IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Its binary: sha256 $BINARY" | tee -a "$GITHUB_STEP_SUMMARY"

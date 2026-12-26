@@ -35,6 +35,7 @@ const (
 	testKeyID   = "AKIDTESTTESTTEST"
 	testSecret  = "secret-access-key-of-the-test"
 	testToken   = "session-token-of-the-test"
+	testMailbox = "somebody@example.com"
 	testCheck   = "/0123abcd-0123-4567-89ab-0123456789a"
 )
 
@@ -63,6 +64,9 @@ type fakeAWS struct {
 	dropped bool // no answer
 	noETag  bool
 	refuse  string // SNS takes no message with this in it
+	code    string // and says this
+	subs    string // the topic's subscription (its ARN)
+	list    string // an error code instead of it
 	docs    map[string]object
 	puts    int
 	down    map[string]string // by service: "refused", "lost" (done, but not answered) or an error code
@@ -73,7 +77,7 @@ type fakeAWS struct {
 }
 
 func newFakeAWS(t *testing.T) *fakeAWS {
-	return &fakeAWS{t: t, docs: map[string]object{}, down: map[string]string{}}
+	return &fakeAWS{t: t, docs: map[string]object{}, down: map[string]string{}, code: "InvalidParameter", subs: testTopic + ":0123"}
 }
 
 // toFake brings a request to a handler here or, if there is a URL, to the
@@ -177,12 +181,21 @@ func (f *fakeAWS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "sns":
 		q, err := queryOf(body)
+		if q["Action"] == "ListSubscriptionsByTopic" && q["TopicArn"] == testTopic {
+			if f.list != "" {
+				w.WriteHeader(403)
+				fmt.Fprintf(w, "<ErrorResponse><Error><Code>%s</Code><Message>x</Message></Error></ErrorResponse>", f.list)
+				return
+			}
+			fmt.Fprintf(w, "<ListSubscriptionsByTopicResponse><ListSubscriptionsByTopicResult><Subscriptions><member><SubscriptionArn>%s</SubscriptionArn><Endpoint>%s</Endpoint><Protocol>email</Protocol></member></Subscriptions></ListSubscriptionsByTopicResult></ListSubscriptionsByTopicResponse>", f.subs, testMailbox)
+			return
+		}
 		if err != nil || q["Action"] != "Publish" || q["TopicArn"] != testTopic || len(q["Subject"]) == 0 || len(q["Subject"]) > 99 || len(q["Message"]) > 262144 {
 			f.t.Errorf("%v, %.200q", err, q)
 		}
 		if f.refuse != "" && strings.Contains(q["Message"], f.refuse) {
 			w.WriteHeader(400)
-			fmt.Fprint(w, "<ErrorResponse><Error><Code>InvalidParameter</Code><Message>x</Message></Error></ErrorResponse>")
+			fmt.Fprint(w, "<ErrorResponse><Error><Code>"+f.code+"</Code><Message>x</Message></Error></ErrorResponse>")
 			return
 		}
 		f.mails = append(f.mails, q["Subject"]+"\n"+q["Message"])
@@ -537,20 +550,17 @@ func TestServicesDown(t *testing.T) {
 					ids = append(ids, w.log.id(w.unknown(pemOf(w.key))))
 				}
 				r := w.run()
-				if r.Heartbeat && !(off("sns") && !off("s3") && hour < 24) {
+				if r.Heartbeat {
 					t.Fatalf("hour %d: %+v", hour, r)
 				}
-				if r.Heartbeat == (r.Error != "" || r.Unsent > 0) {
+				if r.Heartbeat == (r.Error != "" || r.Unsent > 0 || len(r.Unchecked) > 0) {
 					t.Fatalf("hour %d: %+v", hour, r)
 				}
 			}
 			beats := func(service string, got []string) {
 				want := 14 * 24
-				switch {
-				case off("s3") || off(service):
+				if off("s3") || off("sns") || off(service) {
 					want = 0
-				case off("sns"): // until the first message waits
-					want = 24
 				}
 				if len(got) != want {
 					t.Errorf("%d signs of life at %s, not %d", len(got), service, want)
@@ -676,7 +686,7 @@ func TestNoSecretTold(t *testing.T) {
 				f.down, w.src.on = map[string]string{}, nil
 				w.run()
 				told := string(jsonOf(r)) + strings.Join(f.mails, "\n") + strings.Join(p.got, "\n") + string(f.docs["prod.json"].body)
-				for _, secret := range []string{testCheck, testKeyID, testSecret, testToken, testAccount} {
+				for _, secret := range []string{testCheck, testKeyID, testSecret, testToken, testAccount, testMailbox} {
 					if strings.Contains(told, secret) {
 						t.Errorf("%s is told: %.2000s", secret, told)
 					}
@@ -817,12 +827,17 @@ func TestMonthlyTest(t *testing.T) {
 func TestClone(t *testing.T) {
 	up, _ := newRepo(t)
 	up.commit()
+	up.git("tag", "a-tag")
+	up.git("branch", "another")
 	src := gitSource{Dir: t.TempDir() + "/a/b", From: "file://" + up.dir, Clone: true}
 	for range 2 { // the second time it is there
 		r, err := src.Load(context.Background(), "")
 		if err != nil || r.Commit != up.git("rev-parse", "master") {
 			t.Fatalf("%+v %v", r, err)
 		}
+	}
+	if refs, err := src.git(context.Background(), "for-each-ref"); err != nil || strings.Contains(string(refs), "tag") || strings.Contains(string(refs), "another") {
+		t.Errorf("more than master is cloned: %s %v", refs, err)
 	}
 	if !vettidRemote.MatchString(gitSource{}.origin()) {
 		t.Error("-fetch would refuse what -clone clones")

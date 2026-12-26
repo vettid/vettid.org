@@ -37,6 +37,9 @@ func (p phone) Send(ctx context.Context, m *message) error {
 			return err
 		}
 	}
+	if len(texts) == maxParts && strings.HasSuffix(texts[maxParts-1], seeMail) {
+		return errCut
+	}
 	return nil
 }
 
