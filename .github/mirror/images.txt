@@ -23,6 +23,8 @@ docker.io/nixos/nix:2.21.4@sha256:91b689f94a101aa67f95034dffd9a4858e85d0946f67c6
 
 # vettid-relay (then vettid-push, vettid-calls): Dockerfile build stage (Go 1.26.12 for GO-2026-7049, -7051, -7052; alpine3.24 as before, multi-arch index, as resolved 2026-12-11)
 docker.io/library/golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183 public.ecr.aws/docker/library/golang
+# release log monitor (scripts/release-log-monitor/Dockerfile): the run stage, since it needs git (multi-arch index, as resolved 2026-12-26)
+docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf public.ecr.aws/docker/library/alpine
 # vettid-relay (then vettid-push, vettid-calls): Dockerfile build stage (Go 1.26.11 for GO-2026-6859, alpine3.24, multi-arch index, as resolved 2026-11-20)
 docker.io/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab public.ecr.aws/docker/library/golang
 # vettid-relay, vettid-push, vettid-calls: Dockerfile build stage (Go 1.26.10, alpine3.24, multi-arch index, as resolved 2026-10-20)

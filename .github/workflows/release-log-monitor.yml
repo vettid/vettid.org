@@ -1,0 +1,140 @@
+# The image of the release log monitor (scripts/release-log-monitor,
+# docs/RUNBOOK.md "Release log monitor"). Its tests run in ci.yml
+# (check:release-log). A pull request builds the image; a push to master also
+# publishes it. That deploys nothing: a deployment names a digest.
+#
+# Actions are pinned by commit SHA (tag in the comment); the images come from
+# VettID's mirror of the digests in the Dockerfile (.github/mirror).
+name: Release log monitor image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'scripts/release-log-monitor/**'
+      - '.github/workflows/release-log-monitor.yml'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'scripts/release-log-monitor/**'
+      - '.github/workflows/release-log-monitor.yml'
+
+permissions: {}
+
+env:
+  BUILDKIT_SYNTAX: ghcr.io/vettid/mirror/dockerfile@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
+  BASES: |
+    docker.io/library/golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183=docker-image://ghcr.io/vettid/mirror/golang@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183
+    docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf=docker-image://ghcr.io/vettid/mirror/alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+
+jobs:
+  image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      binary: ${{ steps.binary.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A base that is missing from BASES, or named otherwise there, would
+      # come from Docker Hub without a word.
+      - name: the mirror's digests are the Dockerfile's
+        run: |
+          file=scripts/release-log-monitor/Dockerfile
+          want=$(sed -nE '1s/^# syntax=[^ ]+@(sha256:[0-9a-f]{64})$/\1/p' "$file")
+          [ -n "$want" ]
+          [ "${BUILDKIT_SYNTAX##*@}" = "$want" ]
+          diff <(sed -nE 's/^FROM (--platform=[^ ]+ )?([^ ]+).*/\2/p' "$file" | sort) <(sed -E '/^$/d; s/=docker-image:.*//' <<<"$BASES" | sort)
+          while IFS= read -r line; do
+            [ -z "$line" ] || [ "$(grep -oE '[0-9a-f]{64}' <<<"$line" | sort -u | wc -l)" = 1 ]
+          done <<<"$BASES"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          # docker.io/tonistiigi/binfmt:latest
+          image: ghcr.io/vettid/mirror/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # docker.io/moby/buildkit:buildx-stable-1 (v0.33.1)
+          driver-opts: image=ghcr.io/vettid/mirror/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+      - name: build image (arm64, not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: scripts/release-log-monitor
+          platforms: linux/arm64
+          push: false
+          load: true
+          provenance: false # the local image store takes a plain image only
+          tags: release-log-monitor:ci
+          build-args: BUILDKIT_SYNTAX=${{ env.BUILDKIT_SYNTAX }}
+          build-contexts: ${{ env.BASES }}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: scripts/release-log-monitor/go.mod
+          cache-dependency-path: scripts/release-log-monitor/go.sum
+      - name: the binary is the same when built outside the image
+        id: binary
+        run: |
+          docker cp "$(docker create --platform linux/arm64 release-log-monitor:ci)":/release-log-monitor "$RUNNER_TEMP/in-image"
+          cd scripts/release-log-monitor
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$RUNNER_TEMP/outside" .
+          sha256sum "$RUNNER_TEMP/in-image" "$RUNNER_TEMP/outside"
+          cmp "$RUNNER_TEMP/in-image" "$RUNNER_TEMP/outside"
+          echo "sha256=$(sha256sum < "$RUNNER_TEMP/outside" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # Without a task's environment the program refuses to start (exit code
+      # 2); git and the certificates are there; it is not root.
+      - name: it starts, with a read-only root
+        run: |
+          run() { docker run --rm --platform linux/arm64 --read-only "$@"; }
+          code=0; run release-log-monitor:ci || code=$?
+          [ "$code" = 2 ]
+          run --entrypoint /bin/sh release-log-monitor:ci -c 'id -u && [ "$(id -u)" = 65532 ] && touch /work/x && ! touch /x 2>/dev/null && git --version && git ls-remote --heads https://github.com/vettid/vettid.org master'
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    needs: [image]
+    permissions:
+      contents: read
+      packages: write # ghcr.io/vettid/release-log-monitor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          # docker.io/tonistiigi/binfmt:latest
+          image: ghcr.io/vettid/mirror/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # docker.io/moby/buildkit:buildx-stable-1 (v0.33.1)
+          driver-opts: image=ghcr.io/vettid/mirror/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: build and push (arm64)
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: scripts/release-log-monitor
+          platforms: linux/arm64
+          push: true
+          provenance: true
+          sbom: true
+          build-args: BUILDKIT_SYNTAX=${{ env.BUILDKIT_SYNTAX }}
+          build-contexts: ${{ env.BASES }}
+          tags: |
+            ghcr.io/vettid/release-log-monitor:sha-${{ github.sha }}
+            ghcr.io/vettid/release-log-monitor:master
+      - name: digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          BINARY: ${{ needs.image.outputs.binary }}
+        run: |
+          echo "Published ghcr.io/vettid/release-log-monitor@$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Its binary, as built twice before: sha256 $BINARY" | tee -a "$GITHUB_STEP_SUMMARY"

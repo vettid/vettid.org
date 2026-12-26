@@ -2827,6 +2827,19 @@ every run warns of that. A run stops itself after 48 minutes, saves and sends
 what it has, and ends within the hour. For a catch-up there, use
 `-scan-time 40m`, repeated.
 
+**The image** is `ghcr.io/vettid/release-log-monitor` (arm64, not root; it writes
+only to `/work`). `.github/workflows/release-log-monitor.yml` publishes it from
+`master` and prints its digest and its binary's SHA-256; a deployment names the
+digest. **Before a digest is used,** build the binary yourself from the same
+commit and compare:
+
+```
+cd scripts/release-log-monitor
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /tmp/mine .
+docker cp "$(docker create --platform linux/arm64 ghcr.io/vettid/release-log-monitor@<digest>)":/release-log-monitor /tmp/theirs
+cmp /tmp/mine /tmp/theirs
+```
+
 **What a run does.** It reads the pinned keys (`lib/config.ts`
 `manifestKeys`), the rows, the trusted roots and the acknowledged list from
 `master`; verifies the log's checkpoint and that it extends the recorded one;
