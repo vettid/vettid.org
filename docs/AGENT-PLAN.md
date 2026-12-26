@@ -1,9 +1,22 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.48
-date: 2026-12-25
+version: 0.1.49
+date: 2026-12-26
 changelog:
+  - 0.1.49: erratum, 2026-12-26 (card GC #15815; as
+    vettid/vettid-agent#187, #188, #189, #192 and #199 built it, and
+    their blind reviews). §4.9 "Git transfers" and the tool's row in
+    §4.1: built, and **off** in every build until the switch-on. One job
+    per git command, one after another in one lease of the slot, under
+    one time limit; `LC_ALL`, `TMPDIR` and `fetch.unpackLimit=1`; git
+    found through the operator's run path; the folders granted for each
+    command, and the runners' read-attributes entries on `runs`; the
+    bundle's way by reference, its limits, and the fetched bundle's
+    folder and cleanup; `bundle_missing` and `bundle_not_sent`; an end
+    that can't be confirmed; kept transfers; a lost pairing; a canceled
+    push; the size watch's bounds. git's standard error is no longer
+    answered.
   - 0.1.48: erratum, 2026-12-25 (cards GC #15815, #33511; the first run of
     the installation check on Git for Windows as installed). §4.9 "Which
     git": five entries the installer leaves under `etc` with the
@@ -1325,7 +1338,7 @@ once A3.8b wires runs (§4.9), and the connector `vault_too_old` (§4.5). (0.1.1
 | `leash.list_available` | `agent.request{op: "catalog"}` | — | `{items: [{item_id, name, category, labels, ways, programs?, folders?, hosts?}]}` (never values, tags or rules; `ways` and the bindings since AG13; `folders` is `[{path, write}]`, 0.1.17) |
 | `leash.request_secret` | `agent.request{op: "item.get"}` | `{item_id, fields?}` | the item, as text only (§4.9 "Reveal"), or `{status: "pending", request_id}` (AG9); only for an item whose ways include `reveal` |
 | `leash.run_with_secret` (AG13) | `agent.request{op: "item.run"}`, then the run (§4.9) | `{item_id, field_id, argv, cwd?, how: "env" \| "stdin" \| "file", name?, env?, timeout_seconds?, inputs?, output?}` ((0.1.17, not built) `inputs`: `[{path, size}]`, `output`: `{folder, names}`; VAULT-MESSAGING 0.93.0 §10.11) | `{exit_code, signal?, timed_out, stdout, stderr, truncated, redacted, outputs?}`, or pending; (0.1.17, not built) `outputs: [{name, size, copied, redacted, reason?}]` for each named output; when `copied` is false, `reason` is one of `size` (over a cap), `link` (a link, reparse point or link count over 1), `owner` (not the slot's runner's file), `binding` (the binding no longer allowed the copy) or `missing` (§4.9) |
-| `leash.git_transfer` (0.1.47, draft; not built) | `agent.request{op: "item.run"}` with `git` (VAULT-MESSAGING 0.101.0 "Git transfers"), then the transfer (§4.9 "Git transfers") | `{item_id, field_id, op: "fetch" \| "push", url, branch, id?, have?, bundle?, timeout_seconds?}`: `id` and `bundle` (an absolute path) for a push only, `have` (0–16) for a fetch only; `id` and `have` stay with the connector, the vault gets `{op, url, branch}`; `timeout_seconds` default and most 600 | `{op, ok, pushed?, up_to_date?, tip?, bundle?, error?, reason?}`: `pushed` the commit the server acknowledged, `tip` the branch's tip for every fetch that reached the server, `reason` the interruption beside `maybe_pushed`, `bundle` the path of the fetched bundle, `error` one of `not_fast_forward`, `rejected`, `maybe_pushed`, `not_found`, `too_large`, `bad_bundle`, `refused_objects`, `auth_failed`, `unreachable`, `timed_out`, `git_not_protected`; or pending |
+| `leash.git_transfer` (0.1.47, draft; (0.1.49) built and off, listed only once transfers are on) | `agent.request{op: "item.run"}` with `git` (VAULT-MESSAGING 0.101.0 "Git transfers"), then the transfer (§4.9 "Git transfers") | `{item_id, field_id, op: "fetch" \| "push", url, branch, id?, have?, bundle?, timeout_seconds?}`: `id` and `bundle` (an absolute path) for a push only, `have` (0–16, each commit once) for a fetch only; `id` and `have` stay with the connector, the vault gets `{op, url, branch}`; `timeout_seconds` default and most 600 | `{op, ok, pushed?, up_to_date?, tip?, bundle?, error?, reason?}`: `pushed` the commit the server acknowledged, `tip` the branch's tip for every fetch that reached the server, `reason` the interruption beside `maybe_pushed`, and (0.1.49) a short text beside every other `error`, `bundle` the path of the fetched bundle, `error` one of `not_fast_forward`, `rejected`, `maybe_pushed`, `not_found`, `too_large`, `bad_bundle`, (0.1.49) `bundle_not_sent` (push) and `bundle_missing` (fetch), `refused_objects`, `auth_failed`, `unreachable`, `timed_out`, `git_not_protected`; or pending |
 | `leash.open_proxy` (AG13) | `agent.request{op: "item.proxy"}` (always referred) | `{item_id, field_id, host, seconds?}` | `{base_url, host, expires_at}`, or pending |
 | `leash.close_proxy` (AG13) | — | `{base_url}` | `{}`; `proxy_not_found` |
 | `leash.execute_action` | `agent.request{op: "item.use", action: "hmac-sha256"}` | `{item_id, field_id, data}` (`data` as text, or base64 with `data_encoding: "base64"`; 1–16,384 bytes) | `{result}` (base64 HMAC-SHA-256), or pending |
@@ -2401,9 +2414,13 @@ allowed ways, so the agent can choose again.
     with its `reason`: `size`, `link`, `owner`, `binding` or `missing`).
 - **Git transfers** (0.1.47, draft; owner's answer a of 2026-12-25, GC
   #34208, narrowing Q8 a; VAULT-MESSAGING 0.101.0 §10.11 "Git
-  transfers"; card GC #15815; Windows, in the separate-account mode; not
-  built). A fetch or a push with the secret, through the tool
-  `leash.git_transfer` (§4.2 tools). The connector's git never reads the
+  transfers"; card GC #15815; Windows, in the separate-account mode).
+  (0.1.49) **Built, and off in every build**: one constant, `FileOpOn`
+  (`gitTransfersOn` follows it), is false until the switch-on
+  (conditions below). While it is false the service doesn't list the
+  tool, the channel knows no file operation, and the stub passes every
+  line as before. A fetch or a push with the secret, through the tool
+  `leash.git_transfer` (§4.1). The connector's git never reads the
   member's folder: it runs in a repository the service makes for the
   run, the commits passed in and out as one bundle file. Every other run
   of git asks the member each time (VAULT-MESSAGING: a run of a git
@@ -2427,26 +2444,77 @@ allowed ways, so the agent can choose again.
       refs/heads/<branch>:refs/remotes/origin/<branch>`.
     - `url` in VAULT-MESSAGING's canonical form; the tool refuses another
       form before anything is sent (`bad_request`, with the rule). `id`
-      and `have` (0–16, 40 or 64 hex digits) go to the connector, not to
-      the vault.
+      and `have` (0–16, 40 or 64 lowercase hex digits, each `have` once)
+      go to the connector, not to the vault.
   - **Before asking the vault**, the connector checks git's installation
     (below), so that no member approves a transfer that would then end
     `git_not_protected`; it checks again when the run starts, since the
     installation can change while the member decides. A `have` that is
     not a commit in `repo.git` is left out.
-  - **The bundle's way.** The stub runs as the member. For a push it
-    opens the agent's `bundle` (an absolute path; a regular file, not a
-    link or reparse point, link count 1, at most 256 MiB) and sends its
-    bytes over the channel (§4), as it sends inputs; the agent can read
-    that file anyway. For a fetch it receives the bundle (at most
-    256 MiB), writes it with `files.WriteNew` as
-    `%TEMP%\vettid-git\<run id>.part` in the member's own temporary
-    folder, renames it to `<run id>.bundle` once complete and answers
-    that path; on a failure it removes its own `.part` file. When it
-    starts, the stub removes bundles there older than a day and `.part`
-    files that no stub is writing (it cannot open them for deletion
-    while another holds them). The service and the runner never open a
-    member folder.
+    (0.1.49) git is found as a run's program is, by the name `git` in the
+    fixed search path and the operator's run path (`--run-path`), and
+    only a launcher at `<root>\cmd\git.exe` is taken; a protected
+    `git.exe` in another place ends `git_not_protected`, and none found
+    is `program_not_found`. After the check the
+    service takes the push's bundle and reserves the run slot, all before
+    the vault is asked. A push refused before it takes its bundle (its
+    form, a rate limit, git's installation) drops the bundle at once.
+  - **The bundle's way** (0.1.49, as built). The stub runs as the
+    member; the service and the runner never open a member folder. The
+    file goes over a second connection to the service's channel (§4),
+    the operation `file`, admitted for the member as tools are; the
+    call and its answer carry only a reference to it.
+    - **The operation.** The stub sends one line, `{kind: "bundle", dir:
+      "up", length, sha256}` and then exactly `length` bytes, and gets
+      `{ref}`; or `{kind: "bundle", dir: "down", ref}`, and gets
+      `{length, sha256}` and the bytes. A refusal is `{error}`. The
+      receiver keeps a file only if its length and SHA-256 are right. A
+      reference is 32 lowercase hex digits (128 random bits), good only
+      for the Windows user it was made for and only while the pairing
+      lasts. The service trusts nothing the stub checked.
+    - **Limits** (chosen): 1 byte to 256 MiB; at most 2 uploads not yet
+      taken, those under way included (fetched bundles don't count);
+      512 MiB left free on the volume after the files under way; every
+      read and write moves on within 60 s; an upload is whole and taken
+      within 10 minutes of its start, or it is removed.
+    - **The store** is `files` in the service's state folder, which no
+      runner can read. It is emptied when the service starts and when the
+      pairing goes (below); a delete that fails is tried again every
+      30 s. A push takes its bundle once; it then stays until the
+      transfer has ended or was refused or denied. The service copies it
+      into `work/in/` and checks length and SHA-256 again.
+    - **A push, in the stub.** It opens the agent's `bundle`: a clean
+      absolute path of at most 1,024 bytes (else `bad_request`) on a
+      fixed local drive (no network, device or NT path, no mapped
+      network drive, no removable drive); a regular file, not a link or
+      reparse point, with link count 1, not empty, at most 256 MiB. This
+      is checked on the open handle, its final path and volume included,
+      so that a link in a folder above can't lead elsewhere. A file that
+      fails is `bad_bundle` (over 256 MiB `too_large`). The stub sends
+      the file and puts `bundle_ref` in place of `bundle` in the call.
+      If the service doesn't take it, or it is gone when the call comes,
+      the answer is `bundle_not_sent`: nothing was asked or sent.
+    - **What the stub reads.** It acts only once the service has listed
+      the tool. It refuses (`bad_request`) a `leash.git_transfer` call
+      with a member named twice, a member that differs from a known one
+      only by case, or a `bundle_ref` of the agent's. The service refuses
+      a call with `bundle`: it never opens a path. Every other line
+      passes byte for byte, and one over 1 MiB unread.
+    - **A fetch.** The service reads the bundle that git wrote in
+      `work/out/` on a checked handle (a regular file of the runner's,
+      link count 1) into its store, and answers `bundle_ref`. The stub
+      downloads it and answers `bundle`, the path, in its place, in the
+      answer of `leash.git_transfer` and of `leash.check_status` alike.
+      It writes `%LocalAppData%\VettID\agent\<name>\bundles\<ref>.bundle`,
+      the member's own cache folder, first under a part name of its own
+      (`<ref>.bundle.<16 hex digits>.part`), and moves it into place only
+      if the final name is free; a file already there is answered if it
+      is the same bundle and never replaced.
+    - **How long it lives.** In the service, exactly as long as the kept
+      answer that names it (10 minutes, AG9), and it can be read more
+      than once until then. In the member's folder, until a stub starts
+      and finds it older than a day. Part files not written for 10
+      minutes are removed at a stub's start and before each download.
   - **Which git.** The program the pin covers on Git for Windows is the
     launcher `cmd\git.exe`; what runs is `<ucrt64, mingw64 or
     clangarm64>\bin\git.exe`, its DLLs and git's own programs under
@@ -2489,23 +2557,32 @@ allowed ways, so the agent can choose again.
     git opens.
   - **The run.** The service makes `work/git/` in the run's own
     directory (§4.9 "The run's own directory"), with an empty `wd/` and
-    `home/`, and starts every git command as the slot's runner, in the
-    run's job, the working folder `wd/`, with:
+    `home/`, and starts every git command as the slot's runner, the
+    working folder `wd/`. (0.1.49; decided, GC #15815) **Each command is
+    a run of its own**, with its own logon and its own job, one after
+    another within one lease of the slot; the next starts only once the
+    previous job is confirmed empty and closed. A push is up to 11
+    commands and one more for each prerequisite; a fetch is up to 5 and
+    two more for each `have`. The whole transfer counts as one run and
+    has one time limit. Each command gets:
     - an environment built from nothing: `SystemRoot`, `PATH` = git's
       `cmd` folder only (measured: enough for a whole push and fetch),
-      `TEMP` and `TMP` = `work/tmp/`, `HOME` and `USERPROFILE` =
-      `home/`, `GIT_DIR` = `work/git/repo.git`,
+      `TEMP`, `TMP` and (0.1.49) `TMPDIR` = `work/tmp/`, `HOME` and
+      `USERPROFILE` = `home/`, `GIT_DIR` = `work/git/repo.git`,
       `GIT_CEILING_DIRECTORIES` = `work/`, `GIT_CONFIG_NOSYSTEM=1`,
       `GIT_CONFIG_GLOBAL=NUL`, `GIT_TERMINAL_PROMPT=0`,
-      `GIT_NO_REPLACE_OBJECTS=1`, `GCM_INTERACTIVE=never`. No `*_PROXY`,
-      no `GIT_ASKPASS`, no variable from the request;
+      `GIT_NO_REPLACE_OBJECTS=1`, `GCM_INTERACTIVE=never`, (0.1.49)
+      `LC_ALL=C` (the connector reads git's messages, in English). No
+      `*_PROXY`, no `GIT_ASKPASS`, no variable from the request;
     - `-c` before every command: `protocol.allow=never`,
       `protocol.https.allow=always`, `http.followRedirects=false`,
       `http.proxy=` (empty), `http.sslBackend=schannel`,
       `http.sslVerify=true`, `http.emptyAuth=false`,
       `transfer.bundleURI=false`, `credential.helper=` (empty),
       `core.askPass=`, `core.hooksPath=NUL`, `transfer.fsckObjects=true`,
-      `fetch.fsckObjects=true`, `fetch.recurseSubmodules=false`,
+      `fetch.fsckObjects=true`, (0.1.49) `fetch.unpackLimit=1` (each
+      fetch stays one pack, so that few files are granted again, below),
+      `fetch.recurseSubmodules=false`,
       `push.recurseSubmodules=no`, `push.followTags=false`, `gc.auto=0`,
       `maintenance.auto=false`;
     - `repo.git` made by `git init --bare --template= --ref-format=reftable
@@ -2513,6 +2590,30 @@ allowed ways, so the agent can choose again.
       templates, and ref names never become file names (`con`, `Fix` and
       `fix`). `<f>` is the bundle header's for a push, and for a fetch
       the length of the ids `ls-remote` gave, run first.
+  - **The folders' access** (0.1.49).
+    - `work/git/` and `work/tmp/` are granted to each command's logon SID
+      before it starts, with everything already in them, through handles
+      that follow no link. A link, a junction, a file with a second name
+      or more than 4,096 entries in either folder refuses the grant: the
+      command doesn't start and the transfer ends. A command's entry
+      stays until the next command's grant replaces it or the folder is
+      removed. That is safe: its job is empty and its logon is over.
+    - git reads the attributes of every folder above its repository, and
+      a runner has no right to `runs` in the service's state folder. So
+      each slot's runner gets one entry, `(A;;0x80;;;<the slot runner's
+      SID>)`: read attributes, on the folder itself, not inherited. It
+      stands on `%ProgramData%\VettID\agent\<n>\runs` (one entry per
+      slot's runner) and on `runs\<k>` (slot k's runner only). It lists
+      nothing and opens nothing inside.
+    - The service sets these entries at its start while transfers are
+      on, and removes them at its start while they are off. It changes
+      nothing on the state folder or above. There it checks at its
+      start, with an authorization context for each runner's account,
+      that the attributes of the state folder and of each folder above
+      it, below the drive's root, can be read; if not, git transfers are
+      refused and other runs go on. An uninstall that leaves the state
+      folder may leave entries there that name deleted accounts, and
+      says so; they give nobody access.
   - **The secret.** Never on a command line, never in a file, and only
     for the commands that name `<url>` (`ls-remote`, `fetch <url>`,
     `push`): `GIT_CONFIG_COUNT=1`,
@@ -2526,11 +2627,16 @@ allowed ways, so the agent can choose again.
     headers): sent for the exact URL; not for another path on the same
     host; a redirect not followed; an `http_proxy` in git's environment
     **received** the header unless `http.proxy` is set empty, hence both
-    settings above.
+    settings above. (0.1.49) The service wipes the value it got from the
+    vault, but not every copy of the header: some stay in its own memory
+    until that memory is used again. They never leave the service, except
+    to those commands.
   - **Push, in this order** (a failing step 1–5 ends the run, nothing
     pushed). Commits are passed between commands as ids, never as names.
     1. `git bundle list-heads <bundle>`: `id` must be named there; a
-       bundle with an `@filter` capability is refused (`bad_bundle`).
+       bundle with an `@filter` capability is refused (`bad_bundle`),
+       and so are (0.1.49) one with any other capability but
+       `@object-format` and one that is not version 2 or 3.
     2. `git ls-remote <url> refs/heads/*`, compared by whole ref name;
        then `fetch --no-tags` of `refs/heads/<branch>` into `refs/r/0`,
        or, when the server has no such branch, of `refs/heads/*` into
@@ -2561,13 +2667,21 @@ allowed ways, so the agent can choose again.
        watch) answers `maybe_pushed`, with the real reason beside it:
        "The server may have received this push. Check the branch before
        trying again." `pushed` is the commit the server acknowledged.
+       (0.1.49) A push that fails with no report from the server is
+       `maybe_pushed` too, even if the server failed before it got
+       anything (a 500), since git's text can't tell the two apart. Only
+       a sign-in or a repository refused before anything was sent keeps
+       its own code (`auth_failed`, `not_found`).
   - **Fetch:** `git ls-remote`, then `fetch --no-tags` of
     `refs/heads/<branch>` into the same name in `repo.git` (a branch the
     server lacks: `not_found`). When a `have` that `repo.git` holds is
     the tip or contains it, the answer is `ok`, `up_to_date`, with no
     bundle; otherwise `git bundle create <out> refs/heads/<branch>
     ^<have>…` with each `have` that `repo.git` holds (others left out),
-    at most 256 MiB (`too_large`).
+    at most 256 MiB (`too_large`, (0.1.49) with the `tip`). (0.1.49) When
+    the fetch succeeded but its bundle could not be made or handed over,
+    the answer is `ok` false, `bundle_missing`, with the `tip`: nothing
+    changed on the server; fetch again.
   - **Measured on Windows, a whole push and fetch** (Windows 11 Pro
     10.0.26300, Git for Windows 2.56.0.windows.4): every command,
     environment and `-c` setting above, against git's own smart HTTP
@@ -2583,7 +2697,12 @@ allowed ways, so the agent can choose again.
     (A3.10e): the same whole push with https to a real server, a
     throwaway repository; and a test, in CI's elevated job with real
     runner accounts, that a process of the member cannot open the
-    runner's git for `PROCESS_VM_READ` or read its environment.
+    runner's git for `PROCESS_VM_READ` or read its environment. (0.1.49)
+    The second is built (vettid/vettid-agent#191; with a stand-in program
+    and its child in git's place). The same job also runs a whole push
+    and fetch through an installed service (a test build of it), with
+    each command as the slot's runner, against a local server.
+    The first is still to be done.
   - **No cache in this version.** `repo.git` starts empty for every
     run, so what a push sends is the bundle's objects plus what was
     fetched in that run, and no run can learn what another entry or
@@ -2595,24 +2714,68 @@ allowed ways, so the agent can choose again.
     same would take about 4.5 minutes, so on such a link a repository
     above about 700 MiB packed doesn't fit the 600-second limit
     (`timed_out`). The service measures `work/` once a second during
-    every step and ends the job past 2 GiB (`too_large`). A cache per
-    entry and URL, or a depth-limited fetch, can come later, with its
-    own rules.
+    every step and ends the job past 2 GiB (`too_large`). (0.1.49) This
+    is a watch, not a quota: one measurement may take up to 10 s, so
+    `work/` can pass 2 GiB for up to about 11 s, by what git writes in
+    that time. A measurement not done by then, or a file that can't be
+    read, ends the transfer too (`too_large`, "could not be measured"). A
+    cache per entry and URL, or a depth-limited fetch, can come later,
+    with its own rules.
   - **The end.** The run's time limit (`timeout_seconds`, default and
-    most 600) covers every step; at the end, or a stop, the service ends
+    most 600) covers every step; (0.1.49) it starts when the vault's
+    value arrives, and covers the second check of the installation and
+    the bundle's copies. At the end, or a stop, the service ends
     the whole job, not git alone (measured: a fetch killed by its process
     id left a complete pack behind), and removes `work/` as for every
     run; a `work/` left by a crash is removed when the service next
-    starts.
+    starts. (0.1.49) The other ways a transfer can end:
+    - **A stop** ends the running command's job at once. Once git has
+      started, a transfer stopped before the push itself ends `timed_out`
+      ("the run was stopped"); nothing was sent.
+    - **A lost pairing ends a transfer**, unlike a run: when a `pair` or
+      `forget` is made, the member is found to be an administrator or the
+      connection to the vault ends, the running command is ended and no
+      further one starts. Nobody gets an answer then, and a push under
+      way may have landed. The store is emptied when the pairing goes.
+    - **An end that can't be confirmed.** If the service can't confirm
+      that a command's job is empty and closed, no further command starts
+      and the slot stays out of use until its cleanup is confirmed. What
+      is known of the server is still answered; a fetch's bundle is not
+      read (`bundle_missing`, with the `tip`). With nothing known, the
+      answer is `run_failed`.
+    - **A canceled call.** Canceled before its bundle was handed over, a
+      push is never sent. After that it may still land: check the branch
+      before pushing again.
+  - **Kept transfers** (0.1.49). A transfer is kept as a run is, by the
+    same keeper. One the vault has not answered yet, or refers to the
+    phone, answers pending and starts by itself once approved;
+    `leash.check_status` gives its answer for 10 minutes after its end,
+    to the same Windows user only. The agent's bundle is kept until the
+    decision and the transfer's end. A fetch answered within its call
+    stays kept for the 10 minutes as well, for its bundle. A transfer
+    whose call ended before it goes on, but its answer is dropped, and a
+    fetched bundle with it.
   - **The answer:** `{op, ok, pushed?: id, up_to_date?, tip?, bundle?:
     path, error?, reason?}` (`tip` for every fetch that reached the
-    server; `reason` with `maybe_pushed`), the error one of `not_fast_forward`, `rejected`,
+    server; `reason` with `maybe_pushed`, (0.1.49) and a short text with
+    every other error, redacted and cut to 256 bytes; it can hold the
+    server's own words for a refused push), the error one of
+    `not_fast_forward`, `rejected`,
     `maybe_pushed`, `not_found`, `too_large`, `bad_bundle`,
     `refused_objects` (the server's history fails fsck), `auth_failed`,
-    `unreachable`, `timed_out`, `git_not_protected`, with git's standard
-    error redacted as a run's is (§4.9 "Redaction") and also for the
-    base64 of `user:secret`, the form the header carries, then cut to
-    4 KiB.
+    `unreachable`, `timed_out`, `git_not_protected`, (0.1.49)
+    `bundle_not_sent` (a push, before the vault is asked) and
+    `bundle_missing` (a fetch). (0.1.49; decided) **git's standard error
+    is not answered**: it can hold the server's text and addresses. What
+    is answered is redacted as a run's output is (§4.9 "Redaction"), and
+    also for the base64 of `user:secret`, the form the header carries.
+    (0.1.49) While git talks to the server, 401 and 403 are
+    `auth_failed`, 404 is `not_found`, a history that fails fsck is
+    `refused_objects`, and anything else is `unreachable`; lines the
+    server wrote (`remote:`) are not read for this. A transfer that was
+    never started on this computer (git could not be started, the
+    bundle's copy failed, the vault's answer doesn't match) is no such
+    answer but the tool error `run_failed`, with its text.
   - **What doesn't work, said plainly:** Git LFS files (pointers are
     pushed, the files are not); submodules (their commits aren't
     checked); a server whose certificate authority is only in the
