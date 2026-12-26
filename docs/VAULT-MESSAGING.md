@@ -16086,7 +16086,8 @@ deposited or ended still goes by that entry's own tried mark. The end of
 one copy does not end a message with another copy still open. At the first load of a state from before 0.101.3 the
 fact is set on every outgoing message without a receipt, and after an
 open that is not certainly of the newest state (a load without §8.3's
-clean end, a recovery, a new phone) on every waiting one. (Residual: an
+clean end, a recovery; a direct transfer to a new phone keeps the
+vault's state and is neither) on every waiting one. (Residual: an
 older save that ended cleanly, restored on purpose, does not know a copy
 the newer state had sent.)
 
@@ -16163,8 +16164,10 @@ stored outcome, whose connection has no record, shows `not_confirmed`.
   `message.not_delivered` for `not_delivered` and `refused`,
   `message.delivery_unconfirmed` for `not_confirmed`. The computed case
   makes at most one `message.delivery_unconfirmed` item per connection a
-  day, judged by the write that moves `confirmed_through`. A message is
-  told at most once per deadline.
+  day, judged by the write that moves `confirmed_through`; its `ref` is
+  the first message's `message_id`, not an inner `id` (the inner `id`
+  need not be on record any more). An app uses either `ref` only to tell
+  items apart. A message is told at most once per deadline.
 - **Devices** get one `sync.event{kind: "conversation.changed",
   connection_id}` ("read this conversation again") when an outcome or
   `confirmed_through` changes, from memory when room is short (§7.5); a
@@ -20895,7 +20898,8 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `count`, priority `normal`; for each `drop.undelivered_*` or
   `drop.held_unsealable` of the member's own message to a connection;
   (0.101.3) for a text message, by its fact, §8.3 "Each message's
-  outcome"; `delivery_unconfirmed` for
+  outcome", and the computed case's `ref` is a `message_id`;
+  `delivery_unconfirmed` for
   `undelivered_window` and for the late window at deposit (§8.3), (0.100.32)
   and for a held entry already tried, and
   `not_delivered` for the rest; not for the
