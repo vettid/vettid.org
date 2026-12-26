@@ -298,7 +298,7 @@ func (c *channelRun) evidence(ctx context.Context, keyID string, ks *keyStart) {
 		}
 		if s.unproven != "" {
 			ok, c.r.silent = false, true
-			c.find(classNoStart, sevAlarm, "evidence "+keyID, keyID+" "+s.TreeID, "%s: the evidence of key %s's start in tree %s is under the log key %s, which the roots don't list, so it can't be verified: the tree is not read any further. The key has to come back, or find-start has to make a new start", c.ch.Start, keyID, s.TreeID, s.unproven)
+			c.find(classNoStart, sevAlarm, "evidence "+keyID, keyID+" "+s.TreeID, "%s: the evidence of key %s's start in tree %s is under the log key %s, which the roots don't list, so it can't be verified: the tree is not read any further. The key has to come back, or find-start has to make a new start (with -accept-log-key, if the log still lists an ended tree under a dropped key)", c.ch.Start, keyID, s.TreeID, s.unproven)
 			continue
 		}
 		for _, cp := range s.cps {

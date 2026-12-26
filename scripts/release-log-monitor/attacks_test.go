@@ -1068,7 +1068,7 @@ func TestDisorder(t *testing.T) {
 	if w.state().Scan["1001"].Late != 7 {
 		t.Error("forgotten")
 	}
-	_, err := findStart(context.Background(), w.mon.client(w.ch.Host, 100).rekor, w.ch, w.rec.Logs, "k", w.clock.Add(time.Second), "a test", func() time.Time { return w.clock })
+	_, err := findStart(context.Background(), w.mon.client(w.ch.Host, 100).rekor, w.ch, w.rec.Logs, nil, "k", w.clock.Add(time.Second), "a test", func() time.Time { return w.clock })
 	if err == nil || !strings.Contains(err.Error(), "in the future") {
 		t.Errorf("%v", err)
 	}
@@ -1089,7 +1089,7 @@ func TestUnverifiedInScan(t *testing.T) {
 	w.rec.Acks = []acknowledgment{w.span(bad, bad)}
 	r = w.run()
 	w.open(r, classUnverified)
-	if !contains(r.Warnings, w.ch.Acknowledged+" names a range of tree 1001 in which no entry is unserved") {
+	if !contains(r.Warnings, w.ch.Acknowledged+" names a range of tree 1001 that stands for no entry") {
 		t.Errorf("%q", r.Warnings)
 	}
 }
@@ -1115,7 +1115,7 @@ func TestStartIsOfThisLog(t *testing.T) {
 		w.log.addShard(1002)
 		w.log.fill(20, t0.Add(100*time.Hour))
 		w.clock = t0.Add(101 * time.Hour)
-		k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, w.rec.Logs, w.keyID(), t0.Add(90*time.Hour), "a test", func() time.Time { return w.clock })
+		k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, w.rec.Logs, nil, w.keyID(), t0.Add(90*time.Hour), "a test", func() time.Time { return w.clock })
 		if err != nil {
 			t.Fatal(err)
 		}

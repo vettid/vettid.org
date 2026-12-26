@@ -15,7 +15,7 @@
 //
 // Exit codes: 0 nothing is open and every name was checked, at least in part,
 // 1 a run failed, 2 usage, 3 alarms are open, messages are unsent, a name was
-// not checked at all, or no search of a log had an answer.
+// not checked at all, no search of a log had an answer, or no key is pinned.
 package main
 
 import (
@@ -94,8 +94,10 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 		key := fs.String("key", "", "the key's key_id")
 		created := fs.String("created", "", "the key's creation (RFC 3339): KMS CreationDate, or for key B the date the owner recorded")
 		source := fs.String("source", "", "who or what says so")
+		var dropped []string
+		fs.Func("accept-log-key", "a log key (its ID) that left the roots, if the log still lists an ended tree under it; may be repeated", func(id string) error { dropped = append(dropped, id); return nil })
 		if !parse() || ch == nil || *key == "" || *source == "" {
-			return usage("usage: find-start -channel <channel> -key <key_id> -created <RFC 3339> -source <text>")
+			return usage("usage: find-start -channel <channel> -key <key_id> -created <RFC 3339> -source <text> [-accept-log-key <log ID>]")
 		}
 		at, err := time.Parse(time.RFC3339, *created)
 		if err != nil {
@@ -113,7 +115,7 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 			return fail(fmt.Errorf("%s is no key of %s in lib/config.ts", *key, ch.Name))
 		}
 		m := &monitor{HTTP: httpClient(), Now: time.Now}
-		k, err := findStart(ctx, &rekor.Client{Base: "https://" + ch.Host, HTTP: m.HTTP, Attempt: defaults.AttemptTime}, *ch, c.Logs, *key, at, *source, time.Now)
+		k, err := findStart(ctx, &rekor.Client{Base: "https://" + ch.Host, HTTP: m.HTTP, Attempt: defaults.AttemptTime}, *ch, c.Logs, dropped, *key, at, *source, time.Now)
 		if err != nil {
 			return fail(err)
 		}
@@ -139,7 +141,7 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 		fs.StringVar(&m.Admin.AcceptRules, "accept-rules", "", "owner-run: accept the repository's rules as they are now, by their hash")
 		fs.StringVar(&m.Admin.AcceptMaster, "accept-master", "", "owner-run: accept a master whose history was replaced, by its commit")
 		fs.StringVar(&m.Admin.AcceptKeyRemoval, "accept-key-removal", "", "owner-run: stop watching the key (key_id) that left lib/config.ts")
-		fs.StringVar(&m.Admin.AcceptLogKey, "accept-log-key", "", "owner-run: accept that the log key (its ID) left the roots")
+		fs.StringVar(&m.Admin.AcceptLogKey, "accept-log-key", "", "owner-run: accept that the log key (its ID) left the roots; with -bootstrap, that it had left them before")
 		fs.Uint64Var(&m.Admin.Unread, "unread", 0, "with -accept-log-key: the number of entries under it that were never read, and now never will be")
 		fs.StringVar(&m.Admin.ForgetShard, "forget-shard", "", "owner-run: accept that the log no longer lists the tree")
 		if !parse() || *dir == "" {

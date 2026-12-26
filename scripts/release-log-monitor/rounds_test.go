@@ -148,7 +148,7 @@ func evidenced(t *testing.T) *world {
 	w := newWorld(t, "staging")
 	w.clock = t0.Add(101 * time.Hour)
 	w.log.fill(20, t0.Add(100*time.Hour))
-	k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, w.rec.Logs, w.keyID(), t0.Add(90*time.Hour), "a test", func() time.Time { return w.clock })
+	k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, w.rec.Logs, nil, w.keyID(), t0.Add(90*time.Hour), "a test", func() time.Time { return w.clock })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestKeyEndedWithItsTree(t *testing.T) {
 	}
 	later := func() time.Time { return w.clock.Add(time.Hour) }
 	read := func() (*logView, error) {
-		return readLog(context.Background(), w.mon.client(w.ch.Host, 5), w.ch, logs, func(string) string { return "" }, later)
+		return readLog(context.Background(), w.mon.client(w.ch.Host, 5), w.ch, logs, nil, later)
 	}
 	if v, err := read(); err != nil || len(v.shards) != 2 || v.shards[0].closed {
 		t.Fatalf("%+v %v", v, err)

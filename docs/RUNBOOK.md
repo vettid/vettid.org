@@ -2805,8 +2805,8 @@ go run . -repo ../.. -fetch -dir <folder> -channel staging one channel (prod, st
 `origin/master` is read, never the working tree. Without `-fetch` the run works
 with what the clone has, and says how old that is. Exit codes: 0 nothing is
 open and every name was checked, at least in part; 1 a run failed; 2 usage; 3
-an alarm is open, a message was not sent, nothing was checked for a name, or
-not one search of a log had an answer.
+an alarm is open, a message was not sent, nothing was checked for a name, not
+one search of a log had an answer, or no manifest key is pinned for a channel.
 The output says per name what was `checked` and what was `unchecked`. Three names
 have a state each: `prod`, `staging`, and `repository` (the rules of
 vettid/vettid.org on GitHub).
@@ -2852,9 +2852,10 @@ date: read `behind` and the open alarms for that.
 
 **Messages.** Alarms go to both channels at once and again every 24 hours while
 they are open; `(over)` says that one cleared. Notices and reports go to mail
-only, once. More than 10 of one kind in a run go out together, in as many
-messages as it takes to name every entry. No message that waits is ever
-dropped: once 4 MB of them wait, reminders stop, and what is new is joined into
+only, once. A channel on which something waits gets no reminders until that is
+sent; the other channel still does. More than 10 of one kind in a run go out
+together, in as many messages as it takes to name every entry. No message that
+waits is ever dropped: once 4 MB of them wait, what is new is joined into
 larger ones (up to 200 kB each), which still name every entry. If the state
 can't be written, one message says so and nothing found in that run is sent:
 the next run finds it again.
@@ -2879,7 +2880,7 @@ the next run finds it again.
 | `shard changed` | The log began a new tree, or no longer lists one that it listed before. | A new one: check Sigstore's announcement and that the apps' roots cover it, then `-accept-shard`. One that is gone: ask Sigstore; `-forget-shard` only after an explanation. Meanwhile the search goes on, and staging's scan waits with its place kept, so do it soon. |
 | `stale` | The log did not grow between the last runs, so it may be showing an old tree. | Nothing if it clears. |
 | `no state` | No state, one that can't be read, one of another format, or one that was changed. | First run: `-bootstrap`. Another format (after an update of the program): nothing converts it; start clean with the options that the alarm gives, and what is in the log is told once more. Otherwise find out who changed it, restore it, or bootstrap again. |
-| `no scan start` | A staging key has no start in `scan-start/staging.json`, the file names an ended shard that the log shows otherwise, or its evidence is under a log key that the roots don't list. In the last case the tree is not read any further, nothing of that start is recorded, and there is no heartbeat. | Run `find-start` (below) and merge the file. That does not work while the log lists an ended tree under a dropped log key. |
+| `no scan start` | A staging key has no start in `scan-start/staging.json`, the file names an ended shard that the log shows otherwise, or its evidence is under a log key that the roots don't list. In the last case the tree is not read any further, nothing of that start is recorded, and there is no heartbeat. | Run `find-start` (below) and merge the file. While the log lists an ended tree under a dropped log key, it needs `-accept-log-key`. |
 | `record unreadable` | `master` could not be read for 3 runs, or holds something the monitor can't read (at once). | Fix the file named in the alarm. |
 | `acknowledged list` | An acknowledgment names an entry that is not in the log as it says, or a range that the scan had not passed whole before the run. Or a range that was in force left the list. | Correct the list; until then it covers nothing. A refused range needs a fresh acknowledgment (below). A range that left: put it back, since its entries have no alarm any more. |
 | `key removed` | A key left `manifestKeys`. It is still watched. | Restore it, unless you removed it on purpose and no supported build pins it any more (§7.1 "Keys"): then `-accept-key-removal <key_id>`. It is still looked for after that, and its uses are notices. |
@@ -2909,9 +2910,12 @@ them:
 3. Remove the state file and run with `-bootstrap` for that channel. (With the
    file still there, `-bootstrap` is refused.) What only the state knew is gone
    with it: the recorded checkpoint, and the keys whose removal was accepted,
-   which are not searched for any more. Don't do this for a channel after
-   `-accept-log-key`: without the old state the ended trees under that key
-   can't be verified, and no run gets past that.
+   which are not searched for any more. After `-accept-log-key`, give that
+   option again together with `-bootstrap`, with the same log ID: the ended
+   trees under that key are then taken as the log lists them now. On staging
+   all of their entries count as never read, and the answer gives the number
+   for `-unread`. It takes one log ID: with trees under two dropped keys, a
+   clean start is not possible.
 4. Let the runs finish. On staging the scan begins again at its start (about 8
    days of hourly runs, or a day of catch-up). Entries that others logged as
    copies are told once more.
@@ -2974,8 +2978,8 @@ nothing.
   for it can't be completed, a notice says so once, when that begins, and
   `unchecked` in every run. Once no key is left in `manifestKeys`, the searches
   still go on, but staging's scan does not, so it no longer looks for
-  production's keys either. Such a run ends with 0 and nothing open: only the
-  missing heartbeat shows it.
+  production's keys either. Such a run has no alarm for it: exit code 3 and the
+  missing heartbeat show it.
 - **A replaced `master`:** `-channel <c> -accept-master <commit>`, the full
   commit in the alarm.
 - **A dropped log key:** `-channel <c> -accept-log-key <log ID>`. The ended
@@ -2987,8 +2991,11 @@ nothing.
   and the answer says which. The number is in the answer and in a notice, and a
   warning in every run after that. What nobody read, nobody will be told of.
   The committed evidence of the scan's start under that key can't be verified
-  any more either: it is not used. `find-start` can't replace it while the log
-  lists an ended tree under a dropped key.
+  any more either: it is not used. To replace it, give `find-start` the option
+  `-accept-log-key <log ID>` too (repeated for several). It writes such a tree
+  with its beginning as the start, which claims nothing. For a new key the
+  tree is then unread, and every run says so under `unchecked`, until you take
+  this step again with the same log ID and `-unread <number>`.
 - **Rules:** `-channel repository -accept-rules <hash in the alarm>`. The
   public API does not show who may bypass a ruleset, only that it was
   updated, so look at the bypass list in GitHub's settings yourself.
@@ -3011,7 +3018,8 @@ nothing.
   it again with a later `acknowledged_at` (a day later at least), and it is
   judged anew. Restoring an older list doesn't count. A range that
   is in force must not leave the list, except with the state (a clean start,
-  above). An acknowledgment that can't be compared with the log yet covers
+  above). One that stands for no entry may: a warning in the run's output names
+  it. An acknowledgment that can't be compared with the log yet covers
   nothing. Other entries of an acknowledged signature
   over the same payload are notices. An `intoto` envelope over it is one only
   if what was acknowledged is a `dsse` or `intoto` entry itself.

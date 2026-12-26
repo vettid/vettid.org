@@ -61,7 +61,7 @@ type limits struct {
 	MaxItems int
 	// MaxKept is the largest answer (its body) kept whole, MaxKeptAll all of
 	// them together; MaxMessage the most bytes of one message, MaxOutbox of
-	// those that wait, beyond which reminders stop and what is new is joined.
+	// those that wait, beyond which what is new is joined.
 	MaxKept, MaxKeptAll, MaxMessage, MaxOutbox int
 }
 
