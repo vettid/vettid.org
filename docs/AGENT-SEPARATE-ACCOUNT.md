@@ -1780,7 +1780,8 @@ alone. The open
   parent, tag and placeholder state before and after as seen by an
   observer with placeholders exposed, N = 30 per variant as in #89, the
   hold taken by the installed launcher and service binaries (not by a
-  test's own process; 0.1.23: for (a) see "Still to show" below). Each operation against a held entry passes only
+  test's own process; 0.1.23: for (a) see "Still to show" below; the observer with placeholders
+  exposed is (b)'s only). Each operation against a held entry passes only
   when it is refused while held (the sharing violation or denial
   recorded) and succeeds in an unheld control run; each query passes
   only when it gives the stated result, recorded; a variant that does
@@ -1829,9 +1830,10 @@ alone. The open
   launcher has exited; both gave the same. The actors were the member, a
   runner (its plain logon token) and an elevated administrator, each
   given full control of the folder and the links, so that only the hold
-  could refuse; all three gave the same result in every row. The links were made
+  could refuse; all three gave the same result in every row of the
+  operations on the entry. The links were made
   by the administrator and again by the member's own account (not the
-  mount point, which only an administrator can make).
+  mount point: `SetVolumeMountPoint` refused the member).
   - **All four classes pass** (file and directory symbolic link,
     junction, mount point). Refused 30 of 30 while held, and done 30 of
     30 without a hold: delete, POSIX delete, a delete-on-close open,
@@ -1840,8 +1842,8 @@ alone. The open
     replace and POSIX semantics; for a file link also the rename and the
     hard link onto the name without POSIX semantics. Each refusal was a sharing
     violation, or for the last two access denied; none left a pending
-    delete. Afterwards the entry had the same reparse data, file id,
-    parent and name, and could be deleted.
+    delete. Afterwards the path still led to the entry with the same file id
+    and reparse data, and it could be deleted.
   - **#89's attack:** with the hold the folder was never emptied, so
     setting the junction failed as "the directory is not empty" (0 of 30
     succeeded for each class and actor, against 30 of 30 without a hold).
@@ -1885,24 +1887,35 @@ alone. The open
     second hard link works and leaves the held name as it was.
 
   **Still to show, in the PR of the code that holds links, before it
-  merges** (0.1.23). With the installed launcher and service, in a folder
-  under the member-folder grant, for each class, with the member, another runner and an
-  elevated administrator as actors, N = 30, each row with the exact refusal
-  asserted and a control without a hold that succeeds; "not supported" and
-  any unexpected error are told apart from a refusal:
+  merges** (0.1.23). With the installed launcher and service, for each
+  class, N = 30. The run's own runner has the member-folder grant only.
+  The actors that try to change the entry are the member, another runner
+  and an elevated administrator, each given the rights for the operation
+  (for the other runner, a grant with write and delete just for the test),
+  so that only the hold can refuse. Each such row asserts the exact
+  refusal and has a control without a hold that succeeds; "not supported"
+  and any unexpected error are told apart from a refusal:
   - an unchanged link passes check (1): the service reads its file id,
-    parent, name and class itself and reports kind `link`; and each kind
-    change at check (1) above has its stated outcome;
-  - #89's attack end to end, delete, rename and a POSIX rename onto the
-    name, after the launcher has exited and while the program runs;
-  - the reparse point removed after check (1), then the delete and the
-    junction;
+    parent, name and class itself, the report's kind is `link`, and the
+    exact string that `GetFinalPathNameByHandleW` returns is recorded; and
+    each kind change at check (1) above has its stated outcome;
+  - #89's attack end to end, delete, rename, and an ordinary file renamed
+    onto the name with POSIX semantics, after the launcher has exited and
+    while the program runs;
+  - the reparse point removed after check (1): that this succeeds and the
+    entry is then an ordinary one with the same file id is asserted
+    first; then the delete and the junction are refused;
   - the program's copy has `FILE_READ_ATTRIBUTES|SYNCHRONIZE` only, and
     opens relative to it, with the program's restricted token, reach
     nothing that the same token doesn't reach by path;
   - AGENT-PLAN A3.10c's tests for the link-holding code (a class not
-    measured, another file system, the order and the 4,096, "only reparse
-    points" refused).
+    measured, another file system, the order and the 4,096, and the
+    launcher's report "only reparse points", sent when none of the links can be
+    held, which the service refuses).
+
+  The rule about a refusal and its control is for the rows that try to
+  change the entry; the other rows assert their own stated result. The
+  state as seen by an observer with placeholders exposed belongs to (b).
 
   A class that fails one of these is not held.
   A failure to list a folder `AccessCheck` reports
