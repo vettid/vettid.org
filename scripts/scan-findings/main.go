@@ -509,7 +509,7 @@ func run(gh runner, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(&out, "NEW", f.Text)
 	}
 	for _, f := range cleared {
-		fmt.Fprintln(&out, "CLEARED", clearedText(f.Text))
+		fmt.Fprintln(&out, "CLEARED", clearedText(f))
 	}
 	for _, f := range unchecked {
 		fmt.Fprintln(&out, "UNCHECKED", f.Text, "(no longer checked)")
@@ -534,7 +534,12 @@ func main() {
 
 // clearedText is a cleared finding's text in the past: an issue's text,
 // recorded when it was open, reads "was open" (the first " is open, "
-// only; a title that holds it is left as it is).
-func clearedText(text string) string {
-	return strings.Replace(text, " is open, ", " was open, ", 1)
+// only, which follows the issue's number; a title that holds it is left
+// as it is). Other findings' texts are left as they are: a workflow's
+// name may hold the words too.
+func clearedText(f finding) string {
+	if !strings.HasPrefix(f.Key, "issue ") {
+		return f.Text
+	}
+	return strings.Replace(f.Text, " is open, ", " was open, ", 1)
 }
