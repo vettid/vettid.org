@@ -466,7 +466,14 @@ changelog:
     serial at once and which are looked into first; the chosen values: a
     new timestamp within 5 minutes of the machine's clock, 60 seconds
     between the entry's and the timestamp's times, every root accepts the
-    timestamp, the `submitted` marker.
+    timestamp, a timestamp of at most 4,096 bytes, the `submitted` marker.
+    After the reviews: the marker goes only on Rekor's own refusal; our entry
+    is looked up by the envelope itself, and our key's others by payload hash
+    and key together; an upload that never got an answer can be given up
+    after 24 hours (`abandon --submitted`: the row gains `submitted`,
+    `sig_sha256` and `dsse_sig`); a root that refuses the timestamp of a
+    logged entry spends the serial; the medium holds the completed row
+    before `sig` is destroyed, and the mark of an abandoned serial.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -1556,7 +1563,12 @@ channel's pinned root:
 a, GC #8560). `vault:manifest sign` (§6.1, §7 "As built") works in this
 order. Each step's output is written under `local/vault/<channel>/`
 before the next step starts, so a retry resumes and never repeats an
-earlier step:
+earlier step. (0.1.45) That holds for what was **saved**. A signer that is
+killed before its file is whole, or a timestamp whose answer is lost, is
+asked a second time. That is harmless: the first result was never used,
+never submitted and not kept, a signature stays on the machine, and a
+timestamp says only that a hash existed. An envelope is submitted only
+once it is saved, so the log never gets two signatures:
 
 1. **Render** the manifest from the release list on `master` with the
    changes the publication will make (§10.1 step 10) applied (its
@@ -1627,7 +1639,11 @@ earlier step:
    confirm it holds the row with `state` `pending`, this `serial`, this
    `key_id` and this `manifest_sha256`. If it doesn't, stop. This check
    runs again immediately before each signing operation (the served
-   `sig` and the envelope), including when a retry resumes at step 4.
+   `sig` and the envelope), including when a retry resumes at step 4, and
+   (0.1.45) immediately before the submit. `origin` must be this
+   repository on GitHub as git itself resolves it (the URL is printed), and
+   the files that check and sign must be, byte for byte, those of that
+   `master`, with no further file beside them.
 4. **Sign** with the manifest key: the served `sig`, as today, and the
    envelope, both normalized to low s. Write the unlogged served
    document (`sig`, `key_id`, no `tlog`) and the envelope.
@@ -1635,7 +1651,8 @@ earlier step:
    timestamp authority, and write it. A retry reuses it and never asks
    again. (0.1.45, chosen) It is written only if **every** root file of the
    channel accepts it over the envelope's signature, and if its time is
-   within **5 minutes** of the signing machine's clock. If not, nothing
+   within **5 minutes** of the signing machine's clock, and if it is at
+   most **4,096 bytes**, so that the `tlog` stays within its limit. If not, nothing
    has been uploaded: the root files are put right by PR, or the row is
    abandoned. A timestamp that is reused is checked against the roots
    again, but no longer against the clock: a retry may come days later.
@@ -1643,7 +1660,16 @@ earlier step:
    its verifier). Rekor answers `409` when the same entry already exists
    (a retry after a lost answer); the existing entry is fetched. If no
    answer arrived at all, the entry is looked up before any second
-   submit, by the payload's hash in Rekor's index.
+   submit. (0.1.45) It is looked up **by the entry itself**: the log
+   computes the entry's hash from the envelope and the key, and searches
+   all its shards, so neither a lagging index nor entries of others hide it.
+   *Ours* is only an entry of exactly this envelope file (its
+   `envelopeHash`) under the plain key, not under a certificate for it.
+   Rekor's index is asked as well, for the payload's hash **and** our key
+   together, which others can't flood: another signature of our key there
+   stops everything; a copy of ours is shown and passed over. Before the
+   first submit the index has to answer. If the envelope is in more than one
+   shard, all are shown, and ours is the one in the shard of our submit.
 
    **What must be safe first** (0.1.45): the row needs `sig_sha256`, and
    the log's entry does not hold `sig`, so a `sig` lost after the submit
@@ -1658,9 +1684,15 @@ earlier step:
 
    **The `submitted` marker** (0.1.45, chosen) is a file written on the
    machine and on the medium right before the first submit. From then on
-   the row can't be abandoned. It is removed only if the log clearly
-   answers that it did not take that first submit; after a submit without
-   an answer it stays, whatever a later one is answered.
+   the row can't simply be abandoned. It holds the times of the first and
+   the last submit and the log's shard at the first. It is removed only if
+   the log clearly refuses that first submit: a 4xx answer with Rekor's own
+   error body, other than 408, 409, 429 and 499. After anything else it
+   stays, whatever a later submit is answered. While it stays, the envelope
+   is not submitted again if the log has changed its shard since (each
+   shard would take it as a new entry), or if a root no longer accepts the
+   timestamp; it is only looked up. The way out is `abandon --submitted`
+   (**Abandoning a row**, below).
 7. **Check the bundle offline**, as an app does, against **each**
    trusted root that a supported app build in that channel pins
    (`vault/release-log/<channel>/`, below), and check its timestamp. The
@@ -1672,8 +1704,10 @@ earlier step:
    check. What the refusal means for the serial (0.1.45):
    - **It is spent at once** if every reason is one that asking the log
      again can't change: a root does not accept the log, or its key at the
-     entry's time, or can't be used; or the `tlog` or the served document
-     is over its size limit.
+     entry's time, or the timestamp's authority, or can't be used; or the
+     `tlog` or the served document is over its size limit. If no root knows
+     the entry's log key, the log is asked for the entry once more first,
+     because one bad answer looks the same.
    - **The entry is fetched again** if any reason is in the evidence the
      log returned: the inclusion proof, the checkpoint, the signed time
      (SET), or the entry's time before the timestamp's. One bad answer can
@@ -1699,7 +1733,8 @@ earlier step:
    signing machine's disk (an encrypted medium the owner keeps, never a
    public place; the RUNBOOK names it). (0.1.45) The entry is copied
    there first, so the same document can be made again from the medium
-   alone; it then passes step 7 again. The medium holds `sig` from just
+   alone; it then passes step 7 again. The completed row is copied too,
+   synced and read back, before anything is destroyed. The medium holds `sig` from just
    before step 6 on, under the same rule as the machine: it stays with
    the owner, and is destroyed when the row is marked `unserved` or
    `abandoned` (below). If both are lost, the serial is
@@ -1717,19 +1752,36 @@ A serial that is never published (a failed canary, an `unserved` row)
 never has its `sig` on `master`. (0.1.45) The unlogged and the served
 document of an `unserved` row are destroyed on the signing machine and on
 the backup medium. If the medium is not at hand, the sign step says so and
-names the files the owner has to delete there.
+names the files the owner has to delete there. **Open:** a canary's
+document also stays in the vault data bucket, which is versioned and from
+which no role may delete it; `unserve` names the object. What may delete it
+is decided before the first real use.
 
 **Abandoning a row.** A row may be marked `abandoned` only before step
-6, and the serial is then spent: the next attempt signs the next serial
+6 (one exception, below), and the serial is then spent: the next attempt signs the next serial
 after a new intent PR, leaving a gap in `signed`, as for any serial
 never published (§7). **Abandoned means not approved**: the unlogged
 served document and the envelope written in step 4 are destroyed, on the
 signing machine and on the backup medium (as for an `unserved` row,
-above; 0.1.45), and
+above; 0.1.45). `abandon` always needs the medium: only it knows of a
+submit made on another machine, and it keeps the mark that this serial is
+never signed again, anywhere. And
 any entry that later matches an `abandoned` row's hash is the `unknown
 manifest` alarm. After a submit, the step retries or looks the entry up
 until the row is `logged`. An entry, once made, is never left
 unrecorded.
+
+**A submit that never got an answer** (0.1.45, chosen). If the log then
+refuses the envelope, changes its shard or no longer has a timestamp
+that every root accepts, no entry may ever appear, and the row would stay
+`pending` for good. The owner may then give the serial up
+(`abandon --submitted`), at the earliest **24 hours after the last
+submit**, and only if the log, asked then, has no entry of the envelope.
+The signatures are destroyed as above. The `abandoned` row says that an
+entry may exist, and which: it carries `submitted` (the last submit's
+time), `sig_sha256` and `dsse_sig`, whose signature `check:manifest`
+verifies. An entry that appears later with this `dsse_sig` is therefore
+known, and could never be served: `sig` is gone.
 
 **Low s, and who signs.** `vaultctl manifest sign` (vettid-vault)
 produces both signatures, the served `sig` and the envelope, in low s,
@@ -1828,7 +1880,10 @@ never has both.)
   `pending` and moves to `logged` or to `abandoned`, once; **`logged`
   and `abandoned` are final**, and a `logged` row never becomes
   `abandoned`. A `pending` row has `serial`, `key_id`,
-  `manifest_sha256`, `issued_at` and `release_patch` only.
+  `manifest_sha256`, `issued_at` and `release_patch` only, and so does an
+  `abandoned` one, unless a submit got no answer: then it also has
+  `submitted`, `sig_sha256` and `dsse_sig`, all three (0.1.45; **Abandoning a
+  row**, above). They are added in the commit that abandons it, or never.
 - A `logged` row adds `sig_sha256`, `dsse_sig` and the entry.
   `log_index` is the entry's global index in the v1 log.
   Later, once, a `logged` row adds either `sig`, in its publication PR
@@ -2127,7 +2182,9 @@ What changes is which **manifests** an app accepts:
    publication. App builds without the check ignore the new member, so
    nothing breaks. (0.1.45) **When a channel starts:** production always
    goes through the log. Staging starts with its first intent row: until
-   that row is on `master`, it is signed as before W12, without the log;
+   that row is on `master`, it is signed as before W12, without the log, and
+   only when that is asked for (`--unlogged`): any other command goes
+   through the log or stops before a key is used;
    from then on the sign step signs nothing for it past the log, and there
    is no way back.
 2. **Production: `C` = 1.** Production has signed nothing (its
@@ -2174,7 +2231,9 @@ run.
 *Alarms* go to the owner at once:
 - **`unknown manifest`:** a verified `dsse` entry under a manifest key
   whose payload hash is no approved row's `manifest_sha256` on
-  `master`; or that matches an `abandoned` row. The key signed a manifest the owner
+  `master`; or that matches an `abandoned` row, unless that row has
+  `submitted` and the entry's signature is its `dsse_sig`, in either form
+  (0.1.45: a late entry of that submit, a notice that names the row). The key signed a manifest the owner
   didn't approve. There is no grace (GC #8560): every honest signing has
   its row on `master` before it is logged. *Verified* here means what
   Rekor checked at admission: a v1 `dsse` body holds no payload and no

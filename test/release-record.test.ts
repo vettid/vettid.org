@@ -203,6 +203,9 @@ const edited = (l: any, f: (x: any) => void) => {
   return c;
 };
 
+/** L1's row abandoned after an upload without an answer. */
+const maybeLogged = () => edited(L1, (f) => Object.assign(lastRow(f), { state: 'abandoned', submitted: '2027-03-01T11:00:00Z', sig_sha256: lastRow(L2).sig_sha256, dsse_sig: lastRow(L2).dsse_sig }));
+
 describe('the form of the record (VAULT-RELEASES §7.1)', () => {
   const valid = (f: any) => validateReleaseFile(clone(f), 'staging', ACCOUNT, NOW);
 
@@ -211,6 +214,7 @@ describe('the form of the record (VAULT-RELEASES §7.1)', () => {
     expect(() => valid({ ...base(), signed: [], failed_releases: [] })).not.toThrow();
     const abandoned = edited(L1, (f) => (lastRow(f).state = 'abandoned'));
     expect(() => valid(abandoned)).not.toThrow();
+    expect(() => valid(maybeLogged())).not.toThrow();
     expect(() => valid(edited(L2, (f) => (lastRow(f).unserved = true)))).not.toThrow();
   });
 
@@ -229,7 +233,15 @@ describe('the form of the record (VAULT-RELEASES §7.1)', () => {
     ['a pending row without its patch', L1, (r) => delete r.release_patch, /needs release_patch/],
     ['a pending row with sig_sha256', L1, (r) => (r.sig_sha256 = '0'.repeat(64)), /a pending row has no member "sig_sha256"/],
     ['an unserved pending row', L1, (r) => (r.unserved = true), /a pending row has no member "unserved"/],
-    ['an abandoned row with an entry', L2, (r) => (r.state = 'abandoned'), /an? abandoned row has no member/],
+    ['an abandoned row with an entry', L2, (r) => (r.state = 'abandoned'), /an? abandoned row (has no member|needs submitted)/],
+    ['an abandoned row that may be logged, with an entry', maybeLogged(), (r) => (r.entry_id = lastRow(L2).entry_id), /an? abandoned row has no member "entry_id"/],
+    ['the same without its hash of sig', maybeLogged(), (r) => delete r.sig_sha256, /needs sig_sha256/],
+    ['the same without its signature', maybeLogged(), (r) => delete r.dsse_sig, /needs dsse_sig/],
+    ['the same without a time', maybeLogged(), (r) => delete r.submitted, /needs submitted/],
+    ['its time with milliseconds', maybeLogged(), (r) => (r.submitted = '2027-03-01T11:00:00.000Z'), /submitted must be RFC 3339/],
+    ['its sig_sha256', maybeLogged(), (r) => (r.sig_sha256 = 'ab'), /sig_sha256 must be 64/],
+    ['its dsse_sig', maybeLogged(), (r) => (r.dsse_sig = b64('x')), /dsse_sig must be/],
+    ['a logged row with a submitted time', L2, (r) => (r.submitted = '2027-03-01T11:00:00Z'), /a logged row has no member "submitted"/],
     ['a logged row without entry_id', L2, (r) => delete r.entry_id, /needs entry_id/],
     ['a logged row without sig_sha256', L2, (r) => delete r.sig_sha256, /needs sig_sha256/],
     ['key_id', L1, (r) => (r.key_id = r.key_id.toUpperCase() + 'A'), /key_id must be 16/],
@@ -465,6 +477,12 @@ describe('the record over the list\'s history', () => {
     const p = lastRow(L1);
     expect(rowMoveProblem(p, { ...p, state: 'abandoned' })).toBeNull();
     expect(rowMoveProblem({ ...p, state: 'abandoned' }, p)).toMatch(/abandoned is final/);
+    // What may be in the log is said when it is abandoned, or never.
+    expect(rowMoveProblem(p, lastRow(maybeLogged()))).toBeNull();
+    expect(rowMoveProblem({ ...p, state: 'abandoned' }, lastRow(maybeLogged()))).toMatch(/an abandoned row is final: it gains no member/);
+    expect(rowMoveProblem(lastRow(maybeLogged()), { ...p, state: 'abandoned' })).toMatch(/its \w+ changed/);
+    expect(problems(after(2, maybeLogged()))).toEqual([]);
+    expectOnly(problems(after(2, edited(maybeLogged(), (f) => (lastRow(f).dsse_sig = b64(der(rs(manifestKey, Buffer.from('x')))))))), /its dsse_sig is not its key's signature/);
     expect(rowMoveProblem(lastRow(L2), { ...lastRow(L2), state: 'abandoned' })).toMatch(/logged is final/);
   });
 });

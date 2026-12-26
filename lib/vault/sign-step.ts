@@ -50,10 +50,19 @@ export interface RekorEntry {
   readonly body: string;
   readonly integratedTime: number;
   readonly logID: string;
-  /** The global index. */
+  /** The index in the whole log, all shards counted; the proof's is the shard's own. */
   readonly logIndex: number;
   readonly set: string;
   readonly proof: { readonly logIndex: number; readonly treeSize: number; readonly rootHash: string; readonly hashes: readonly string[]; readonly checkpoint: string };
+}
+
+/** 9999-12-31T23:59:59Z: the last time RFC 3339 can say. */
+const MAX_TIME = 253_402_300_799;
+
+/** The tree ID (16 hex) that a checkpoint's origin line names (`<host> - <tree ID>`), or null. */
+export function checkpointTree(checkpoint: string): string | null {
+  const n = / - ([0-9]{1,19})$/.exec(checkpoint.split('\n', 1)[0])?.[1];
+  return n === undefined ? null : BigInt(n).toString(16).padStart(16, '0');
 }
 
 /** Reads an entry from the API's answer `{"<entry ID>": {...}}`; throws if a member is missing or has another form. */
@@ -63,17 +72,21 @@ export function rekorEntry(id: string, raw: unknown): RekorEntry {
   };
   const hex = (v: unknown, what: string) => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : bad(`${what} is not 64 lowercase hex`));
   const int = (v: unknown, what: string) => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : bad(`${what} is not a non-negative integer`));
+  const time = (v: unknown) => (int(v, 'integratedTime') <= MAX_TIME ? (v as number) : bad('integratedTime is after the year 9999'));
   const b64 = (v: unknown, what: string) => (strictBase64(v) ? (v as string) : bad(`${what} is not strict base64`));
-  if (!/^[0-9a-f]{80}$/.test(id)) bad('its ID is not a tree ID and a leaf hash (80 lowercase hex)');
+  if (!/^([0-9a-f]{16})?[0-9a-f]{64}$/i.test(id)) bad('its ID is not a leaf hash, with or without a tree ID (64 or 80 hex)');
   const proof = at(raw, 'verification', 'inclusionProof');
   const hashes = at(proof, 'hashes') ?? [];
   if (!Array.isArray(hashes)) return bad('its proof has no hashes');
   const checkpoint = at(proof, 'checkpoint');
   if (typeof checkpoint !== 'string') return bad('it has no checkpoint');
+  // The row needs the shard: an ID without one takes the tree ID of its checkpoint.
+  const tree = checkpointTree(checkpoint);
+  if (id.length === 64 && tree === null) bad('neither its ID nor its checkpoint names the shard');
   const e: RekorEntry = {
-    id,
+    id: (id.length === 64 ? tree! + id : id).toLowerCase(),
     body: b64(at(raw, 'body'), 'body'),
-    integratedTime: int(at(raw, 'integratedTime'), 'integratedTime'),
+    integratedTime: time(at(raw, 'integratedTime')),
     logID: hex(at(raw, 'logID'), 'logID'),
     logIndex: int(at(raw, 'logIndex'), 'logIndex'),
     set: b64(at(raw, 'verification', 'signedEntryTimestamp'), 'signedEntryTimestamp'),
@@ -85,7 +98,7 @@ export function rekorEntry(id: string, raw: unknown): RekorEntry {
       checkpoint,
     },
   };
-  if (sha256Hex(Buffer.concat([Buffer.from([0]), Buffer.from(e.body, 'base64')])) !== id.slice(16)) bad('its body is not the one its ID names');
+  if (sha256Hex(Buffer.concat([Buffer.from([0]), Buffer.from(e.body, 'base64')])) !== e.id.slice(16)) bad('its body is not the one its ID names');
   return e;
 }
 
@@ -109,13 +122,23 @@ const rOf = (sig: string) => {
   return b.subarray(4, 4 + b[3]).toString('hex');
 };
 
+/** Our envelope: its signature, and the SHA-256 (hex) of its file, which the log keeps. */
+export interface Ours {
+  readonly sig: string;
+  readonly sha256: string;
+}
+export const oursOf = (envelope: Buffer, sig: string): Ours => ({ sig, sha256: sha256Hex(envelope) });
+
 /**
  * Whose entry this is, for a manifest hash:
- *  - `ours`: a `dsse` 0.0.1 entry over it whose one verifier is the key and whose one signature is `sig`;
+ *  - `ours`: a `dsse` 0.0.1 entry of exactly this envelope file, whose one
+ *    verifier is the plain key and whose one signature is ours;
  *  - `second`: the key's, with another signature: only the key can make one;
- *  - `other`: anything else. Anyone may log the same manifest under a key of theirs, or repeat a signature as (r, n − s).
+ *  - `copy`: our signature again, in another envelope file, as (r, n − s),
+ *    or under a certificate for the key: anyone can log that once ours is public;
+ *  - `other`: anything else. Anyone may log the same manifest under a key of theirs.
  */
-export function whoseEntry(e: Pick<RekorEntry, 'body'>, manifestSha256: string, spki: string, sig: string | null): 'ours' | 'second' | 'other' {
+export function whoseEntry(e: Pick<RekorEntry, 'body'>, manifestSha256: string, spki: string, ours: Ours | null): 'ours' | 'second' | 'copy' | 'other' {
   let body: unknown;
   try {
     body = parseStrict(Buffer.from(e.body, 'base64').toString('utf8'), "the entry's body");
@@ -124,19 +147,22 @@ export function whoseEntry(e: Pick<RekorEntry, 'body'>, manifestSha256: string, 
   }
   const sigs = at(body, 'spec', 'signatures');
   if (at(body, 'kind') !== 'dsse' || at(body, 'spec', 'payloadHash', 'value') !== manifestSha256 || !Array.isArray(sigs)) return 'other';
+  const verifier = (s: unknown) => Buffer.from(String(at(s, 'verifier')), 'base64').toString('utf8');
+  // A certificate for the key counts as the key here, and is never ours.
   const keyOf = (s: unknown): string | null => {
     try {
-      return createPublicKey(Buffer.from(String(at(s, 'verifier')), 'base64')).export({ format: 'der', type: 'spki' }).toString('base64');
+      return createPublicKey(verifier(s)).export({ format: 'der', type: 'spki' }).toString('base64');
     } catch {
       return null;
     }
   };
   const mine = sigs.filter((s) => keyOf(s) === spki);
   if (!mine.length) return 'other';
-  if (sig === null) return 'second';
-  if (mine.some((s) => typeof at(s, 'signature') !== 'string' || rOf(at(s, 'signature') as string) !== rOf(sig))) return 'second';
-  const exact = sigs.length === 1 && at(sigs, 0, 'signature') === sig && at(body, 'apiVersion') === '0.0.1' && at(body, 'spec', 'payloadHash', 'algorithm') === 'sha256';
-  return exact ? 'ours' : 'other';
+  if (ours === null) return 'second';
+  if (mine.some((s) => typeof at(s, 'signature') !== 'string' || rOf(at(s, 'signature') as string) !== rOf(ours.sig))) return 'second';
+  const exact = sigs.length === 1 && at(sigs, 0, 'signature') === ours.sig && verifier(sigs[0]).startsWith('-----BEGIN PUBLIC KEY-----\n') && at(body, 'apiVersion') === '0.0.1'
+    && at(body, 'spec', 'payloadHash', 'algorithm') === 'sha256' && at(body, 'spec', 'envelopeHash', 'algorithm') === 'sha256' && at(body, 'spec', 'envelopeHash', 'value') === ours.sha256;
+  return exact ? 'ours' : 'copy';
 }
 
 /** The Sigstore bundle (v0.3) of the entry: the envelope with its payload left empty, the one entry, the one timestamp, no certificate (§7.1 "Profile and instances", "`tlog` and size"). */
@@ -193,13 +219,18 @@ export function listWithRow(file: ReleaseFile, serial: number, change: Partial<S
 export const listText = (file: unknown) => `${JSON.stringify(file, null, 2)}\n`;
 
 /**
- * The offline check's reasons that are about a root or the size, and not
- * about the entry's own evidence: the entry is in the log, but an app would
- * refuse the document, so the serial is spent (§7.1 "Signing", step 7).
- * With any other reason the log's answer itself is bad, and is not recorded.
+ * The offline check's reasons that are about a root or a size, and not about
+ * the entry's own evidence: the entry is in the log, but an app would refuse
+ * the document, so the serial is spent (§7.1 "Signing", step 7). With any
+ * other reason the log's answer itself is bad, and is not recorded.
  */
-const SPENT = /^(log_unknown|log_not_accepted|log_key_not_valid|tlog_too_large|document_too_large|root_unusable: .*)$/s;
+const SPENT = /^(log_unknown|log_not_accepted|log_key_not_valid|tlog_too_large|document_too_large|root_unusable: .*|timestamp_invalid: .*)$/s;
 export const spends = (reasons: readonly string[]) => reasons.length > 0 && reasons.every((r) => SPENT.test(r));
+/** True if a root that knows the log's key found the entry's evidence good: proof, checkpoint and signed time were all checked, whatever else it refuses. */
+export const evidenceGood = (reasons: readonly string[]) => reasons.every((r) => /^(log_not_accepted|log_key_not_valid|tlog_too_large)$/.test(r));
+
+/** A timestamp larger than this is not used: with it, a proof and checkpoint of the largest log would no longer be sure to fit a `tlog` (chosen; real ones are under 2 KiB). */
+export const MAX_TIMESTAMP = 4_096;
 
 export const documentTooLarge = (served: Buffer) => served.length > MAX_SERVED;
 

@@ -59,7 +59,7 @@ function run(args, env) {
     case 'digest': {
       const m = fs.readFileSync(flags.in);
       if (flags.envelope && m.length > 49152) fail('too large to be logged');
-      out = (JSON.stringify({ digest_sha256: sha(messages[flags.envelope ? 'envelope' : 'served'](m)), manifest_sha256: is('other') ? '0'.repeat(64) : sha(m), serial: JSON.parse(m).serial }));
+      out = (JSON.stringify({ digest_sha256: is('wrong') ? '0'.repeat(64) : sha(messages[flags.envelope ? 'envelope' : 'served'](m)), manifest_sha256: is('other') ? '0'.repeat(64) : sha(m), serial: JSON.parse(m).serial }));
       break;
     }
     case 'sign':

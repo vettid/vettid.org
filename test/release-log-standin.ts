@@ -20,6 +20,7 @@ export const spkiOf = (k: KeyObject) => createPublicKey(k).export({ format: 'der
 const sha = (...b: Buffer[]) => createHash('sha256').update(Buffer.concat(b)).digest();
 const b64 = (b: Buffer | string) => Buffer.from(b).toString('base64');
 const TREE = 1234567890123456789n;
+const treeHex = (t: bigint) => t.toString(16).padStart(16, '0');
 
 export const pae = (payload: Buffer, type = DSSE_TYPE) => Buffer.concat([Buffer.from(`DSSEv1 ${type.length} ${type} ${payload.length} `), payload]);
 
@@ -31,12 +32,20 @@ export class StandIn {
   timestamps = 0;
   searches = 0;
   readonly entries = new Map<string, any>();
+  /** The shard that takes uploads; entries of earlier ones stay. */
+  tree = TREE;
   /** What goes wrong: each is given the request's outcome and changes it. */
   faults: {
-    /** `lost`: logged, but the answer never comes. `refuse`: HTTP 400. `down`: HTTP 503, not logged. `unclear`: logged, and the answer is no entry. */
-    submit?: 'lost' | 'refuse' | 'down' | 'unclear';
+    /** `lost`: logged, but the answer never comes. `refuse`: HTTP 400 with Rekor's own error. `down`: HTTP 503, not logged. `unclear`: logged, and the answer is no entry. Or an answer of one's own, to an upload that was not logged. */
+    submit?: 'lost' | 'refuse' | 'down' | 'unclear' | { status: number; body: string; headers?: Record<string, string> };
     /** The search finds nothing (the index lags). */
     blind?: boolean;
+    /** The index answers so. */
+    index?: { status: number; body: unknown };
+    /** The log finds no entry of an envelope (it was taken, and is not there yet). */
+    hidden?: boolean;
+    /** The IDs in the answers: changed. */
+    id?: (id: string) => string;
     entry?: (e: any) => void;
     /** The answer to an upload is this entry instead. */
     answer?: () => Record<string, any>;
@@ -86,7 +95,7 @@ export class StandIn {
   /** Logs a body as leaf 1 of a tree of two, as Rekor's API returns it. */
   log(body: Buffer): [string, any] {
     const leaf = sha(Buffer.from([0]), body);
-    const id = TREE.toString(16).padStart(16, '0') + leaf.toString('hex');
+    const id = treeHex(this.tree) + leaf.toString('hex');
     if (!this.entries.has(id)) {
       const other = sha(Buffer.from([0]), Buffer.from('a filler leaf'));
       const root = sha(Buffer.from([1]), other, leaf);
@@ -94,7 +103,7 @@ export class StandIn {
       const logID = sha(spkiOf(this.logKey));
       const e = { body: b64(body), integratedTime: Math.floor(this.now.getTime() / 1000), logID: logID.toString('hex'), logIndex: 1000 + this.entries.size };
       const set = sign('sha256', Buffer.from(JSON.stringify(e)), this.logKey);
-      const note = `${host} - ${TREE}\n2\n${b64(root)}\n`;
+      const note = `${host} - ${this.tree}\n2\n${b64(root)}\n`;
       const checkpoint = `${note}\n\u2014 ${host} ${b64(Buffer.concat([logID.subarray(0, 4), sign('sha256', Buffer.from(note), this.logKey)]))}\n`;
       this.entries.set(id, { ...e, verification: {
         inclusionProof: { checkpoint, hashes: [other.toString('hex')], logIndex: 1, rootHash: root.toString('hex'), treeSize: 2 }, signedEntryTimestamp: b64(set) } });
@@ -117,10 +126,13 @@ export class StandIn {
     return this.log(StandIn.body(envelope, b64(createPublicKey(key).export({ format: 'pem', type: 'spki' }) as string)));
   }
 
+  /** The IDs, in any shard, of an entry's leaf. */
+  private leaves = (leaf: string) => [...this.entries.keys()].filter((k) => k.slice(16) === leaf);
+
   private out(id: string): Record<string, any> {
     const e = JSON.parse(JSON.stringify(this.entries.get(id)));
     this.faults.entry?.(e);
-    return { [id]: e };
+    return { [this.faults.id?.(id) ?? id]: e };
   }
 
   private async answer(req: IncomingMessage): Promise<{ status: number; body?: string | Buffer; headers?: Record<string, string> }> {
@@ -128,6 +140,12 @@ export class StandIn {
     for await (const c of req) chunks.push(c as Buffer);
     const raw = Buffer.concat(chunks);
     const json = (status: number, v: unknown, headers = {}) => ({ status, body: JSON.stringify(v), headers: { 'content-type': 'application/json', ...headers } });
+    if (req.method === 'GET') {
+      if (req.url === '/api/v1/log') return json(200, { treeID: String(this.tree) });
+      const id = /^\/api\/v1\/log\/entries\/([0-9a-f]{64}|[0-9a-f]{80})$/.exec(req.url!)?.[1];
+      const [at] = id ? (id.length === 80 ? [id] : this.leaves(id)) : [];
+      return at && this.entries.has(at) ? json(200, this.out(at)) : { status: 404 };
+    }
     if (req.method !== 'POST') return json(405, {});
     switch (req.url) {
       case '/api/v1/timestamp': {
@@ -140,24 +158,35 @@ export class StandIn {
       }
       case '/api/v1/index/retrieve': {
         this.searches++;
-        const hash = JSON.parse(raw.toString()).hash.slice('sha256:'.length);
-        return json(200, this.faults.blind ? [] : [...this.entries].filter(([, e]) => Buffer.from(e.body, 'base64').includes(`"payloadHash":{"algorithm":"sha256","value":"${hash}"}`)).map(([id]) => id));
+        if (this.faults.index) return json(this.faults.index.status, this.faults.index.body);
+        // As Rekor: the entries that both name with `and`; else those that either names.
+        const q = JSON.parse(raw.toString());
+        const spkiIn = (pem: string) => createPublicKey(Buffer.from(pem, 'base64')).export({ format: 'der', type: 'spki' }).toString('base64');
+        return json(200, this.faults.blind ? [] : [...this.entries].filter(([, e]) => {
+          const { spec } = JSON.parse(Buffer.from(e.body, 'base64').toString());
+          const of = [`sha256:${spec.payloadHash.value}` === q.hash, ...(q.publicKey ? [spec.signatures.some((s: any) => spkiIn(s.verifier) === spkiIn(q.publicKey.content))] : [])];
+          return q.operator === 'and' ? of.every(Boolean) : of.some(Boolean);
+        }).map(([id]) => this.faults.id?.(id) ?? id));
       }
       case '/api/v1/log/entries/retrieve':
-        return json(200, (JSON.parse(raw.toString()).entryUUIDs as string[]).filter((id) => this.entries.has(id)).map((id) => this.out(id)));
+        return json(200, this.faults.hidden ? [] : (JSON.parse(raw.toString()).entries as any[]).flatMap((e) => {
+          const { envelope, verifiers } = e.spec.proposedContent;
+          return this.leaves(sha(Buffer.from([0]), StandIn.body(envelope, verifiers[0])).toString('hex')).map((id) => this.out(id));
+        }));
       case '/api/v1/log/entries': {
         const { envelope, verifiers } = JSON.parse(raw.toString()).spec.proposedContent;
         const env = JSON.parse(envelope);
-        if (this.faults.submit === 'refuse') return json(400, { message: 'told to refuse' });
+        if (this.faults.submit === 'refuse') return json(400, { code: 400, message: 'told to refuse' });
         if (this.faults.submit === 'down') return json(503, {});
+        if (typeof this.faults.submit === 'object') return this.faults.submit;
         // As Rekor: the signature must verify over PAE of the payload it was given.
-        if (!verify('sha256', pae(Buffer.from(env.payload, 'base64'), env.payloadType), createPublicKey(Buffer.from(verifiers[0], 'base64')), Buffer.from(env.signatures[0].sig, 'base64'))) return json(400, { message: 'signature' });
+        if (!verify('sha256', pae(Buffer.from(env.payload, 'base64'), env.payloadType), createPublicKey(Buffer.from(verifiers[0], 'base64')), Buffer.from(env.signatures[0].sig, 'base64'))) return json(400, { code: 400, message: 'signature' });
         this.uploads++;
         const known = this.entries.size;
         const [id] = this.log(StandIn.body(envelope, verifiers[0]));
         if (this.faults.submit === 'lost') return { status: 0 };
         if (this.faults.submit === 'unclear') return json(201, { [id]: {} });
-        if (this.entries.size === known) return json(409, { code: 409 }, { location: `${this.faults.location ?? ''}/api/v1/log/entries/${id}` });
+        if (this.entries.size === known) return json(409, { code: 409, message: 'exists' }, { location: `${this.faults.location ?? ''}/api/v1/log/entries/${id}` });
         return json(201, this.faults.answer?.() ?? this.out(id));
       }
       default:

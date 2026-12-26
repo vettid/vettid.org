@@ -2540,7 +2540,15 @@ An upload to the public log is permanent. Nothing here reaches it without
 `--log-for-real`, and only while the channel has a pending row on
 `origin/master`. Needs Go (scripts/release-log), `vaultctl` with
 `sign-envelope`, and a backup folder on an encrypted medium that the owner
-keeps, not on this machine's disk (`--backup`, or `VAULT_MANIFEST_BACKUP`).
+keeps, not on this machine's disk or in its memory (`--backup`, or
+`VAULT_MANIFEST_BACKUP`). A second partition or btrfs subvolume of this
+machine's disk passes the check and is still wrong.
+
+Every command below fetches `master` first, so it needs the network, and
+`origin` must be this repository on GitHub (it prints the URL). Run only
+`npm run vault:manifest`, in a checkout of the current `master` in which
+`npm run build` never ran: it refuses if any file that checks or signs, or
+any file beside them, is not `master`'s.
 
 1. **Intent.** Write the publication's change as a `release_patch` file,
    for example `{"7": {"status": "active", "published_at":
@@ -2553,7 +2561,7 @@ keeps, not on this machine's disk (`--backup`, or `VAULT_MANIFEST_BACKUP`).
    approval of those bytes.
 2. **Sign.** On an up-to-date `master` checkout (a new branch for the row):
    `npm run vault:manifest -- sign --channel prod --backup /media/<medium>`
-   runs every check and signs nothing. Then the same with `--log-for-real`:
+   runs every check, signs nothing and ends with status 0. Then the same with `--log-for-real`:
    it signs, stamps, copies the signatures to the medium, logs, checks the
    bundle offline against every root in `vault/release-log/<channel>/`, and
    writes `local/vault/<channel>/served-<s>.json`, its backup and the
@@ -2574,79 +2582,116 @@ medium (`--backup`), checked. Never delete or copy those files by hand.
 
 | It says | Do |
 |---|---|
-| no answer from the log | run it again: the entry is looked up first |
+| `no answer`, or an HTTP status that `does not say that the entry was not logged` | run it again: the entry is looked up first |
+| `the log answered HTTP 4xx`, and nothing more | the log refused it and nothing was logged: read its reason; run again, or `abandon` |
+| the same, and `An earlier upload got no answer`; or `the log has changed its shard`; or `the timestamp is no longer accepted` | the entry may still appear: run it again over the next day. If it never does, the owner decides on `abandon --submitted` (below) |
 | `STOP: the log holds entry …` | another signature of our key exists: stop, tell the owner |
+| `the log already holds an entry of key …, but its envelope is not here` | it was signed elsewhere, or the files are lost: find that machine or the medium and run it there. Do not sign again; if neither exists, tell the owner |
+| `a copy of our signature` (it goes on) | nothing: someone logged ours again |
+| `which of the N entries is ours cannot be told` | tell the owner, with the IDs printed |
+| `the log's index holds N entries of our key` | more than 20 signatures of our key for one manifest: stop, tell the owner |
+| `this log does not offer it` (HTTP 501), `cannot be seen, so nothing is uploaded` | the log's index is off; nothing was uploaded: try later, look at Sigstore's status page |
 | the entry does not pass the offline check | run it again (the entry is fetched again); if it stays, the owner decides on `sign --spend` |
-| serial N is spent (a root would refuse it) | commit the row (`unserved`) in its own pull request; next `intent` |
-| the timestamp does not verify under a root | nothing was uploaded; that root lacks the authority: fix the roots by pull request, or `abandon` |
-| `the backup … is not …` | the machine and the medium hold different files: stop, find out which was used |
-| a file is missing, and its backup is not taken | the copy is damaged or another serial's: look for another copy; before the upload, `abandon` |
-| the served document is missing | run it again with the medium; `sig` lost there too: merge the row, then `unserve` |
+| serial N is spent (an app would refuse it) | commit the row (`unserved`) in its own pull request; next `intent` |
+| `the timestamp does not verify under …` | nothing was uploaded; that root lacks the authority: fix the roots by pull request, or `abandon` |
+| `the new timestamp says …, more than 5 minutes from this machine's clock` | nothing was uploaded: set the clock (`timedatectl`), run again |
+| `another run is at work` | wait for it. If there is none (a run was killed on another machine, or the medium was pulled), delete the lock file it names, and only that |
+| `origin is …` | the checkout's `origin`, or an `insteadOf` in git's configuration, is not this repository: use a fresh clone |
+| `not as on origin/master` | update the checkout, or use a fresh one without a build |
+| `the backup … is not …`, or `markers are of different uploads` | the machine and the medium hold different files: stop, find out which was used |
+| `X is missing, and its backup … is not taken` | the copy is damaged or another serial's: look for another copy; before the upload, `abandon` |
+| `X is missing, but Y exists` | give the medium (`--backup`). Not there either: before the upload `abandon`; after it, look for another copy and tell the owner |
+| `served-N.json is missing` | run it again with the medium; `sig` lost there too: merge the row, then `unserve` |
+| `the submitted marker cannot be read` | an upload may have been made: do not delete it, tell the owner |
+| `serial N was abandoned` | merge the pull request that marks its row, before anything else |
+| `vaultctl's digest … is not that of …`, `render different manifest bytes` | do not sign: stop, find out why |
+| `the row names key …, and KMS holds …` | the row is for key B: `--offline` (below) |
 
-**Giving a serial up**, each in a pull request of its own: before the upload,
-`abandon --channel <c> --serial <s>`; after it,
-`unserve --channel <c> --serial <s>`. When its candidate failed, add
-`--failed-release <N>` (deletes N's entry and records it in
-`failed_releases`; VAULT-RELEASES §10.1 "If the canary fails"). Give
-`--backup` here too: both destroy what holds `sig` on this machine and on the
-medium. Without the medium they print `THE OWNER HAS TO DO THIS` and the files
-to delete there; do it as soon as it is at hand. The canary phone's copy is
-removed by hand.
+**Giving a serial up**, each in a pull request of its own, merged before
+anything else is done:
 
-**Key B:** give its `key_id` to `intent --key-id`. `sign --offline
---log-for-real` prints the first digest; sign it on the offline machine, run
-again with `--served-sig a.sig`, which prints the envelope's digest; run again
-with `--envelope-sig b.sig`.
+- before the upload: `abandon --channel <c> --serial <s> --backup /media/<medium>`;
+- once it is logged: `unserve --channel <c> --serial <s> --backup /media/<medium>`;
+- after an upload that got no answer and left no entry, on the owner's word and
+  no sooner than 24 hours after the last upload: `abandon --channel <c>
+  --serial <s> --backup /media/<medium> --submitted --log-for-real` (it asks the
+  log once more and uploads nothing). The row then says that an entry may
+  exist, and which.
+
+When its candidate failed, add `--failed-release <N>` (deletes N's entry and
+records it in `failed_releases`; VAULT-RELEASES §10.1 "If the canary fails").
+Both destroy what holds `sig`, on this machine and on the medium. `abandon`
+does nothing without the medium. `unserve` without it prints `THE OWNER HAS TO
+DO THIS` and the files to delete there; do it as soon as it is at hand. The
+canary phone's copy is removed by hand. The canary's document in the vault
+data bucket, `manifests/<manifest_sha256>.json`, still holds `sig`: the bucket
+is versioned, and no role may delete it today. `unserve` names it; tell the
+owner (open question, before the first real use).
+
+**Key B:** give its `key_id` to `intent --key-id`; without `--offline` such a
+row is refused. All the runs have the same options, `--channel`, `--backup` and
+`--log-for-real` included:
+
+1. `sign … --offline` prints the served signature's digest (computed by
+   vaultctl and here, and compared). Sign it on the offline machine
+   (vettid-vault docs/RELEASING.md "Key B") and bring back `a.sig`.
+2. `sign … --served-sig a.sig` imports it and prints the envelope's digest.
+   Sign that one, and bring back `b.sig`.
+3. `sign … --envelope-sig b.sig` imports it, stamps, logs and completes.
+
+`a.sig` is `sig` itself: carry it on the encrypted medium only, and delete it
+everywhere once step 3 has passed.
 
 #### Staging before its cutover
 
-The script `scripts/vault/manifest.ts` (`npm run vault:manifest -- <cmd> --channel prod`)
-renders with `vaultctl manifest render`, checks with `vaultctl manifest check`,
+Only while `vault/releases/staging.json` has no `signed` row, here and on
+`master`, which is fetched for this: `sign`, `upload` and `publish` then take
+`--unlogged`. Without it they go through the release log, and stop here because
+nothing is approved. Production never has this flow.
+
+`npm run vault:manifest -- <cmd> --channel staging --unlogged` renders with `vaultctl manifest render`, checks with `vaultctl manifest check`,
 signs with key A (`alias/vettid-org-vault-manifest`) through `vaultctl manifest sign`,
 and re-checks everything with this repository's own render and verifier:
 
-1. Edit `vault/releases/prod.json` for the publication: N `active` with
+1. Edit `vault/releases/staging.json` for the publication: N `active` with
    `published_at` and its `log` (summary, changes, security), N−1
    `deprecated`, any `retired`/`ends_at`/`removed` changes (§10.3).
-2. `npm run vault:manifest -- sign --channel prod`: refuses a manifest
+2. `npm run vault:manifest -- sign --channel staging --unlogged`: refuses a manifest
    in which a `removed` release that can still be rescued is not
    admitted by the newest `active` release's key ("Removing a release
    and rescue" below); refuses while any
    release's `notes` is not its release log entry (`npm run vault:manifest --
-   notes --channel <c>` switches them; only staging S1–S9 ever had other
+   notes --channel staging` switches them; only staging S1–S9 ever had other
    notes), then serial = max(served,
    `signed_serial`) + 1; `signed_serial` is raised in the file *before*
-   signing; output `local/vault/prod/served-<serial>.json`. Commit the
+   signing; output `local/vault/staging/served-<serial>.json`. Commit the
    raised `signed_serial` even if this manifest is never published.
-3. Canary (§10.1 step 9): `npm run vault:manifest -- upload --channel prod --in local/vault/prod/served-<s>.json`
+3. Canary (§10.1 step 9): `npm run vault:manifest -- upload --channel staging --unlogged --in local/vault/staging/served-<s>.json`
    puts `manifests/<sha256>.json` in the data bucket (only the signer role
    may), so hosts can hand it to the enclave; nothing is served. Then add
    the canary row and flag the test member (below), load the document on
    the canary phone ("Canary manifest on the test phone", below), enroll
    and test.
-4. Publish: `npm run vault:manifest -- publish --channel prod --in local/vault/prod/served-<s>.json`
+4. Publish: `npm run vault:manifest -- publish --channel staging --unlogged --in local/vault/staging/served-<s>.json`
    checks again, uploads (idempotent) and confirms the bucket copy, then
-   writes `website/.well-known/vettid/pcr-manifest.json`, regenerates the
-   release log (`website/security/releases/`) and commits those paths
-   (staging: `vault/staging/pcr-manifest.json` and
-   `sites/staging/security/releases/`). `npm run release-log [-- --channel <c>]`
+   writes `vault/staging/pcr-manifest.json`, regenerates the release log
+   (`sites/staging/security/releases/`) and commits those paths. `npm run release-log [-- --channel <c>]`
    regenerates a log by hand; `check:manifest` fails while either
    channel's log is stale.
-   Push, merge (CI runs `check:manifest`), `npm run deploy:site`, and run
-   the manifest sync (above) so routing follows at once.
+   Push, merge (CI runs `check:manifest`), deploy the staging site and
+   run the manifest sync ("Publishing a staging manifest") so routing follows
+   at once.
 
-If the canary fails, never publish that document: edit the file (N
-`removed`, no `host`, no `ends_at`: nobody was on it, so it is not
-rescued and no later key admits it), sign the next serial when there is something to
-publish, and delete the canary row. `check:manifest` refuses a served
+If the canary fails, never publish that document: delete N's entry from the
+file and record it in `failed_releases` (VAULT-RELEASES §10.1 "If the canary
+fails"), sign the next serial when there is something to publish, and delete
+the canary row. `check:manifest` refuses a served
 manifest that is not exactly a render of the file, a lower or repeated
 serial, a dropped or backwards-moving release, and a serial above
 `signed_serial`.
 
-Key B (offline token, only if key A is lost): `vaultctl manifest digest`,
-sign the digest on the offline machine, `vaultctl manifest import-sig`
-(vettid-vault docs/RELEASING.md), then `publish --in` the result as above.
-Key B is pinned (`lib/config.ts`, key_id 1abd49da96970b6e).
+Key B (key_id 1abd49da96970b6e in `lib/config.ts`) signs production's
+manifests only, through the release log: **Key B** above.
 
 ### Canary routing (W8)
 
@@ -3593,7 +3638,8 @@ set in dependency order.
 
 ### Publishing a staging manifest
 
-As in "Publishing a manifest" with `--channel staging` and the
+As in "Publishing a manifest" with `--channel staging` (and `--unlogged` before
+its cutover: "Staging before its cutover") and the
 `vault-staging-manifest-signer` profile; the served file is
 `vault/staging/pcr-manifest.json`, the log `sites/staging/security/releases/`
 (both written and committed by `publish`). After the merge:

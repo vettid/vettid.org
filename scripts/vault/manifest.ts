@@ -6,14 +6,17 @@
  * this repository's own code (render, signature under the keys pinned in
  * lib/config.ts).
  *
- *   npx ts-node --transpile-only scripts/vault/manifest.ts status  --channel prod
- *   npx ts-node --transpile-only scripts/vault/manifest.ts notes   --channel staging
- *   npx ts-node --transpile-only scripts/vault/manifest.ts intent  --channel prod --patch patch.json [--issued-at 2027-01-15T12:00:00Z] [--key-id <16 hex>] [--serial N]
- *   npx ts-node --transpile-only scripts/vault/manifest.ts sign    --channel prod --backup /media/<medium> [--log-for-real]
- *   npx ts-node --transpile-only scripts/vault/manifest.ts upload  --channel prod --in local/vault/prod/served-<serial>.json
- *   npx ts-node --transpile-only scripts/vault/manifest.ts publish --channel prod --in local/vault/prod/served-<serial>.json [--no-commit]
- *   npx ts-node --transpile-only scripts/vault/manifest.ts unserve --channel prod --serial N [--failed-release N] [--backup /media/<medium>]
- *   npx ts-node --transpile-only scripts/vault/manifest.ts abandon --channel prod --serial N [--failed-release N] [--backup /media/<medium>]
+ *   npm run vault:manifest -- status  --channel prod
+ *   npm run vault:manifest -- notes   --channel staging
+ *   npm run vault:manifest -- intent  --channel prod --patch patch.json [--issued-at 2027-01-15T12:00:00Z] [--key-id <16 hex>] [--serial N]
+ *   npm run vault:manifest -- sign    --channel prod --backup /media/<medium> [--log-for-real]
+ *   npm run vault:manifest -- upload  --channel prod --in local/vault/prod/served-<serial>.json
+ *   npm run vault:manifest -- publish --channel prod --in local/vault/prod/served-<serial>.json [--no-commit]
+ *   npm run vault:manifest -- unserve --channel prod --serial N [--failed-release N] [--backup /media/<medium>]
+ *   npm run vault:manifest -- abandon --channel prod --serial N --backup /media/<medium> [--failed-release N] [--submitted --log-for-real]
+ *
+ * Only `npm run vault:manifest` runs the .ts files that were checked, and not
+ * a .js file that a build left beside them.
  *
  * **Through the record** (VAULT-RELEASES §7.1; scripts/vault/sign-manifest.ts
  * has the steps): production always, staging from its first `signed` row on.
@@ -27,7 +30,7 @@
  *   the envelope, stamps and logs the envelope, checks the bundle offline
  *   against every pinned root, and writes the served document, its backup
  *   and the completed row. Run it again after any failure: it goes on where
- *   it stopped, and never signs or uploads twice. The signatures are copied
+ *   it stopped, and does nothing again that was kept. The signatures are copied
  *   to the backup medium before the upload, and a file this machine lost is
  *   taken back from there. Without `--log-for-real` it
  *   runs the checks and signs nothing: an upload is public and permanent.
@@ -40,11 +43,15 @@
  *   file, in one commit.
  * - `unserve` marks a logged serial as never to be served (a failed canary
  *   with `--failed-release`, a lost `sig`, an urgent change); `abandon` gives
- *   a pending one up before its upload. Each is a pull request of its own.
- *   Both destroy what was signed, here and on the backup medium; without the
- *   medium they print what the owner has to delete there.
+ *   a pending one up before its upload, or with `--submitted`, on the owner's
+ *   word, 24 hours after an upload that got no answer and left no entry. Each
+ *   is a pull request of its own. Both destroy what was signed, here and on
+ *   the backup medium: `abandon` needs it, `unserve` without it prints what
+ *   the owner has to delete there.
  *
- * **Staging before its cutover**, the older flow:
+ * **Staging before its cutover**, the older flow, without the log. `sign`,
+ * `upload` and `publish` take it only with `--unlogged`, and only while
+ * staging has no `signed` row, here or on origin/master:
  *
  * - `notes` sets every release's `notes` in vault/releases/<channel>.json to
  *   its release log entry (releaseLogUrl), the one-time switch of the
@@ -106,8 +113,8 @@ import {
 import { ManifestError, verifyServed } from '../../lambda/shared/manifest';
 import { openLog } from './public-log';
 import { writeReleaseLog } from './release-log';
-import { recordConfig } from './release-record';
-import { SignContext, SigningKey, abandon, addIntent, checkCanary, publishManifest, signManifest, standing, throughRecord, unserve, vaultctl } from './sign-manifest';
+import { git, recordConfig } from './release-record';
+import { SignContext, SigningKey, abandon, addIntent, checkCanary, fetchMaster, publishManifest, signManifest, standing, unlogged, unserve, vaultctl } from './sign-manifest';
 
 const ROOT = join(__dirname, '..', '..');
 const REGION = 'us-east-1';
@@ -192,14 +199,14 @@ function signContext(c: Ctx, flags: Record<string, string | true>): SignContext 
   const offline = ['offline', 'served-sig', 'envelope-sig'].some((f) => flags[f] !== undefined);
   const key: SigningKey = offline
     ? { kind: 'offline', servedSig: path('served-sig'), envelopeSig: path('envelope-sig') }
-    : { kind: 'kms', keyArg: c.keyAlias, env: { AWS_PROFILE: c.signerProfile, AWS_REGION: REGION } };
+    : { kind: 'kms', keyArg: c.keyAlias, env: { AWS_PROFILE: c.signerProfile, AWS_REGION: REGION }, spki: c.pinned[0] };
   return {
-    root: ROOT, ...recordConfig(c.channel),
+    root: ROOT, bucket: c.bucket, ...recordConfig(c.channel),
     acknowledged: Acknowledged.read(ROOT, c.channel), work: c.work,
     signer: vaultctl(c.vaultctl, key, c.work),
     log: flags['log-for-real'] === true ? (row) => openLog(c.channel, row) : null,
     backup: path('backup') ?? process.env.VAULT_MANIFEST_BACKUP,
-    tools: ['lib/config.ts', 'lib/vault', 'lambda/shared/manifest.ts', 'scripts/vault', 'scripts/release-log', `vault/releases/${c.channel}.acknowledged.json`],
+    tools: ['package.json', 'package-lock.json', 'tsconfig.json', 'lib/config.ts', 'lib/vault', 'lambda/shared/manifest.ts', 'scripts/vault', 'scripts/release-log', `vault/releases/${c.channel}.acknowledged.json`],
     now: () => new Date(), say: (l) => console.log(l),
   };
 }
@@ -221,10 +228,10 @@ async function intent(c: Ctx, flags: Record<string, string | true>): Promise<voi
   console.log(`next: commit ${relative(ROOT, releaseFilePath(ROOT, c.channel))} alone and open its pull request from the sign step's account; once the owner has merged it, \`sign\` (serial ${row.serial}).`);
 }
 
-async function spent(c: Ctx, flags: Record<string, string | true>, run: typeof unserve): Promise<void> {
+async function spent(c: Ctx, flags: Record<string, string | true>, run: typeof abandon): Promise<void> {
   const serial = serialFlag(flags, 'serial');
   if (!serial) throw new UsageError('--serial N is required');
-  await run(signContext(c, flags), serial, serialFlag(flags, 'failed-release'));
+  await run(signContext(c, flags), serial, serialFlag(flags, 'failed-release'), flags.submitted === true);
   console.log('next: commit the release list in a pull request of its own.');
 }
 
@@ -262,12 +269,14 @@ function notes(c: Ctx): void {
 
 async function sign(c: Ctx, flags: Record<string, string | true>): Promise<void> {
   const file = readReleaseFile(ROOT, c.channel, c.account);
-  if (viaRecord(c, file)) {
+  if (!withoutLog(c, flags)) {
     if (flags['issued-at'] !== undefined) throw new UsageError('issued_at is fixed by the approved row: give it to `intent`');
     const r = await signManifest(signContext(c, flags), { spend: flags.spend === true });
-    console.log(r.served
-      ? `next: a canary: commit ${relative(ROOT, releaseFilePath(ROOT, c.channel))} in its own pull request, and once it is merged \`upload\`; no canary: \`publish\`.`
-      : 'next: commit the release list in its own pull request; the next attempt is a new `intent`.');
+    console.log({
+      checked: 'nothing was signed. The same command with --log-for-real signs and logs.',
+      served: `next: a canary: commit ${relative(ROOT, releaseFilePath(ROOT, c.channel))} in its own pull request, and once it is merged \`upload\`; no canary: \`publish\`.`,
+      spent: 'next: commit the release list in its own pull request; the next attempt is a new `intent`.',
+    }[r.outcome]);
     return;
   }
   const legacy = notesToSwitch(file);
@@ -305,7 +314,7 @@ async function sign(c: Ctx, flags: Record<string, string | true>): Promise<void>
   if (m.serial !== serial || !Buffer.from(JSON.parse(readFileSync(out, 'utf8')).manifest, 'base64').equals(ours)) throw new Error('the signed document is not the rendered manifest');
   console.log(`signed ${c.channel} manifest serial ${serial} (manifest_sha256 ${m.sha256}): ${relative(ROOT, out)}`);
   console.log(`raised signed_serial to ${serial} in ${relative(ROOT, listPath)}: commit it even if this manifest is never published.`);
-  console.log('next: upload (canary) or publish (release).');
+  console.log('next: upload (canary) or publish (release), with --unlogged.');
 }
 
 function readSigned(c: Ctx, flags: Record<string, string | true>) {
@@ -321,12 +330,12 @@ function readSigned(c: Ctx, flags: Record<string, string | true>) {
   return { path: flags.in, bytes, m };
 }
 
-/** Whether the channel's record has begun, here or on origin/master as it is now: from then on nothing is signed past the log. */
-function viaRecord(c: Ctx, file: ReleaseFile): boolean {
-  if (throughRecord(file)) return true;
-  run('git', ['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/master:refs/remotes/origin/master']);
-  const there = JSON.parse(run('git', ['show', `refs/remotes/origin/master:vault/releases/${c.channel}.json`])) as ReleaseFile;
-  return throughRecord(there);
+/** True for staging's flow without the log: only with --unlogged, and only before its first intent row. */
+function withoutLog(c: Ctx, flags: Record<string, string | true>): boolean {
+  return unlogged(c.channel, flags, readReleaseFile(ROOT, c.channel, c.account), () => {
+    const commit = fetchMaster({ root: ROOT, say: (l) => console.log(l) });
+    return JSON.parse(git(ROOT, ['show', `${commit}:vault/releases/${c.channel}.json`]).toString('utf8')) as ReleaseFile;
+  });
 }
 
 function upload(c: Ctx, doc: { path: string; m: { sha256: string } }): void {
@@ -352,7 +361,7 @@ function upload(c: Ctx, doc: { path: string; m: { sha256: string } }): void {
 async function publish(c: Ctx, flags: Record<string, string | true>): Promise<void> {
   const doc = readSigned(c, flags);
   const file = readReleaseFile(ROOT, c.channel, c.account);
-  if (viaRecord(c, file)) {
+  if (!withoutLog(c, flags)) {
     return published(c, flags, doc, await publishManifest(signContext(c, flags), doc.bytes, () => upload(c, doc)));
   }
   const expected = renderManifest(doc.m.serial, doc.m.issued_at, manifestEntries(file));
@@ -377,8 +386,8 @@ function published(c: Ctx, flags: Record<string, string | true>, doc: { bytes: B
   writeReleaseLog(ROOT, servedManifest(doc.bytes), file);
   console.log(`${c.channel} manifest serial ${doc.m.serial} written to ${SERVED_PATHS[c.channel]}`);
   if (flags['no-commit'] !== true) {
-    run('git', ['add', '--', ...paths]);
-    run('git', ['commit', '-m', `Vault manifest (${c.channel}): serial ${doc.m.serial}`, '--', ...paths]);
+    git(ROOT, ['add', '--', ...paths]);
+    git(ROOT, ['commit', '-m', `Vault manifest (${c.channel}): serial ${doc.m.serial}`, '--', ...paths]);
     console.log(`committed ${paths.join(', ')}`);
   }
   console.log([
@@ -393,7 +402,7 @@ function published(c: Ctx, flags: Record<string, string | true>, doc: { bytes: B
 
 async function canary(c: Ctx, flags: Record<string, string | true>): Promise<void> {
   const doc = readSigned(c, flags);
-  if (viaRecord(c, readReleaseFile(ROOT, c.channel, c.account))) checkCanary(signContext(c, flags), doc.bytes);
+  if (!withoutLog(c, flags)) checkCanary(signContext(c, flags), doc.bytes);
   upload(c, doc);
 }
 

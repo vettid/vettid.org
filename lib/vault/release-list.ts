@@ -289,7 +289,7 @@ export interface ReleasePatchValue {
 /** The change to `releases` a serial's publication makes, by release number (a decimal string). */
 export type ReleasePatch = Readonly<Record<string, ReleasePatchValue | null>>;
 
-/** One signed serial. A `pending` or `abandoned` row has the first six members only; a `logged` one all but `sig` and `unserved`, and later one of those. */
+/** One signed serial. A `pending` row has the first six members only, and so has an `abandoned` one, or `submitted`, `sig_sha256` and `dsse_sig` with them; a `logged` one all but `sig` and `unserved`, and later one of those. */
 export interface SignedRow {
   readonly serial: number;
   readonly state: RowState;
@@ -311,6 +311,8 @@ export interface SignedRow {
   /** The entry's global index. */
   readonly log_index?: number;
   readonly integrated_time?: string;
+  /** Only on an abandoned serial whose upload got no answer: the time of the last one. An entry with this `manifest_sha256` and `dsse_sig` may exist. */
+  readonly submitted?: string;
   /** Only on a serial that is never published. */
   readonly unserved?: true;
 }
@@ -448,6 +450,7 @@ export function isDsseSig(v: unknown): v is string {
 }
 
 const PENDING_MEMBERS = ['serial', 'state', 'key_id', 'manifest_sha256', 'issued_at', 'release_patch'];
+const MAYBE_MEMBERS = ['submitted', 'sig_sha256', 'dsse_sig'];
 const ENTRY_MEMBERS = ['sig_sha256', 'dsse_sig', 'log', 'entry_id', 'log_index', 'integrated_time'];
 const LIST_MEMBERS = ['channel', 'signed_serial', 'releases', 'signed', 'failed_releases'];
 
@@ -475,7 +478,10 @@ function validateRow(raw: unknown, channel: Channel, bad: (what: string) => neve
   if (!Number.isSafeInteger(r.serial) || (r.serial as number) < 1) at('serial must be a positive integer');
   if (!ROW_STATES.includes(r.state as RowState)) at(`unknown state ${JSON.stringify(r.state)}`);
   const logged = r.state === 'logged';
-  const need = logged ? [...PENDING_MEMBERS, ...ENTRY_MEMBERS] : PENDING_MEMBERS;
+  const need = [...PENDING_MEMBERS, ...(logged ? ENTRY_MEMBERS : [])];
+  // An upload without an answer: the entry may exist (§7.1 "Abandoning a row").
+  const maybe = r.state === 'abandoned' && MAYBE_MEMBERS.some((k) => r[k] !== undefined);
+  if (maybe) need.push(...MAYBE_MEMBERS);
   for (const k of need) if (r[k] === undefined) at(`a ${String(r.state)} row needs ${k}`);
   for (const k of Object.keys(r)) if (!need.includes(k) && !(logged && (k === 'sig' || k === 'unserved'))) at(`a ${String(r.state)} row has no member ${JSON.stringify(k)}`);
   const hex = (k: string, re: RegExp, form: string) => {
@@ -485,6 +491,11 @@ function validateRow(raw: unknown, channel: Channel, bad: (what: string) => neve
   hex('manifest_sha256', HEX(64), '64 lowercase hex');
   if (!isTime(r.issued_at)) at('issued_at must be RFC 3339 in whole seconds UTC');
   validatePatch(r.release_patch, at);
+  if (maybe) {
+    if (!isTime(r.submitted)) at('submitted must be RFC 3339 in whole seconds UTC');
+    hex('sig_sha256', HEX(64), '64 lowercase hex');
+    if (!isDsseSig(r.dsse_sig)) at('dsse_sig must be base64 of a DER ECDSA P-256 signature with a low s');
+  }
   if (logged) {
     hex('sig_sha256', HEX(64), '64 lowercase hex');
     if (!isDsseSig(r.dsse_sig)) at('dsse_sig must be base64 of a DER ECDSA P-256 signature with a low s');

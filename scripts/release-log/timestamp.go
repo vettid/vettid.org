@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/sha256"
 	"encoding/json"
@@ -72,6 +73,8 @@ func runCheckTimestamp(in io.Reader, out io.Writer) error {
 		at = ts.Time.UTC().Truncate(time.Second).Format(time.RFC3339)
 		if ts.HashAlgorithm != crypto.SHA256 {
 			broken = append(broken, "timestamp_hash: the message imprint is not SHA-256")
+		} else if h := sha256.Sum256(req.Signature); !bytes.Equal(ts.HashedMessage, h[:]) {
+			broken = append(broken, "timestamp_signature: it is over another signature")
 		}
 		if len(ts.Certificates) != 0 {
 			broken = append(broken, "timestamp_certificates: the bundle holds no certificates")

@@ -125,6 +125,7 @@ export function rowMoveProblem(prev: SignedRow, next: SignedRow): string | null 
   for (const [k, v] of Object.entries(prev)) {
     if (k !== 'state' && !same(v, (next as unknown as Record<string, unknown>)[k])) return `its ${k} changed: a filled member never changes`;
   }
+  if (prev.state === 'abandoned' && !same(prev, next)) return 'an abandoned row is final: it gains no member';
   return null;
 }
 
@@ -149,10 +150,12 @@ const publishedIn = (prev: Version, next: Version) => next.rows.filter((r) => r.
 /** The payload type of the envelope that is logged (§7.1 "What is logged"). */
 export const DSSE_TYPE = 'application/vnd.vettid.pcr-manifest+json';
 
+/** The bytes an envelope's signature is over (DSSE's PAE). */
+export const paeOf = (manifest: Buffer): Buffer => Buffer.concat([Buffer.from(`DSSEv1 ${DSSE_TYPE.length} ${DSSE_TYPE} ${manifest.length} `), manifest]);
+
 /** True if `sig` (base64 DER) is the key's signature over the DSSE envelope of these manifest bytes (PAE, §7.1 "What is logged"). */
 export function envelopeVerifies(manifest: Buffer, sig: string, spki: string): boolean {
-  const pae = Buffer.concat([Buffer.from(`DSSEv1 ${DSSE_TYPE.length} ${DSSE_TYPE} ${manifest.length} `), manifest]);
-  return verify('sha256', pae, createPublicKey({ key: Buffer.from(spki, 'base64'), format: 'der', type: 'spki' }), Buffer.from(sig, 'base64'));
+  return verify('sha256', paeOf(manifest), createPublicKey({ key: Buffer.from(spki, 'base64'), format: 'der', type: 'spki' }), Buffer.from(sig, 'base64'));
 }
 
 /** How the list may change from a commit's first parent to the commit. */
