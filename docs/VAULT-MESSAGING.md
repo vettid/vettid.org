@@ -15239,7 +15239,10 @@ old device record.
 ### 7.3 Quotas
 
 The relay enforces each token's `quota` and its own per-sender limits. On
-top of that, the vault limits each peer to:
+top of that, the vault limits each peer to (0.101.3: a `message.receipt`
+for the member's own message on a live connection takes effect before
+this limit, §8.3 "Each message's outcome", only when it changes
+something):
 
 - 60 durable messages per minute;
 - 1 `presence.ping` answered per minute (§10.17);
@@ -15349,7 +15352,9 @@ lease and a 14-day TTL (the defaults).
 
 ### 8.2 Dedupe and idempotency
 
-Both of the following layers are REQUIRED:
+Both of the following layers are REQUIRED (0.101.3: a `message.receipt`
+for the member's own message on a live connection takes effect before
+them, §8.3 "Each message's outcome", only when it changes something):
 
 1. **Relay `msg_id`.** Seen ids are kept for 16 days.
 2. **Inner `id`, per principal.** These are kept for 16 days in vault state
@@ -16165,6 +16170,14 @@ connection's record is gone, its messages keep what they showed.
 - **The receiving member** is told nothing of messages it never got.
   Sending again stays the member's choice, as a new message.
 
+**Acceptance cases** (the vault's tests name them): a lost `201` with
+nothing after it; an older clean save; a receipt and a refusal in both
+orders, with the message shown, and deleted, before; a removal with
+tried and untried messages; a late `stored` after a refusal; 1,000
+messages past their deadline, then a lock; a collect that never
+completes; 100 receipts in one drain; a kept copy after a refusal; a
+`201` after the deadline; a drop for another reason never named.
+
 **Residuals.** A receipt lost for good (its one deposit from memory
 failed, or it was dropped at the contact's keep cap) leaves its message
 at `refused` or `not_confirmed`, which is still true: no receipt came. A
@@ -16203,6 +16216,10 @@ answered, so two full vaults cannot keep each other busy.
   receipt. A refusal never changes a photo that is stored.
 
 ### 8.4 Ordering
+
+(0.101.3) A `message.receipt` for the member's own message on a live
+connection takes effect before this section's time window (§8.3 "Each
+message's outcome"), only when it changes something.
 
 - No global or causal order is provided. `seq` reveals gaps and orders one
   sender's messages for display.
@@ -18562,7 +18579,7 @@ device view: { "att_id": "<ULID>", "kind": "photo", "mime": "image/jpeg"?, "size
   | out | `preparing` | the message is stored; the vault is fetching the device's upload and checking it |
   | out | `sending` | stored in this vault; being uploaded to the peer, or waiting for the peer's request or its `stored` |
   | out | `delivered` | the peer's vault reported `stored` |
-  | out | `failed` | `reason`: (0.101.3) `undelivered` (its `message.attachment.deliver` was refused for room, `receipt: "refused"`; told once; a later `stored` still wins), `bad` or `type` (the device's upload failed the checks of "Sending"), `unsupported` (the peer's release has no attachments), `refused` (the peer refused it; then also its reason when the peer gave one: `refused:rate`, `refused:type`; a refusal because the peer's store is full carries none and reaches the member as a generic "couldn't be delivered"), `missing` (the peer could not use any upload, after `attachment_reoffers`), `unconfirmed` (no `stored` within `attachment_window`), `removed` (the connection was removed or blocked first) |
+  | out | `failed` | `reason`: (0.101.3) `undelivered` (its `message.attachment.deliver` was refused for room, `receipt: "refused"`; treated as `unconfirmed`: a later `stored` makes it delivered, `missing` within its window sends it again; told once; a refusal never changes a photo that is stored), `bad` or `type` (the device's upload failed the checks of "Sending"), `unsupported` (the peer's release has no attachments), `refused` (the peer refused it; then also its reason when the peer gave one: `refused:rate`, `refused:type`; a refusal because the peer's store is full carries none and reaches the member as a generic "couldn't be delivered"), `missing` (the peer could not use any upload, after `attachment_reoffers`), `unconfirmed` (no `stored` within `attachment_window`), `removed` (the connection was removed or blocked first) |
   | in | `fetching` | the message is stored; the vault is fetching the attachment, or waiting to ask for it or for its upload |
   | in | `stored` | stored in this vault; `message.attachment.get` serves it |
   | in | `failed` | `reason`: `full` (`attachment_storage`, `attachments` or `peer_storage`), `rate` (`peer_attachments`), `type` (not an accepted type), `bad` (hash, length, padding or decryption failed on every fetch, at most `attachment_reoffers` + 1), `expired` (no usable upload within `missing_window` of its arrival), `withdrawn` (the sender said it will not upload it: `withdrawn:deleted`, `withdrawn:limit`, `withdrawn:expired`), `removed` (the connection was removed or blocked first) |
@@ -20433,7 +20450,8 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   attachment is stored in this vault and its message sent; `ref` =
   `message_id`), `message.attachment_received` (an incoming attachment
   is stored; `ref` = `message_id`), `message.attachment_failed` (`ref`
-  = `<message_id>:<reason>`, a reason of §10.5.1, either direction),
+  = `<message_id>:<reason>`, a reason of §10.5.1, either direction;
+  (0.101.3) `undelivered` among them),
   `message.attachment_refused` (an incoming one refused; `ref` =
   `<message_id>:<reason>`, `full` or `type`), each with
   `connection_id` and never a name, type, size or thumbnail; and the
