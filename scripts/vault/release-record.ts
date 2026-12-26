@@ -20,9 +20,12 @@ import { Channel, RELEASE_ROOT_DIRS, RELEASE_TLOG_URLS, SERVED_PATHS, releaseFil
 import { Judged, ListVersion, cutoverSerial, judgeHistory, loggedDocuments, sameState } from '../../lib/vault/release-record';
 import { filesUnder } from '../../lib/vault/release-log-synthetic';
 
+/** The environment without the variables of a name: git's (another repository, index or configuration) and Go's (other flags, another workspace) would change what is checked, or with what. */
+export const envWithout = (names: RegExp): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([k]) => !names.test(k)));
+
 /** git on `root`, seeing the commits as they are (no `git replace`). */
 export const git = (root: string, args: string[], input?: string) =>
-  execFileSync('git', ['--no-replace-objects', '-C', root, ...args], { input, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 2 ** 28 });
+  execFileSync('git', ['--no-replace-objects', '-C', root, ...args], { input, env: envWithout(/^GIT_/), stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 2 ** 28 });
 
 /** Throws in a shallow clone: its history, and so what a commit's first parent held, is cut off. */
 export function requireFullHistory(root: string): void {
@@ -33,15 +36,16 @@ export function requireFullHistory(root: string): void {
 
 const blobCache = new Map<string, Buffer>();
 /** A blob's bytes, read once: its ID is their hash. */
-function blob(root: string, id: string): Buffer {
+export function blob(root: string, id: string): Buffer {
   if (!blobCache.has(id)) blobCache.set(id, git(root, ['cat-file', 'blob', id]));
   return blobCache.get(id)!;
 }
 
-const isBlob = (mode: string) => mode.startsWith('100');
+/** True for a regular file's mode. */
+export const isBlob = (mode: string) => mode.startsWith('100');
 
 /** The files of the channel's TrustedRoot folder in a commit. */
-function rootFiles(root: string, commit: string, channel: Channel): { mode: string; id: string; path: string }[] {
+export function rootFiles(root: string, commit: string, channel: Channel): { mode: string; id: string; path: string }[] {
   return git(root, ['ls-tree', '-r', '-z', commit, '--', RELEASE_ROOT_DIRS[channel]]).toString('utf8').split('\0').filter(Boolean).map((l) => {
     const [meta, path] = l.split('\t');
     const [mode, , id] = meta.split(' ');
@@ -135,9 +139,9 @@ export function listVersions(root: string, channel: Channel): ListVersion[] {
 }
 
 /** git's object ID of a file's bytes. */
-const blobId = (b: Buffer) => createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
+export const blobId = (b: Buffer) => createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
 
-interface NamedBytes {
+export interface NamedBytes {
   name: string;
   bytes: Buffer;
 }
@@ -150,9 +154,15 @@ export interface TlogCheck {
   roots: readonly NamedBytes[];
 }
 
-/** Runs the offline check: a JSON request in, a JSON answer out (scripts/release-log/check.go). */
-export const runGoVerify = (request: string): string =>
-  execFileSync('go', ['run', '.', '-verify'], { cwd: join(__dirname, '..', 'release-log'), input: request, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 2 ** 26 });
+/** Go with its caches' places as they are, and nothing else that changes a build: no flags (`-overlay`), no workspace, no `go env -w` file. */
+export const goEnv = (): NodeJS.ProcessEnv => ({ ...envWithout(/^(GO(?!PATH$|CACHE$|MODCACHE$)|CGO_)/), GOFLAGS: '-mod=readonly', GOWORK: 'off', GOENV: 'off' });
+
+/** Runs a mode of scripts/release-log (Go): a JSON request in, a JSON answer out. */
+export const runGo = (mode: 'verify' | 'timestamp-query' | 'check-timestamp', request: string): string =>
+  execFileSync('go', ['run', '.', `-${mode}`], { cwd: join(__dirname, '..', 'release-log'), input: request, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 2 ** 26, env: goEnv() });
+
+/** Runs the offline check (scripts/release-log/check.go). */
+export const runGoVerify = (request: string): string => runGo('verify', request);
 
 /**
  * Checks each document offline, as an app does, under each root: the
