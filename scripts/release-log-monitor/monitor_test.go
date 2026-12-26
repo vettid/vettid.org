@@ -34,29 +34,21 @@ func TestNoRowsYet(t *testing.T) {
 	})
 }
 
-// No pinned key: no alarm, and no heartbeat, and it says that it looked at
-// nothing. A set that was not empty before is an alarm.
+// No pinned key: no alarm, no heartbeat, and no exit code of a good run,
+// since it looked at nothing.
 func TestNoKeys(t *testing.T) {
 	w := newWorld(t, "prod")
 	s := w.state()
 	s.Keys = nil
 	w.store.docs["prod"] = jsonOf(s)
 	w.heart.beats = nil
-	keys := w.rec.Keys
 	w.rec.Keys = nil
 	before := w.log.calls["/api/v1/index/retrieve"]
 	r := w.run()
 	w.open(r)
-	if r.Heartbeat || len(w.heart.beats) > 0 || len(r.Checked) != 0 || !contains(r.Unchecked, "the log rekor.sigstore.dev: lib/config.ts pins no manifest key") || w.log.calls["/api/v1/index/retrieve"] != before {
+	if r.Heartbeat || len(w.heart.beats) > 0 || len(r.Checked) != 0 || !contains(r.Unchecked, "the log rekor.sigstore.dev: lib/config.ts pins no manifest key") || w.log.calls["/api/v1/index/retrieve"] != before || exitCode([]*report{r}) != 3 {
 		t.Fatalf("%+v", r)
 	}
-	w.rec.Keys = keys
-	w.open(w.run())
-	w.rec.Keys = nil
-	w.open(w.run(), classKeysGone)
-	w.open(w.run(), classKeysGone)
-	w.rec.Keys = keys
-	w.open(w.run())
 }
 
 // The whole life of an approved serial raises no alarm: one notice for its
@@ -448,10 +440,22 @@ func TestIndexUnreachable(t *testing.T) {
 	})
 }
 
-// A log that takes the whole time to answer counts as one without an answer.
+// A log that takes every attempt's whole time counts as one without an answer.
 func TestLogHangs(t *testing.T) {
 	w := newWorld(t, "prod")
-	w.mon.Sleep = func(ctx context.Context, _ time.Duration) error { return context.DeadlineExceeded }
+	hang := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-hang:
+		}
+	}))
+	defer srv.Close()
+	defer close(hang)
+	w.mon.Base = func(string) string { return srv.URL }
+	l := defaults
+	l.AttemptTime = 20 * time.Millisecond
+	w.mon.Limits = &l
 	w.open(w.run())
 	w.open(w.run())
 	w.open(w.run(), classUnavailable)
@@ -538,7 +542,7 @@ func TestSearchCap(t *testing.T) {
 	}
 	w.log.alsoNames = ids
 	w.open(w.run())
-	if n := len(w.state().Others); n != 40 {
+	if n := len(w.state().Others) / 32; n != 40 {
 		t.Fatalf("%d remembered", n)
 	}
 	before := w.log.calls["/api/v1/log/entries/retrieve"]
@@ -548,16 +552,13 @@ func TestSearchCap(t *testing.T) {
 	}
 
 	c := &channelRun{m: w.mon, ch: w.ch, s: newState("prod"), r: &report{}, rec: w.rec, now: w.clock, done: map[string]bool{}}
-	c.client = w.mon.rekor(w.ch.Host, 3)
+	c.client = w.mon.client(w.ch.Host, 3)
 	var err error
-	if c.view, err = readLog(context.Background(), c.client, w.ch, w.rec.Logs, w.mon.Now); err != nil {
+	if c.view, err = readLog(context.Background(), c.client, w.ch, w.rec.Logs, func(string) string { return "" }, w.mon.Now); err != nil {
 		t.Fatal(err)
 	}
-	if c.fetch(context.Background(), scopeSearch, ids, func(string) {}) {
-		t.Error("complete, over the cap")
-	}
-	if len(c.out) != 1 || c.out[0].Class != classIncomplete || len(c.s.Others) != 20 {
-		t.Errorf("%+v, %d taken", c.out, len(c.s.Others))
+	if left, err := c.fetch(context.Background(), ids, func(string) {}); left != 20 || !ends(err) || len(c.s.Others) != 20*32 {
+		t.Errorf("%d left (%v), %d taken", left, err, len(c.s.Others)/32)
 	}
 }
 
@@ -735,26 +736,33 @@ func TestScanLag(t *testing.T) {
 	w.open(w.run())
 }
 
-// An entry the log leaves out of its answer: the scan stops before it, says
-// so at once, and goes on when it is there.
+// An entry the log leaves out of its answer: the scan says so at once, goes
+// on behind it, and asks for it again in every run.
 func TestScanGap(t *testing.T) {
 	w := newWorld(t, "staging")
 	from := w.state().Scan["1001"].To
-	w.log.fill(30, w.clock)
-	w.log.hideIndex[int64(from)+12] = true
-	w.open(w.run(), classUnverified)
-	if to := w.state().Scan["1001"].To; to != from+12 {
-		t.Fatalf("read to %d, not %d", to, from+12)
+	w.log.fill(12, w.clock)
+	p := []byte("x")
+	gap := w.log.add(dsseBody(sha(p), signDSSE(t, w.key, p), certOf(t, w.key)), w.clock)
+	w.log.fill(17, w.clock)
+	if gap != int64(from)+12 {
+		t.Fatal(gap)
+	}
+	w.log.hideIndex[gap] = true
+	r := w.run()
+	w.open(r, classUnserved)
+	if to := w.state().Scan["1001"].To; to < from+30 || r.Behind != 0 || !r.Heartbeat {
+		t.Fatalf("read to %d from %d: %+v", to, from, r)
 	}
 	n := len(w.phone.got)
-	w.open(w.run(), classUnverified)
+	w.open(w.run(), classUnserved)
 	if len(w.phone.got) != n {
 		t.Error("the same gap was sent twice")
 	}
 	w.log.hideIndex = map[int64]bool{}
-	w.open(w.run())
-	if r := w.run(); r.Behind != 0 {
-		t.Errorf("%+v", r)
+	w.open(w.run(), classUnknown)
+	if len(w.state().Holes) != 0 {
+		t.Error("still a hole")
 	}
 }
 
@@ -823,7 +831,7 @@ func TestFindStart(t *testing.T) {
 	l.fill(3, T.Add(72*time.Hour))
 	w.mon.Base = func(string) string { return l.srv.URL }
 	find := func(created time.Time) *keyStart {
-		k, err := findStart(context.Background(), w.mon.rekor(w.ch.Host, 100), w.ch, l.logs(), "k", created, "a test", func() time.Time { return t0.Add(80 * time.Hour) })
+		k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, l.logs(), "k", created, "a test", func() time.Time { return t0.Add(2000 * time.Hour) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -918,7 +926,7 @@ func TestNewKeyInKnownEntries(t *testing.T) {
 	p := []byte("x")
 	w.log.alsoNames = []string{w.log.id(w.log.add(dsseBody(sha(p), signDSSE(t, b, p), pemOf(b)), w.clock))}
 	w.open(w.run())
-	if len(w.state().Others) != 1 {
+	if len(w.state().Others) != 32 {
 		t.Fatal("not remembered")
 	}
 	k, _ := parseKey(b64(spkiOf(b)))
@@ -971,7 +979,7 @@ func TestBurnedEntry(t *testing.T) {
 	both(t, func(t *testing.T, w *world) {
 		p := []byte("x")
 		at := w.log.add(dsseBody(sha(p), signDSSE(t, w.key, p), pemOf(w.key)), w.clock)
-		w.rec.Burned = "serial 5 was signed in it; its log entry is " + w.log.id(at)
+		w.rec.Burned = map[string]int64{w.log.id(at): at}
 		w.open(w.run())
 		if !strings.Contains(w.mail.got[0].Body, "acknowledged commit") {
 			t.Errorf("%s", w.mail.got[0].Body)
@@ -1013,11 +1021,13 @@ func TestStateTampered(t *testing.T) {
 	s := w.published(41)
 	w.open(w.run())
 	st := w.state()
-	st.Items[leafOf(w.log.id(s.index))].LogIndex++
+	st.Items[w.log.id(s.index)].LogIndex++
 	w.store.docs["prod"] = jsonOf(st)
 	w.open(w.run(), classNoState)
 }
 
+// The state was refused: only that is said. What was found is not recorded
+// as told, so the next run tells it.
 func TestStateWriteFails(t *testing.T) {
 	w := newWorld(t, "prod")
 	p := []byte("x")
@@ -1025,9 +1035,11 @@ func TestStateWriteFails(t *testing.T) {
 	w.store.fail = errConflict
 	w.heart.beats = nil
 	r := w.run()
-	if !contains(classesOf(w.phone.got), classUnknown) || r.Error == "" || len(w.heart.beats) > 0 || exitCode([]*report{r}) != 1 {
+	if len(w.phone.got) != 1 || !strings.Contains(w.phone.got[0].Title, "state not written") || strings.Contains(all(w.phone.got), classUnknown) || r.Error == "" || len(w.heart.beats) > 0 || exitCode([]*report{r}) != 1 {
 		t.Fatalf("%+v %q", r, classesOf(w.phone.got))
 	}
+	w.store.fail = nil
+	w.open(w.run(), classUnknown)
 }
 
 // A message that one of the ways does not take is sent again on that one,

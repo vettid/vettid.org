@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vettid/votes/rekor"
@@ -43,6 +45,10 @@ type shardStart struct {
 	// Probes are the entries the search asked for, by index: among them the
 	// last one before T and the first one after it, if the shard has them.
 	Probes []probe `json:"probes"`
+
+	// cps are the checkpoints that the evidence rests on, verified: the
+	// recorded one, and those of the proofs on both sides of the start.
+	cps []*rekor.Checkpoint
 }
 
 type probe struct {
@@ -70,7 +76,8 @@ func (s *startFile) check(ch channel, logs rekor.Logs) error {
 		if k.Created.IsZero() || k.T.After(k.Created.Add(-startMargin)) {
 			return fmt.Errorf("key %s: T is not 24 hours before the key's creation", k.KeyID)
 		}
-		for _, sh := range k.Shards {
+		for i := range k.Shards {
+			sh := &k.Shards[i]
 			if err := sh.check(ch, logs, k.T); err != nil {
 				return fmt.Errorf("key %s, tree %s: %w", k.KeyID, sh.TreeID, err)
 			}
@@ -80,6 +87,7 @@ func (s *startFile) check(ch channel, logs rekor.Logs) error {
 }
 
 func (sh *shardStart) check(ch channel, logs rekor.Logs, t time.Time) error {
+	sh.cps = nil
 	times := map[uint64]time.Time{}
 	var last time.Time
 	var size uint64
@@ -95,6 +103,9 @@ func (sh *shardStart) check(ch channel, logs rekor.Logs, t time.Time) error {
 			return fmt.Errorf("the probe of index %d is entry %d", p.Index, v.ShardIndex)
 		}
 		times[p.Index], last = v.Integrated, v.Integrated
+		if p.Index == sh.Start || p.Index+1 == sh.Start {
+			sh.cps = append(sh.cps, v.Proof)
+		}
 	}
 	at := last
 	if at.IsZero() {
@@ -104,6 +115,7 @@ func (sh *shardStart) check(ch channel, logs rekor.Logs, t time.Time) error {
 	if err != nil {
 		return err
 	}
+	sh.cps = append(sh.cps, cp)
 	if size = cp.Size; cp.TreeID != sh.TreeID || sh.Start > size || sh.Ended && sh.Start != size {
 		return errors.New("the start does not fit the checkpoint")
 	}
@@ -132,6 +144,9 @@ type shard struct {
 	note   string
 	offset uint64
 	active bool
+	// closed: its log key left the roots, and the owner accepted that. Its
+	// size and root are those recorded before; nothing in it can be verified.
+	closed bool
 }
 
 // logView is a log's shards in one run, oldest first, the active one last.
@@ -144,8 +159,15 @@ type logView struct {
 	linked map[string]error // by tree ID, size and root
 }
 
+// logReader is what reads a log: a run's logClient, or votes' client.
+type logReader interface {
+	LogInfo(ctx context.Context) (*rekor.LogInfo, error)
+	rekor.Prover
+}
+
 // readLog asks for the log's checkpoints and verifies each.
-func readLog(ctx context.Context, c *rekor.Client, ch channel, logs rekor.Logs, now func() time.Time) (*logView, error) {
+// saved gives the recorded final checkpoint of a tree whose key the owner let go.
+func readLog(ctx context.Context, c logReader, ch channel, logs rekor.Logs, saved func(tree string) string, now func() time.Time) (*logView, error) {
 	li, err := c.LogInfo(ctx)
 	if err != nil {
 		return nil, err
@@ -163,6 +185,13 @@ func readLog(ctx context.Context, c *rekor.Client, ch channel, logs rekor.Logs, 
 				}
 			}
 		}
+		closed := false
+		if err != nil && !active {
+			if final := saved(s.TreeID); final != "" && final == fmt.Sprintf("%d:%s", s.TreeSize, strings.ToLower(s.RootHash)) {
+				root, _ := hex.DecodeString(s.RootHash)
+				cp, err, closed = &rekor.Checkpoint{Origin: ch.Host + " - " + s.TreeID, TreeID: s.TreeID, Size: uint64(s.TreeSize), Root: root}, nil, true
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -172,7 +201,7 @@ func readLog(ctx context.Context, c *rekor.Client, ch channel, logs rekor.Logs, 
 		if v.shard(cp.TreeID) != nil {
 			return nil, fmt.Errorf("%w: tree %s is there twice", rekor.ErrInconsistent, cp.TreeID)
 		}
-		v.shards = append(v.shards, shard{cp: cp, note: s.SignedTreeHead, offset: offset, active: active})
+		v.shards = append(v.shards, shard{cp: cp, note: s.SignedTreeHead, offset: offset, active: active, closed: closed})
 		offset += cp.Size
 	}
 	return v, nil
@@ -246,9 +275,15 @@ func (v *logView) link(ctx context.Context, a, b *rekor.Checkpoint) error {
 }
 
 // findStart finds where the scan for a key starts in every shard, by binary
-// search over verified entries.
+// search over verified entries. Times are in index order only roughly, so an
+// entry at or after T can stand some minutes' worth of entries before the
+// index found; none from after the key's creation can, as T is 24 hours
+// before that.
 func findStart(ctx context.Context, c *rekor.Client, ch channel, logs rekor.Logs, keyID string, created time.Time, source string, now func() time.Time) (*keyStart, error) {
-	v, err := readLog(ctx, c, ch, logs, now)
+	if created.After(now()) {
+		return nil, fmt.Errorf("the key's creation, %s, is in the future", created.UTC().Format(time.RFC3339))
+	}
+	v, err := readLog(ctx, c, ch, logs, func(string) string { return "" }, now)
 	if err != nil {
 		return nil, err
 	}

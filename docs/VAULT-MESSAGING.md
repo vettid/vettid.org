@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.0
-date: 2026-12-25
+version: 0.101.1
+date: 2026-12-26
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,15 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.10, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.1: erratum, 2026-12-26 (card #8501, W12 part 4). §11.10.1 step 4:
+    the `signature` and the `verifier` in a release log entry's body are
+    canonical standard base64 (RFC 4648 §4, with padding, no line breaks,
+    unused bits zero), as both apps already read them; any other text is
+    refused, though it may decode to the same bytes. New vector
+    `mutation/body-signature-url-safe.json` in `testdata/release-log/`,
+    reason `body_signature`. Nothing on the wire changes: the sign step has
+    only ever made this form. The number may move if another PR merges
+    first.
   - 0.101.0: draft, 2026-12-25, with AGENT-PLAN 0.1.47 and
     AGENT-SEPARATE-ACCOUNT 0.1.21 (card GC #15815; owner's answer a of
     2026-12-25, GC #34208, narrowing decision Q8 a). §10.11 "Git
@@ -28445,8 +28454,10 @@ key_id = hex(SHA-256(SubjectPublicKeyInfo DER of the public key)[0:8])
        `sha256` with the value SHA-256(manifest bytes); exactly one
        signature; its `verifier` decodes to a `PUBLIC KEY` block whose
        SubjectPublicKeyInfo DER is, byte for byte, the pinned manifest
-       key that `key_id` selects (the key of step 3). Its `signature` is base64 in the body: the app compares the
-       **decoded bytes** with the envelope's signature bytes, byte for
+       key that `key_id` selects (the key of step 3). Both are canonical
+       standard base64 in the body: the standard alphabet, padded, without
+       line breaks and with the unused bits zero; any other text is refused.
+       The app compares the `signature`'s **decoded bytes** with the envelope's signature bytes, byte for
        byte, and both must be strict ASN.1 DER (no other encoding of the
        same r and s). `envelopeHash` is not used.
      - An entry of any other kind or `apiVersion` is refused.

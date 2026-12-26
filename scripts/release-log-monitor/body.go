@@ -8,7 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"slices"
 	"strings"
+	"unicode"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // use is one signature of an entry whose verifier is a manifest key.
@@ -33,6 +37,17 @@ type facts struct {
 	// Mentions names the keys that are in the body, but not as the verifier
 	// of a signature.
 	Mentions []string `json:"mentions,omitempty"`
+}
+
+// decode64 reads base64 as Rekor's DSSE code does: the standard alphabet, or
+// else the URL-safe one. Rekor stores the text as it was submitted, so anyone
+// can log a copy of an envelope of ours in the other alphabet.
+func decode64(s string) ([]byte, error) {
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		b, err = base64.URLEncoding.DecodeString(s)
+	}
+	return b, err
 }
 
 func (f facts) ours() bool { return len(f.Uses)+len(f.Mentions) > 0 }
@@ -61,18 +76,20 @@ func readBody(body []byte, keys []manifestKey) (facts, bool) {
 	}
 	f := facts{Kind: text(v, "kind"), API: text(v, "apiVersion")}
 	add := func(verifier, sig string, double bool) {
-		key, bare := verifierOf(verifier, keys)
-		if key == "" {
-			return
-		}
-		der, err := base64.StdEncoding.DecodeString(sig)
+		der, err := decode64(sig)
 		if double && err == nil {
-			if d, err := base64.StdEncoding.DecodeString(string(der)); err == nil {
+			if d, err := decode64(string(der)); err == nil {
 				der = d
 			}
 		}
+		key, bare := verifierOf(verifier, der, keys)
+		if key == "" {
+			return
+		}
 		form, _ := formDER(der)
-		f.Uses = append(f.Uses, use{Key: key, Sig: form, Bare: bare})
+		if u := (use{Key: key, Sig: form, Bare: bare}); !slices.Contains(f.Uses, u) {
+			f.Uses = append(f.Uses, u)
+		}
 	}
 	spec := at(v, "spec")
 	switch f.Kind {
@@ -101,10 +118,11 @@ func readBody(body []byte, keys []manifestKey) (facts, bool) {
 				k = t
 			}
 			if t, ok := k.(string); ok {
-				add(t, "", false)
+				add(t, text(spec, "chart", "provenance", "signature", "content"), false)
 			}
 		}
 	}
+	f.Kind, f.API, f.Payload, f.Envelope = cut(f.Kind), cut(f.API), cut(f.Payload), cut(f.Envelope)
 	for _, k := range keys {
 		used := false
 		for _, u := range f.Uses {
@@ -117,40 +135,60 @@ func readBody(body []byte, keys []manifestKey) (facts, bool) {
 	return f, true
 }
 
-// verifierOf is the key_id of the manifest key that a verifier (base64 of a
-// PEM key or certificate, as Rekor stores it, or of another form) is, or "".
-func verifierOf(b64 string, keys []manifestKey) (id string, bare bool) {
+// cut bounds what one entry's text may take in the state, and keeps it on
+// its line in a message.
+func cut(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, s[:min(len(s), 128)])
+}
+
+// verifierOf is the key_id of the manifest key that a verifier is, or "". The
+// verifier is base64 of a PEM key or certificate, or of an SSH or OpenPGP
+// key, as Rekor stores it. A verifier that only holds our key somewhere is
+// not ours: anyone can make one.
+func verifierOf(b64 string, sig []byte, keys []manifestKey) (id string, bare bool) {
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil || len(raw) == 0 {
 		return "", false
 	}
-	if blk, _ := pem.Decode(raw); blk != nil {
+	var is func(k manifestKey) bool
+	if blk, _ := pem.Decode(raw); blk != nil && !bytes.HasPrefix(raw, []byte("-----BEGIN PGP")) {
 		// The first block is the verifier; what follows is its chain.
 		switch blk.Type {
 		case "PUBLIC KEY":
 			pub, _ := x509.ParsePKIXPublicKey(blk.Bytes)
-			for _, k := range keys {
-				if k.is(blk.Bytes, pub) {
-					return k.ID, bytes.Equal(blk.Bytes, k.SPKI)
-				}
+			is = func(k manifestKey) bool {
+				bare = bytes.Equal(blk.Bytes, k.SPKI)
+				return k.is(blk.Bytes, pub)
 			}
-			return "", false
 		case "CERTIFICATE":
-			if c, err := x509.ParseCertificate(blk.Bytes); err == nil {
-				for _, k := range keys {
-					if k.is(c.RawSubjectPublicKeyInfo, c.PublicKey) {
-						return k.ID, false
-					}
-				}
+			c, err := x509.ParseCertificate(blk.Bytes)
+			if err != nil {
 				return "", false
 			}
+			is = func(k manifestKey) bool { return k.is(c.RawSubjectPublicKeyInfo, c.PublicKey) }
+		default:
+			return "", false
 		}
-		raw = blk.Bytes
+	} else if pub, _, _, _, err := ssh.ParseAuthorizedKey(raw); err == nil {
+		c, ok := pub.(ssh.CryptoPublicKey)
+		if !ok {
+			return "", false
+		}
+		is = func(k manifestKey) bool { return k.is(nil, c.CryptoPublicKey()) }
+	} else {
+		signers := pgpSigners(raw, sig)
+		is = func(k manifestKey) bool {
+			return slices.ContainsFunc(signers, func(p *ecdsa.PublicKey) bool { return k.is(nil, p) })
+		}
 	}
-	// Another form (an SSH or OpenPGP key, DER): the key's point is in it.
 	for _, k := range keys {
-		if holds(raw, k.Pub, 0) {
-			return k.ID, false
+		if is(k) {
+			return k.ID, bare
 		}
 	}
 	return "", false

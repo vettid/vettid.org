@@ -173,12 +173,12 @@ func refCheckAll(served []byte, c config, tlogs []rootTlog) []string {
 			fail("body_signature")
 		}
 		if len(bd.Spec.Signatures) > 0 {
-			vpem, err := base64.StdEncoding.DecodeString(bd.Spec.Signatures[0].Verifier)
+			vpem, err := canonical64(bd.Spec.Signatures[0].Verifier)
 			blk, _ := pem.Decode(vpem)
 			if err != nil || blk == nil || blk.Type != "PUBLIC KEY" || !bytes.Equal(blk.Bytes, keySPKI) {
 				fail("body_verifier")
 			}
-			bsig, err := base64.StdEncoding.DecodeString(bd.Spec.Signatures[0].Signature)
+			bsig, err := canonical64(bd.Spec.Signatures[0].Signature)
 			if err != nil || !bytes.Equal(bsig, esig) {
 				fail("body_signature")
 			}
@@ -412,4 +412,15 @@ func rootTlogs(b []byte, baseURL string) ([]rootTlog, error) {
 		return nil, fmt.Errorf("lists no log at %s", baseURL)
 	}
 	return r.Tlogs, nil
+}
+
+// canonical64 reads standard base64 with its padding, and only the one text
+// that encodes the bytes: the decoder alone skips line breaks and leaves the
+// last character's unused bits unread.
+func canonical64(s string) ([]byte, error) {
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err == nil && base64.StdEncoding.EncodeToString(b) != s {
+		err = errors.New("not canonical base64")
+	}
+	return b, err
 }

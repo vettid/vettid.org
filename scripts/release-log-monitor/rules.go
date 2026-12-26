@@ -52,7 +52,7 @@ func (r *rules) describe() string {
 }
 
 func (c *rulesClient) get(ctx context.Context, path string, v any) error {
-	ctx, cancel := context.WithTimeout(ctx, attemptTime)
+	ctx, cancel := context.WithTimeout(ctx, defaults.AttemptTime)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
 	if err != nil {

@@ -34,23 +34,40 @@ var channels = []channel{
 
 const configPath = "lib/config.ts"
 
-// The monitor's numbers (RUNBOOK "Release log monitor"; the staging log was
-// measured on 2026-12-26: about 14,200 entries a day, 10 entries and 0.7
-// seconds a request).
-const (
-	// searchRequests and scanRequests cap one run's requests of one log, the
+// limits are what a run may spend and keep (RUNBOOK "Release log monitor";
+// the staging log was measured on 2026-12-26: about 14,200 entries a day, 10
+// entries a request, 0.5 to 0.7 seconds a request with its pause).
+type limits struct {
+	// SearchRequests and ScanRequests cap one run's requests of one log, the
 	// searches apart from the scan, so that neither starves the other.
-	searchRequests = 300
-	scanRequests   = 700
-	// searchTime and scanTime bound the same two parts.
-	searchTime = 2 * time.Minute
-	scanTime   = 8 * time.Minute
-	// attemptTime bounds one attempt of a request.
-	attemptTime = 20 * time.Second
+	// SearchTime and ScanTime bound the same two parts.
+	SearchRequests, ScanRequests int
+	SearchTime, ScanTime         time.Duration
+	// AttemptTime bounds one attempt of a request.
+	AttemptTime time.Duration
+	// RowSearches is how many of the rows that need no search in every run are
+	// searched in one, in turn; HoleAsks how many of the entries that the log
+	// did not serve are asked for again.
+	RowSearches, HoleAsks int
+	// MaxOthers bounds the remembered entries that need no more looking at,
+	// MaxHoles those the log does not serve. FloodNames is how many names may
+	// be left for later runs before the index counts as flooded.
+	MaxOthers, MaxHoles, FloodNames int
+	// MaxKept is the largest answer (its body) kept whole; MaxMessage the
+	// most bytes of one message.
+	MaxKept, MaxMessage int
+}
+
+var defaults = limits{SearchRequests: 300, ScanRequests: 700, SearchTime: 4 * time.Minute, ScanTime: 8 * time.Minute, AttemptTime: 20 * time.Second,
+	RowSearches: 40, HoleAsks: 20, MaxOthers: 200_000, MaxHoles: 5_000, FloodNames: 3_000, MaxKept: 64 << 10, MaxMessage: 200_000}
+
+const (
 	// scanLag is about a day's growth of the staging log: a scan that stays
 	// further behind than this for lagRuns runs is an alarm.
 	scanLag = 15_000
 	lagRuns = 3
+	// floodRuns in a row that could not fetch every name are a flood.
+	floodRuns = 3
 	// failedRuns in a row without an answer (the log, master, the rulesets)
 	// are an alarm.
 	failedRuns = 3
@@ -62,10 +79,8 @@ const (
 	// remind is how often an open alarm is sent again.
 	remind = 24 * time.Hour
 	// maxSingles is the most messages of one kind a run sends one by one;
-	// more go out as one.
+	// more go out together.
 	maxSingles = 10
-	// maxOthers bounds the remembered entries that are not ours.
-	maxOthers = 50_000
 	// startMargin is how long before a key's creation its scan starts.
 	startMargin = 24 * time.Hour
 )

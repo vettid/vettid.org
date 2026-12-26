@@ -26,27 +26,45 @@ type state struct {
 	Pin json.RawMessage `json:"pin,omitempty"`
 	// Scan is how far each shard is read, by tree ID.
 	Scan map[string]*scanned `json:"scan,omitempty"`
-	// Items are the entries with a manifest key in them, by leaf hash.
+	// Items are the entries with a manifest key in them, by entry ID.
 	Items map[string]*item `json:"items,omitempty"`
-	// Others are leaf hashes (their first 32 hex) that the index named and
-	// that turned out to have no key of ours in them.
-	Others []string `json:"others,omitempty"`
-	others map[string]bool
-	// Frozen is each inactive shard's final checkpoint, "<size>:<root hash>",
-	// by tree ID: it never changes again.
-	Frozen map[string]string `json:"frozen,omitempty"`
+	// Others are SHA-256 hashes, one after the other, of what needs no more
+	// looking at: the leaf hashes of entries that the index named and that
+	// have no key of ours in them, and the hashes of the IDs of entries of
+	// ours that were told and can become nothing else (settle). None is
+	// forgotten while the watched keys stay the same.
+	Others []byte `json:"others,omitempty"`
+	others map[[32]byte]bool
+	// Holes are the entries that the log gives no usable answer for, while it
+	// does for others: by ID, or by global index ("index 123").
+	Holes     map[string]*hole `json:"holes,omitempty"`
+	HolePlace string           `json:"hole_place,omitempty"`
+	// Good is an entry that the log served (its ID).
+	Good string `json:"good,omitempty"`
+	// Shards is every tree that the log ever listed.
+	Shards map[string]savedShard `json:"shards,omitempty"`
+	// RowPlace is the serial that was last searched for in turn.
+	RowPlace int64 `json:"row_place,omitempty"`
+	// LogKeys are the log keys (their IDs) that the roots had; Dropped those
+	// whose removal the owner accepted.
+	LogKeys []string `json:"log_keys,omitempty"`
+	Dropped []string `json:"dropped,omitempty"`
 	// Open are the alarms that are open, by finding key.
 	Open map[string]*openAlarm `json:"open,omitempty"`
 	// Outbox is what is still to be sent.
 	Outbox []*message `json:"outbox,omitempty"`
-	// Keys are the watched keys' SPKIs (base64) at the last run.
+	// Keys are the SPKIs (base64) of the keys that the log was last read
+	// for, and that are watched until the owner accepts that one is gone.
 	Keys []string `json:"keys,omitempty"`
 	// Runs in a row without an answer: of the log, of master.
 	LogFailures    int `json:"log_failures"`
 	RecordFailures int `json:"record_failures"`
 	// LagRuns counts the runs in a row that ended further behind than scanLag.
 	LagRuns int `json:"lag_runs"`
-	// Commit is master's at the last run; LastWhole when a run last checked
+	// FloodRuns counts the runs in a row that left names of the index unread.
+	FloodRuns int `json:"flood_runs"`
+	// Commit is master's at the last run, or the last one that the owner
+	// accepted; LastWhole when a run last checked
 	// everything there was to check.
 	Commit    string    `json:"commit,omitempty"`
 	LastWhole time.Time `json:"last_whole,omitzero"`
@@ -60,6 +78,28 @@ type scanned struct {
 	From uint64   `json:"from"`
 	To   uint64   `json:"to"`
 	Keys []string `json:"keys"`
+	// Newest is the latest integrated time among them, and Late the most
+	// seconds that an entry was behind an earlier one's: times are in index
+	// order only roughly.
+	Newest time.Time `json:"newest,omitzero"`
+	Late   int64     `json:"late,omitempty"`
+}
+
+// hole is an entry that the log did not serve, or not so that it verifies.
+type hole struct {
+	Class string    `json:"class"`
+	ID    string    `json:"id,omitempty"`
+	Index int64     `json:"index"`
+	Tree  string    `json:"tree,omitempty"`
+	Why   string    `json:"why"`
+	Since time.Time `json:"since"`
+}
+
+// savedShard is a tree's place in the log and, once it has ended, its final
+// checkpoint, "<size>:<root hash>".
+type savedShard struct {
+	Offset uint64 `json:"offset"`
+	Final  string `json:"final,omitempty"`
 }
 
 type openAlarm struct {
@@ -80,20 +120,12 @@ type message struct {
 }
 
 func newState(name string) *state {
-	return &state{V: 1, Name: name, Scan: map[string]*scanned{}, Items: map[string]*item{}, Open: map[string]*openAlarm{}, Frozen: map[string]string{}}
+	s := &state{V: 1, Name: name}
+	s.fill()
+	return s
 }
 
-func parseState(raw []byte, name string) (*state, error) {
-	s := &state{}
-	if err := strict(raw, s); err != nil {
-		return nil, err
-	}
-	if s.V != 1 || s.Name != name {
-		return nil, errors.New("not a state of this version and name")
-	}
-	if s.Frozen == nil {
-		s.Frozen = map[string]string{}
-	}
+func (s *state) fill() {
 	if s.Scan == nil {
 		s.Scan = map[string]*scanned{}
 	}
@@ -103,9 +135,26 @@ func parseState(raw []byte, name string) (*state, error) {
 	if s.Open == nil {
 		s.Open = map[string]*openAlarm{}
 	}
-	for leaf, it := range s.Items {
-		if it == nil || !validID(it.ID) || it.leaf() != leaf {
-			return nil, fmt.Errorf("entry %.80q is not what its name says", leaf)
+	if s.Holes == nil {
+		s.Holes = map[string]*hole{}
+	}
+	if s.Shards == nil {
+		s.Shards = map[string]savedShard{}
+	}
+}
+
+func parseState(raw []byte, name string) (*state, error) {
+	s := &state{}
+	if err := strict(raw, s); err != nil {
+		return nil, err
+	}
+	if s.V != 1 || s.Name != name || len(s.Others)%32 != 0 {
+		return nil, errors.New("not a state of this version and name")
+	}
+	s.fill()
+	for id, it := range s.Items {
+		if it == nil || it.ID != id || !hexID.MatchString(id) {
+			return nil, fmt.Errorf("entry %.80q is not what its name says", id)
 		}
 	}
 	for tree, p := range s.Scan {
@@ -113,30 +162,77 @@ func parseState(raw []byte, name string) (*state, error) {
 			return nil, fmt.Errorf("the scan of tree %.20q is malformed", tree)
 		}
 	}
+	for k, h := range s.Holes {
+		if h == nil {
+			return nil, fmt.Errorf("the unserved entry %.80q is malformed", k)
+		}
+	}
+	for k, o := range s.Open {
+		if o == nil {
+			return nil, fmt.Errorf("the open alarm %.80q is malformed", k)
+		}
+	}
+	for _, m := range s.Outbox {
+		if m == nil {
+			return nil, errors.New("a message in the outbox is malformed")
+		}
+	}
+	for _, k := range s.Keys {
+		if _, err := parseKey(k); err != nil {
+			return nil, fmt.Errorf("a watched key is malformed: %w", err)
+		}
+	}
 	return s, nil
 }
 
 func (s *state) loadedPin() rekor.LoadedState { return rekor.ParseState(s.Pin) }
 
-// other says whether a leaf hash is remembered as not ours.
-func (s *state) other(leaf string) bool {
+func (s *state) otherSet() map[[32]byte]bool {
 	if s.others == nil {
-		s.others = map[string]bool{}
-		for _, o := range s.Others {
-			s.others[o] = true
+		s.others = make(map[[32]byte]bool, len(s.Others)/32)
+		for o := s.Others; len(o) >= 32; o = o[32:] {
+			s.others[[32]byte(o)] = true
 		}
 	}
-	return s.others[leaf[:32]]
+	return s.others
 }
 
-func (s *state) addOther(leaf string) {
-	if s.other(leaf) {
-		return
+func leafHash(id string) (h [32]byte) {
+	b, _ := hex.DecodeString(leafOf(id))
+	copy(h[:], b)
+	return h
+}
+
+// other says whether an entry needs no more looking at.
+func (s *state) other(id string) bool {
+	set := s.otherSet()
+	return set[leafHash(id)] || len(id) == 80 && set[sha256.Sum256([]byte(id))]
+}
+
+// addOther remembers it, unless there are too many already; it never forgets
+// one for another, or a run would come round to the same names again.
+func (s *state) addOther(h [32]byte, most int) bool {
+	set := s.otherSet()
+	if set[h] {
+		return true
 	}
-	s.Others = append(s.Others, leaf[:32])
-	s.others[leaf[:32]] = true
-	if n := len(s.Others) - maxOthers; n > 0 {
-		s.Others = s.Others[n:]
+	if len(set) >= most {
+		return false
+	}
+	set[h] = true
+	s.Others = append(s.Others, h[:]...)
+	return true
+}
+
+func (s *state) forgetOthers() { s.Others, s.others = nil, nil }
+
+// settle moves entries that the owner was told of, and that can become no
+// alarm, out of Items: anyone can log any number of those.
+func (s *state) settle(ids map[string]bool, most int) {
+	for id, settled := range ids {
+		if it := s.Items[id]; settled && it != nil && it.Told && s.addOther(sha256.Sum256([]byte(id)), most) {
+			delete(s.Items, id)
+		}
 	}
 }
 
@@ -154,7 +250,7 @@ func (s *state) post(now time.Time, severity, title, body string, to []string) {
 // is no longer found ends only if the part of the run that would have found
 // it was complete, and a sticky one only by an acknowledgment. acked says
 // which findings the owner acknowledged.
-func (s *state) merge(now time.Time, found []finding, complete map[string]bool, acked func(finding) bool, to []string) {
+func (s *state) merge(now time.Time, found []finding, complete map[string]bool, acked func(finding) bool, to []string, maxBody int) {
 	is := map[string]bool{}
 	groups := map[string][]string{}
 	var order []string
@@ -184,7 +280,7 @@ func (s *state) merge(now time.Time, found []finding, complete map[string]bool, 
 				o.finding = f
 			}
 		default:
-			if it := s.Items[f.Leaf]; it != nil {
+			if it := s.Items[f.ID]; it != nil {
 				if it.Told {
 					continue
 				}
@@ -229,12 +325,33 @@ func (s *state) merge(now time.Time, found []finding, complete map[string]bool, 
 			}
 			continue
 		}
-		body := strings.Join(details[:min(len(details), 50)], "\n")
-		if len(details) > 50 {
-			body += fmt.Sprintf("\nand %d more, in the run's output", len(details)-50)
+		// Every one of them is in a message that is stored with this state.
+		parts := chunks(details, maxBody)
+		for i, body := range parts {
+			t := fmt.Sprintf("%s: %d", title, len(details))
+			if len(parts) > 1 {
+				t += fmt.Sprintf(" (part %d of %d)", i+1, len(parts))
+			}
+			s.post(now, severity, t, body, to)
 		}
-		s.post(now, severity, fmt.Sprintf("%s: %d", title, len(details)), body, to)
 	}
+}
+
+// chunks joins lines into texts of at most about size bytes.
+func chunks(lines []string, size int) []string {
+	var out []string
+	var b strings.Builder
+	for _, l := range lines {
+		if b.Len() > 0 && b.Len()+len(l) > size {
+			out = append(out, b.String())
+			b.Reset()
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(l)
+	}
+	return append(out, b.String())
 }
 
 // ---- what depends on the host -------------------------------------------------------

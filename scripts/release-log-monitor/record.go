@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,7 +59,29 @@ type acknowledgment struct {
 
 // acknowledgeable are the findings about one entry that the log itself
 // proves. An answer that fails the log's checks is never acknowledged.
-var acknowledgeable = []string{classUnknown, classSecond, classElsewhere, classIndexGap, classMissing}
+// For an unserved entry it names what the alarm names: the ID, or an empty ID
+// and the global index.
+var acknowledgeable = []string{classUnknown, classSecond, classElsewhere, classIndexGap, classMissing, classUnserved}
+
+// key is what the finding it acknowledges is about.
+func (a *acknowledgment) key() string {
+	if a.Finding == classUnserved && a.UUID == "" {
+		return indexKey(a.LogIndex)
+	}
+	return a.UUID
+}
+
+func (a *acknowledgment) valid() bool {
+	if _, err := time.Parse(time.DateOnly, a.AcknowledgedAt); err != nil || strings.TrimSpace(a.Reason) == "" || !slices.Contains(acknowledgeable, a.Finding) || a.LogIndex < 0 {
+		return false
+	}
+	if a.Finding == classUnserved {
+		return a.PayloadSHA256 == "" && (a.UUID == "" || hexID.MatchString(a.UUID) && a.LogIndex == 0)
+	}
+	return hexID.MatchString(a.UUID)
+}
+
+func indexKey(global int64) string { return fmt.Sprintf("index %d", global) }
 
 // channelRecord is what master holds for a channel. Err is set, and nothing
 // else is to be used, if any of it can't be read.
@@ -68,9 +91,10 @@ type channelRecord struct {
 	Logs  rekor.Logs
 	Start *startFile
 	Acks  []acknowledgment
-	// Burned is the reasons of the commits check:manifest acknowledges
-	// (§7.1 "a way back"): they name log entries that have no row.
-	Burned string
+	// Burned are the entries (ID and global index) that the reasons of the
+	// commits check:manifest acknowledges name (§7.1 "a way back"), in the one
+	// form `entry <80 hex> (index <n>)`: they have no row.
+	Burned map[string]int64
 	// ServedCheckpoint is the signed checkpoint in the served document's
 	// `tlog`, and when its entry was integrated.
 	ServedCheckpoint string
@@ -93,8 +117,11 @@ type record struct {
 	Channels map[string]*channelRecord
 	// Served is every `sig` in the history of both channels' served files.
 	Served map[sigForm]string
-	// Warnings are versions of a served file that can't be read.
+	// Warnings are versions of a served file that can't be read, and that the
+	// record was not fetched.
 	Warnings []string
+	// Rewritten: it does not descend from the commit it was asked against.
+	Rewritten bool
 }
 
 // known gathers the known signatures of both channels.
@@ -124,10 +151,11 @@ func (r *record) known() known {
 	return k
 }
 
-// source gives the record as master holds it now. An error means that it
+// source gives the record as master holds it now, and says whether that
+// descends from the commit last, if one is given. An error means that it
 // could not be asked, never that there is nothing.
 type source interface {
-	Load(ctx context.Context) (*record, error)
+	Load(ctx context.Context, last string) (*record, error)
 }
 
 // gitSource reads the record from a clone with the full history.
@@ -158,7 +186,7 @@ func (g gitSource) git(ctx context.Context, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func (g gitSource) Load(ctx context.Context) (*record, error) {
+func (g gitSource) Load(ctx context.Context, last string) (*record, error) {
 	shallow, err := g.git(ctx, "rev-parse", "--is-shallow-repository")
 	if err != nil {
 		return nil, err
@@ -183,6 +211,22 @@ func (g gitSource) Load(ctx context.Context) (*record, error) {
 		return nil, err
 	}
 	r := &record{Commit: strings.TrimSpace(string(commit)), Channels: map[string]*channelRecord{}, Served: map[sigForm]string{}}
+	if last != "" {
+		// A commit that is not here was in no history of this one either.
+		_, err := g.git(ctx, "merge-base", "--is-ancestor", last, r.Commit)
+		if r.Rewritten = err != nil; ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	if !g.Fetch {
+		when, err := g.git(ctx, "show", "-s", "--format=%ct", r.Commit)
+		if err != nil {
+			return nil, err
+		}
+		at, _ := strconv.ParseInt(strings.TrimSpace(string(when)), 10, 64)
+		age := time.Since(time.Unix(at, 0))
+		r.Warnings = append(r.Warnings, fmt.Sprintf("read without -fetch: the clone's origin/master is %.12s, committed %s, %d hours ago", r.Commit, time.Unix(at, 0).UTC().Format(time.RFC3339), int(age.Hours())))
+	}
 	files, err := g.git(ctx, "ls-tree", "-r", "-z", "--name-only", r.Commit)
 	if err != nil {
 		return nil, err
@@ -269,10 +313,11 @@ func strict(b []byte, v any) error {
 }
 
 var hexID = regexp.MustCompile(`^[0-9a-f]{80}$`)
+var burnedEntry = regexp.MustCompile(`\bentry ([0-9a-f]{80}) \(index ([0-9]+)\)`)
 var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func readChannel(ch channel, config []byte, names []string, read func(string) ([]byte, error)) (*channelRecord, error) {
-	c := &channelRecord{Logs: rekor.Logs{}}
+	c := &channelRecord{Logs: rekor.Logs{}, Burned: map[string]int64{}}
 	fail := func(path string, err error) (*channelRecord, error) { return nil, fmt.Errorf("%s: %w", path, err) }
 	var err error
 	if c.Keys, err = manifestKeys(config, ch.Name); err != nil {
@@ -333,8 +378,8 @@ func readChannel(ch channel, config []byte, names []string, read func(string) ([
 	}
 	seen := map[string]bool{}
 	for _, a := range c.Acks {
-		key := a.Finding + " " + a.UUID
-		if _, err := time.Parse(time.DateOnly, a.AcknowledgedAt); err != nil || !hexID.MatchString(a.UUID) || strings.TrimSpace(a.Reason) == "" || !slices.Contains(acknowledgeable, a.Finding) || seen[key] {
+		key := a.Finding + " " + a.key()
+		if !a.valid() || seen[key] {
 			return fail(ch.Acknowledged, fmt.Errorf("the entry for %q (%q) is not a valid one, or is there twice", a.UUID, a.Finding))
 		}
 		seen[key] = true
@@ -358,7 +403,11 @@ func readChannel(ch channel, config []byte, names []string, read func(string) ([
 			return fail(ch.AckCommits, err)
 		}
 		for _, x := range commits {
-			c.Burned += x.Reason + "\n"
+			for _, m := range burnedEntry.FindAllStringSubmatch(x.Reason, -1) {
+				if i, err := strconv.ParseInt(m[2], 10, 64); err == nil {
+					c.Burned[m[1]] = i
+				}
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fail(ch.AckCommits, err)
@@ -388,6 +437,9 @@ func (w *row) check(ch channel) error {
 	}
 	if w.SigSHA256 != "" && !hex64.MatchString(w.SigSHA256) {
 		return errors.New("sig_sha256 is malformed")
+	}
+	if w.SecondEntryID != "" && !hexID.MatchString(w.SecondEntryID) {
+		return errors.New("second_entry_id is malformed")
 	}
 	if len(w.Sig) > 0 {
 		if f, ok := formRaw(w.Sig); !ok || f.sha() != w.SigSHA256 {
@@ -548,6 +600,19 @@ func manifestKeys(config []byte, name string) ([]manifestKey, error) {
 // leafOf is an entry ID's last 64 hex digits, which name the entry whatever
 // shard prefix it has.
 func leafOf(id string) string { return id[len(id)-64:] }
+
+// sameEntry compares two entry IDs; one without a shard prefix is of any shard.
+func sameEntry(a, b string) bool {
+	return a == b || len(a) != len(b) && leafOf(a) == leafOf(b)
+}
+
+func treeOf(id string) string {
+	if len(id) != 80 {
+		return ""
+	}
+	n, _ := strconv.ParseUint(id[:16], 16, 64)
+	return strconv.FormatUint(n, 10)
+}
 
 func validID(id string) bool {
 	_, err := hex.DecodeString(id)

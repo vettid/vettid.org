@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,6 +32,8 @@ const (
 	classUnavailable  = "search unavailable"
 	classIndexGap     = "index gap"
 	classIncomplete   = "incomplete"
+	classFlood        = "index flooded"
+	classUnserved     = "unserved entry"
 	classUnverified   = "unverified"
 	classInconsistent = rekor.FindingInconsistent
 	classShard        = rekor.FindingShardChanged
@@ -40,7 +43,9 @@ const (
 	classNoStart    = "no scan start"
 	classRecord     = "record unreadable"
 	classAck        = "acknowledged list"
-	classKeysGone   = "no keys"
+	classKeyLeft    = "key removed"
+	classRewritten  = "history rewritten"
+	classLogKey     = "log key dropped"
 	classRules      = "rules changed"
 	classRulesBlind = "rules unreadable"
 
@@ -62,8 +67,8 @@ type finding struct {
 	// acknowledgment, or an owner-run step, ends it.
 	Scope  string `json:"scope,omitempty"`
 	Sticky bool   `json:"sticky,omitempty"`
-	// Leaf is the entry it is about, if any.
-	Leaf string `json:"leaf,omitempty"`
+	// ID is the entry it is about, if any (or "index <n>").
+	ID string `json:"id,omitempty"`
 }
 
 // Scopes.
@@ -75,6 +80,8 @@ const (
 	scopeRecord  = "record"
 	scopeEntries = "entries"
 	scopeRules   = "rules"
+	scopeHoles   = "holes"
+	scopeFlood   = "flood"
 )
 
 // item is a log entry that has a manifest key in it, verified.
@@ -85,14 +92,15 @@ type item struct {
 	facts
 	// Scanned: the scan found it, not the search.
 	Scanned bool `json:"scanned,omitempty"`
-	// Entry is the log's whole answer, verified again in every run. Not kept
-	// for a hashedrekord: anyone can make any number of those.
+	// Entry is the log's whole answer, verified again in every run. It is kept
+	// for alarms and rows alone; anyone can log any number of the others, and
+	// the ID holds the hash of what was read.
 	Entry *rekor.Entry `json:"entry,omitempty"`
+	// Again: a key was pinned since, and the entry has to be read for it.
+	Again bool `json:"again,omitempty"`
 	// Told: its notice is in the outbox, or sent.
 	Told bool `json:"told,omitempty"`
 }
-
-func (it *item) leaf() string { return leafOf(it.ID) }
 
 func (it *item) describe(ch channel) string {
 	s := fmt.Sprintf("%s %s, https://%s entry %s (index %d, %s)", it.Kind, it.API, ch.Host, it.ID, it.LogIndex, it.Integrated.UTC().Format(time.RFC3339))
@@ -102,108 +110,207 @@ func (it *item) describe(ch channel) string {
 	return s
 }
 
+// verdict is what classify makes of the entries.
+type verdict struct {
+	findings []finding
+	// settled: once told, the entry can become nothing else.
+	settled map[string]bool
+	// keep: the log's whole answer is worth keeping.
+	keep map[string]bool
+}
+
+// approved: the row's manifest may have an entry of ours in the log.
+func (w *row) approved() bool { return w.State != "abandoned" || w.form != "" }
+
 // classify judges every entry of the store against the record. Pure: the same
-// entries and record give the same findings.
-func classify(ch channel, rec *channelRecord, k known, items []*item, now time.Time) []finding {
+// entries and record give the same findings. foreign are the records of the
+// channels, by key_id, whose keys have no business in this log. explained are
+// the entries that the owner acknowledged as a use of the key, or that the
+// reason of an acknowledged commit names.
+func classify(ch channel, rec *channelRecord, foreign map[string]*channelRecord, watched []manifestKey, k known, items []*item, explained map[string]bool, now time.Time) verdict {
 	items = append([]*item(nil), items...)
 	sort.Slice(items, func(i, j int) bool { return items[i].LogIndex < items[j].LogIndex })
-	var out []finding
+	v := verdict{settled: map[string]bool{}, keep: map[string]bool{}}
 	// first is the signature a pending row's entries are held to until the
 	// row itself names one: its first dsse entry's, under the row's key.
-	first := map[int64]sigForm{}
+	first := map[int64]*item{}
+	firstSig := map[int64]sigForm{}
 	envelopes := map[string]int64{} // of approved entries: their serial, by hash
-	seen := map[int64]bool{}
-	// The first signature of each approved row is a known one too.
+	mainEntry := map[int64]string{} // a row's own entry, or its first here
+	// A copy of an explained entry: the same signature over the same payload,
+	// or, where a kind does not show it, the same key and payload.
+	copies := map[string]bool{}
 	for _, it := range items {
+		w := rec.row(it.Payload)
 		for _, u := range it.Uses {
-			if w := rec.row(it.Payload); it.Kind == "dsse" && w != nil && w.State == "pending" && u.Key == w.KeyID && u.Sig != "" && first[w.Serial] == "" {
-				first[w.Serial] = u.Sig
+			if explained[it.ID] && u.Sig != "" {
+				copies[string(u.Sig)+" "+it.Payload], copies[u.Key+" "+it.Payload] = true, true
+			}
+			if it.Kind != "dsse" || w == nil || u.Key != w.KeyID || u.Sig == "" {
+				continue
+			}
+			if w.State == "pending" && first[w.Serial] == nil && !explained[it.ID] {
+				first[w.Serial], firstSig[w.Serial] = it, u.Sig
 				if _, ok := k.sigs[u.Sig]; !ok {
 					k.sigs[u.Sig] = fmt.Sprintf("%s serial %d (its first log entry's)", ch.Name, w.Serial)
 				}
 			}
-			if w := rec.row(it.Payload); it.Kind == "dsse" && w != nil && u.Sig != "" && it.Envelope != "" && (u.Sig == w.form || u.Sig == first[w.Serial]) {
-				envelopes[it.Envelope] = w.Serial
+			if u.Sig == w.form || u.Sig == firstSig[w.Serial] {
+				if it.Envelope != "" {
+					envelopes[it.Envelope] = w.Serial
+				}
+				if mainEntry[w.Serial] == "" || it.ID == w.EntryID {
+					mainEntry[w.Serial] = it.ID
+				}
 			}
 		}
 	}
 	for _, it := range items {
 		about := it.describe(ch)
 		add := func(class, severity, what string, sticky bool) {
-			out = append(out, finding{Class: class, Severity: severity, Key: class + " " + it.leaf(), Detail: what + ": " + about, Scope: scopeEntries, Sticky: sticky, Leaf: it.leaf()})
+			v.keep[it.ID] = true
+			v.findings = append(v.findings, finding{Class: class, Severity: severity, Key: class + " " + it.ID, Detail: what + ": " + about, Scope: scopeEntries, Sticky: sticky, ID: it.ID})
 		}
 		// One notice an entry, whatever number of our signatures it has.
-		notice, batched := "", ""
+		notice, batched, open := "", "", false // open: it may still become something else
 		for _, u := range it.Uses {
 			where, replay := k.of(u.Sig)
 			w := rec.row(it.Payload)
+			isCopy := !explained[it.ID] && copies[string(u.Sig)+" "+it.Payload]
+			unread := ""
+			if u.Sig == "" && it.Kind != "intoto" && it.Kind != "cose" {
+				unread = " (the entry's signature can't be read, so it can't be compared)"
+			}
+			if foreign[u.Key] == nil && !slices.ContainsFunc(watched, func(k manifestKey) bool { return k.ID == u.Key }) {
+				// A key whose removal was accepted, or another channel's whose
+				// record can't be read now: nothing new is said about it.
+				open, v.keep[it.ID] = true, true
+				continue
+			}
+			if fr := foreign[u.Key]; fr != nil {
+				fw := fr.row(it.Payload)
+				switch {
+				case replay:
+					batched = classReplayed + ": the signature is " + where
+				case it.Kind == "hashedrekord":
+					batched = classForgeable + ": anyone can make such an entry without the key"
+				case fw != nil && fw.approved() && u.Key == fw.KeyID && (fw.State == "pending" || u.Sig == ""):
+					notice, open = fmt.Sprintf("the approved manifest of serial %d of another channel, whose key %s has no business in this log; its signature can't be told from a copy of that channel's entry", fw.Serial, u.Key), true
+				default:
+					add(classElsewhere, sevAlarm, "key "+u.Key+", which is another channel's, signed an entry of this log"+unread, true)
+					notice, open = "another channel's key", true
+				}
+				continue
+			}
 			switch {
-			case it.Kind == "dsse" && w == nil && strings.Contains(rec.Burned, it.leaf()):
-				notice = "names no row, but the reason of an acknowledged commit names it"
+			case it.Kind == "dsse" && isCopy:
+				notice = "another entry of a signature that the owner acknowledged"
+			case it.Kind == "dsse" && w == nil && rec.burned(it):
+				notice, open = "names no row, but the reason of an acknowledged commit names it", true
 			case it.Kind == "dsse" && w == nil:
-				add(classUnknown, sevAlarm, "key "+u.Key+" signed something that no row of the record approves", true)
-				notice = "no row"
+				add(classUnknown, sevAlarm, "key "+u.Key+" signed something that no row of the record approves"+unread, true)
+				notice, open = "no row", true
 			case it.Kind == "dsse" && w.State == "abandoned":
 				if w.form != "" && u.Sig == w.form {
 					notice = fmt.Sprintf("the late entry of serial %d, which was abandoned after an upload without an answer", w.Serial)
+					if mainEntry[w.Serial] == it.ID {
+						open, v.keep[it.ID] = true, true
+					}
 					break
 				}
-				add(classUnknown, sevAlarm, fmt.Sprintf("key %s signed the manifest of serial %d, which is abandoned, so not approved", u.Key, w.Serial), true)
+				open = true
+				add(classUnknown, sevAlarm, fmt.Sprintf("key %s signed the manifest of serial %d, which is abandoned, so not approved%s", u.Key, w.Serial, unread), true)
 				notice = fmt.Sprintf("serial %d, abandoned", w.Serial)
 			case it.Kind == "dsse":
+				open = open || w.State != "logged" || mainEntry[w.Serial] == it.ID || u.Sig != w.form || u.Key != w.KeyID
 				want := w.form
 				if want == "" {
-					want = first[w.Serial]
+					want = firstSig[w.Serial]
 				}
-				if u.Sig == "" || u.Sig != want {
-					named := ""
-					if w.SecondEntryID != "" && leafOf(w.SecondEntryID) == it.leaf() {
-						named = " (the row names it as second_entry_id)"
-					}
+				named := ""
+				if w.SecondEntryID == it.ID {
+					named = " (the row names it as second_entry_id)"
+				}
+				switch {
+				case u.Key != w.KeyID:
+					add(classSecond, sevAlarm, fmt.Sprintf("a signature under key %s over the manifest of serial %d, whose row names key %s%s%s", u.Key, w.Serial, w.KeyID, unread, named), true)
+				case u.Sig == "":
+					add(classSecond, sevAlarm, fmt.Sprintf("an entry under key %s over the manifest of serial %d%s%s", u.Key, w.Serial, unread, named), true)
+				case u.Sig != want && w.State == "pending":
+					// Which of the two is the approved signing's, the row will
+					// say; until then the finding is the row's, not the entry's.
+					add(classSecond, sevAlarm, fmt.Sprintf("serial %d, still pending, has two signatures under key %s in the log; one is entry %s (index %d), and until the row has its dsse_sig nothing says which is ours. The other%s", w.Serial, u.Key, first[w.Serial].ID, first[w.Serial].LogIndex, named), false)
+				case u.Sig != want:
 					add(classSecond, sevAlarm, fmt.Sprintf("another signature under key %s over the manifest of serial %d than the approved signing's%s", u.Key, w.Serial, named), true)
-					notice = fmt.Sprintf("serial %d, another signature", w.Serial)
-					break
+				default:
+					if mainEntry[w.Serial] == it.ID {
+						v.keep[it.ID] = true
+						notice = fmt.Sprintf("serial %d (%s)", w.Serial, w.State)
+					} else {
+						notice = fmt.Sprintf("another entry of the envelope of serial %d", w.Serial)
+					}
+					if w.State == "pending" && now.Sub(it.Integrated) > stalePending {
+						key := fmt.Sprintf("%s %d", classStalePending, w.Serial)
+						if !slices.ContainsFunc(v.findings, func(f finding) bool { return f.Key == key }) {
+							v.findings = append(v.findings, finding{Class: classStalePending, Severity: sevLow, Key: key, Scope: scopeEntries,
+								Detail: fmt.Sprintf("serial %d has been in the log for over %d days, and its row is still pending: %s", w.Serial, int(stalePending.Hours())/24, about)})
+						}
+					}
+					continue
 				}
-				notice = fmt.Sprintf("serial %d (%s)", w.Serial, w.State)
-				if seen[w.Serial] {
-					notice = fmt.Sprintf("another entry of the envelope of serial %d", w.Serial)
-				}
-				seen[w.Serial] = true
-				if w.State == "pending" && now.Sub(it.Integrated) > stalePending {
-					out = append(out, finding{Class: classStalePending, Severity: sevLow, Key: fmt.Sprintf("%s %d", classStalePending, w.Serial), Scope: scopeEntries,
-						Detail: fmt.Sprintf("serial %d has been in the log for over %d days, and its row is still pending: %s", w.Serial, int(stalePending.Hours())/24, about)})
-				}
+				notice = fmt.Sprintf("serial %d, another signature", w.Serial)
+			case explained[it.ID]:
+				add(classElsewhere, sevAlarm, "key "+u.Key+" signed something other than a manifest"+unread, true)
+				notice, open = "not a manifest", true
 			case replay:
 				batched = classReplayed + ": the signature is " + where
+			case isCopy:
+				batched = classReplayed + ": the signature is that of an entry the owner acknowledged"
 			case it.Kind == "hashedrekord":
 				batched = classForgeable + ": anyone can make such an entry without the key"
 			case it.Kind == "intoto" && u.Sig == "" && envelopes[it.Envelope] != 0:
 				batched = fmt.Sprintf("%s: it is the envelope of serial %d", classReplayed, envelopes[it.Envelope])
-			case it.Kind == "intoto" && u.Sig == "" && w != nil && w.State != "abandoned":
+			case it.Kind == "intoto" && u.Sig == "" && (w != nil && w.approved() && u.Key == w.KeyID || copies[u.Key+" "+it.Payload]):
 				// Anyone can submit our envelope so, in another layout; nobody
 				// can see here whether the signature in it is ours or a new one.
-				notice = fmt.Sprintf("an envelope of the approved manifest of serial %d; this kind of entry does not show its signature, so a second one can't be told from a copy of ours", w.Serial)
+				what := "an acknowledged entry"
+				if w != nil {
+					what, open = fmt.Sprintf("the approved manifest of serial %d", w.Serial), open || w.State == "pending"
+				}
+				notice = "an envelope of " + what + "; this kind of entry does not show its signature, so a second one can't be told from a copy of ours"
 			default:
-				add(classElsewhere, sevAlarm, "key "+u.Key+" signed something other than a manifest", true)
-				notice = "not a manifest"
+				add(classElsewhere, sevAlarm, "key "+u.Key+" signed something other than a manifest"+unread, true)
+				notice, open = "not a manifest", true
 			}
 		}
 		if len(it.Uses) == 0 {
-			batched = classMention + ": key " + strings.Join(it.Mentions, ", ") + " is in it, but not as the verifier of a signature"
+			batched = classMention + ": key " + strings.Join(it.Mentions, ", ") + " is in it, and nothing shows that it signed it"
 		}
 		switch {
 		case notice != "":
-			out = append(out, finding{Class: classEntry, Severity: sevNotice, Key: classEntry + " " + it.leaf(), Leaf: it.leaf(), Detail: notice + ": " + about})
+			v.findings = append(v.findings, finding{Class: classEntry, Severity: sevNotice, Key: classEntry + " " + it.ID, ID: it.ID, Detail: notice + ": " + about})
 		case batched != "":
 			class, _, _ := strings.Cut(batched, ":")
-			out = append(out, finding{Class: class, Severity: sevReport, Key: classEntry + " " + it.leaf(), Leaf: it.leaf(), Detail: batched + ": " + about})
+			v.findings = append(v.findings, finding{Class: class, Severity: sevReport, Key: classEntry + " " + it.ID, ID: it.ID, Detail: batched + ": " + about})
 		}
+		v.settled[it.ID] = !open && !explained[it.ID] && !it.Again
 	}
 	for _, w := range rec.Rows {
-		if w.State == "logged" && len(w.Sig) == 0 && !w.Unserved && now.Sub(w.IntegratedTime) > unpublishedAfter {
-			out = append(out, finding{Class: classUnpublished, Severity: sevAlarm, Key: fmt.Sprintf("%s %d", classUnpublished, w.Serial), Scope: scopeRecord,
+		if w.unpublished() && w.State == "logged" && now.Sub(w.IntegratedTime) > unpublishedAfter {
+			v.findings = append(v.findings, finding{Class: classUnpublished, Severity: sevAlarm, Key: fmt.Sprintf("%s %d", classUnpublished, w.Serial), Scope: scopeRecord,
 				Detail: fmt.Sprintf("serial %d was logged at %s, and is neither published nor marked unserved", w.Serial, w.IntegratedTime.UTC().Format(time.RFC3339))})
 		}
 	}
-	return out
+	return v
+}
+
+// burned: the reason of an acknowledged commit names this entry.
+func (c *channelRecord) burned(it *item) bool {
+	i, ok := c.Burned[it.ID]
+	return ok && i == it.LogIndex
+}
+
+// unpublished: the row's end is still to come, so it is searched for in every run.
+func (w *row) unpublished() bool {
+	return w.State == "pending" || w.State == "logged" && len(w.Sig) == 0 && !w.Unserved
 }

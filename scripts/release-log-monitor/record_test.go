@@ -134,13 +134,21 @@ func TestBodiesOfRekor(t *testing.T) {
 		t.Fatal(err)
 	}
 	other, _ := parseKey(b64(spkiOf(newKey(t))))
-	bare := map[string]string{"dsse": "sha256:", "intoto-1": "sha256:", "intoto-2": "sha256:", "rekord": "", "hashedrekord": "", "cose": ""}
-	signed := map[string]bool{"dsse": true, "dsse-cert": true, "intoto-2": true, "rekord": true, "hashedrekord": true}
-	if len(file.Bodies) != 8 {
+	bare := map[string]string{"dsse": "sha256:", "intoto-1": "sha256:", "intoto-2": "sha256:", "rekord": "", "hashedrekord": "", "cose": "", "dsse-urlsafe": "sha256:", "intoto-2-urlsafe": "sha256:"}
+	signed := map[string]bool{"dsse": true, "dsse-cert": true, "intoto-2": true, "rekord": true, "hashedrekord": true, "dsse-urlsafe": true, "intoto-2-urlsafe": true}
+	// A stranger's, with our key's numbers in it.
+	foreign := map[string]bool{"ssh-foreign": true, "pgp-foreign": true}
+	if len(file.Bodies) != 14 {
 		t.Fatalf("%d bodies", len(file.Bodies))
 	}
 	for _, b := range file.Bodies {
 		f, ok := readBody(b.Body, []manifestKey{other, key})
+		if foreign[b.Name] {
+			if !ok || len(f.Uses) != 0 || !slices.Equal(f.Mentions, []string{key.ID}) {
+				t.Errorf("%s: %+v", b.Name, f)
+			}
+			continue
+		}
 		if !ok || len(f.Uses) != 1 || len(f.Mentions) != 0 || f.Uses[0].Key != key.ID {
 			t.Errorf("%s: %+v", b.Name, f)
 			continue
@@ -261,7 +269,7 @@ func TestGitSource(t *testing.T) {
 	clone := repo{t, filepath.Join(t.TempDir(), "clone")}
 	up.git("clone", "-q", up.dir, clone.dir)
 	src := gitSource{Dir: clone.dir, Fetch: true, Remote: regexp.MustCompile("^" + regexp.QuoteMeta(up.dir) + "$")}
-	rec, err := src.Load(ctx)
+	rec, err := src.Load(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,23 +288,41 @@ func TestGitSource(t *testing.T) {
 	// Only origin/master counts: not the working tree, HEAD or an index.
 	clone.write(channels[0].List, []byte("broken"))
 	clone.commit()
-	if rec, err := src.Load(ctx); err != nil || rec.Channels["prod"].Err != nil {
+	if rec, err := src.Load(ctx, ""); err != nil || rec.Channels["prod"].Err != nil {
 		t.Errorf("read from the clone's own commit: %v", err)
 	}
 	// What lands on master is seen by the next load.
 	up.write(channels[0].List, []byte(`{"channel":"prod","signed":[{"serial":1}]}`))
 	up.commit()
-	if rec, err := src.Load(ctx); err != nil || rec.Channels["prod"].Err == nil || rec.Channels["staging"].Err != nil {
+	if rec, err := src.Load(ctx, ""); err != nil || rec.Channels["prod"].Err == nil || rec.Channels["staging"].Err != nil {
 		t.Errorf("a row that can't be read: %v", err)
 	}
 
+	// Master's history: a later commit, the same one, one that is not in it,
+	// and one that this clone never saw.
+	was := rec.Commit
+	for last, rewritten := range map[string]bool{"": false, was: false, strings.Repeat("0", 40): true} {
+		if rec, err := src.Load(ctx, last); err != nil || rec.Rewritten != rewritten || contains(rec.Warnings, "read without -fetch") {
+			t.Errorf("after %q: %+v %v", last, rec, err)
+		}
+	}
+	up.git("checkout", "-q", "--orphan", "other")
+	up.commit()
+	up.git("branch", "-q", "-M", "other", "master")
+	if rec, err := src.Load(ctx, was); err != nil || !rec.Rewritten || rec.Commit == was {
+		t.Errorf("a replaced history: %+v %v", rec, err)
+	}
+	if rec, err := (gitSource{Dir: clone.dir, Remote: src.Remote}).Load(ctx, ""); err != nil || !contains(rec.Warnings, "read without -fetch: the clone's origin/master is "+rec.Commit[:12]) {
+		t.Errorf("without -fetch: %+v %v", rec, err)
+	}
+
 	src.Remote = vettidRemote
-	if _, err := src.Load(ctx); err == nil {
+	if _, err := src.Load(ctx, ""); err == nil {
 		t.Error("another origin was accepted")
 	}
 	shallow := repo{t, filepath.Join(t.TempDir(), "shallow")}
 	up.git("clone", "-q", "--depth", "1", "file://"+up.dir, shallow.dir)
-	if _, err := (gitSource{Dir: shallow.dir}).Load(ctx); err == nil {
+	if _, err := (gitSource{Dir: shallow.dir}).Load(ctx, ""); err == nil {
 		t.Error("a shallow clone was accepted")
 	}
 }
@@ -353,8 +379,8 @@ func TestReadChannel(t *testing.T) {
 		}
 		return string(jsonOf(m{"channel": "prod", "signed": []any{v}}))
 	}
-	c, err := load(map[string]string{ch.List: rowOf(nil), ch.AckCommits: `[{"commit":"x","reason":"entry 123"}]`})
-	if err != nil || len(c.Rows) != 1 || c.Rows[0].form == "" || !strings.Contains(c.Burned, "entry 123") {
+	c, err := load(map[string]string{ch.List: rowOf(nil), ch.AckCommits: `[{"commit":"x","reason":"serial 5: entry ` + hex("d", 80) + ` (index 123), and entry ` + hex("e", 80) + `"}]`})
+	if err != nil || len(c.Rows) != 1 || c.Rows[0].form == "" || len(c.Burned) != 1 || c.Burned[hex("d", 80)] != 123 {
 		t.Fatalf("%+v %v", c, err)
 	}
 	ack := func(change m) string {
@@ -365,6 +391,9 @@ func TestReadChannel(t *testing.T) {
 		return string(jsonOf([]any{v}))
 	}
 	if c, err := load(map[string]string{ch.Acknowledged: ack(nil)}); err != nil || len(c.Acks) != 1 {
+		t.Fatal(err)
+	}
+	if c, err := load(map[string]string{ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": 7})}); err != nil || c.Acks[0].key() != "index 7" {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]map[string]string{
@@ -382,6 +411,9 @@ func TestReadChannel(t *testing.T) {
 		"no acknowledged list":  {ch.Acknowledged: ""},
 		"ack: finding":          {ch.Acknowledged: ack(m{"finding": classUnverified})},
 		"ack: no reason":        {ch.Acknowledged: ack(m{"reason": " "})},
+		"ack: hole, negative":   {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": -1})},
+		"ack: hole, payload":    {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "payload_sha256": hex("a", 64)})},
+		"ack: no ID":            {ch.Acknowledged: ack(m{"uuid": ""})},
 		"ack: short ID":         {ch.Acknowledged: ack(m{"uuid": hex("c", 64)})},
 		"ack: date":             {ch.Acknowledged: ack(m{"acknowledged_at": "today"})},
 		"ack: member":           {ch.Acknowledged: ack(m{"more": 1})},

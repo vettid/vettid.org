@@ -1,7 +1,7 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.45
+version: 0.1.46
 date: 2026-12-25
 owner: Al Liebl (Mesmer)
 changelog:
@@ -482,6 +482,16 @@ changelog:
     `second_entry_id`), when the log can no longer be asked
     (`--lookup-down`, after 30 minutes of failed tries), or when the
     timestamp is lost after the upload, in the served document too.
+  - 0.1.46: 2026-12-26 (W12 part 4, the monitor as built and reviewed;
+    lead's decisions, card #8501). §7.1 "The monitor": new alarms
+    `unserved entry`, `index flooded`, `key removed`, `history
+    rewritten` and `log key dropped`; which verifier counts as the key's,
+    and a new report `key mentioned`; two signatures on a `pending` row; an
+    abandoned row's envelope as `intoto`; copies of an acknowledged
+    signature; an acknowledgment or a row that appears later; production's
+    keys in the staging scan; what the search for a scan's start can miss;
+    how often an open alarm is repeated. "A way back": the form in which a
+    reason names a log entry.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -2115,7 +2125,9 @@ never has both.)
       row, unless the last good version already had it: then the row comes
       back with the list, and is completed as usual. Without a row, its
       serial is spent, the entry's `reason` names it with its log entry,
-      and the monitor reads this file for that. Until the next publication
+      and the monitor reads this file for that. (0.1.46) Only `entry <80
+      hex> (index <n>)` counts there, the full entry ID and its global
+      index, and only for the entry that has both. Until the next publication
       the site serves the older document, which an app that has seen the
       newer one ignores;
     - a **merge commit cannot be acknowledged**: what its other parent held
@@ -2296,18 +2308,31 @@ The log protects members from the first production build.
   §5.2) to be past every Android build that does. The iPhone has no such
   minimum in the enclave (IOS-PLAN VA6: App Attest carries no app
   version), so an iOS-pinned key leaves the set by an owner decision,
-  recorded in the PR that removes it.
+  recorded in the PR that removes it. (0.1.46) The monitor doesn't take a
+  key's disappearance from the file for that decision: it alarms (`key
+  removed`) and watches the key until an owner-run step accepts it.
+- **What is the key's** (0.1.46). An entry is under a manifest key when the
+  key is the entry's **verifier**: a public key or a certificate (the first
+  PEM block), an SSH key that is that ECDSA key, or, in an OpenPGP ring, the
+  key that made the signature or a primary key with its own valid
+  self-signature. Anyone can make a key of their own that contains our key's
+  numbers, so everything else is a report (`key mentioned`, below).
 - **Logs.** Every log that a supported app build of the channel accepts
   (**Which logs**, above): the channel's v1 log, each shard from its
-  start point (*Its method*, "Where a scan starts").
+  start point (*Its method*, "Where a scan starts"). (0.1.46) The staging
+  scan, which reads every entry anyway, looks for production's keys too,
+  from where it stands when they are first pinned: they have no business
+  there. The searches ask for a channel's own keys only.
 
 *Notices.* The owner gets a **notice for every new entry** under a
 manifest key (GC #8536), naming the channel, the log, the entry, its
 kind, its payload hash and the serial of its row when one exists.
 Replays and forgeable entries (below) are batched into one notice per
-run.
+run. (0.1.46) A batch that is too long for one message goes out in several:
+every entry is named in one.
 
-*Alarms* go to the owner at once:
+*Alarms* go to the owner at once, and again every 24 hours while they are
+open (0.1.46, chosen):
 - **`unknown manifest`:** a verified `dsse` entry under a manifest key
   whose payload hash is no approved row's `manifest_sha256` on
   `master`; or that matches an `abandoned` row, unless that row has
@@ -2318,17 +2343,32 @@ run.
   Rekor checked at admission: a v1 `dsse` body holds no payload and no
   payload type, only the payload's hash and the signature, so for an
   unknown hash the monitor cannot see what the key signed, and an entry
-  with another payload type lands here too.
+  with another payload type lands here too. (0.1.46) Once raised, this
+  alarm, `second signature` and `key used elsewhere` end only by the
+  acknowledged list: a row that appears later doesn't make an entry
+  approved. The exception is an entry that the reason of an acknowledged
+  commit names (above), if the monitor first sees it after that.
 - **`second signature`:** a verified `dsse` entry over an approved
   row's manifest whose signature is neither the row's `dsse_sig` nor
   the first entry's for that row, in either form, (r, s) or (r, n − s), whatever its payload type.
   Only the key can make one. A row's `second_entry_id` names one and
   does not silence it (0.1.45). A second entry with the row's `dsse_sig`
-  itself is a notice.
+  itself is a notice. (0.1.46) While the row is `pending` and has no
+  `dsse_sig`, an entry whose signature isn't the first one's is an alarm that
+  names both, since nothing says yet which of them is the approved signing's.
+  Once the row has its `dsse_sig`, only that counts: the entry that
+  carries it is cleared, and the other stays an alarm, also if it came
+  first. An entry under another of the channel's keys than the row's
+  `key_id` is this alarm too, and so is one whose signature can't be read.
+  Signatures are read as Rekor reads them, in either base64 alphabet.
 - **`key used elsewhere`:** a verified entry of a kind for which Rekor
   computed the signed message itself (`rekord`, `intoto` and the like),
   whose signature verifies under a manifest key and is not a replay. The key signed something other than
-  a manifest.
+  a manifest. (0.1.46) An `intoto` 0.0.1 entry doesn't show its signature. Over
+  the payload of an approved row (or of an abandoned one that has a
+  `dsse_sig`), under that row's key, it is a notice that says that it
+  can't be told from a copy of our envelope; otherwise it is this alarm. Another
+  channel's key in a scanned log is this alarm too.
 - **`stale pending`** (lower severity than the alarms above; the 3-day
   window is the owner's, 2026-12-04, GC #23178, choice 8): an entry that
   matches a `pending` row, still unrecorded **3 days** after the entry's
@@ -2347,8 +2387,27 @@ run.
 - **`scan lag`:** a scanned log whose `scanned_to` stays more than a
   stated number of entries (W12 sets it, at about a day's growth) below
   the verified checkpoint's size for 3 runs in a row.
+- **`unserved entry`** (0.1.46): the log gives no usable answer for one
+  entry, by its ID or its index, while it answers for others. The search
+  and the scan go on past it, the monitor asks for it again in later runs,
+  and it stays an alarm until it is served or acknowledged. Otherwise a
+  single such entry would hide all that is logged after it.
+- **`index flooded`** (0.1.46): the index names more entries for our keys
+  than runs can read, or more than one answer may hold. Anyone can do that. The
+  search then no longer covers the log, and on production nothing else
+  does, so it calls for the full scan of choice 5.
+- **`key removed`** (0.1.46): a key left `manifestKeys` (*Keys*, above).
+- **`history rewritten`** (0.1.46): `master` doesn't descend from the commit
+  that the monitor last read, so the record itself may have been
+  replaced. An owner-run step accepts it (also after a reset of `master`
+  as in "a way back").
+- **`log key dropped`** (0.1.46): a trusted root no longer lists a log key
+  that it had, so entries under it can't be verified. An owner-run step
+  accepts it, after a decision as in choice 2.
 - The votes check's search, freshness, shard, unavailability and state
-  alarms.
+  alarms. (0.1.46) The monitor keeps the whole list of the log's trees and
+  where it stood in each: one that is no longer listed, has moved, or ended
+  otherwise than recorded is an alarm.
 
 *Reports, not alarms:*
 - **`replayed`:** any entry, of any kind, digest, hash algorithm or
@@ -2373,6 +2432,11 @@ run.
 - **`forgeable`:** a `hashedrekord` entry under a manifest key that is
   not a replay. Anyone can make one without the key (above), so it is
   reported as noise, never as key use.
+- **`key mentioned`** (0.1.46): our key's numbers are in an entry, and
+  nothing shows that the key signed it (**What is the key's**, above).
+- **Copies of an acknowledged entry** (0.1.46): the same signature over the
+  same payload, in either form or another kind of entry, is a notice or
+  `replayed`.
 
 *Its method* is the votes monitor's Rekor check (VOTES-SITE §7 "The
 Rekor check"), with the manifest keys as its keys and the `signed` rows
@@ -2384,7 +2448,8 @@ as its known entries. Per log:
   carries the key inside a certificate. This is the rule (owner, 2026-12-04, GC #23178,
   choice 5 (a)): the possible miss is stated under "Not guaranteed",
   and a full scan of production v1, from the start point below, is
-  added if the canary ever fails.
+  added if the canary ever fails, or (0.1.46) if the index is flooded
+  (`index flooded`, above): the search no longer covers the log then either.
 - **Staging v1:** a full scan of each shard from its start point
   (below) onward.
 - **Where a scan starts** (owner, 2026-12-04, GC #23178, choice 4 (b)),
@@ -2403,15 +2468,29 @@ as its known entries. Per log:
      index; each probe's SET and inclusion proof are verified against
      that checkpoint. `integratedTime` is only roughly in index order
      (entries are integrated in batches), hence the 24-hour margin in T.
+     (0.1.46) So S is the lowest such index only if the times around it are
+     in order: an entry from just after T can stand just before S and is
+     then not read. None from after the key's creation can, as long as
+     times are out of order by less than those 24 hours. Every run
+     measures by how much they are, in the entries that it has read
+     (0 seconds in 14,820 staging entries, 1,000 of them around the start,
+     on 2026-12-26).
   4. A shard that ended before T is skipped; a shard begun after T is
      scanned from its index 0.
   5. S, T, the tree ID, the probes' evidence (their entries, SETs and
      proofs) and the checkpoint are recorded in the monitor's state, and
-     change only by a PR the owner approves.
+     change only by a PR the owner approves. (0.1.46) As a state can't
+     change by a PR, they are a file on `master`,
+     `scripts/release-log-monitor/scan-start/<channel>.json`. Every run
+     verifies its evidence, proves the checkpoints in it consistent with
+     the log's current one, and compares a shard that it says had ended with
+     the log's.
 - **Caps:** each scanned log has its own cap per run, separate from the
   searches, so a busy log cannot starve the others. Work left over
   carries to the next run, and `scan lag` reports a scan that falls
-  behind.
+  behind. (0.1.46) The searches and the requests for entries share one cap,
+  repeats included. Rows still open are asked for in every run, the others
+  in turn.
 - **Budget:** production v1 grows by hundreds of thousands of entries a
   day (VOTES-SITE §7), which is why it is searched and not scanned. W12
   measures the staging scan and states the figures in the RUNBOOK; a
@@ -2500,7 +2579,8 @@ section left open, and the text above follows them:
    backlog clears (*Its method*, "Where a scan starts"; *When*).
 5. **How production's v1 log is watched** (choice 5 (a)). By the search
    of Rekor's index, with its canary; the possible miss is stated under
-   "Not guaranteed", and a full scan is added if the canary fails.
+   "Not guaranteed", and a full scan is added if the canary fails, or (0.1.46) if the
+   index is flooded.
 6. **The second channel** (choice 6 (b)). A push or SMS to the owner's
    phone, which shares no outage with email (*When*).
 7. **Who opens the PRs to the code-owned paths** (choice 7 (a)). The

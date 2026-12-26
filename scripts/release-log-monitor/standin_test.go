@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -57,19 +58,25 @@ type fakeLog struct {
 	calls  map[string]int
 
 	// What goes wrong.
-	down       map[string]int  // status by path; "" is every path
-	hideIndex  map[int64]bool  // global indexes it does not return
-	unindexed  map[string]bool // leaf hashes the index does not name
-	alsoNames  []string        // IDs that every search names besides
+	down       map[string]int      // status by path; "" is every path
+	hideIndex  map[int64]bool      // global indexes it does not return
+	unindexed  map[string]bool     // leaf hashes the index does not name
+	alsoNames  []string            // IDs that every search names besides
+	alsoFor    map[string][]string // or one, by its term
 	breakSETOf map[int64]bool
 	onRetrieve func()
-	mu         sync.Mutex // held while a request is answered
-	fork       *fakeShard // its entries come from this tree, not the active one
-	view       int        // entries of the active shard that it shows; 0: all
+	mu         sync.Mutex        // held while a request is answered
+	fork       *fakeShard        // its entries come from this tree, not the active one
+	refuse     map[int64]bool    // a request that names one of them gets a 500
+	huge       map[int64]bool    // or an answer over the size limit
+	terms      map[string]int    // the searches, if someone counts them
+	oldKey     *ecdsa.PrivateKey // the inactive shards', if it is another
+	hugeIndex  bool              // so do the searches
+	view       int               // entries of the active shard that it shows; 0: all
 }
 
 func newFakeLog(t *testing.T, host string) *fakeLog {
-	l := &fakeLog{t: t, host: host, key: newKey(t), calls: map[string]int{}, down: map[string]int{}, hideIndex: map[int64]bool{}, unindexed: map[string]bool{}, breakSETOf: map[int64]bool{}}
+	l := &fakeLog{t: t, host: host, key: newKey(t), calls: map[string]int{}, down: map[string]int{}, hideIndex: map[int64]bool{}, unindexed: map[string]bool{}, refuse: map[int64]bool{}, huge: map[int64]bool{}, breakSETOf: map[int64]bool{}}
 	l.addShard(1001)
 	l.srv = httptest.NewServer(l)
 	t.Cleanup(l.srv.Close)
@@ -89,6 +96,13 @@ func spkiOf(k *ecdsa.PrivateKey) []byte { b, _ := x509.MarshalPKIXPublicKey(&k.P
 func (l *fakeLog) logs() rekor.Logs {
 	sum := sha256.Sum256(spkiOf(l.key))
 	return rekor.Logs{hex.EncodeToString(sum[:]): &root.TransparencyLog{BaseURL: "https://" + l.host, PublicKey: &l.key.PublicKey, HashFunc: crypto.SHA256, ValidityPeriodStart: time.Unix(0, 0), ID: sum[:]}}
+}
+
+func (l *fakeLog) keyOf(shard int) *ecdsa.PrivateKey {
+	if l.oldKey != nil && shard < len(l.shards)-1 {
+		return l.oldKey
+	}
+	return l.key
 }
 
 func (l *fakeLog) addShard(tree int64) {
@@ -137,7 +151,7 @@ func (l *fakeLog) size(i int) uint64 {
 
 func (l *fakeLog) checkpoint(i int) string {
 	s := l.shards[i]
-	signer, err := signature.LoadECDSASignerVerifier(l.key, crypto.SHA256)
+	signer, err := signature.LoadECDSASignerVerifier(l.keyOf(i), crypto.SHA256)
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -172,11 +186,12 @@ func (l *fakeLog) entry(global int64) *rekor.Entry {
 	i, k := l.find(global)
 	s := l.shards[i]
 	e := &rekor.Entry{Body: base64.StdEncoding.EncodeToString(s.entries[k].body), IntegratedTime: s.entries[k].at.Unix(), LogIndex: global}
-	sum := sha256.Sum256(spkiOf(l.key))
+	key := l.keyOf(i)
+	sum := sha256.Sum256(spkiOf(key))
 	e.LogID = hex.EncodeToString(sum[:])
 	payload, _ := json.Marshal(map[string]any{"body": e.Body, "integratedTime": e.IntegratedTime, "logID": e.LogID, "logIndex": e.LogIndex})
 	h := sha256.Sum256(payload)
-	set, err := ecdsa.SignASN1(rand.Reader, l.key, h[:])
+	set, err := ecdsa.SignASN1(rand.Reader, key, h[:])
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -245,7 +260,7 @@ func (l *fakeLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/v1/log":
 		shard := func(i int) map[string]any {
-			return map[string]any{"treeID": strconv.FormatInt(l.shards[i].tree, 10), "treeSize": l.size(i), "rootHash": "", "signedTreeHead": l.checkpoint(i)}
+			return map[string]any{"treeID": strconv.FormatInt(l.shards[i].tree, 10), "treeSize": l.size(i), "rootHash": hex.EncodeToString(l.shards[i].merkle.HashAt(l.size(i))), "signedTreeHead": l.checkpoint(i)}
 		}
 		out := shard(len(l.shards) - 1)
 		old := []any{}
@@ -282,7 +297,10 @@ func (l *fakeLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			sum := sha256.Sum256(q.PublicKey.Content)
 			want = hex.EncodeToString(sum[:])
 		}
-		ids := append([]string{}, l.alsoNames...)
+		if l.terms != nil {
+			l.terms[want]++
+		}
+		ids := append(append([]string{}, l.alsoNames...), l.alsoFor[want]...)
 		for i, s := range l.shards {
 			for k, e := range s.entries {
 				id := l.id(l.offset(i) + int64(k))
@@ -292,6 +310,10 @@ func (l *fakeLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
+		}
+		if l.hugeIndex {
+			_, _ = w.Write(bytes.Repeat([]byte(" "), maxIndexAnswer+2))
+			return
 		}
 		answer(ids)
 	case "POST /api/v1/log/entries/retrieve":
@@ -308,7 +330,9 @@ func (l *fakeLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out := []any{}
+		bad, huge := false, false
 		give := func(global int64) {
+			bad, huge = bad || l.refuse[global], huge || l.huge[global]
 			if i, k := l.find(global); i >= 0 && uint64(k) < l.size(i) && !l.hideIndex[global] {
 				out = append(out, map[string]any{l.id(global): l.entry(global)})
 			}
@@ -322,6 +346,14 @@ func (l *fakeLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					give(x)
 				}
 			}
+		}
+		if bad {
+			w.WriteHeader(500)
+			return
+		}
+		if huge {
+			_, _ = w.Write(bytes.Repeat([]byte(" "), 16<<20+2))
+			return
 		}
 		answer(out)
 	default:
@@ -406,13 +438,14 @@ func recordBody(kind string, data m, sig, verifier []byte) []byte {
 // ---- the rest of the surroundings --------------------------------------------------
 
 type fakeSource struct {
-	rec   *record
-	err   error
-	loads int
-	on    func(n int, s *fakeSource) // before the n-th load
+	rewritten string // the commit that master no longer descends from
+	rec       *record
+	err       error
+	loads     int
+	on        func(n int, s *fakeSource) // before the n-th load
 }
 
-func (s *fakeSource) Load(context.Context) (*record, error) {
+func (s *fakeSource) Load(_ context.Context, last string) (*record, error) {
 	s.loads++
 	if s.on != nil {
 		s.on(s.loads, s)
@@ -420,7 +453,9 @@ func (s *fakeSource) Load(context.Context) (*record, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	return s.rec, nil
+	rec := *s.rec
+	rec.Rewritten = last != "" && last == s.rewritten
+	return &rec, nil
 }
 
 type memStore struct {

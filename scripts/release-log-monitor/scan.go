@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/vettid/votes/rekor"
 )
@@ -13,7 +14,19 @@ import (
 // shard first, so that what is logged now reaches the owner while the
 // backlog of older shards is still being read.
 func (c *channelRun) scan(ctx context.Context) {
-	from, ok := c.starts()
+	l := c.m.limits()
+	requests, limit := l.ScanRequests, l.ScanTime
+	if c.m.ScanRequests > 0 {
+		requests = c.m.ScanRequests
+	}
+	if c.m.ScanTime > 0 {
+		limit = c.m.ScanTime
+	}
+	client := c.m.client(c.ch.Host, requests)
+	c.view.prover = client
+	sctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	from, ok := c.starts(sctx)
 	if !ok {
 		return
 	}
@@ -21,63 +34,59 @@ func (c *channelRun) scan(ctx context.Context) {
 		c.unchecked("the scan: the log's checkpoint is not proven to extend the recorded one, so nothing is read past it")
 		return
 	}
-	requests, limit := scanRequests, scanTime
-	if c.m.ScanRequests > 0 {
-		requests = c.m.ScanRequests
-	}
-	if c.m.ScanTime > 0 {
-		limit = c.m.ScanTime
-	}
-	c.client = c.m.rekor(c.ch.Host, requests)
-	c.view.prover = c.client
-	sctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
 
 	// Every shard's place, before any is read.
 	for _, sh := range c.view.shards {
 		tree := sh.cp.TreeID
-		want := map[string]uint64{}
+		lowest, ids := sh.cp.Size, []string{}
 		for id, trees := range from {
 			if i, ok := trees[tree]; ok {
-				want[id] = i
+				ids = append(ids, id)
+				lowest = min(lowest, i)
 			}
 		}
-		if len(want) == 0 {
+		if len(ids) == 0 {
 			delete(c.s.Scan, tree)
 			continue
 		}
-		p := c.s.Scan[tree]
-		again := p == nil
-		lowest := sh.cp.Size
-		var ids []string
-		for id, i := range want {
-			ids = append(ids, id)
-			lowest = min(lowest, i)
-			// A key that the entries read so far were not searched for, or a
-			// start before theirs: they are read again.
-			again = again || !slices.Contains(p.Keys, id) || i < p.From
-		}
 		slices.Sort(ids)
-		if again {
-			c.s.Scan[tree] = &scanned{From: lowest, To: lowest, Keys: ids}
+		p := c.s.Scan[tree]
+		if p != nil && p.To > sh.cp.Size {
+			c.find(classInconsistent, sevAlarm, "place", tree, "the scan of tree %s stood at %d, and the tree has %d entries: it is read again from its start", tree, p.To, sh.cp.Size)
+			p = nil
 		}
+		// A key that the entries read so far were not searched for, or a start
+		// before theirs: they are read again.
+		if p == nil || lowest < p.From || slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(p.Keys, id) }) {
+			p = &scanned{From: lowest, To: lowest}
+			c.s.Scan[tree] = p
+		}
+		// Only those that the entries from here on are searched for: one that
+		// leaves and comes back is a new key.
+		p.Keys = ids
 	}
+	c.done["place"] = true
 
 	trouble := false
 	for i := len(c.view.shards) - 1; i >= 0 && !trouble; i-- {
 		sh := c.view.shards[i]
 		p := c.s.Scan[sh.cp.TreeID]
+		if p != nil && sh.closed && p.To < sh.cp.Size {
+			c.unchecked("the scan of tree %s: its log key left the roots", sh.cp.TreeID)
+			continue
+		}
 		for p != nil && p.To < sh.cp.Size {
 			n := min(uint64(rekor.MaxBatch), sh.cp.Size-p.To)
-			read, err := c.batch(sctx, sh, p.To, n)
+			read, err := c.batch(sctx, client, sh, p, n)
 			p.To += read
 			c.r.Scanned += read
 			if err == nil {
 				continue
 			}
 			trouble = true
-			if (errors.Is(err, rekor.ErrCap) || isStopped(err)) && c.r.Scanned > 0 {
-				break // what is left is the next run's
+			if ends(err) && c.r.Scanned > 0 {
+				c.done[scopeScan] = true // what is left is the next run's
+				break
 			}
 			c.trouble(scopeScan, fmt.Sprintf("the scan, at index %d of tree %s", p.To, sh.cp.TreeID), err)
 			break
@@ -87,7 +96,7 @@ func (c *channelRun) scan(ctx context.Context) {
 	if c.r.Scanned > 0 || c.r.Behind == 0 {
 		c.checked("the scan: %d entries read", c.r.Scanned)
 	}
-	c.done[scopeScan] = !trouble
+	c.done[scopeScan] = c.done[scopeScan] || !trouble
 	if c.r.Behind > 0 {
 		c.unchecked("the scan: %d entries are still to be read; an entry among them reaches the owner only then", c.r.Behind)
 	}
@@ -103,6 +112,12 @@ func (c *channelRun) scan(ctx context.Context) {
 	} else if c.s.LagRuns == 0 && ctx.Err() == nil {
 		c.done["lag"] = true
 	}
+	c.r.Disorder = map[string]string{}
+	for tree, p := range c.s.Scan {
+		if p.To > p.From {
+			c.r.Disorder[tree] = fmt.Sprintf("at most %d seconds, in %d entries", p.Late, p.To-p.From)
+		}
+	}
 }
 
 func (c *channelRun) behind() {
@@ -114,39 +129,57 @@ func (c *channelRun) behind() {
 	}
 }
 
-// batch reads n entries of a shard from index at, and returns how many of
-// them, in order and without a gap, were verified and looked at.
-func (c *channelRun) batch(ctx context.Context, sh shard, at, n uint64) (uint64, error) {
-	var indexes []int64
-	for i := range n {
-		indexes = append(indexes, int64(sh.offset+at+i))
+// batch reads the next n entries of a shard, and returns how many of them, in
+// order, were dealt with: verified and looked at, or recorded as one that the
+// log does not serve.
+func (c *channelRun) batch(ctx context.Context, l *logClient, sh shard, p *scanned, n uint64) (uint64, error) {
+	wants := make([]want, n)
+	for i := range wants {
+		wants[i].index = int64(sh.offset + p.To + uint64(i))
 	}
-	got, err := c.client.EntriesAt(ctx, indexes)
-	if err != nil {
-		return 0, err
+	got, err := c.ask(ctx, l, wants)
+	if err == nil && !slices.ContainsFunc(got, func(g given) bool { return g.state != absent }) {
+		return 0, fmt.Errorf("%w: the log returns none of its entries from %d to %d", rekor.ErrUnverified, wants[0].index, wants[n-1].index)
 	}
-	byIndex := map[int64]string{}
-	for id, e := range got {
-		byIndex[e.LogIndex] = id
+	hole := func(i int, class, why string) bool {
+		return c.addHole(indexKey(wants[i].index), &hole{Class: class, Index: wants[i].index, Tree: sh.cp.TreeID, Why: why})
 	}
-	for i, x := range indexes {
-		id, ok := byIndex[x]
-		if !ok {
-			return uint64(i), fmt.Errorf("%w: the log does not return its entry %d", rekor.ErrUnverified, x)
-		}
-		if err := c.take(ctx, id, got[id], true); err != nil {
+	for i, g := range got {
+		ok := true
+		switch g.state {
+		case notAsked:
 			return uint64(i), err
+		case absent:
+			ok = hole(i, classUnserved, "left out of the answer")
+		case refused:
+			ok = hole(i, classUnserved, g.err.Error())
+		case served:
+			v, err := c.take(ctx, g.id, g.entry, true)
+			if errors.Is(err, rekor.ErrUnverified) {
+				ok = hole(i, classUnverified, err.Error())
+				break
+			}
+			if err != nil {
+				return uint64(i), err
+			}
+			if v.Integrated.After(p.Newest) {
+				p.Newest = v.Integrated
+			}
+			p.Late = max(p.Late, int64(p.Newest.Sub(v.Integrated)/time.Second))
+		}
+		if !ok {
+			return uint64(i), fmt.Errorf("%w: over %d entries that the log does not serve", rekor.ErrBadAnswer, c.m.limits().MaxHoles)
 		}
 	}
-	return n, nil
+	return n, err
 }
 
 // starts gives, by key and tree ID, the index each shard is read from. A key
 // without a start is an alarm: its entries would go unseen.
-func (c *channelRun) starts() (map[string]map[string]uint64, bool) {
+func (c *channelRun) starts(ctx context.Context) (map[string]map[string]uint64, bool) {
 	from := map[string]map[string]uint64{}
 	missing := false
-	for _, k := range c.rec.Keys {
+	for _, k := range c.keys {
 		var ks *keyStart
 		if c.rec.Start != nil {
 			ks = c.rec.Start.of(k.ID)
@@ -158,6 +191,7 @@ func (c *channelRun) starts() (map[string]map[string]uint64, bool) {
 			continue
 		}
 		from[k.ID] = map[string]uint64{}
+		c.evidence(ctx, k.ID, ks)
 		listed := map[string]shardStart{}
 		for _, s := range ks.Shards {
 			listed[s.TreeID] = s
@@ -168,14 +202,44 @@ func (c *channelRun) starts() (map[string]map[string]uint64, bool) {
 			}
 		}
 		for _, sh := range c.view.shards {
-			// A shard begun since the start was found is read whole.
-			if s, ok := listed[sh.cp.TreeID]; !ok {
+			s, ok := listed[sh.cp.TreeID]
+			switch {
+			case !ok: // begun since the start was found: it is read whole
 				from[k.ID][sh.cp.TreeID] = 0
-			} else if !s.Ended {
+			case !s.Ended:
+				from[k.ID][sh.cp.TreeID] = s.Start
+			case sh.active || sh.cp.Size != s.Start:
+				missing = true
+				c.find(classNoStart, sevAlarm, "starts", k.ID+" "+sh.cp.TreeID, "%s says that tree %s ended at %d entries, before key %s was made; the log says otherwise, so the tree is read from there", c.ch.Start, sh.cp.TreeID, s.Start, k.ID)
 				from[k.ID][sh.cp.TreeID] = s.Start
 			}
 		}
 	}
 	c.done["starts"] = !missing
 	return from, len(from) > 0
+}
+
+// evidence proves the checkpoints that a key's start rests on consistent with
+// the log's of now: the file itself was verified when it was read.
+func (c *channelRun) evidence(ctx context.Context, keyID string, ks *keyStart) {
+	ok := true
+	for _, s := range ks.Shards {
+		sh := c.view.shard(s.TreeID)
+		if sh == nil || sh.closed {
+			continue
+		}
+		for _, cp := range s.cps {
+			err := c.view.link(ctx, cp, sh.cp)
+			if err == nil {
+				continue
+			}
+			ok = false
+			c.trouble("evidence "+keyID, fmt.Sprintf("the evidence of key %s's start in tree %s", keyID, s.TreeID), err)
+			if errors.Is(err, rekor.ErrInconsistent) {
+				c.pinOK = false
+			}
+			break
+		}
+	}
+	c.done["evidence "+keyID] = ok
 }

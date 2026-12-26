@@ -13,8 +13,9 @@
 //	go run . find-start -repo <clone> -channel staging -key <key_id> -created <RFC 3339> -source <text>
 //	go run . keys [-config <lib/config.ts>]                    the keys as it reads them
 //
-// Exit codes: 0 nothing is open, 1 a run failed, 2 usage, 3 alarms are open or
-// messages unsent.
+// Exit codes: 0 nothing is open and something was checked, 1 a run failed, 2
+// usage, 3 alarms are open, messages are unsent, or a name was not checked at
+// all.
 package main
 
 import (
@@ -100,7 +101,7 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 		if err != nil {
 			return usage("-created: %v", err)
 		}
-		rec, err := src.Load(ctx)
+		rec, err := src.Load(ctx, "")
 		if err != nil {
 			return fail(err)
 		}
@@ -112,13 +113,13 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 			return fail(fmt.Errorf("%s is no key of %s in lib/config.ts", *key, ch.Name))
 		}
 		m := &monitor{HTTP: httpClient(), Now: time.Now}
-		k, err := findStart(ctx, m.rekor(ch.Host, searchRequests), *ch, c.Logs, *key, at, *source, time.Now)
+		k, err := findStart(ctx, &rekor.Client{Base: "https://" + ch.Host, HTTP: m.HTTP, Attempt: defaults.AttemptTime}, *ch, c.Logs, *key, at, *source, time.Now)
 		if err != nil {
 			return fail(err)
 		}
 		f := c.Start
 		if f == nil {
-			f = &startFile{Comment: "Where the monitor's scan starts, per key and shard, with the evidence. Made by `go run . find-start`; changed only by a pull request the owner approves (docs/VAULT-RELEASES.md §7.1)."}
+			f = &startFile{Comment: "Where the monitor's scan starts, per key and shard, with the evidence. Made by `go run . find-start`; changed only by a pull request the owner approves (docs/VAULT-RELEASES.md §7.1). The start is exact only as far as the entries' times are in index order: one from just after t can stand just before it. None from after the key's creation can, which is 24 hours after t; the disorder measured in the entries read is in every run's output (docs/RUNBOOK.md, Release log monitor)."}
 		}
 		f.Keys = append(slices.DeleteFunc(f.Keys, func(x keyStart) bool { return x.KeyID == *key }), *k)
 		if err := f.check(*ch, c.Logs); err != nil {
@@ -129,17 +130,22 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 	case "run":
 		dir := fs.String("dir", "", "the folder for the state, the messages and the heartbeats")
 		m := &monitor{HTTP: httpClient(), Now: time.Now}
-		fs.IntVar(&m.ScanRequests, "scan-requests", scanRequests, "the most requests of the scan")
-		fs.DurationVar(&m.ScanTime, "scan-time", scanTime, "the most time of the scan")
+		fs.IntVar(&m.ScanRequests, "scan-requests", defaults.ScanRequests, "the most requests of the scan")
+		fs.DurationVar(&m.ScanTime, "scan-time", defaults.ScanTime, "the most time of the scan")
 		fs.BoolVar(&m.Admin.Bootstrap, "bootstrap", false, "owner-run: begin a state where there is none")
 		fs.StringVar(&m.Admin.BootstrapReplaces, "bootstrap-replaces", "", "with -bootstrap: the SHA-256 of the unreadable state to replace")
 		fs.StringVar(&m.Admin.Pin.AcceptShard, "accept-shard", "", "owner-run: accept the log's new tree ID")
 		fs.StringVar(&m.Admin.Pin.ResetPin, "reset-pin", "", "owner-run: replace the recorded checkpoint <size>:<root hash>")
 		fs.StringVar(&m.Admin.AcceptRules, "accept-rules", "", "owner-run: accept the repository's rules as they are now, by their hash")
+		fs.StringVar(&m.Admin.AcceptMaster, "accept-master", "", "owner-run: accept a master whose history was replaced, by its commit")
+		fs.StringVar(&m.Admin.AcceptKeyRemoval, "accept-key-removal", "", "owner-run: stop watching the key (key_id) that left lib/config.ts")
+		fs.StringVar(&m.Admin.AcceptLogKey, "accept-log-key", "", "owner-run: accept that the log key (its ID) left the roots")
+		fs.StringVar(&m.Admin.ForgetShard, "forget-shard", "", "owner-run: accept that the log no longer lists the tree")
 		if !parse() || *dir == "" {
 			return usage("usage: -repo <clone> -dir <folder> [-fetch] [-channel <channel>]")
 		}
-		if m.Admin.Pin != (rekor.Admin{}) && ch == nil || m.Admin.AcceptRules != "" && *only != repositoryName || m.Admin.BootstrapReplaces != "" && (!m.Admin.Bootstrap || *only == "") {
+		a := m.Admin
+		if (a.Pin != (rekor.Admin{}) || a.AcceptMaster+a.AcceptKeyRemoval+a.AcceptLogKey+a.ForgetShard != "") && ch == nil || m.Admin.AcceptRules != "" && *only != repositoryName || m.Admin.BootstrapReplaces != "" && (!m.Admin.Bootstrap || *only == "") {
 			return usage("an owner-run step needs -channel, and is for that one alone")
 		}
 		if err := os.MkdirAll(*dir, 0o700); err != nil {
@@ -178,7 +184,7 @@ func exitCode(reports []*report) int {
 		if r.Error != "" {
 			return 1
 		}
-		if len(r.Open) > 0 || r.Unsent > 0 {
+		if len(r.Open) > 0 || r.Unsent > 0 || len(r.Checked) == 0 {
 			code = 3
 		}
 	}

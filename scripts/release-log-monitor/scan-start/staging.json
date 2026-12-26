@@ -1,5 +1,5 @@
 {
- "comment": "Where the monitor's scan starts, per key and shard, with the evidence. Made by `go run . find-start`; changed only by a pull request the owner approves (docs/VAULT-RELEASES.md §7.1).",
+ "comment": "Where the monitor's scan starts, per key and shard, with the evidence. Made by `go run . find-start`; changed only by a pull request the owner approves (docs/VAULT-RELEASES.md §7.1). The start is exact only as far as the entries' times are in index order: one from just after t can stand just before it. None from after the key's creation can, which is 24 hours after t; the disorder measured in the entries read is in every run's output (docs/RUNBOOK.md, Release log monitor).",
  "keys": [
   {
    "key_id": "e9b3a403423120ac",
