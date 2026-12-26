@@ -1338,7 +1338,7 @@ once A3.8b wires runs (§4.9), and the connector `vault_too_old` (§4.5). (0.1.1
 | `leash.list_available` | `agent.request{op: "catalog"}` | — | `{items: [{item_id, name, category, labels, ways, programs?, folders?, hosts?}]}` (never values, tags or rules; `ways` and the bindings since AG13; `folders` is `[{path, write}]`, 0.1.17) |
 | `leash.request_secret` | `agent.request{op: "item.get"}` | `{item_id, fields?}` | the item, as text only (§4.9 "Reveal"), or `{status: "pending", request_id}` (AG9); only for an item whose ways include `reveal` |
 | `leash.run_with_secret` (AG13) | `agent.request{op: "item.run"}`, then the run (§4.9) | `{item_id, field_id, argv, cwd?, how: "env" \| "stdin" \| "file", name?, env?, timeout_seconds?, inputs?, output?}` ((0.1.17, not built) `inputs`: `[{path, size}]`, `output`: `{folder, names}`; VAULT-MESSAGING 0.93.0 §10.11) | `{exit_code, signal?, timed_out, stdout, stderr, truncated, redacted, outputs?}`, or pending; (0.1.17, not built) `outputs: [{name, size, copied, redacted, reason?}]` for each named output; when `copied` is false, `reason` is one of `size` (over a cap), `link` (a link, reparse point or link count over 1), `owner` (not the slot's runner's file), `binding` (the binding no longer allowed the copy) or `missing` (§4.9) |
-| `leash.git_transfer` (0.1.47, draft; (0.1.49) built and off, listed only once transfers are on) | `agent.request{op: "item.run"}` with `git` (VAULT-MESSAGING 0.101.0 "Git transfers"), then the transfer (§4.9 "Git transfers") | `{item_id, field_id, op: "fetch" \| "push", url, branch, id?, have?, bundle?, timeout_seconds?}`: `id` and `bundle` (an absolute path) for a push only, `have` (0–16, each commit once) for a fetch only; `id` and `have` stay with the connector, the vault gets `{op, url, branch}`; `timeout_seconds` default and most 600 | `{op, ok, pushed?, up_to_date?, tip?, bundle?, error?, reason?}`: `pushed` the commit the server acknowledged, `tip` the branch's tip for every fetch that reached the server, `reason` the interruption beside `maybe_pushed`, and (0.1.49) a short text beside every other `error`, `bundle` the path of the fetched bundle, `error` one of `not_fast_forward`, `rejected`, `maybe_pushed`, `not_found`, `too_large`, `bad_bundle`, (0.1.49) `bundle_not_sent` (push) and `bundle_missing` (fetch), `refused_objects`, `auth_failed`, `unreachable`, `timed_out`, `git_not_protected`; or pending |
+| `leash.git_transfer` (0.1.47, draft; (0.1.49) built and off, listed only once transfers are on) | `agent.request{op: "item.run"}` with `git` (VAULT-MESSAGING 0.101.0 "Git transfers"), then the transfer (§4.9 "Git transfers") | `{item_id, field_id, op: "fetch" \| "push", url, branch, id?, have?, bundle?, timeout_seconds?}`: `id` and `bundle` (an absolute path) for a push only, `have` (0–16, each commit once) for a fetch only; `id` and `have` stay with the connector, the vault gets `{op, url, branch}`; `timeout_seconds` default and most 600 | `{op, ok, pushed?, up_to_date?, tip?, bundle?, error?, reason?}`: `pushed` the commit the server acknowledged, `tip` the branch's tip once a fetch has it (§4.9), `reason` the interruption beside `maybe_pushed`, and (0.1.49) a short text beside every other `error`, `bundle` the path of the fetched bundle, `error` one of `not_fast_forward`, `rejected`, `maybe_pushed`, `not_found`, `too_large`, `bad_bundle`, (0.1.49) `bundle_not_sent` (push) and `bundle_missing` (fetch), `refused_objects`, `auth_failed`, `unreachable`, `timed_out`, `git_not_protected`; or pending |
 | `leash.open_proxy` (AG13) | `agent.request{op: "item.proxy"}` (always referred) | `{item_id, field_id, host, seconds?}` | `{base_url, host, expires_at}`, or pending |
 | `leash.close_proxy` (AG13) | — | `{base_url}` | `{}`; `proxy_not_found` |
 | `leash.execute_action` | `agent.request{op: "item.use", action: "hmac-sha256"}` | `{item_id, field_id, data}` (`data` as text, or base64 with `data_encoding: "base64"`; 1–16,384 bytes) | `{result}` (base64 HMAC-SHA-256), or pending |
@@ -2439,7 +2439,8 @@ allowed ways, so the agent can choose again.
     - Fetch: `leash.git_transfer{item_id, field_id, op: "fetch", url,
       branch, have?}`, `have` the commits it already has
       (`git rev-parse origin/<branch>`); the answer names the bundle the
-      stub wrote, or says `up_to_date`, and always the branch's `tip`;
+      stub wrote, or says `up_to_date`, and in both cases the branch's
+      `tip`;
       then `git fetch <bundle>
       refs/heads/<branch>:refs/remotes/origin/<branch>`.
     - `url` in VAULT-MESSAGING's canonical form; the tool refuses another
@@ -2525,7 +2526,9 @@ allowed ways, so the agent can choose again.
     root (the folder above `cmd`) and everything under it**, with no
     exception for a pinned path; otherwise the transfer ends
     `git_not_protected` and nothing is sent. A git in the member's
-    profile, or in any folder the member can write, is refused that way.
+    profile, or in any folder the member can write, is refused too:
+    (0.1.49) the search passes it over, so if no other is found the
+    answer is `program_not_found`.
     Measured: under `C:\Program Files\Git` (2.56.0.windows.4), none of
     9,620 files and folders gives write to anyone but TrustedInstaller,
     SYSTEM and Administrators (and CREATOR OWNER, inherit-only).
@@ -2642,7 +2645,7 @@ allowed ways, so the agent can choose again.
        or, when the server has no such branch, of `refs/heads/*` into
        `refs/r/*` (a new branch); none at all is an empty repository.
     3. `git bundle verify <bundle>`: every prerequisite is present in
-       `repo.git` and an ancestor (`merge-base --is-ancestor`) of a tip
+       `repo.git` and an ancestor ((0.1.49) `for-each-ref --contains`) of a tip
        fetched in step 2. An empty repository takes only a bundle with no
        prerequisites.
     4. `git -c protocol.file.allow=always fetch --no-tags <bundle> <id>`,
@@ -2756,8 +2759,9 @@ allowed ways, so the agent can choose again.
     whose call ended before it goes on, but its answer is dropped, and a
     fetched bundle with it.
   - **The answer:** `{op, ok, pushed?: id, up_to_date?, tip?, bundle?:
-    path, error?, reason?}` (`tip` for every fetch that reached the
-    server; `reason` with `maybe_pushed`, (0.1.49) and a short text with
+    path, error?, reason?}` (`tip` for a fetch, (0.1.49) from
+    the moment the branch was fetched and read back: one that fails
+    before that, such as `refused_objects` or `timed_out`, has none; `reason` with `maybe_pushed`, (0.1.49) and a short text with
     every other error, redacted and cut to 256 bytes; it can hold the
     server's own words for a refused push), the error one of
     `not_fast_forward`, `rejected`,
@@ -3670,7 +3674,7 @@ deny referred requests in Approvals; see the agent's activity in History
 | AV13 (0.1.47) | VAULT-MESSAGING 0.101.0 approved and merged. A vault release with 0.101.0 before any connector sends `git` |
 | A5.5a (0.1.17) | A5.5 |
 | A3.10d (0.1.17) | A3.10c, AV12 (no share is needed for files) |
-| A3.10e (0.1.17) | A3.10c; (0.1.47) VAULT-MESSAGING 0.101.0 approved and merged, and AV13 in a vault release. Transfers are off by default: a setting in the service's administrator-only configuration turns them on, and only once that vault release is out, a whole push with https to a real server (a throwaway repository) has passed and A3.10e's runner-environment test passes (chosen; no vault capability names this) |
+| A3.10e (0.1.17) | A3.10c; (0.1.47) VAULT-MESSAGING 0.101.0 approved and merged, and AV13 in a vault release. Transfers are off by default: a setting in the service's administrator-only configuration turns them on, and only once that vault release is out, a whole push with https to a real server (a throwaway repository) has passed and A3.10e's runner-environment test passes (chosen; no vault capability names this). (0.1.49) Built so far is only the constant in the program (§4.9), which no setting changes; whether the setting is still needed is decided with the switch-on (card GC #35144) |
 | AA9 (0.1.17) | AV12 in a staging release; AA7 and AA8 |
 | A5.6 | A3.10a (the channel); A5.5 first in order (Windows first); the run helper's and the key sealing's independent reviews; the owner's answer on a machine without a TPM 2.0 (c, GC #15786). Gates Linux runs and proxies only |
 | macOS runs and proxies (A3.8b, A3.9 on macOS; 0.1.16) | A5.4, plus A5.6's Unix socket end and run-helper design and the macOS pieces not yet carded (AG14), on top of A3.10a |
