@@ -15210,7 +15210,10 @@ denylisted when the request or pairing ends without one (§7.4).
   once the relay has confirmed the denial (the relay keeps a denial for
   the longest token lifetime, so it outlives the token); never the
   newest, nor one not denied. With none to drop (the relay not reached),
-  a refresh is answered `too_soon` an hour on rather than one dropped.
+  a peer's refresh is answered `too_soon` an hour on rather than one
+  dropped. The vault's own re-mints and the tokens of a handshake are not
+  refused for it: they come through the relay its denials go to, so
+  their records go as the relay confirms each denial.
   (0.97.1) The hourly bound also limits the vault's answer to an update
   (§3.4.1 rule U), which carries fresh tokens, from a connection or a
   device, as built. The 24-hour bound does not, since an update's
