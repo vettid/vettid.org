@@ -2782,6 +2782,122 @@ serial, a dropped or backwards-moving release, and a serial above
 Key B (key_id 1abd49da96970b6e in `lib/config.ts`) signs production's
 manifests only, through the release log: **Key B** above.
 
+### Release log monitor (W12)
+
+`scripts/release-log-monitor` (Go) compares the public log with the record of
+signed manifests on `master` and tells the owner of every use of a manifest
+key (VAULT-RELEASES §7.1 "The monitor"). It only reads public data: it holds
+no key, needs no AWS access and can send nothing to a log.
+
+**It is not scheduled anywhere yet.** The program is built and tested; its
+host, the mail and phone channels and the heartbeat's alarm wait for the
+owner's decision. Until then a run is started by hand and writes its state,
+messages and heartbeats as files. **Nobody is told of an entry while no run
+is scheduled.**
+
+```
+cd scripts/release-log-monitor
+go run . -repo ../.. -fetch -dir <folder>                  one run
+go run . -repo ../.. -fetch -dir <folder> -channel staging one channel (prod, staging, or repository)
+```
+
+`-repo` is a clone with the full history (a shallow one is refused); only its
+`origin/master` is read, never the working tree. Exit codes: 0 nothing is open,
+1 a run failed, 2 usage, 3 an alarm is open or a message was not sent. The
+output says per name what was `checked` and what was `unchecked`. Three names
+have a state each: `prod`, `staging`, and `repository` (the rules of
+vettid/vettid.org on GitHub).
+
+**What a run does.** It reads the pinned keys (`lib/config.ts`
+`manifestKeys`), the rows, the trusted roots and the acknowledged list from
+`master`; verifies the log's checkpoint and that it extends the recorded one;
+asks the index for each key and each row's manifest hash; asks for each
+logged row's entry; on staging also reads every new entry of the log; reads
+`master` again; and judges every entry of ours that it has ever found. What
+could not be asked is `unchecked`: it never counts as "nothing found", never
+clears an alarm and never moves the state forward.
+
+**Healthy with nothing to find.** A channel without a row is clean and warns
+`no row's entry is in the log yet … (no canary)`: until the first logged
+serial, nothing proves that the index would find an entry. A channel whose
+`manifestKeys` is empty puts no heartbeat, since nothing was checked.
+
+**Messages.** Alarms go to both channels at once and again every 24 hours
+while they are open; `(over)` says that one cleared. Notices and reports go
+to mail only, once. More than 10 of one kind in a run go out as one message.
+
+| Alarm | What it means | What the owner does |
+|---|---|---|
+| `unknown manifest` | A manifest key signed something that no approved row has. | Did one of us just sign? If not, or if it stays unclear, treat the key as stolen: sign nothing, and decide on the move to key B (VAULT-RELEASES §6.1). |
+| `second signature` | The key signed an approved manifest a second time, or the entry is under another key than the row names. | Follow the steps for a second signature under "Through the release log" above. The row's `second_entry_id` does not end the alarm. |
+| `key used elsewhere` | The key signed something that is not a manifest entry. | As `unknown manifest`. |
+| `stale pending` (lower) | A serial has been in the log for over 3 days and its row is still `pending`. | Merge the completion PR, or finish the sign step. |
+| `missing entry` | The log no longer returns a logged row's entry, it no longer verifies, or it is not the one the row describes. | Compare the row with `https://<log>/api/v1/log/entries/<entry_id>`. If the row is right, ask Sigstore; phones still accept the served proof. |
+| `unpublished` | A serial was logged over 7 days ago and is neither published nor `unserved`. | Publish it, or `unserve` it. |
+| `scan lag` | The staging scan ended more than 15,000 entries (about a day) behind for 3 runs. Staging's alarms are late by as much. | Expected while the first backlog is read. Otherwise run a catch-up (below). |
+| `search unavailable` | The log, or a part of it, gave no answer in 3 runs in a row; or an endpoint is gone (at once). | Look at Sigstore's status page. If the endpoint is gone for good, the monitor needs a change. |
+| `index gap` | Rekor's index does not name an entry of ours that it should. | Production: the search is all that watches this log, so a full scan has to be added now (§7.1 choice 5). Staging: the scan still sees everything; acknowledge it. |
+| `incomplete` | The searches named more than one run may fetch. | Nothing if it clears in the next runs. If not, someone is filling the index with our key: raise `searchRequests`. |
+| `unverified` | The log gave an entry, or an answer, that does not verify, or left out one it must have. | If it stays for a second run, ask Sigstore. It can't be acknowledged. |
+| `inconsistent` | The log shrank, forked, or an ended shard changed. | Serious: a log that rewrites its history. Keep the state file, ask Sigstore, sign nothing. `-reset-pin` only after an explanation. |
+| `shard changed` | The log began a new tree, or no longer lists one the scan start names. | Check Sigstore's announcement and that the apps' roots cover it, then `-accept-shard`. Meanwhile the search goes on, and staging's scan waits, so do it soon. |
+| `stale` | The log did not grow between the last runs, so it may be showing an old tree. | Nothing if it clears. |
+| `no state` | No state, one that can't be read, or one that was changed. | First run: `-bootstrap`. Otherwise find out who changed it, restore it, or bootstrap again. |
+| `no scan start` | A staging key has no start in `scan-start/staging.json`. | Run `find-start` (below) and merge the file. |
+| `record unreadable` | `master` could not be read for 3 runs, or holds something the monitor can't read (at once). | Fix the file named in the alarm. |
+| `acknowledged list` | An acknowledgment names an entry that is not in the log as it says. | Correct the list; until then it covers nothing. |
+| `no keys` | `manifestKeys` was not empty before, and is now. | Restore it, unless you removed the keys. |
+| `rules changed` | The repository's rulesets or `master`'s protection changed. It stays open even when they are changed back. | Look at the change and who made it, then `-accept-rules <hash>`. |
+| `rules unreadable` | GitHub gave no whole answer for 3 runs. | Nothing if it clears. |
+
+Mail only: `new entry` (every new entry under our keys, with its serial; **if
+you did not just sign, act on it**, since whoever holds the shared GitHub
+account can approve a row), `replayed` (a signature of ours submitted again by
+anyone), `forgeable` (a `hashedrekord` that needs no key), `key mentioned` (our
+key inside another's entry) and `key set changed`.
+
+**Steps the owner starts.** Each names one channel and is one run with an
+extra option; a step that does not fit what is there is refused and changes
+nothing.
+
+- **First run:** `-bootstrap` for each name. To replace a state that can't be
+  read: `-bootstrap -bootstrap-replaces <sha256 in the alarm>`.
+- **New shard:** `-channel <c> -accept-shard <tree ID>`.
+- **Recorded checkpoint:** `-channel <c> -reset-pin <size>:<root hash>`,
+  naming the recorded one.
+- **Rules:** `-channel repository -accept-rules <hash in the alarm>`. The
+  public API does not show who may bypass a ruleset, only that it was
+  updated, so look at the bypass list in GitHub's settings yourself.
+- **Acknowledge an entry**, only once it is explained: a PR that adds
+  `{"uuid", "log_index", "payload_sha256", "finding", "reason", "acknowledged_at"}`
+  to `scripts/release-log-monitor/acknowledged/<channel>.json`. It covers
+  `unknown manifest`, `second signature`, `key used elsewhere`, `index gap`
+  and `missing entry`, for that entry and that finding only.
+- **Catch-up:** the same command with `-scan-requests 5000 -scan-time 2h`,
+  repeated. A run saves its state at its end. Don't run it beside a scheduled
+  run on the same state: the later one to finish is refused.
+
+**A new staging key** needs a start before the scan can look for it:
+`go run . find-start -repo ../.. -channel staging -key <key_id> -created <KMS CreationDate> -source "<who says so>" > /tmp/start.json`,
+then replace `scan-start/staging.json` with it in a PR. Every run verifies the
+file's evidence again. **To check once:** the start for the key in use rests
+on the date in docs/AWS-ACCOUNTS.md, not on KMS. Compare it with
+`aws kms describe-key --key-id alias/vettid-org-staging-vault-manifest --query KeyMetadata.CreationDate`
+(read-only): if the key is older than 2026-10-04T00:00Z, make the start again.
+
+**Figures** (measured 2026-12-26 on `rekor.sigstage.dev`): about 14,200 new
+entries a day (590 an hour); 10 entries a request, the log's own maximum;
+0.5 to 0.7 seconds a request. An hourly run needs about 60 requests, under a
+minute; a day takes about 1,420 requests, 12 to 17 minutes. The first backlog
+is about 1.21 million entries: at the cap of 700 scan requests a run it
+clears in about 8 days of hourly runs, or in about a day of catch-up.
+`scan lag` is raised until then. Caps per run and log: 300 requests and
+2 minutes for the searches, 700 requests and 8 minutes for the scan
+(`config.go`). Production is only searched: a handful of requests a run, plus
+one per row.
+
+**Tests:** `npm run check:release-log` (against a stand-in log, never a real one).
+
 ### Canary routing (W8)
 
 The canary row and the test member's flag (the member API routes a
