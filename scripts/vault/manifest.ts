@@ -8,12 +8,12 @@
  *
  *   npm run vault:manifest -- status  --channel prod
  *   npm run vault:manifest -- notes   --channel staging
- *   npm run vault:manifest -- intent  --channel prod --patch patch.json [--issued-at 2027-01-15T12:00:00Z] [--key-id <16 hex>] [--serial N]
+ *   npm run vault:manifest -- intent  --channel prod --patch patch.json --backup /media/<medium> [--issued-at 2027-01-15T12:00:00Z] [--key-id <16 hex>] [--serial N]
  *   npm run vault:manifest -- sign    --channel prod --backup /media/<medium> [--log-for-real]
  *   npm run vault:manifest -- upload  --channel prod --in local/vault/prod/served-<serial>.json
  *   npm run vault:manifest -- publish --channel prod --in local/vault/prod/served-<serial>.json [--no-commit]
  *   npm run vault:manifest -- unserve --channel prod --serial N [--failed-release N] [--backup /media/<medium>]
- *   npm run vault:manifest -- abandon --channel prod --serial N --backup /media/<medium> [--failed-release N] [--submitted --log-for-real]
+ *   npm run vault:manifest -- abandon --channel prod --serial N --backup /media/<medium> [--failed-release N] [--submitted --log-for-real [--lookup-down] [--spend]]
  *
  * Only `npm run vault:manifest` runs the .ts files that were checked, and not
  * a .js file that a build left beside them.
@@ -34,9 +34,11 @@
  *   to the backup medium before the upload, and a file this machine lost is
  *   taken back from there. Without `--log-for-real` it
  *   runs the checks and signs nothing: an upload is public and permanent.
+ *   Every command after `intent` takes the medium that `intent` was given.
  *   Key B: `--offline` prints each digest to sign; `--served-sig FILE` and
  *   `--envelope-sig FILE` take the signatures. `--spend` records a logged
- *   entry that does not pass the offline check as `unserved` (the owner's
+ *   entry that does not pass the offline check, or whose timestamp is lost,
+ *   or beside which our key has another one, as `unserved` (the owner's
  *   decision; an entry that only a pinned root refuses is spent without it).
  * - `upload` (a canary) needs the completed row on origin/master.
  * - `publish` applies the row's patch, adds its `sig` and writes the served
@@ -44,7 +46,9 @@
  * - `unserve` marks a logged serial as never to be served (a failed canary
  *   with `--failed-release`, a lost `sig`, an urgent change); `abandon` gives
  *   a pending one up before its upload, or with `--submitted`, on the owner's
- *   word, 24 hours after an upload that got no answer and left no entry. Each
+ *   word, 24 hours after an upload that got no answer and left no entry
+ *   (`--lookup-down`: the log can no longer be asked; `--spend`: it holds
+ *   another signature of our key). Each
  *   is a pull request of its own. Both destroy what was signed, here and on
  *   the backup medium: `abandon` needs it, `unserve` without it prints what
  *   the owner has to delete there.
@@ -231,7 +235,9 @@ async function intent(c: Ctx, flags: Record<string, string | true>): Promise<voi
 async function spent(c: Ctx, flags: Record<string, string | true>, run: typeof abandon): Promise<void> {
   const serial = serialFlag(flags, 'serial');
   if (!serial) throw new UsageError('--serial N is required');
-  await run(signContext(c, flags), serial, serialFlag(flags, 'failed-release'), flags.submitted === true);
+  await run(signContext(c, flags), serial, serialFlag(flags, 'failed-release'), {
+    submitted: flags.submitted === true, lookupDown: flags['lookup-down'] === true, spend: flags.spend === true,
+  });
   console.log('next: commit the release list in a pull request of its own.');
 }
 

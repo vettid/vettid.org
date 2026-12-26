@@ -9,22 +9,22 @@
  * manifest.ts calls it, with `--log-for-real`. Any other host must be a
  * loopback address. No redirect is followed.
  */
-import { createPublicKey } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
 import { Channel, RELEASE_TLOG_URLS, SignedRow } from '../../lib/vault/release-list';
-import { RekorEntry, rekorEntry } from '../../lib/vault/sign-step';
+import { Ours, RekorEntry, rekorEntry, whoseEntry } from '../../lib/vault/sign-step';
 
 /** No answer came, or one that does not say whether the request was carried out. */
 export class NoAnswer extends Error {}
 /** The log answered, with its own error, that it did not take the upload. */
 export class LogRefused extends Error {}
-/** This log has the request switched off (501): asking again does not help. */
+/** This log has the request switched off, or no longer has it: asking again does not help. */
 export class SwitchedOff extends Error {}
 
 export interface PublicLog {
   /** The RFC 3161 response to a DER request. */
   timestamp(query: Buffer): Promise<Buffer>;
-  /** The entries of the key for a payload's SHA-256 (hex), as the log's index knows them. The index may lag, or miss one. */
-  find(payloadSha256: string, spki: string): Promise<RekorEntry[]>;
+  /** The entries of the key for a payload's SHA-256 (hex), as the log's index knows them, ours and its copies included. The index may lag, or miss one. */
+  find(payloadSha256: string, spki: string, ours: Ours | null): Promise<RekorEntry[]>;
   /** The entries of exactly this envelope with the key as its verifier, in any of the log's shards. The log itself is asked, not its index. */
   lookup(envelope: Buffer, spki: string): Promise<RekorEntry[]>;
   /** One entry by its ID. */
@@ -42,13 +42,16 @@ export const TSA_URLS: Record<Channel, string> = {
 
 const LOOPBACK = ['127.0.0.1', '[::1]'];
 const MAX_ANSWER = 16 << 20;
-/** More entries of our own key for one manifest than this are not fetched one by one: there should be one. */
+/** After so many further signatures of our key over one manifest no more entries are fetched: a single one stops the run. */
 const MAX_FOUND = 20;
 const ENTRIES = '/api/v1/log/entries';
 /** An entry's ID as Rekor takes and gives it: the leaf hash, with or without the shard's tree ID, in either case. */
 const ID = /^([0-9a-f]{16})?[0-9a-f]{64}$/i;
 /** Statuses below 500 that do not say that an upload was refused: a timeout, "exists already", too many requests, and Rekor's "client disconnected" (499), which it may give after it took the entry. */
 const NOT_A_REFUSAL = [408, 409, 429, 499];
+
+/** Statuses of a request that this log does not offer, or no longer. */
+const GONE = [404, 405, 410, 501];
 
 const REAL = Symbol('the channel\'s real hosts');
 
@@ -101,7 +104,7 @@ export class HttpLog implements PublicLog {
   private static need(what: string, r: Answer, ...ok: number[]): void {
     if (ok.includes(r.status)) return;
     const text = `${what} answered HTTP ${r.status}: ${JSON.stringify(r.bytes.toString('utf8').slice(0, 300))}`;
-    if (r.status === 501) throw new SwitchedOff(`${text}: this log does not offer it`);
+    if (GONE.includes(r.status)) throw new SwitchedOff(`${text}: this log does not offer it`);
     if (r.status >= 500 || NOT_A_REFUSAL.includes(r.status)) throw new NoAnswer(text);
     throw new Error(text);
   }
@@ -129,16 +132,23 @@ export class HttpLog implements PublicLog {
     return got[0];
   }
 
-  async find(payloadSha256: string, spki: string): Promise<RekorEntry[]> {
-    // The key's index holds only what verifies under the key, so others cannot add to what both name.
-    const r = await this.json('/api/v1/index/retrieve', { hash: `sha256:${payloadSha256}`, publicKey: { format: 'x509', content: pemOf(spki).toString('base64') }, operator: 'and' });
+  async find(payloadSha256: string, spki: string, ours: Ours | null): Promise<RekorEntry[]> {
+    // Rekor indexes the key of a `dsse` entry as sha256:<hash of its PEM>, which its search by `publicKey` never asks for.
+    // The payload's own index is not used: anyone can fill it. Under the key there is only what verifies under it.
+    const r = await this.json('/api/v1/index/retrieve', { hash: `sha256:${createHash('sha256').update(pemOf(spki)).digest('hex')}` });
     HttpLog.need('the log (search)', r, 200);
     const ids = HttpLog.parse(r.bytes);
     if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string' && ID.test(x))) throw new Error("the log's search did not answer with entry IDs");
     const all = [...new Set((ids as string[]).map((x) => x.toLowerCase()))];
-    if (all.length > MAX_FOUND) throw new Error(`the log's index holds ${all.length} entries of our key for this manifest, over ${MAX_FOUND}: tell the owner`);
     const out: RekorEntry[] = [];
-    for (const id of all) out.push(await this.get(id));
+    let second = 0;
+    for (const id of all) {
+      const e = await this.get(id);
+      const whose = whoseEntry(e, payloadSha256, spki, ours);
+      if (whose === 'other') continue; // another serial's
+      out.push(e);
+      if (whose === 'second' && ++second === MAX_FOUND) break;
+    }
     return out;
   }
 

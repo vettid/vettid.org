@@ -31,6 +31,8 @@ export class StandIn {
   uploads = 0;
   timestamps = 0;
   searches = 0;
+  /** Entries fetched by their ID. */
+  gets = 0;
   readonly entries = new Map<string, any>();
   /** The shard that takes uploads; entries of earlier ones stay. */
   tree = TREE;
@@ -42,6 +44,8 @@ export class StandIn {
     blind?: boolean;
     /** The index answers so. */
     index?: { status: number; body: unknown };
+    /** The lookup by an envelope answers with this status. */
+    lookup?: number;
     /** The log finds no entry of an envelope (it was taken, and is not there yet). */
     hidden?: boolean;
     /** The IDs in the answers: changed. */
@@ -120,6 +124,12 @@ export class StandIn {
       signatures: [{ signature: env.signatures[0].sig, verifier }] } }));
   }
 
+  /** What Rekor's index names a `dsse` entry by (v1.5.3 pkg/types/dsse/v0.0.1/entry.go, IndexKeys), from its body (base64). */
+  static indexKeys(body: string): string[] {
+    const { spec } = JSON.parse(Buffer.from(body, 'base64').toString());
+    return [...spec.signatures.map((s: any) => sha(Buffer.from(s.verifier, 'base64')).toString('hex')), spec.payloadHash.value, spec.envelopeHash.value].map((h) => `sha256:${h}`);
+  }
+
   /** Someone logs an envelope over these bytes under `key`. */
   logUnder(key: KeyObject, manifest: Buffer): [string, any] {
     const envelope = JSON.stringify({ payload: b64(manifest), payloadType: DSSE_TYPE, signatures: [{ keyid: '', sig: b64(sign('sha256', pae(manifest), key)) }] });
@@ -143,6 +153,7 @@ export class StandIn {
     if (req.method === 'GET') {
       if (req.url === '/api/v1/log') return json(200, { treeID: String(this.tree) });
       const id = /^\/api\/v1\/log\/entries\/([0-9a-f]{64}|[0-9a-f]{80})$/.exec(req.url!)?.[1];
+      if (id) this.gets++;
       const [at] = id ? (id.length === 80 ? [id] : this.leaves(id)) : [];
       return at && this.entries.has(at) ? json(200, this.out(at)) : { status: 404 };
     }
@@ -159,16 +170,16 @@ export class StandIn {
       case '/api/v1/index/retrieve': {
         this.searches++;
         if (this.faults.index) return json(this.faults.index.status, this.faults.index.body);
-        // As Rekor: the entries that both name with `and`; else those that either names.
-        const q = JSON.parse(raw.toString());
-        const spkiIn = (pem: string) => createPublicKey(Buffer.from(pem, 'base64')).export({ format: 'der', type: 'spki' }).toString('base64');
+        // As Rekor: a `publicKey` is looked up by the bare hash of its PEM, which no `dsse` entry is indexed under.
+        const { hash, publicKey, operator } = JSON.parse(raw.toString());
+        const asked = [...(hash ? [hash] : []), ...(publicKey ? [sha(Buffer.from(publicKey.content, 'base64')).toString('hex')] : [])];
         return json(200, this.faults.blind ? [] : [...this.entries].filter(([, e]) => {
-          const { spec } = JSON.parse(Buffer.from(e.body, 'base64').toString());
-          const of = [`sha256:${spec.payloadHash.value}` === q.hash, ...(q.publicKey ? [spec.signatures.some((s: any) => spkiIn(s.verifier) === spkiIn(q.publicKey.content))] : [])];
-          return q.operator === 'and' ? of.every(Boolean) : of.some(Boolean);
+          const names = StandIn.indexKeys(e.body);
+          return operator === 'and' ? asked.every((q) => names.includes(q)) : asked.some((q) => names.includes(q));
         }).map(([id]) => this.faults.id?.(id) ?? id));
       }
       case '/api/v1/log/entries/retrieve':
+        if (this.faults.lookup) return json(this.faults.lookup, {});
         return json(200, this.faults.hidden ? [] : (JSON.parse(raw.toString()).entries as any[]).flatMap((e) => {
           const { envelope, verifiers } = e.spec.proposedContent;
           return this.leaves(sha(Buffer.from([0]), StandIn.body(envelope, verifiers[0])).toString('hex')).map((id) => this.out(id));

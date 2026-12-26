@@ -2544,17 +2544,25 @@ keeps, not on this machine's disk or in its memory (`--backup`, or
 `VAULT_MANIFEST_BACKUP`). A second partition or btrfs subvolume of this
 machine's disk passes the check and is still wrong.
 
-Every command below fetches `master` first, so it needs the network, and
+**One medium for a serial, from `intent` to the publication.** `intent` starts
+the serial on it, and every later command refuses another or an empty one.
+Never start a second medium for a serial, and never copy the `start` file to
+one: the first may know of a signature or an upload that the second does not.
+
+Every command below except `status` and `notes` fetches `master` first, so it needs the network, and
 `origin` must be this repository on GitHub (it prints the URL). Run only
 `npm run vault:manifest`, in a checkout of the current `master` in which
 `npm run build` never ran: it refuses if any file that checks or signs, or
-any file beside them, is not `master`'s.
+any file beside them, is not `master`'s. In a fresh checkout,
+`local/vault/<channel>/` is empty; that is no harm: while the row is `pending`,
+`sign` with the medium brings the files back; once it is `logged`, give
+`--in` the medium's `vettid-<channel>-served-<s>.json`.
 
 1. **Intent.** Write the publication's change as a `release_patch` file,
    for example `{"7": {"status": "active", "published_at":
    "2027-02-01T00:00:00Z"}, "6": {"status": "deprecated"}}`. On a branch from
    `master`:
-   `npm run vault:manifest -- intent --channel prod --patch patch.json`.
+   `npm run vault:manifest -- intent --channel prod --patch patch.json --backup /media/<medium>`.
    It checks the bytes against the served manifest's rules and the log's
    limits, and adds the `pending` row. Do not edit `releases` for it. Open the
    pull request from the sign step's account; the owner's merge is the
@@ -2568,9 +2576,9 @@ any file beside them, is not `master`'s.
    completed row. Keep the medium: from here to the publication it holds the
    only second copy of `sig`, and it is as confidential.
 3. **Canary:** commit the row in a pull request of its own; once merged,
-   `upload --in local/vault/<channel>/served-<s>.json`, then the canary as
+   `upload --channel <channel> --in local/vault/<channel>/served-<s>.json`, then the canary as
    below.
-4. **Publish:** `publish --in local/vault/<channel>/served-<s>.json`, on a
+4. **Publish:** `publish --channel <channel> --in local/vault/<channel>/served-<s>.json`, on a
    branch from `master`: applies the patch, adds `sig`, writes the served file
    and the log pages, and commits them. Merge, deploy the site, run the
    manifest sync.
@@ -2585,12 +2593,14 @@ medium (`--backup`), checked. Never delete or copy those files by hand.
 | `no answer`, or an HTTP status that `does not say that the entry was not logged` | run it again: the entry is looked up first |
 | `the log answered HTTP 4xx`, and nothing more | the log refused it and nothing was logged: read its reason; run again, or `abandon` |
 | the same, and `An earlier upload got no answer`; or `the log has changed its shard`; or `the timestamp is no longer accepted` | the entry may still appear: run it again over the next day. If it never does, the owner decides on `abandon --submitted` (below) |
-| `STOP: the log holds entry …` | another signature of our key exists: stop, tell the owner |
+| `STOP: the log holds entry …, an envelope signature of key … that is not ours` | somebody else used the signing key. **"A second signature"** below, before anything else |
+| `STOP: the log's index holds entry …, but its lookup did not find it` | run `sign`: it takes the index's entry |
 | `the log already holds an entry of key …, but its envelope is not here` | it was signed elsewhere, or the files are lost: find that machine or the medium and run it there. Do not sign again; if neither exists, tell the owner |
 | `a copy of our signature` (it goes on) | nothing: someone logged ours again |
 | `which of the N entries is ours cannot be told` | tell the owner, with the IDs printed |
-| `the log's index holds N entries of our key` | more than 20 signatures of our key for one manifest: stop, tell the owner |
-| `this log does not offer it` (HTTP 501), `cannot be seen, so nothing is uploaded` | the log's index is off; nothing was uploaded: try later, look at Sigstore's status page |
+| `the medium … is not the one that serial N was started on` | give the medium that `intent` was given. If that one is lost or broken: stop, tell the owner (a decision by hand) |
+| `The log cannot be asked for the entry` | try again over the next days; look at Sigstore's status page. Only if the log is gone for good, the owner decides on `--lookup-down` (below) |
+| `this log does not offer it`, `cannot be seen, so nothing is uploaded` | the log's lookup or index is off. Before the first upload: nothing was uploaded, try later. After it: the line above |
 | the entry does not pass the offline check | run it again (the entry is fetched again); if it stays, the owner decides on `sign --spend` |
 | serial N is spent (an app would refuse it) | commit the row (`unserved`) in its own pull request; next `intent` |
 | `the timestamp does not verify under …` | nothing was uploaded; that root lacks the authority: fix the roots by pull request, or `abandon` |
@@ -2600,9 +2610,11 @@ medium (`--backup`), checked. Never delete or copy those files by hand.
 | `not as on origin/master` | update the checkout, or use a fresh one without a build |
 | `the backup … is not …`, or `markers are of different uploads` | the machine and the medium hold different files: stop, find out which was used |
 | `X is missing, and its backup … is not taken` | the copy is damaged or another serial's: look for another copy; before the upload, `abandon` |
-| `X is missing, but Y exists` | give the medium (`--backup`). Not there either: before the upload `abandon`; after it, look for another copy and tell the owner |
+| `timestamp-N.tsr is missing here and on the medium` | look for another copy. If there is none, the owner decides on `sign --spend`: the serial is `unserved` |
+| `X is missing, but Y exists` | give the medium (`--backup`). Not there either: before the upload `abandon`; after it (the envelope or the unlogged document), no command helps: tell the owner, it is a decision by hand |
 | `served-N.json is missing` | run it again with the medium; `sig` lost there too: merge the row, then `unserve` |
 | `the submitted marker cannot be read` | an upload may have been made: do not delete it, tell the owner |
+| `was abandoned with release … as failed`, or `without a failed release`, `and that stays` | the first `abandon` decided it: run it again without `--failed-release` |
 | `serial N was abandoned` | merge the pull request that marks its row, before anything else |
 | `vaultctl's digest … is not that of …`, `render different manifest bytes` | do not sign: stop, find out why |
 | `the row names key …, and KMS holds …` | the row is for key B: `--offline` (below) |
@@ -2616,7 +2628,25 @@ anything else is done:
   no sooner than 24 hours after the last upload: `abandon --channel <c>
   --serial <s> --backup /media/<medium> --submitted --log-for-real` (it asks the
   log once more and uploads nothing). The row then says that an entry may
-  exist, and which.
+  exist, and which. If the log can no longer be asked, add `--lookup-down`: it
+  counts only while the log does not answer.
+
+**A second signature** (`STOP: … that is not ours`). Only the signing key can
+make one, so treat the key as used by somebody else:
+
+1. Publish nothing and sign nothing more. Keep the printed entry IDs. Tell the
+   owner.
+2. Find out who signed: CloudTrail of the vault account for `kms:Sign` on the
+   manifest key (key B: the offline machine's log), against the times of our
+   own two signatures.
+3. If it was not one of us, or it stays unclear, the key is compromised: the
+   owner decides on the move to key B (VAULT-RELEASES §6.1) before the next
+   intent.
+4. Then end this serial, on the owner's word: `sign --spend --log-for-real`
+   if our own entry is in the log (the row becomes `unserved`), or, 24 hours
+   after the last upload, `abandon --submitted --spend --log-for-real` if it is
+   not. The row names the other entry. The monitor's alarm stays, and is right.
+   Before any upload of ours a plain `abandon` is enough.
 
 When its candidate failed, add `--failed-release <N>` (deletes N's entry and
 records it in `failed_releases`; VAULT-RELEASES §10.1 "If the canary fails").
@@ -2650,7 +2680,7 @@ Only while `vault/releases/staging.json` has no `signed` row, here and on
 nothing is approved. Production never has this flow.
 
 `npm run vault:manifest -- <cmd> --channel staging --unlogged` renders with `vaultctl manifest render`, checks with `vaultctl manifest check`,
-signs with key A (`alias/vettid-org-vault-manifest`) through `vaultctl manifest sign`,
+signs with staging's key (`alias/vettid-org-staging-vault-manifest`) through `vaultctl manifest sign`,
 and re-checks everything with this repository's own render and verifier:
 
 1. Edit `vault/releases/staging.json` for the publication: N `active` with

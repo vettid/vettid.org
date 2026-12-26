@@ -197,7 +197,7 @@ export function withTlog(unlogged: Buffer, bundle: Buffer): Buffer {
 }
 
 /** What a `logged` row adds to its `pending` one, without `sig`. */
-export type Completion = Required<Pick<SignedRow, 'sig_sha256' | 'dsse_sig' | 'log' | 'entry_id' | 'log_index' | 'integrated_time'>> & { readonly unserved?: true };
+export type Completion = Required<Pick<SignedRow, 'sig_sha256' | 'dsse_sig' | 'log' | 'entry_id' | 'log_index' | 'integrated_time'>> & { readonly unserved?: true; readonly second_entry_id?: string };
 
 export const completionOf = (channel: ReleaseFile['channel'], sig: Buffer, dsseSig: string, e: RekorEntry, unserved: boolean): Completion => ({
   sig_sha256: sha256Hex(sig),

@@ -468,12 +468,17 @@ changelog:
     between the entry's and the timestamp's times, every root accepts the
     timestamp, a timestamp of at most 4,096 bytes, the `submitted` marker.
     After the reviews: the marker goes only on Rekor's own refusal; our entry
-    is looked up by the envelope itself, and our key's others by payload hash
-    and key together; an upload that never got an answer can be given up
+    is looked up by the envelope itself; an upload that never got an answer can be given up
     after 24 hours (`abandon --submitted`: the row gains `submitted`,
     `sig_sha256` and `dsse_sig`); a root that refuses the timestamp of a
     logged entry spends the serial; the medium holds the completed row
-    before `sig` is destroyed, and the mark of an abandoned serial.
+    before `sig` is destroyed, and the mark of an abandoned serial, with its
+    failed release. A serial has one medium, on which `intent` starts it.
+    Rekor's index is asked for our key's other entries by the hash of its
+    PEM, the only name it has for the key of a `dsse` entry. On the owner's word a serial also ends when
+    our key has a second entry after our upload (the row names it in
+    `second_entry_id`), when the log can no longer be asked
+    (`--lookup-down`), or when the timestamp is lost after the upload.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -1598,6 +1603,12 @@ once it is saved, so the log never gets two signatures:
    `manifest_sha256` to equal the hash of that render, so the owner
    approves the bytes that will be signed, not only a hash.
 
+   **One medium** (0.1.45): `intent` needs the backup medium (step 8) and
+   leaves the serial's start on it and on the machine: the serial, its
+   `manifest_sha256` and a random number. Every later command that uses a
+   medium takes only the one with exactly that record, because no other
+   knows what was signed, uploaded or abandoned.
+
    **While the row is unpublished** (`pending`, or `logged` with
    neither `sig` nor `unserved`), the **rendered members** of `releases`
    are frozen: those the renderer copies into the manifest
@@ -1665,11 +1676,21 @@ once it is saved, so the log never gets two signatures:
    all its shards, so neither a lagging index nor entries of others hide it.
    *Ours* is only an entry of exactly this envelope file (its
    `envelopeHash`) under the plain key, not under a certificate for it.
-   Rekor's index is asked as well, for the payload's hash **and** our key
-   together, which others can't flood: another signature of our key there
-   stops everything; a copy of ours is shown and passed over. Before the
-   first submit the index has to answer. If the envelope is in more than one
-   shard, all are shown, and ours is the one in the shard of our submit.
+   Rekor's index is asked as well, for the entries of our key, and those over
+   this payload are kept. The key is asked for as `hash`, `sha256:` and the
+   SHA-256 of its PEM: that is how Rekor indexes the key of a `dsse` entry,
+   and its search by `publicKey` never finds one. The payload's hash is not
+   searched for, because anyone can fill that list. Another signature of our
+   key stops everything (the ways out: **A serial that cannot go on**,
+   below); a copy of ours is shown and passed over, and does not count.
+   Not seen here: an entry under a certificate for our key, which Rekor
+   indexes by the certificate; the monitor's scan finds it. Before the
+   first submit both the lookup and the index have to answer. If the
+   envelope is in more than one shard, all are shown, and ours is the one in
+   the shard of our submit. **Two entries of one envelope** can still arise
+   if the log changes its shard between our question and the submit. That is
+   accepted: it is one signature, over approved bytes, and the monitor gives
+   a notice, not an alarm.
 
    **What must be safe first** (0.1.45): the row needs `sig_sha256`, and
    the log's entry does not hold `sig`, so a `sig` lost after the submit
@@ -1783,6 +1804,25 @@ time), `sig_sha256` and `dsse_sig`, whose signature `check:manifest`
 verifies. An entry that appears later with this `dsse_sig` is therefore
 known, and could never be served: `sig` is gone.
 
+**A serial that cannot go on** (0.1.45, chosen). Three more cases would leave
+the row `pending` for good. Each ends only on the owner's word:
+- **Our key has a second signature** over the manifest in the log, after our
+  own submit. Somebody else used the key, so this is first of all the
+  `second signature` alarm, and stays one. If our entry is in the log,
+  `sign --spend` completes the row as `unserved`; if it is not,
+  `abandon --submitted --spend` gives the serial up as above. The row
+  names the other entry in `second_entry_id`.
+- **The log can no longer be asked** for the entry: `abandon --submitted
+  --lookup-down`, after the same 24 hours, with the same row. If the lookup
+  answers after all, its answer counts.
+- **The timestamp is lost** on the machine and on the medium after the
+  submit: `sign --spend` completes the row as `unserved`, since a new
+  timestamp would come after the entry and nothing else is missing.
+
+If the envelope or the unlogged served document is lost on both sides after
+the submit, or the medium itself is lost, no command ends the serial: that is
+a decision by hand.
+
 **Low s, and who signs.** `vaultctl manifest sign` (vettid-vault)
 produces both signatures, the served `sig` and the envelope, in low s,
 including key B's YubiKey path; `scripts/vault/manifest.ts` drives it, as
@@ -1884,6 +1924,10 @@ never has both.)
   `abandoned` one, unless a submit got no answer: then it also has
   `submitted`, `sig_sha256` and `dsse_sig`, all three (0.1.45; **Abandoning a
   row**, above). They are added in the commit that abandons it, or never.
+- `second_entry_id` (0.1.45) is only on an `unserved` row, or an `abandoned`
+  one with `submitted`: the ID of an entry with another signature of the key
+  over this manifest. It is added in the commit that completes or abandons
+  the row, or never, and it silences no alarm.
 - A `logged` row adds `sig_sha256`, `dsse_sig` and the entry.
   `log_index` is the entry's global index in the v1 log.
   Later, once, a `logged` row adds either `sig`, in its publication PR
@@ -2243,7 +2287,9 @@ run.
 - **`second signature`:** a verified `dsse` entry over an approved
   row's manifest whose signature is neither the row's `dsse_sig` nor
   the first entry's for that row, in either form, (r, s) or (r, n − s), whatever its payload type.
-  Only the key can make one.
+  Only the key can make one. A row's `second_entry_id` names one and
+  does not silence it (0.1.45). A second entry with the row's `dsse_sig`
+  itself is a notice.
 - **`key used elsewhere`:** a verified entry of a kind for which Rekor
   computed the signed message itself (`rekord`, `intoto` and the like),
   whose signature verifies under a manifest key and is not a replay. The key signed something other than
