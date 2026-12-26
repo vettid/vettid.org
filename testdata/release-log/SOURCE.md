@@ -60,7 +60,7 @@ The spec names the check's steps and the two messages, not reason strings. The r
 | `entry_kind` | 4. an entry of a kind other than `dsse` (`hashedrekord`, say) | `release_log_failed` | live (part 2) |
 | `entry_api_version` | 4. a `dsse` entry of an `apiVersion` other than 0.0.1 | `release_log_update_app` | mutation-only |
 | `body_payload_hash` | 4. the body's `payloadHash` is not SHA-256 of the manifest bytes | `release_log_failed` | live (part 2) |
-| `body_signature` | 4. not exactly one body signature, or its decoded bytes are not the envelope signature's | `release_log_failed` | live (part 2) |
+| `body_signature` | 4. not exactly one body signature, or it is not canonical standard base64, or its decoded bytes are not the envelope signature's | `release_log_failed` | mutation-only; live (part 2) |
 | `body_verifier` | 4. the verifier is not a `PUBLIC KEY` block whose SPKI is the selected manifest key (another key, a certificate) | `release_log_failed` | live (part 2) |
 | `log_unknown` | 5. a `logId` the root does not list | `release_log_update_app` | live (part 2) |
 | `log_not_accepted` | 5. a `logId` the root lists for a `baseUrl` other than the channel's, or whose `keyDetails` is not ECDSA P-256 (no vector: the synthetic root lists none) | `release_log_update_app` | mutation-only |
@@ -77,6 +77,7 @@ The spec names the check's steps and the two messages, not reason strings. The r
 
 | File | Kind | What it tests | Expected | sha256 |
 |---|---|---|---|---|
+| `mutation/body-signature-url-safe.json` | mutation-only | an entry whose body has the envelope's signature in the URL-safe base64 alphabet, validly logged: only canonical standard base64 is accepted there | fail: `body_signature`, `release_log_failed` | `ed60671249c00739076631e443fa203f1c041d48511f3c283da834f1ee30d7e8` |
 | `mutation/checkpoint-extra-lines.json` | mutation-only | a checkpoint with further non-empty note lines after the root hash (signed with the rest): passes | pass | `9018451e885b74270e5b336603bbb9820e20e90d23be06488f34b5ba44be51d5` |
 | `mutation/checkpoint-origin-host-prefix.json` | mutation-only | a checkpoint whose origin has the log's host only as a prefix ("rekor.vectors.test.evil - 7"), validly signed by the log key | fail: `checkpoint_origin`, `release_log_failed` | `187e48c4fa1d7eb3ff03c51b561c159d8fa76e4f76928bec8fb79768d7e140f2` |
 | `mutation/checkpoint-origin-no-tree-id.json` | mutation-only | a checkpoint whose origin is the bare host ("rekor.vectors.test"), validly signed by the log key | fail: `checkpoint_origin`, `release_log_failed` | `ebb77c362578c9d17b7b5f717e8702ec112efa8d118c48dd4d5338973e45ab77` |
@@ -89,7 +90,7 @@ The spec names the check's steps and the two messages, not reason strings. The r
 | `mutation/entry-other-host.json` | mutation-only | a valid v1 entry from a log the root lists at another host (https://rekor.other.test), not the channel's | fail: `log_not_accepted`, `release_log_update_app` | `45e9f9c3165aa79d62f34b8547dee509e724197b45ddd3a1bbf7704bcf2e9ad6` |
 | `mutation/envelope-keyid-and-hint.json` | mutation-only | an envelope signature with a non-empty `keyid` and a bundle `publicKey.hint`, both of which the check ignores: passes | pass | `db6c0614fdfea3a679a29b72b3cef2cf286456e46c0143af472720bd0481fce2` |
 | `mutation/envelope-other-payload-type.json` | mutation-only | an envelope (and entry) with payloadType application/vnd.in-toto+json, validly signed over PAE with that type and validly logged | fail: `envelope_payload_type`, `release_log_failed` | `f0a1e2bdee79bcf070d90dd4f9bd8e600b4df55db60c702cbd2316584c3722a0` |
-| `mutation/expected.json` | mutation-only | every vector's expected result | - | `fb56f857d903b0f05b6c5b12f21f3f1d07e808a562f7d99ad0ced4ef18edce17` |
+| `mutation/expected.json` | mutation-only | every vector's expected result | - | `23cf107141c5f411606b9da195446a9af2df4a1d031df1b75d0cb4fc37d147b3` |
 | `mutation/log-key-expired.json` | mutation-only | a valid entry from a log the root lists at the channel's host, whose key's validFor.end (2025-06-01T00:00:00Z) is before the entry's integratedTime | fail: `log_key_not_valid`, `release_log_failed` | `8bcab87bcd02a634f7515898bb34788abf7e022c7c6d5ef1cd4391491b3c9ce1` |
 | `mutation/log-signatures-high-s.json` | mutation-only | the checkpoint's and the SET's signatures with a high s (valid ECDSA; the spec requires low s only of `sig` and the envelope, and live log signatures can be high s): passes | pass | `f2543ab3a8add6a97ff13c67948b7b244b1265d69716b64ab764351184ea7f04` |
 | `mutation/positive.json` | mutation-only | a good served document under the synthetic root and keys: passes | pass | `d522933e4cddaf4a899c08c2cd75a7dc1bb2b25298e91d66714f1b178dac3ad0` |

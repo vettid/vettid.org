@@ -12,7 +12,7 @@ related:
   - VAULT-RELAY-SCALING.md (0.1.2) §6, §10
   - vettid-vault `internal/hostproto`, `enclave/supervisor`, `enclave/egress`, `parent`, docs/V3-NOTES.md "Enclave ↔ parent", docs/SMOKE.md
 changelog:
-  - 0.1.17: with VAULT-MESSAGING 0.101.2 (card GC #34225). A new
+  - 0.1.17: with VAULT-MESSAGING 0.101.3 (card GC #34225). A new
     lifecycle event, `alarm.state_unsaved`: the vault reports at once that
     a write of its state was refused (§7.5 there). The parent accepts it,
     logs it with the `vault_id` and counts it in a new metric,

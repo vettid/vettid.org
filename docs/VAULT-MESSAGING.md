@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.2
-date: 2026-12-25
+version: 0.101.3
+date: 2026-12-26
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,8 +30,8 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.10, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
-  - 0.101.2: erratum, 2026-12-25, for the owner's approval (owner-
-    approved card GC #34225; follows 0.101.1, vettid/vettid.org#831,
+  - 0.101.3: erratum, 2026-12-25 (was 0.101.2, renumbered 2026-12-26), for the owner's approval (owner-
+    approved card GC #34225; follows 0.101.2, vettid/vettid.org#831,
     not merged yet). New §7.5 "The state's limit", a stopgap until
     conversations move out of the state (card GC #34239). The vault's one
     state object had no bound below the parent's limit: a busy or
@@ -89,6 +89,15 @@ changelog:
     (`connection.removed`), §7.5 (new), §8.3, §10.1 (`storage`,
     `devices`), §10.4 (`message.delete`), §10.9 (the feed kinds,
     `drop.full`), §11.5, §13.7.
+  - 0.101.1: erratum, 2026-12-26 (card #8501, W12 part 4). §11.10.1 step 4:
+    the `signature` and the `verifier` in a release log entry's body are
+    canonical standard base64 (RFC 4648 §4, with padding, no line breaks,
+    unused bits zero), as both apps already read them; any other text is
+    refused, though it may decode to the same bytes. New vector
+    `mutation/body-signature-url-safe.json` in `testdata/release-log/`,
+    reason `body_signature`. Nothing on the wire changes: the sign step has
+    only ever made this form. The number may move if another PR merges
+    first.
   - 0.101.0: draft, 2026-12-25, with AGENT-PLAN 0.1.47 and
     AGENT-SEPARATE-ACCOUNT 0.1.21 (card GC #15815; owner's answer a of
     2026-12-25, GC #34208, narrowing decision Q8 a). §10.11 "Git
@@ -8263,7 +8272,7 @@ each recipient Q).
       follows its vault's update or is paired again. A vault's deposits
       to a device's old mailbox that the device did not collect before
       the relay's grace ended are lost, as before 0.90.0.
-  - **A deleted peer whose `connection.removed` was lost.** (0.101.2)
+  - **A deleted peer whose `connection.removed` was lost.** (0.101.3)
     It is tried for 14 days (§7.4), so it is lost only if the peer's relay
     does not take it in that time. Then the member
     sees up to 60 days of "Waiting to reach …" before
@@ -13498,7 +13507,7 @@ them unacked until the epoch is established, §6.3, 0.23.0.)
 **Key retention:**
 
 - Receive keys of previous epochs are kept for 16 days (the relay TTL plus a
-  margin). (0.101.2, §7.5) **At most 24 a peer:** past that the oldest
+  margin). (0.101.3, §7.5) **At most 24 a peer:** past that the oldest
   goes before its 16 days, and a message that comes under it later is
   dropped `unknown_kid` as after its end (its sender sees "Not
   confirmed", §8.3). Two vaults' daily rekeys, crossing ones, a
@@ -13614,7 +13623,7 @@ not lost), and (0.100.3) its epoch signer (P's side, §3.4.1 Terms) and
 any "rejected at resolve" mark. An entry without a recorded epoch signer
 (from before 0.100.3) is dropped from the history at a resolve. The window runs from the superseding, not from the
 activation, and entries are pruned by it; at most 512
-ids per connection, the oldest dropped first. (0.101.2, §7.5) The history
+ids per connection, the oldest dropped first. (0.101.3, §7.5) The history
 is content in the contact's quarter: with content full, a new entry
 takes its room from the oldest. The cap costs availability
 only: a busy connection that rekeys every 10,000 messages could push out
@@ -13749,7 +13758,7 @@ already answered, identified by its transcript hash `th1` (§6.3). This
 check comes **first**, before anything is done with the message: it is
 dropped without an answer and audited (`reconnect_refused`). The marks of
 answered `th1`s are kept at least for the durable `ts` window of §8.4 (16
-days in the past plus 5 minutes in the future). (0.101.2, §7.5) Except
+days in the past plus 5 minutes in the future). (0.101.3, §7.5) Except
 in the evidence and spare terms: the mark of an answer there goes with
 the answer however it ends, so that a contact opening line after line
 cannot fill a shared term with marks. A replayed `hs.init` whose
@@ -15237,7 +15246,7 @@ denylisted when the request or pairing ends without one (§7.4).
   other refresh from it, near a token's end, at most one an hour**.
   Within either bound the vault answers `too_soon` (body
   `{allowed_after}`), and the peer asks again after `allowed_after`.
-  (0.101.2, §7.5) **The vault keeps at most 4 token records a peer and
+  (0.101.3, §7.5) **The vault keeps at most 4 token records a peer and
   kind, on every path** (a peer's refresh, the vault's own re-mints, a
   handshake's tokens). Only the cap denies: to make room, those that
   ended go first, then those it denied once the relay has confirmed the
@@ -15357,7 +15366,7 @@ The actions for each event are applied in one flush, in the order listed:
 
 | Event | Actions |
 |---|---|
-| Connection removed | Send `connection.removed`: (0.101.2, §7.5) tried as any outbox entry, not once, sealed before the keys go and kept as its envelope, its address and its deposit token only (no key of the old session; nothing from the peer is accepted meanwhile), in the removed contact's reservation. Its end is the outbox's usual one, 14 days at most, audited `drop.undelivered_removed`. If the member adds the same person again (its identity or relay key) before it is out, it goes (audited), so that it does not end the new connection. A block sends it the same way, without a reason. Denylist the `jti` of every token the vault issued to the peer (standing and reconnect, including those minted in handshakes still in flight, (0.85.0) those issued to an earlier relay key of the peer, and those issued by an earlier mailbox of the vault still in its grace, at that mailbox, §3.4.1 S7), so that none of them is accepted again. Delete the tokens held for the peer, its session keys and its outbox entries ((0.88.7) each waiting durable message audited `drop.undelivered_removed`, §8.3 "Not delivered"). (0.90.2) Delete the entries kept and pinned for it by §3.4.2 RK14 step 3. |
+| Connection removed | Send `connection.removed`: (0.101.3, §7.5) tried as any outbox entry, not once, sealed before the keys go and kept as its envelope, its address and its deposit token only (no key of the old session; nothing from the peer is accepted meanwhile), in the removed contact's reservation. Its end is the outbox's usual one, 14 days at most, audited `drop.undelivered_removed`. If the member adds the same person again (its identity or relay key) before it is out, it goes (audited), so that it does not end the new connection. A block sends it the same way, without a reason. Denylist the `jti` of every token the vault issued to the peer (standing and reconnect, including those minted in handshakes still in flight, (0.85.0) those issued to an earlier relay key of the peer, and those issued by an earlier mailbox of the vault still in its grace, at that mailbox, §3.4.1 S7), so that none of them is accepted again. Delete the tokens held for the peer, its session keys and its outbox entries ((0.88.7) each waiting durable message audited `drop.undelivered_removed`, §8.3 "Not delivered"). (0.90.2) Delete the entries kept and pinned for it by §3.4.2 RK14 step 3. |
 | Peer blocked | As for connection removed, plus a block entry on the peer's `ik` and relay key (§10.4) ((0.85.0) and on each earlier relay key and ancestor `ik` the vault still keeps for it, §3.4.1) |
 | Device unlinked | End its access session and drop its held and pending requests (§6.8). (0.88.13, owner decision 2026-11-11) End its call in progress, `unavailable`, the peer vault and the owner devices told (§10.10); so for an app a transfer or a recovery replaces. Send `device.unlinked` (best effort). Denylist `sub`. Remove the device from the unlock keys. Delete its wake reference. |
 | Agent revoked | As for device unlinked, plus revoke all of the agent's LEASH grants |
@@ -15394,10 +15403,10 @@ denylisted by `jti`, not by `sub`, so its relay key itself is not refused:
 
 ### 7.5 The state's limit
 
-(0.101.2; card GC #34225, a stopgap until conversations move out of
+(0.101.3; card GC #34225, a stopgap until conversations move out of
 the state, card GC #34239.) The vault keeps its whole state in one
 encrypted object, which the parent stores only up to the object's limit:
-about 64 MiB (VAULT-HOST-PROTOCOL). Before 0.101.2, nothing kept the
+about 64 MiB (VAULT-HOST-PROTOCOL). Before 0.101.3, nothing kept the
 state under it, and past it every write was refused. Then nothing was
 acked or answered, a lock lost everything since the last write, and a
 state too large for the unlock's own write did not open again. The
@@ -15677,7 +15686,7 @@ the kept first and last name (blank ones are refused as no names are);
 its own display name and full profile come with its first
 `profile.update`, which its vault sends by itself once the connection
 stands, also when it was locked at the approval. Requests kept from
-before 0.101.2 keep what they had until they expire; no vault outside
+before 0.101.3 keep what they had until they expire; no vault outside
 the test vaults holds any.
 
 **Where work goes.** Each step's stored work is in one account, decided
@@ -16002,7 +16011,7 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   is on the list of what goes through, has its answer sent from memory.
 - The unlock's last resort can let a copy of a message handled long ago
   be handled again: its mark is gone.
-- A state stored before 0.101.2 within the unlock's own write of the
+- A state stored before 0.101.3 within the unlock's own write of the
   object's limit does not open. No vault outside the test vaults exists
   yet.
 
@@ -16334,7 +16343,7 @@ Each `drop.undelivered_*` entry has `ref` = the message's inner `id`
 Each such entry ends with its own audit entry (bounded as every
 `drop.*`, §10.9), never silently. A connection that is only `stale`
 keeps its entries. Handshake messages, `hs.confirm` and the best-effort
-notice `connection.declined` are not covered. (0.101.2) `connection.removed`
+notice `connection.declined` are not covered. (0.101.3) `connection.removed`
 is tried as any entry and ends audited `drop.undelivered_removed`
 (§7.4).
 (0.88.10; vettid-vault #218, GC #6875; owner decisions #6866 a, #7711 a,
@@ -17206,8 +17215,8 @@ an answer to an unknown or expired id is dropped.
     | `attachment_storage` (0.32.0, release A) | 1,073,741,824 bytes of stored attachments, content and thumbnails, sent and received | `message.send` with an attachment (§10.5.1) |
     | `attachments` (0.32.0, release A) | 4,096 stored attachments | `message.send` with an attachment |
     | `attachment_fetches` (0.32.0, release A) | 2 `content` fetches in progress per device | `message.attachment.get` |
-    | `storage` (0.101.2) | `state_limit` bytes of the vault's state, as stored (§7.5) | a request that adds, past the limit; a message to a connection at its quarter; a new connection without room for its reservation (`connection.invite.create`, `connection.invite.accept`, `connection.approve`) |
-    | `devices` (0.101.2) | 16 apps and desktops | `device.pair.create`, `device.pair.approve` (§7.5) |
+    | `storage` (0.101.3) | `state_limit` bytes of the vault's state, as stored (§7.5) | a request that adds, past the limit; a message to a connection at its quarter; a new connection without room for its reservation (`connection.invite.create`, `connection.invite.accept`, `connection.approve`) |
+    | `devices` (0.101.3) | 16 apps and desktops | `device.pair.create`, `device.pair.approve` (§7.5) |
 
     A count that is part of a request's shape is `bad_request`, not a
     `limit`, and has no name: more than 64 fields in an item, for every
@@ -17668,7 +17677,7 @@ connection: { "id": "<id>", "kind": "connection", "state": "active", "name": "..
   the list. `exp` is when the request is dropped (§6.4 "Request expiry
   and retention"); `created_at` is when the vault received the `hs.init`
   or sent it. Both lists are newest first; a vault holds at most 256
-  requests of each kind, 128 since 0.101.2 (§7.5; more are refused: an `hs.init` is dropped and
+  requests of each kind, 128 since 0.101.3 (§7.5; more are refused: an `hs.init` is dropped and
   audited, an accept is answered `limit`). `introduced_by` is the vault's
   connection id of the introducer (§10.15). Approvals, the peer's
   approval and declines reach the other devices as
@@ -18973,7 +18982,7 @@ which are not asks). Five kinds arrived only as events and were lost;
 | `message.list` | `{connection_id, limit?}` (1–500, default 100); (0.32.0) also `before?` (§10.5.2) | `{messages: [<message.new body>, ...]}`, oldest first; (0.32.0) at most 131,072 bytes, with `next_before?` (§10.5.2); attachments without `thumb`; volatile (§8.2) |
 | `message.get` | `{connection_id, message_id}` | `<message.new body>`; (0.32.0) an attachment without `thumb`; volatile (§8.2) |
 | `message.read` | `{connection_id, message_id}` | `{}`; the vault sends a read receipt |
-| `message.delete` | `{connection_id, message_id?, through?}` | `{}`; local only; (0.32.0, release A) erases the message's stored attachment (§10.5.1 "Deletion"); (0.101.2) without `message_id`, the whole conversation with that connection, also one already removed, its dedupe marks kept, up to and including `through` (required then: the newest message the member saw), in the vault's order; `not_found` and nothing deleted when that message is gone (§7.5) |
+| `message.delete` | `{connection_id, message_id?, through?}` | `{}`; local only; (0.32.0, release A) erases the message's stored attachment (§10.5.1 "Deletion"); (0.101.3) without `message_id`, the whole conversation with that connection, also one already removed, its dedupe marks kept, up to and including `through` (required then: the newest message the member saw), in the vault's order; `not_found` and nothing deleted when that message is gone (§7.5) |
 | `message.attachment.get` (app; 0.32.0, release A) | `{connection_id, message_id, part?: "content" \| "thumb"}` (default `content`) | `content`: `{blob: {id, key, sha256, size, mime, name?}, expires_at}`, a blob the vault uploaded to the requesting device's mailbox; `thumb`: `{thumb}` inline. §10.5.1 "Fetching". Volatile (§8.2) |
 | `message.attachment.discard` (app; 0.32.0, release A) | `{blob_id}` | `{}`: the vault deletes a blob its device uploaded and will not send, unless an attachment names it (§10.5.1 "Sending") |
 | `message.attachment.deliver` (V↔V; 0.32.0, release A) | — | `{message_id (ULID), text?, sent_at, attachment: <peer view>}`: a message with an attachment, and a fresh upload of the same attachment after `missing`; idempotent by `message_id` and blob `id` (§10.5.1) |
@@ -21075,7 +21084,7 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `drop.suppressed`;
   and `drop.<reason>` for every message the vault dropped
   or refused (§6.3, §6.6, §7.3, §8.4), with the runtime's reason, such as
-  `drop.rate_limited`, (0.101.2) `drop.full` (§7.5), `drop.one_app` (§6.7), the suppressed asks
+  `drop.rate_limited`, (0.101.3) `drop.full` (§7.5), `drop.one_app` (§6.7), the suppressed asks
   `drop.ask_muted`, `drop.ask_paused`, `drop.ask_cooldown`,
   `drop.ask_pending` and `drop.ask_rate` (§10.4.1, 0.23.0), (0.89.0)
   `drop.approval_document` (§10.4 "Approval documents", `ref` =
@@ -21396,7 +21405,7 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `device.pair.pending` (`ref` = `pending_id`, 0.83.0),
   (0.97.1) `relay.waiting` (§3.4.1 "The gate": made only when the
   member has a desktop; seen by every device that reads the feed),
-  (0.101.2) `storage.warning` (`ref` = `vault`, each time the state
+  (0.101.3) `storage.warning` (`ref` = `vault`, each time the state
   passes 80% of `state_limit`), `storage.full` (`ref` = `vault`, at most
   once a day, when a message is dropped past the limit),
   `storage.conversation_warning` (`ref` = `connection_id`, each time
@@ -26189,7 +26198,7 @@ never a position.
 | Type | Request body | Response / event body |
 |---|---|---|
 | `location.history.list` (app; desktop: step-up) | `{from?, to?, after?, limit?}` | `{enabled, retention_days, interval_seconds, count, points: [{lat, lon, accuracy_m, at}], next?}`, oldest first |
-| `location.history.delete` (app; desktop: step-up) | `{from?, to?, through}` (neither `from` nor `to`: everything up to `through`); (0.101.2) `through`, required, is the newest sample's time as the vault listed it: nothing recorded after it is deleted (§7.5) | `{deleted}` |
+| `location.history.delete` (app; desktop: step-up) | `{from?, to?, through}` (neither `from` nor `to`: everything up to `through`); (0.101.3) `through`, required, is the newest sample's time as the vault listed it: nothing recorded after it is deleted (§7.5) | `{deleted}` |
 | `location.history.share` (app; desktop: step-up) | `{share_id, from, to}` | `{sent}`; `not_found` (no such active outgoing share), `connection_unavailable` |
 | `location.snapshot` (V↔V) | — | `{share_id, points: [{lat, lon, accuracy_m, at}]}` (at most 500) |
 | `location.event` (V→D) | — | also `{event: "snapshot", direction: "in", connection_id, share_id, points}` |
@@ -26215,7 +26224,7 @@ never a position.
   and pages by `after` (the `at` of the last position returned, `next`);
   `limit` 1–1,000 (default 500).
 - **Deleting.** `location.history.delete` removes the positions in a
-  range, or all of them, up to `through` (0.101.2, §7.5). Turning `location.history.enabled` off deletes
+  range, or all of them, up to `through` (0.101.3, §7.5). Turning `location.history.enabled` off deletes
   the whole log at once (apps warn first). Deletions are audited
   (`location.history.deleted`, `ref` = the number deleted) and send
   `sync.event{kind: "location.history.changed", count}`.
@@ -27799,7 +27808,7 @@ Nothing secret is stored:
   is lost or late then changes nothing. The member API reports `unlocked` only while the
   row's lease is unexpired; a row that says `unlocked` without one is
   reported `locked` (MEMBER-API "Vault").
-- (0.101.2) **A refused write of the state.** The vault reports the
+- (0.101.3) **A refused write of the state.** The vault reports the
   lifecycle event `alarm.state_unsaved` at the first refused write of its
   state since its last stored one (§7.5). It carries nothing but its
   kind, the `vault_id` and the usual release fields. The parent logs it
@@ -29170,8 +29179,10 @@ key_id = hex(SHA-256(SubjectPublicKeyInfo DER of the public key)[0:8])
        `sha256` with the value SHA-256(manifest bytes); exactly one
        signature; its `verifier` decodes to a `PUBLIC KEY` block whose
        SubjectPublicKeyInfo DER is, byte for byte, the pinned manifest
-       key that `key_id` selects (the key of step 3). Its `signature` is base64 in the body: the app compares the
-       **decoded bytes** with the envelope's signature bytes, byte for
+       key that `key_id` selects (the key of step 3). Both are canonical
+       standard base64 in the body: the standard alphabet, padded, without
+       line breaks and with the unused bits zero; any other text is refused.
+       The app compares the `signature`'s **decoded bytes** with the envelope's signature bytes, byte for
        byte, and both must be strict ASN.1 DER (no other encoding of the
        same r and s). `envelopeHash` is not used.
      - An entry of any other kind or `apiVersion` is refused.
@@ -35785,7 +35796,7 @@ their owner. Period.")
   only to its owner's devices (§9.1), each within its role (§6.8).
 - To its host it reports only the content-free lifecycle events and
   alarms of §11.5 (`enrolled`, `unlocked`, `locked`, `moved`, `deleted`,
-  `alarm.credential_clone`, (0.101.2) `alarm.state_unsaved`) and, since 0.15.0, its app's public app key
+  `alarm.credential_clone`, (0.101.3) `alarm.state_unsaved`) and, since 0.15.0, its app's public app key
   with its sequence number (on `enrolled`, `unlocked` and `locked`, and
   the event `app_key`, §11.12.2). That key exists for this vault's
   member API requests only and identifies no device; its changes tell

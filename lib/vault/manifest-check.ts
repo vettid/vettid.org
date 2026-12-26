@@ -106,17 +106,6 @@ export function signProblems(file: ReleaseFile, serial: number, issuedAt: string
   ];
 }
 
-/**
- * From a channel's cutover on, a serial is signed and published through its
- * row (VAULT-RELEASES §7.1 "Signing"). `vault:manifest` cannot do that yet
- * (W12), so its `sign` and `publish` refuse a list that holds a row, and
- * production's always: its cutover serial is 1 (§7.1 "Cutover").
- */
-export function recordNotSupported(file: ReleaseFile): string[] {
-  const cutover = file.signed?.[0]?.serial ?? (file.channel === 'prod' ? 1 : null);
-  return cutover === null ? [] : [`every ${file.channel} manifest from serial ${cutover} on is signed and published through its row in the record; this command cannot do that yet (VAULT-RELEASES §7.1, W12)`];
-}
-
 export function checkChannel(c: ChannelCheck): string[] {
   const out: string[] = [];
   const p = (s: string) => out.push(`${c.channel}: ${s}`);

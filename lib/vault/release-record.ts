@@ -125,6 +125,10 @@ export function rowMoveProblem(prev: SignedRow, next: SignedRow): string | null 
   for (const [k, v] of Object.entries(prev)) {
     if (k !== 'state' && !same(v, (next as unknown as Record<string, unknown>)[k])) return `its ${k} changed: a filled member never changes`;
   }
+  if (prev.state === 'abandoned' && !same(prev, next)) return 'an abandoned row is final: it gains no member';
+  for (const k of ['second_entry_id', 'index_down'] as const) {
+    if (prev.state === 'logged' && prev[k] === undefined && next[k] !== undefined) return `it gains ${k}, which is written only when the row is completed or abandoned`;
+  }
   return null;
 }
 
@@ -146,12 +150,15 @@ function lostProblems(prev: Version, next: Version): string[] {
 /** The rows of `next` that gained `sig`: the publications. */
 const publishedIn = (prev: Version, next: Version) => next.rows.filter((r) => r.sig !== undefined && rowOf(prev, r.serial)?.sig === undefined);
 
-const DSSE_TYPE = 'application/vnd.vettid.pcr-manifest+json';
+/** The payload type of the envelope that is logged (§7.1 "What is logged"). */
+export const DSSE_TYPE = 'application/vnd.vettid.pcr-manifest+json';
+
+/** The bytes an envelope's signature is over (DSSE's PAE). */
+export const paeOf = (manifest: Buffer): Buffer => Buffer.concat([Buffer.from(`DSSEv1 ${DSSE_TYPE.length} ${DSSE_TYPE} ${manifest.length} `), manifest]);
 
 /** True if `sig` (base64 DER) is the key's signature over the DSSE envelope of these manifest bytes (PAE, §7.1 "What is logged"). */
-function envelopeVerifies(manifest: Buffer, sig: string, spki: string): boolean {
-  const pae = Buffer.concat([Buffer.from(`DSSEv1 ${DSSE_TYPE.length} ${DSSE_TYPE} ${manifest.length} `), manifest]);
-  return verify('sha256', pae, createPublicKey({ key: Buffer.from(spki, 'base64'), format: 'der', type: 'spki' }), Buffer.from(sig, 'base64'));
+export function envelopeVerifies(manifest: Buffer, sig: string, spki: string): boolean {
+  return verify('sha256', paeOf(manifest), createPublicKey({ key: Buffer.from(spki, 'base64'), format: 'der', type: 'spki' }), Buffer.from(sig, 'base64'));
 }
 
 /** How the list may change from a commit's first parent to the commit. */
@@ -230,9 +237,10 @@ function stepProblems(channel: Channel, prev: Version, next: Version, rules: Rec
   return out;
 }
 
-const at = (v: unknown, ...path: (string | number)[]): unknown => path.reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string | number, unknown>)[k] : undefined), v);
+/** The member at `path` of a parsed JSON value, or undefined. */
+export const at = (v: unknown, ...path: (string | number)[]): unknown => path.reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string | number, unknown>)[k] : undefined), v);
 
-function parseStrict(text: string, what: string): unknown {
+export function parseStrict(text: string, what: string): unknown {
   let v: unknown;
   try {
     v = JSON.parse(text);
