@@ -30,7 +30,7 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
-  - 0.101.4: draft, 2026-12-25, renumbered 2026-12-26 (card GC #33615; was 0.101.4). §8.3 "Each message's
+  - 0.101.4: draft, 2026-12-25, renumbered 2026-12-26 (card GC #33615; was 0.101.3). §8.3 "Each message's
     outcome": per sent text message one fact, "a copy may have reached
     the relay" (set once, never cleared), and a stored outcome, final
     until a receipt: `not_delivered` (ended, the fact not set),
@@ -16148,8 +16148,12 @@ the newer state had sent.)
   confirmation came, and a later receipt always wins). That point only
   selects the messages: what is owed or held is asked of the collect's
   own start. A batch's receipts are taken before anything is judged by
-  it, the 14-day end included, and its definite ends are decided first,
-  so that the computed case skips a message one of them decides. If none completes, the deadline plus 14 days moves it
+  it, the 14-day end included, and the definite ends its messages
+  brought are decided first, so that the computed case skips a message
+  one of them decides. (Residual: an end that comes later in the same
+  batch, at its own deposits, after the computed case told the message:
+  its outcome is stored, and it is not told again, by the rule of once
+  per deadline.) If none completes, the deadline plus 14 days moves it
   too (the bound for a contact whose messages stay held), but never in the
   first 240 seconds after an unlock (a receipt waiting at the relay is
   taken in first). It is written, and the event sent, only when it newly
@@ -16157,8 +16161,8 @@ the newer state had sent.)
   end without a complete collect moves it to now less 14 days. A
   `confirmed_through` later than now counts as now, and is brought back
   to now at the next judgment, so that a clock that jumped forward and
-  back does not mark later messages without telling; so is the time of
-  the connection's last feed item. It starts at the
+  back does not mark later messages without telling; the time of the
+  connection's last feed item, if later than now, is forgotten. It starts at the
   upgrade to 0.101.4, so that older messages without a receipt make no
   feed item then.
 - **A message without a receipt and without a stored outcome shows
