@@ -16062,118 +16062,145 @@ same rule to their local storage.
 (0.101.3; card GC #33615) **Each message's outcome.** A text message
 the member sent (`message.deliver`) shows, besides `delivered` and
 `read`, what became of it when no receipt came. Photos keep only their
-own state (§10.5.1).
+own state (§10.5.1). Agents do not see `outcome`.
 
 **One fact per message.** The vault keeps, for each message the member
 sent, whether **a copy of it may have reached the relay**: set when any
 copy (the first deposit, a re-deposit, a resend, one sealed again) is
 answered `201`, or gets an answer that does not rule out storage (no
 answer, any `5xx`, §8.3 above); set once, never cleared. A `4xx` other
-than `429` is a refusal and does not set it. After an open that is not
-certainly of the newest state (a load without §8.3's clean end, a
-recovery, a new phone), every waiting message counts as set. (Residual:
-an older save that ended cleanly, restored on purpose, does not know a
-copy the newer state had sent.)
+than `429` is a refusal, and does not set it, only with the relay's own
+error body (as RK14 judges its anchor); any other `4xx` (a proxy's) sets
+it. Wherever this section says a copy was tried, it is this fact, also
+at a removal; the end of one copy does not end a message with another
+copy still open. At the first load of a state from before 0.101.3 the
+fact is set on every outgoing message without a receipt, and after an
+open that is not certainly of the newest state (a load without §8.3's
+clean end, a recovery, a new phone) on every waiting one. (Residual: an
+older save that ended cleanly, restored on purpose, does not know a copy
+the newer state had sent.)
 
 **Stored outcomes**, final until a receipt comes:
-- **`not_delivered`**: the vault ended the message (any case of "Not
+- **`not_delivered`**: the vault ended the message (a case of "Not
   delivered" above) and the fact is not set: no copy can have reached
   the relay. The member can send it again.
-- **`not_confirmed`**: the vault ended it otherwise (the fact set, case
-  2, case 10, the late window, a clean end, §3.4.2 RK14's cutoff, its end
-  without a telling, the keep's cap or eviction).
+- **`not_confirmed`**: the vault ended it at a real end with the fact
+  set (cases 1 to 10 above with a copy tried, §3.4.2 RK14's cutoff and
+  its end without a telling). Not for a clean end, nor for an entry
+  dropped at the keep's cap: the computed rule below covers those.
 - **`refused`**: the contact's vault reported that it had no room for a
-  copy (below). An earlier copy may have been shown, and another may
-  still arrive.
+  copy (below); it replaces a stored `not_confirmed`, nothing else.
 
-**Computed, not stored: no receipt in time.** A message without a
-receipt and without a stored outcome **shows `not_confirmed`** once its
-deadline has passed and a complete collect began after it:
-- **The deadline** is its `sent_at` plus `confirm_window`, 16 days (the
-  14 days a relay that serves vaults keeps a message at most,
-  RELAY-PROTOCOL §6.1, and 2 days for the receipt's way back and clock
-  skew), moved to a later `201`'s time plus 16 days by each `201`. It is
-  stored only when a `201` moved it. Not scaled on staging
-  (STAGING-TIME-SCALE N19).
-- **A complete collect** is a real collect begun after the deadline, in
-  which every mailbox a receipt from that contact could come through
-  returned short (nothing more waiting), and nothing of that contact was
-  held back (§7.5). One per unlock is not enough: it is any such collect.
-  If none completes, the deadline plus 14 days counts as one: past it the
-  message shows `not_confirmed` anyway.
+**Computed, not stored: no receipt in time.**
+- **The deadline** of a message is its `sent_at` plus `confirm_window`,
+  16 days (the 14 days a relay that serves vaults keeps a message at
+  most, RELAY-PROTOCOL §6.1, and 2 days for the receipt's way back and
+  clock skew), moved to a later `201`'s time plus 16 days by each `201`.
+  It is stored only when a `201` came more than an hour after `sent_at`.
+  Not scaled on staging (STAGING-TIME-SCALE N19).
+- **One stored time per connection, `confirmed_through`:** the start of
+  the latest complete collect that began after some message's deadline.
+  It only moves forward. A collect is complete when, for every mailbox a
+  receipt from that contact could come through, a collect begun after
+  the deadline has returned short, and what those collects returned has
+  been handled (nothing of that contact held back, §7.5). If none
+  completes, the deadline plus 14 days moves it too, but never in the
+  first 240 seconds after an unlock (a receipt waiting at the relay is
+  taken in first). It starts at the upgrade to 0.101.3, so that older
+  messages without a receipt make no feed item then.
+- **A message without a receipt and without a stored outcome shows
+  `not_confirmed`** when its deadline is before `confirmed_through`. A
+  later `201` moves its deadline, and it shows as sent again, with a
+  `conversation.changed`: the only way back. Nothing else is taken back.
 - **The clock** is the vault's (§8.4's `now`); a jump forward can show it
   early, which a later receipt corrects; a jump back delays it.
-- Nothing is taken back: a later `201` moves the deadline, and a receipt
-  ends it.
 
-**A receipt always wins.** A `delivered` or `read` receipt, however
-late, ends either kind of outcome; the message shows delivered or read.
-**Receipts must get through:** a `message.receipt` for a message the
-member sent on that connection takes effect before §8.4's time window,
-§7.3's rate, the dedupe and §7.5's gate (where the vault already ends
-that message's kept copy); it stores nothing but its effect. The
+**A receipt always wins, and only acts on a change.** A `delivered` or
+`read` receipt, however late, ends either kind of outcome; the message
+shows delivered or read. A receipt acts only when it changes something:
+none to `delivered`, `delivered` to `read`, none to `refused`; otherwise
+nothing happens (no write, no event, no feed item, no audit row).
+**Receipts get through:** a `message.receipt` passes §3.4.1's key and
+epoch checks; then, on a live connection, one for the member's own
+message there (or its kept copy, if the message was deleted) takes
+effect before §8.4's time window, §7.3's rate, the dedupe and §7.5's
+gate (where the vault already ends that message's kept copy). It then
+goes through those checks as usual, which do not undo its effect (§3.4.2
+RK13 needs that). An unknown `message_id` takes the normal path. The
 receiving side, past a connection's quarter (§7.5), sends its
 `delivered` receipt from memory instead of not at all.
 
+**What is shown**, in this order: `read`, `delivered`, a stored outcome,
+a computed `not_confirmed` or what the connection's state gives
+(`stale`, `relay_held`: §10.4), then sent. Only `delivered` or `read` end
+an outcome.
+
 **Ended connections.** A removed, blocked or replaced connection writes
-nothing for each message: a waiting entry not tried ends as
-`not_delivered` (above, case 4), and every other message without a
-receipt shows `not_confirmed` by the computed rule (its deadline counts
-as passed).
+nothing for each message: a waiting entry with no copy tried ends as
+`not_delivered` (case 4), and every other message without a receipt
+shows `not_confirmed` by the computed rule (its deadline counts as
+passed). The member's own removal makes no feed item. Where a
+connection's record is gone, its messages keep what they showed.
 
 **Telling the member.**
-- **The feed** keeps §8.3's and §10.9's kinds, `ref` and buckets
-  (`message.not_delivered` for `not_delivered`,
-  `message.delivery_unconfirmed` for `not_confirmed`); the computed case
+- **The feed** keeps §8.3's and §10.9's kinds, `ref` and buckets:
+  `message.not_delivered` for `not_delivered` and `refused`,
+  `message.delivery_unconfirmed` for `not_confirmed`. The computed case
   makes at most one `message.delivery_unconfirmed` item per connection a
-  day, from one stored time per connection. Each message is told once.
+  day, judged by the write that moves `confirmed_through`. A message is
+  told at most once per deadline.
 - **Devices** get one `sync.event{kind: "conversation.changed",
-  connection_id}` ("read this conversation again"), from memory when
-  room is short (§7.5); a device that missed it catches up by reading the
-  conversation at its next opening, as the apps do.
-- **The chat** shows `delivered`, `read`, then "Couldn't be delivered"
-  for `not_delivered` and `refused` alike (one neutral text: the owner
-  decided on 2026-10-15 that a sender is not told the reason), and "Not
-  confirmed" for `not_confirmed`, stored or computed. While a connection
-  is `stale` or `relay_held`, a message without a receipt and without an
-  outcome shows "Not confirmed" as before (§10.4); once it is active
-  again, one with an outcome keeps it.
+  connection_id}` ("read this conversation again") when an outcome or
+  `confirmed_through` changes, from memory when room is short (§7.5); a
+  device that missed it catches up by reading the conversation at its
+  next opening, as the apps do.
+- **The chat** shows "Couldn't be delivered" for `not_delivered` and
+  `refused` alike (one neutral text: the owner decided on 2026-10-15 that
+  a sender is not told the reason), and "Not confirmed" for
+  `not_confirmed`, stored or computed.
 - **Byte cost**, as stored: an outcome adds 20 to 26 bytes to the
   message (`,"outcome":"refused"` to `,"outcome":"not_confirmed"`), the
-  fact 13 (`,"tried":true`), a stored deadline 40. They count in that connection's
-  part (§7.5).
-- **Messages from before 0.101.3** have no fact and no deadline: their
-  deadline is computed from `sent_at`, and the fact counts as set (they
-  can be `not_confirmed`, never `not_delivered`).
+  fact 13 (`,"tried":true`), a stored deadline 40; `confirmed_through`
+  about 40 a connection. They count in that connection's part (§7.5).
 - **The receiving member** is told nothing of messages it never got.
   Sending again stays the member's choice, as a new message.
+
+**Residuals.** A receipt lost for good (its one deposit from memory
+failed, or it was dropped at the contact's keep cap) leaves its message
+at `refused` or `not_confirmed`, which is still true: no receipt came. A
+refusal is the contact's own claim.
 
 (0.101.3) **A message refused for room.** A vault that drops a
 connection's `message.deliver` or `message.attachment.deliver` for room
 (past its state's limit or that connection's quarter, §7.5), after the
 final decision not to store an otherwise valid and allowed message,
 answers it with **`message.receipt{message_id, receipt: "refused",
-at}`**: not for a message held back (it comes again), a repeat, a
-malformed one, one from a blocked peer or a type not allowed, or
-service traffic, so that a contact does not learn of a block. It goes
-from memory, at most 32 a batch and connection; the rest are not named,
-and the sender's computed rule catches them. A receipt is never
+at}`**: not for a message held back (it comes again), a repeat (an inner
+`id` already marked, or a `message_id` already stored), a malformed one,
+one from a blocked peer or a type not allowed, or service traffic, so
+that a contact does not learn of a block. It goes from memory, at most
+32 a batch and connection (a batch holds at most 32). A receipt is never
 answered, so two full vaults cannot keep each other busy.
 - **The sender** takes it only for its own outgoing message on that
-  connection without a receipt: it stores `refused` and ends the
-  message's queued, kept, resend and owed-upload copies by
-  `message_id`, also when the member has deleted the message since, so
-  that a resend does not reach the contact twice; a returning upload
-  request checks again. A repeat changes nothing: no count, no event, no
-  feed. A copy already at the relay can still arrive; then its receipt
-  wins.
+  connection without a receipt, and only while the message is still
+  open (a waiting or kept copy, or a deadline that has not passed or was
+  only computed): it stores `refused` and ends the message's queued,
+  kept, resend and owed-upload copies by `message_id`, also when the
+  member has deleted the message since, so that a resend does not reach
+  the contact twice; a returning upload request checks again. The keep's
+  eviction sets the outcome while the ids are still known. A repeat
+  changes nothing: no count, no event, no feed. A copy already at the
+  relay can still arrive; then its receipt wins.
 - **What a contact learns:** that its vault refused a message of the
   member's for room; an unchanged app shows only "Couldn't be
   delivered". A changed app could read the value and learn that the
   contact's vault was full at that time, and nothing more: no content,
   no period.
-- A photo's `message.attachment.deliver` refused so fails the photo,
-  `failed(undelivered)` (§10.5.1); a later `stored` still wins.
+- **A photo** refused so is `failed(undelivered)`, treated as
+  `failed(unconfirmed)` (§10.5.1): `stored` makes it delivered, `missing`
+  within its window sends it again. A `message.attachment.status
+  {stored}` for the member's own photo takes the same early path as a
+  receipt. A refusal never changes a photo that is stored.
 
 ### 8.4 Ordering
 
