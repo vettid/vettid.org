@@ -15758,6 +15758,13 @@ fill, as a whole (the answer's record, its queued `hs.resp` and the
   (`evidence_answer_dropped`); if that is the incoming contact and it
   holds nothing more, its answer is not kept. One contact's large
   answers never push out another's smaller ones.
+- **Completing a handshake is never refused.** The `hs.fin` the vault
+  sends for its own handshake takes the room of the outgoing record it
+  replaces, in the same write and account, so it goes with own work (or
+  the requests' term) full; the epoch is made pending only with it
+  queued. The responder's `hs.confirm` is in the contact's reservation
+  (above); its time is set only when it is queued, and one that finds no
+  room is queued again at housekeeping.
 - **Replay marks** stay their 16 days and 5 minutes (§6.6 "Replay"). A
   contact's are in its reservation (its two answers' and 17 more, above);
   past that they are content, at content's door, and a rekey whose mark
