@@ -16115,14 +16115,22 @@ the newer state had sent.)
   It only moves forward. A collect is complete when, for every mailbox a
   receipt from that contact could come through, a collect begun after
   the deadline has returned short, and what those collects returned has
-  been handled (nothing of that contact held back, §7.5). If none
-  completes, the deadline plus 14 days moves it too, but never in the
+  been handled (nothing of that contact held back, §7.5: a message held
+  for one contact holds back that contact's judgment only; the
+  mailboxes stay the vault's). It counts only from `DrainPointAfter`
+  (180 seconds) after an unlock, since receipts can still be leased to
+  the process before; a batch's receipts are taken before anything is
+  judged by it. If none completes, the deadline plus 14 days moves it
+  too (the bound for a contact whose messages stay held), but never in the
   first 240 seconds after an unlock (a receipt waiting at the relay is
   taken in first). It is written, and the event sent, only when it newly
   covers a message without a receipt and without a stored outcome. The
   end without a complete collect moves it to now less 14 days. A
-  `confirmed_through` later than now counts as now. It starts at the upgrade to 0.101.3, so that older
-  messages without a receipt make no feed item then.
+  `confirmed_through` later than now counts as now, and is brought back
+  to now at the next judgment, so that a clock that jumped forward and
+  back does not mark later messages without telling. It starts at the
+  upgrade to 0.101.3, so that older messages without a receipt make no
+  feed item then.
 - **A message without a receipt and without a stored outcome shows
   `not_confirmed`** when its deadline is before `confirmed_through`. A
   later `201` moves its deadline, and it shows as sent again, with a
@@ -16139,8 +16147,11 @@ write, no event, no feed item, no audit row of its own).
 **Receipts get through:** a `message.receipt` passes §3.4.1's key and
 epoch checks; then, on a live connection, one for the member's own
 message there (or its kept copy, if the message was deleted) takes
-effect before §8.4's time window, §7.3's rate, the dedupe and §7.5's
-gate (where the vault already ends that message's kept copy). It then
+effect before §8.4's time window and `exp`, §7.3's rate, the dedupe,
+§6.4's service allow-list, `credential_required` and §7.5's gate (where
+the vault already ends that message's kept copy): it is the contact's own
+word about a message the member sent, it changes only that message, and
+it acts at most once, so none of them needs to hold it back. It then
 goes through those checks as usual, which do not undo its effect (§3.4.2
 RK13 needs that). An unknown `message_id` takes the normal path. The
 receiving side, past a connection's quarter (§7.5), sends its
@@ -16179,7 +16190,8 @@ stored outcome, whose connection has no record, shows `not_confirmed`.
   `not_confirmed`, stored or computed.
 - **Byte cost**, as stored: an outcome adds 20 to 26 bytes to the
   message (`,"outcome":"refused"` to `,"outcome":"not_confirmed"`), the
-  fact 13 (`,"tried":true`), a stored deadline 40; `confirmed_through`
+  fact 13 (`,"tried":true`), a stored deadline 40, the told mark 30;
+  `confirmed_through`
   about 40 a connection. They count in that connection's part (§7.5).
 - **The receiving member** is told nothing of messages it never got.
   Sending again stays the member's choice, as a new message.
