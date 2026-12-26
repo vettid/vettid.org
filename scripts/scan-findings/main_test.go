@@ -136,7 +136,7 @@ func TestClearedOnceThenNewAgain(t *testing.T) {
 		t.Fatal(errOut)
 	}
 	got := lines(out)
-	if len(got) != 3 || !strings.HasPrefix(got[0], "CLEARED example-org/alpha#7 ") || !strings.HasPrefix(got[1], "CLEARED example-org/alpha: the scheduled workflow \"roots\"") || got[2] != "checked 2 repositories: 0 new, 2 cleared, 0 unchecked, 0 still open" {
+	if len(got) != 3 || !strings.HasPrefix(got[0], "CLEARED example-org/alpha#7 was open, ") || !strings.HasPrefix(got[1], "CLEARED example-org/alpha: the scheduled workflow \"roots\"") || got[2] != "checked 2 repositories: 0 new, 2 cleared, 0 unchecked, 0 still open" {
 		t.Fatalf("cleared run:\n%s", out)
 	}
 	code, out, _ = runOnce(t, f, state)
