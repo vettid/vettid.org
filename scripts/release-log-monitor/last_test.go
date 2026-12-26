@@ -24,7 +24,7 @@ func TestRangeAhead(t *testing.T) {
 	w.rec.Acks = []acknowledgment{ahead}
 	r := w.run()
 	w.open(r, classUnserved, classAck)
-	if len(w.state().Acked) != 0 || !strings.Contains(strings.Join(r.Open, ""), fmt.Sprintf("tree 1001 from %d to %d, and before this run the scan had read that tree only up to", bad, bad+500)) {
+	if len(w.state().Acked) != 0 || !strings.Contains(strings.Join(r.Open, ""), fmt.Sprintf("tree 1001 from %d to %d, and the scan had not passed all of them", bad, bad+500)) {
 		t.Errorf("%q", r.Open)
 	}
 	// Also one that ends with the first entry that was not read then.
@@ -60,7 +60,7 @@ func TestRangeAhead(t *testing.T) {
 	}
 	w.log.onRetrieve, w.log.down, w.mon.ScanRequests = nil, map[string]int{}, 0
 	w.open(w.run(), classUnserved)
-	if a := w.state().Acked["1001"]; a.Count != 2 || !strings.Contains(all(w.mail.got), "in tree 1001 stand for 2 entries") {
+	if a := w.state().Acked["1001"]; a.Count != 2 || !strings.Contains(all(w.mail.got), "in tree 1001 stand for at least 2 entries") {
 		t.Errorf("%+v", a)
 	}
 	// The list can't lose it unseen.
@@ -69,6 +69,126 @@ func TestRangeAhead(t *testing.T) {
 	w.open(r, classUnserved, classAck)
 	if !strings.Contains(strings.Join(r.Open, ""), "no longer names all of the unserved entries of tree 1001") {
 		t.Errorf("%q", r.Open)
+	}
+}
+
+// One that was refused never takes effect by itself, only by a fresh
+// acknowledgment.
+func TestRefusedStaysRefused(t *testing.T) {
+	w := newWorld(t, "staging")
+	next := int64(w.state().Scan["1001"].To)
+	ahead := acknowledgment{Tree: "1001", First: uint64(next), Last: uint64(next) + 4, Finding: classUnserved, AcknowledgedAt: "2027-03-01"}
+	w.rec.Acks = []acknowledgment{ahead}
+	w.open(w.run(), classAck)
+	w.log.refuse[next+4] = true
+	for range 3 {
+		r := w.run()
+		w.open(r, classAck, classUnserved)
+		if !strings.Contains(strings.Join(r.Open, ""), "acknowledge it again with a new acknowledged_at") {
+			t.Errorf("%q", r.Open)
+		}
+	}
+	w.rec.Acks[0].AcknowledgedAt = "2027-03-02"
+	w.open(w.run())
+	if s := w.state(); len(s.Refused) != 0 || s.Acked["1001"].Count != 1 {
+		t.Errorf("%+v", s)
+	}
+	// Nothing is remembered of one that is not in the list.
+	ahead.First, ahead.Last = 500, 500
+	w.rec.Acks = append(w.rec.Acks, ahead)
+	w.open(w.run(), classAck)
+	w.rec.Acks = w.rec.Acks[:1]
+	w.open(w.run())
+	if len(w.state().Refused) != 0 {
+		t.Errorf("%v", w.state().Refused)
+	}
+}
+
+// A count is a lower bound while the tree is being read again.
+func TestCountDuringRescan(t *testing.T) {
+	setup := func() (*world, func()) {
+		w := newWorld(t, "staging")
+		w.limit(func(l *limits) { l.MaxHoles = 0 })
+		w.log.fill(60, w.clock)
+		w.log.refuse[60] = true
+		r := w.run()
+		w.open(r, classUnserved)
+		if !strings.Contains(r.Open[0], ": 1 more entries") {
+			t.Errorf("%q", r.Open)
+		}
+		return w, func() {
+			k := newKey(t)
+			w.rec.Keys = append(slices.Clone(w.rec.Keys), mustKey(k))
+			w.rec.Start.Keys = append(w.rec.Start.Keys, keyStart{KeyID: mustKey(k).ID})
+			w.log.refuse[2] = true
+			w.mon.ScanRequests = 12
+		}
+	}
+	w, again := setup()
+	again()
+	r := w.run()
+	if to := w.state().Scan["1001"].To; to <= 2 || to >= 60 {
+		t.Fatalf("read to %d", to)
+	}
+	w.open(r, classUnserved)
+	if !strings.Contains(r.Open[0], "at least 1 more entries") || !strings.Contains(r.Open[0], "at least 1 that are only counted") {
+		t.Errorf("%q", r.Open)
+	}
+	w.mon.ScanRequests = 0
+	r = w.run()
+	if !strings.Contains(r.Open[0], ": 2 more entries") {
+		t.Errorf("%q", r.Open)
+	}
+	// What the log serves by then was read, and is not counted.
+	again()
+	w.log.refuse = map[int64]bool{}
+	w.mon.ScanRequests = 0
+	w.open(w.run())
+
+	// So with an acknowledged range, for good.
+	w, again = setup()
+	w.rec.Acks = []acknowledgment{w.span(0, 60)}
+	r = w.run()
+	if !contains(r.Warnings, "without a usable answer: 0 entries that are asked for again, 0 that are only counted, 1 that you acknowledged") {
+		t.Errorf("%q", r.Warnings)
+	}
+	again()
+	r = w.run()
+	if !contains(r.Warnings, "without a usable answer: 0 entries that are asked for again, 0 that are only counted, at least 1 that you acknowledged") {
+		t.Errorf("%q", r.Warnings)
+	}
+}
+
+func TestExact(t *testing.T) {
+	for name, c := range map[string]struct {
+		at    *scanned
+		exact bool
+	}{
+		"no place":    {nil, false},
+		"not all yet": {&scanned{From: 2, To: 60}, false},
+		"all":         {&scanned{From: 2, To: 61}, true},
+		"later start": {&scanned{From: 3, To: 61}, false},
+	} {
+		s := newState("staging")
+		if c.at != nil {
+			s.Scan["1"] = c.at
+		}
+		p := &passedOver{Tree: "1", Count: 5, Met: 3, Low: 2, High: 60}
+		if s.exact(p, 0) != c.exact || (p.Count == 3) != c.exact {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+}
+
+// One that is acknowledged in the middle of a new reading is a lower bound too.
+func TestAcknowledgedDuringRescan(t *testing.T) {
+	c := &channelRun{m: &monitor{}, r: &report{}, ch: channels[1], s: newState("staging"), began: map[string]uint64{"1": 70},
+		rec: &channelRecord{Acks: []acknowledgment{{Tree: "1", Last: 60, Finding: classUnserved}}}}
+	c.s.Scan["1"] = &scanned{To: 10}
+	c.s.PassedBy["x"] = &passedOver{Class: classUnserved, Tree: "1", Count: 1, Met: 1, Low: 2, High: 60}
+	c.ranges()
+	if a := c.s.Acked["1"]; a.Count != 1 || !a.Least {
+		t.Errorf("%+v", a)
 	}
 }
 

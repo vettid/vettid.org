@@ -1122,37 +1122,42 @@ func (c *channelRun) holes() {
 		}
 		h.Told = true
 	}
+	const atLeast = "at least "
+	least, leastAcked := "", ""
 	for tree, a := range c.s.Acked {
 		acked += a.Count
+		some := ""
+		if a.Least {
+			some, leastAcked = atLeast, atLeast
+		}
 		if a.Count == 0 {
 			c.warn("%s names a range of tree %s in which no entry is unserved", c.ch.Acknowledged, tree)
 		} else if a.Count != a.Told {
-			c.find(classUnserved, sevNotice, "", "acknowledged "+tree, "%s: the ranges that you acknowledged in tree %s stand for %d entries without a usable answer. They have no alarm and are not asked for again: nobody knows what is in them", host, tree, a.Count)
+			c.find(classUnserved, sevNotice, "", "acknowledged "+tree, "%s: the ranges that you acknowledged in tree %s stand for %s%d entries without a usable answer. They have no alarm and are not asked for again: nobody knows what is in them", host, tree, some, a.Count)
 			a.Told = a.Count
 		}
 	}
-	rest := map[string]uint64{}
+	rest, lower := map[string]uint64{}, map[string]string{}
 	for name, p := range c.s.PassedBy {
+		if !c.s.exact(p, c.m.limits().MaxPassed) {
+			least, lower[name] = atLeast, atLeast
+		}
 		n := c.passedAcked(p)
 		acked += n
 		rest[name] = p.Count - n
 		counted += p.Count - n
 	}
-	least := ""
-	if len(c.s.Passed)/32 >= c.m.limits().MaxPassed {
-		least = "at least " // a search's beyond that can't be told apart from run to run
-	}
-	numbers := fmt.Sprintf("without a usable answer: %d entries that are asked for again, %s%d that are only counted, %d that you acknowledged", asked, least, counted, acked)
+	numbers := fmt.Sprintf("without a usable answer: %d entries that are asked for again, %s%d that are only counted, %s%d that you acknowledged", asked, least, counted, leastAcked, acked)
 	for name, p := range c.s.PassedBy {
 		if rest[name] == 0 {
 			continue
 		}
-		key, atLeast := "more: "+name, ""
+		key := "more: " + name
 		by := fmt.Sprintf("the scan; their indexes in tree %s are from %d to %d", p.Tree, p.Low, p.High)
 		if p.Tree == "" {
-			by, atLeast = fmt.Sprintf("a search; their leaf hashes are from %s to %s", p.LowID, p.HighID), least
+			by = fmt.Sprintf("a search; their leaf hashes are from %s to %s", p.LowID, p.HighID)
 		}
-		c.find(p.Class, sevAlarm, scopeHoles, key, "%s: %s%d more entries without a usable answer, beyond those that have an alarm of their own. Found by %s. They were passed over and are not asked for again, also not once the log serves them: nobody knows what is in them, and only a clean start reads them. In all, %s", host, atLeast, rest[name], by, numbers)
+		c.find(p.Class, sevAlarm, scopeHoles, key, "%s: %s%d more entries without a usable answer, beyond those that have an alarm of their own. Found by %s. They were passed over and are not asked for again, also not once the log serves them: nobody knows what is in them, and only a new reading of the log does (docs/RUNBOOK.md, \"Entries that are only counted\"). In all, %s", host, lower[name], rest[name], by, numbers)
 		c.out[len(c.out)-1].ID = key
 		if p.Count >= 2*p.Told {
 			p.Told = p.Count
@@ -1183,17 +1188,19 @@ func (c *channelRun) passedAcked(p *passedOver) (n uint64) {
 // ranges takes the acknowledged ranges into the state, and takes what they
 // hold out of the holes. One range counts only if the scan had passed all of
 // it before this run: so it never holds an entry that was logged later, and
-// every entry in it had its alarm. Several count as their union. It gives the
+// every entry in it had its alarm. One that was refused stays so until it is
+// acknowledged again, with another date. Several count as their union. It gives the
 // keys of the holes that they covered.
 func (c *channelRun) ranges() (covered []string) {
-	listed := map[string][]span{}
+	listed, refused := map[string][]span{}, map[string]string{}
 	for _, a := range c.rec.Acks {
 		if a.Tree == "" {
 			continue
 		}
 		t := c.s.Acked[a.Tree]
-		if !t.holds(a.First, a.Last) && a.Last >= c.began[a.Tree] {
-			c.find(classAck, sevAlarm, scopeRecord, a.key(), "%s names the unserved entries of tree %s from %d to %d, and before this run the scan had read that tree only up to %d: the range covers nothing", c.ch.Acknowledged, a.Tree, a.First, a.Last, c.began[a.Tree])
+		if at, was := c.s.Refused[a.key()]; !t.holds(a.First, a.Last) && (was && at == a.AcknowledgedAt || a.Last >= c.began[a.Tree]) {
+			refused[a.key()] = a.AcknowledgedAt
+			c.find(classAck, sevAlarm, scopeRecord, a.key(), "%s names the unserved entries of tree %s from %d to %d, and the scan had not passed all of them when this acknowledgment (acknowledged_at %q) was first seen. It covers nothing, and never will: once the scan has passed the whole range (before this run it was at %d), acknowledge it again with a new acknowledged_at, or take it out", c.ch.Acknowledged, a.Tree, a.First, a.Last, a.AcknowledgedAt, c.began[a.Tree])
 			continue
 		}
 		if t == nil {
@@ -1203,6 +1210,7 @@ func (c *channelRun) ranges() (covered []string) {
 		x := span{a.First, a.Last}
 		t.Spans, listed[a.Tree] = join(t.Spans, x), join(listed[a.Tree], x)
 	}
+	c.s.Refused = refused
 	for tree, t := range c.s.Acked {
 		for _, x := range t.Spans {
 			if !within(listed[tree], x) {
@@ -1223,7 +1231,12 @@ func (c *channelRun) ranges() (covered []string) {
 		return h.ID == "" && h.Class == classUnserved && take(h.Tree, key, h.Index, h.Index, 1)
 	})
 	maps.DeleteFunc(c.s.PassedBy, func(name string, p *passedOver) bool {
-		return p.Tree != "" && p.Class == classUnserved && take(p.Tree, "more: "+name, p.Low, p.High, p.Count)
+		exact := c.s.exact(p, c.m.limits().MaxPassed)
+		if p.Tree == "" || p.Class != classUnserved || !take(p.Tree, "more: "+name, p.Low, p.High, p.Count) {
+			return false
+		}
+		c.s.Acked[p.Tree].Least = c.s.Acked[p.Tree].Least || !exact
+		return true
 	})
 	return covered
 }

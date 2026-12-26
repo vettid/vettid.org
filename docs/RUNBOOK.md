@@ -2879,9 +2879,9 @@ the next run finds it again.
 | `shard changed` | The log began a new tree, or no longer lists one that it listed before. | A new one: check Sigstore's announcement and that the apps' roots cover it, then `-accept-shard`. One that is gone: ask Sigstore; `-forget-shard` only after an explanation. Meanwhile the search goes on, and staging's scan waits with its place kept, so do it soon. |
 | `stale` | The log did not grow between the last runs, so it may be showing an old tree. | Nothing if it clears. |
 | `no state` | No state, one that can't be read, one of another format, or one that was changed. | First run: `-bootstrap`. Another format (after an update of the program): nothing converts it; start clean with the options that the alarm gives, and what is in the log is told once more. Otherwise find out who changed it, restore it, or bootstrap again. |
-| `no scan start` | A staging key has no start in `scan-start/staging.json`, the file names an ended shard that the log shows otherwise, or its evidence is under a log key that the roots don't list. In the last case the tree is not read any further, nothing of that start is recorded, and there is no heartbeat. | Run `find-start` (below) and merge the file. |
+| `no scan start` | A staging key has no start in `scan-start/staging.json`, the file names an ended shard that the log shows otherwise, or its evidence is under a log key that the roots don't list. In the last case the tree is not read any further, nothing of that start is recorded, and there is no heartbeat. | Run `find-start` (below) and merge the file. That does not work while the log lists an ended tree under a dropped log key. |
 | `record unreadable` | `master` could not be read for 3 runs, or holds something the monitor can't read (at once). | Fix the file named in the alarm. |
-| `acknowledged list` | An acknowledgment names an entry that is not in the log as it says, or a range that the scan had not passed whole before the run. Or a range that was in force left the list. | Correct the list; until then it covers nothing. A range that left: put it back, since its entries have no alarm any more. |
+| `acknowledged list` | An acknowledgment names an entry that is not in the log as it says, or a range that the scan had not passed whole before the run. Or a range that was in force left the list. | Correct the list; until then it covers nothing. A refused range needs a fresh acknowledgment (below). A range that left: put it back, since its entries have no alarm any more. |
 | `key removed` | A key left `manifestKeys`. It is still watched. | Restore it, unless you removed it on purpose and no supported build pins it any more (§7.1 "Keys"): then `-accept-key-removal <key_id>`. It is still looked for after that, and its uses are notices. |
 | `history rewritten` | `master` does not descend from the commit the monitor last read: its history was replaced. | Find out who did it, and compare the record with an older clone. Then `-accept-master <commit>`. |
 | `log key dropped` | The trusted root in `vault/release-log/<channel>/` no longer has a log key that it had. Entries under it can't be verified any more. | Restore it, unless the owner decided it: then `-accept-log-key <log ID>`, before which staging's scan should have read the tree to its end (below). If the log still signs with that key, nothing can be checked, and that stays an alarm. |
@@ -2893,11 +2893,15 @@ each, further ones are counted under one more alarm, `<n> more entries`, with
 the lowest and highest index in the tree (the scan's) or leaf hash (the
 searches'). The alarm and the run's output name three numbers: those **asked
 for again**, those **only counted**, and those **acknowledged**. "At least" means
-a lower bound: beyond 20,000 IDs from the searches the monitor can't tell a
-new one from one it saw before, and asks for those in every run. When the count
-has doubled, that is told at once, not with the daily reminder. **The counted
-ones are never asked for again, also not once the log serves them. Only a clean
-start reads them:**
+a lower bound: while a tree is being read again, until the scan has passed the
+whole range named (for acknowledged ranges, from then on); and beyond 20,000 IDs
+from the searches, since the monitor can't tell a new one from one it saw
+before, and asks for those in every run. When the count has doubled, that is
+told at once, not with the daily reminder. **The counted ones are not asked for
+again, also not once the log serves them.** Staging's log is read again from
+its start, and the scan's among them with it, when a new key is pinned or when
+"more than 5,000 entries of ours" clears. Otherwise only a clean start reads
+them:
 
 1. Wait until the log serves entries again: ask for a few by hand.
 2. Keep a copy of the state file. Its open alarms are told again if they still
@@ -2910,8 +2914,10 @@ start reads them:**
    can't be verified, and no run gets past that.
 4. Let the runs finish. On staging the scan begins again at its start (about 8
    days of hourly runs, or a day of catch-up). Entries that others logged as
-   copies are told once more. Ranges in the acknowledged list are refused with
-   `acknowledged list` until the scan has passed them again.
+   copies are told once more.
+5. Take the acknowledged ranges out of the list together with the state file: a
+   new state refuses each of them, and it stays refused. Add those that are still
+   needed once the scan has passed them, with a new `acknowledged_at`.
 
 **When production's index fails** (`index flooded` or `index gap` there): from
 then on production's log is **not watched for that key**, beyond the searches
@@ -2967,7 +2973,9 @@ nothing.
   notice, not an alarm, and it comes last if the requests run out. If a search
   for it can't be completed, a notice says so once, when that begins, and
   `unchecked` in every run. Once no key is left in `manifestKeys`, the searches
-  still go on, but staging's scan does not, and there is no heartbeat.
+  still go on, but staging's scan does not, so it no longer looks for
+  production's keys either. Such a run ends with 0 and nothing open: only the
+  missing heartbeat shows it.
 - **A replaced `master`:** `-channel <c> -accept-master <commit>`, the full
   commit in the alarm.
 - **A dropped log key:** `-channel <c> -accept-log-key <log ID>`. The ended
@@ -2979,7 +2987,8 @@ nothing.
   and the answer says which. The number is in the answer and in a notice, and a
   warning in every run after that. What nobody read, nobody will be told of.
   The committed evidence of the scan's start under that key can't be verified
-  any more either: it is not used, and the next `find-start` replaces it.
+  any more either: it is not used. `find-start` can't replace it while the log
+  lists an ended tree under a dropped key.
 - **Rules:** `-channel repository -accept-rules <hash in the alarm>`. The
   public API does not show who may bypass a ruleset, only that it was
   updated, so look at the bypass list in GitHub's settings yourself.
@@ -2997,9 +3006,12 @@ nothing.
   scan had not passed all of it before the run, so it never covers an entry
   that is logged later. The entries that are only counted are covered once the
   ranges hold all indexes from the lowest to the highest. What a range covers
-  has no alarm, is not asked for again, and is told once, as a number. Never
-  take a range out of the list again. An acknowledgment that can't be compared
-  with the log yet covers nothing. Other entries of an acknowledged signature
+  has no alarm, is not asked for again, and is told once, as a number. **A
+  refused range stays refused**, also once the scan has passed it: acknowledge
+  it again with another `acknowledged_at`, and it is judged anew. A range that
+  is in force must not leave the list, except with the state (a clean start,
+  above). An acknowledgment that can't be compared with the log yet covers
+  nothing. Other entries of an acknowledged signature
   over the same payload are notices. An `intoto` envelope over it is one only
   if what was acknowledged is a `dsse` or `intoto` entry itself.
 - **A burned serial** (an entry without a row, after a commit that

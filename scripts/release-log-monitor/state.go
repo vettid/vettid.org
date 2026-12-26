@@ -57,6 +57,9 @@ type state struct {
 	Acked map[string]*ackedTree `json:"acked,omitempty"`
 	// Good is an entry that the log served (its ID).
 	Good string `json:"good,omitempty"`
+	// Refused are the ranges in the list that were refused, by key, with their
+	// acknowledged_at: none takes effect later by itself.
+	Refused map[string]string `json:"refused,omitempty"`
 	// Shards is every tree that the log ever listed.
 	Shards map[string]savedShard `json:"shards,omitempty"`
 	// RowPlace is the serial that was last searched for in turn, and OpenPlace
@@ -176,6 +179,8 @@ type ackedTree struct {
 	Count uint64 `json:"count"`
 	Met   uint64 `json:"met"`
 	Told  uint64 `json:"told"`
+	// Least: the tree was read again since, so there may have been more.
+	Least bool `json:"least,omitempty"`
 }
 
 func (a *ackedTree) holds(first, last uint64) bool {
@@ -185,13 +190,28 @@ func (a *ackedTree) holds(first, last uint64) bool {
 // again: the scan of a tree begins again, and meets what it met before.
 func (s *state) again(tree string) {
 	if a := s.Acked[tree]; a != nil {
-		a.Met = 0
+		a.Met, a.Least = 0, true
 	}
 	for _, p := range s.PassedBy {
 		if p.Tree == tree {
 			p.Met = 0
 		}
 	}
+}
+
+// exact says whether a count is one of all that it names, and not only a lower
+// bound. The scan's is if the present reading went over all of it, and then it
+// is that reading's; a search's, as long as each ID could be remembered.
+func (s *state) exact(p *passedOver, most int) bool {
+	if p.Tree == "" {
+		return len(s.Passed)/32 < most
+	}
+	at := s.Scan[p.Tree]
+	if at == nil || at.From > p.Low || at.To <= p.High {
+		return false
+	}
+	p.Count = p.Met
+	return true
 }
 
 // drop forgets what the scan met in a tree.
@@ -230,7 +250,7 @@ type message struct {
 
 // stateV is the state's format. It changes with every change of its members:
 // there is no conversion.
-const stateV = 3
+const stateV = 4
 
 func newState(name string) *state {
 	s := &state{V: stateV, Name: name}

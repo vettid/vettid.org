@@ -405,7 +405,7 @@ func TestStateOfAnotherFormat(t *testing.T) {
 	w.store.docs["staging"] = jsonOf(st)
 	r := w.run()
 	h := version(w.store.docs["staging"])
-	if !contains(r.Findings, classNoState+": the state can't be read: it is of format 1, and this program knows format 3 alone and converts none") || !strings.HasSuffix(r.Findings[0], "To start clean: -channel staging -bootstrap -bootstrap-replaces "+h) {
+	if !contains(r.Findings, classNoState+": the state can't be read: it is of format 1, and this program knows format 4 alone and converts none") || !strings.HasSuffix(r.Findings[0], "To start clean: -channel staging -bootstrap -bootstrap-replaces "+h) {
 		t.Fatalf("%q", r.Findings)
 	}
 	w.mon.Admin = admin{Bootstrap: true, BootstrapReplaces: h}
