@@ -886,7 +886,11 @@ async function entryOf(c: SignContext, a: Approved, log: PublicLog, envelope: Bu
   const indexed = await search(c, log, row, spki, ours, indexDown);
   const second = secondOf(c, indexed ?? [], row, spki, ours, known);
   for (const e of indexed ?? []) if (!found.some((f) => f.id === e.id) && whoseEntry(e, row.manifest_sha256, spki, ours) === 'ours') found.push(e);
-  if (down && !found.length) throw down;
+  if (down && !found.length) {
+    // The outage stops the run, but what the index showed is kept: it may not show it again.
+    if (known && second && known.second !== second.id) writeMarker(c, s, { ...known, second: second.id });
+    throw down;
+  }
   const there = pick(c, found, known);
   // The upload can't be taken back: first, all that the row and the served document need is on the medium.
   mirror(c, s, (['manifest', 'unlogged', 'envelope', 'timestamp'] as const).filter((x) => x !== 'timestamp' || has(c, x, s)));

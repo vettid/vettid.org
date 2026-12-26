@@ -933,6 +933,22 @@ describe('the upload', () => {
     await expect(w.sign({}, { indexDown: true })).rejects.toThrow(new RegExp(`STOP: .*${second}`));
     expect(w.row().state).toBe('pending');
   });
+  test('a second signature that the index shows while the lookup is down is kept, and never forgotten', async () => {
+    const w = await ready();
+    w.log.faults.submit = 'lost';
+    await expect(w.sign()).rejects.toThrow(NoAnswer);
+    const ours = [...w.log.entries.keys()];
+    const [second] = w.log.logUnder(key, w.manifest());
+    // The index has only the other one yet.
+    w.log.faults = { lookup: 503, index: { status: 200, body: [second] } };
+    await expect(w.sign()).rejects.toThrow(/503/);
+    for (const f of [w.file('submitted-4'), w.copy('submitted-4')]) expect(JSON.parse(fs.readFileSync(f, 'utf8')).second).toBe(second);
+    w.log.faults = { blind: true };
+    await expect(w.sign()).rejects.toThrow(new RegExp(`STOP: .*${second}`));
+    expect(ours).toHaveLength(1);
+    expect(await w.sign({}, { spend: true })).toEqual({ serial: S, outcome: 'spent' });
+    expect(w.row()).toMatchObject({ entry_id: ours[0], second_entry_id: second });
+  });
   test('the lookup is down: the index\'s entry is taken, and without one nothing is uploaded again', async () => {
     const w = await ready();
     w.log.faults = { lookup: 501 };
