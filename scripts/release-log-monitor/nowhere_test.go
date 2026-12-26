@@ -533,13 +533,17 @@ func TestRunTimes(t *testing.T) {
 	if err := m.useAWS(env); err != nil {
 		t.Fatal(err)
 	}
-	if defaults.SendTime != 20*time.Second {
-		t.Error(defaults.SendTime)
+	if defaults.SendTime != 20*time.Second || defaults.FailTime != 30*time.Second {
+		t.Error(defaults.SendTime, defaults.FailTime)
 	}
 	if m.RunTime != 48*time.Minute || m.KillTime != 56*time.Minute || m.Kill == nil {
 		t.Errorf("%v %v", m.RunTime, m.KillTime)
 	}
-	if c := m.Notifiers[0].(snsMail).client.Options().HTTPClient.(*http.Client); c.Timeout != 30*time.Second {
+	pace := m.Notifiers[0].(snsMail).client.Options().HTTPClient.(*paced)
+	if pace.every < 200*time.Millisecond {
+		t.Error(pace.every)
+	}
+	if c := pace.next.(*http.Client); c.Timeout != 30*time.Second {
 		t.Errorf("%v", c.Timeout)
 	}
 	w, _, _ := onFake(t, "prod")
@@ -620,6 +624,69 @@ func TestMailHangs(t *testing.T) {
 	}
 }
 
+// A mail service that fails slowly, inside the limit of each try, behind
+// notices that wait: the phone gets the alarm in the same run all the same.
+func TestMailFailsSlowly(t *testing.T) {
+	w := newWorld(t, "prod")
+	w.limit(func(l *limits) { l.FailTime = 50 * time.Millisecond })
+	y := ways(w, "mail", "phone")
+	y[0].how = func(*message) error { time.Sleep(30 * time.Millisecond); return errDown }
+	var msgs []*message
+	for range 9 {
+		msgs = append(msgs, &message{Severity: sevNotice, Title: "T", Body: "x", To: []string{"mail"}})
+	}
+	msgs = append(msgs, &message{Severity: sevLow, Title: "T", Body: "low", To: []string{"mail", "phone"}}, &message{Severity: sevAlarm, Title: "T", Body: "alarm", To: []string{"mail", "phone"}})
+	s := newState("prod")
+	if r := w.outbox(s, msgs...); y[0].tries != 2 || r.Unsent != 11 || len(y[1].got) != 2 || y[1].got[0].Body != "alarm" {
+		t.Errorf("%d tries, %+v", y[0].tries, r)
+	}
+	// Mail is back: its alarms come first, and the notices in their order.
+	y[0].how = nil
+	w.outbox(s)
+	if n := len(y[0].got); n != 11 || y[0].got[0].Body != "alarm" || y[0].got[1].Body != "low" || y[0].got[2].ID != "m0" || y[0].got[10].ID != "m8" {
+		t.Errorf("%q", all(y[0].got))
+	}
+	// Quick failures don't add up to that.
+	y[0].how, y[0].tries = func(*message) error { return errDown }, 0
+	w.limit(func(l *limits) { l.FailTime = time.Minute })
+	msgs = nil
+	for range 9 {
+		msgs = append(msgs, &message{Severity: sevNotice, Title: "T", Body: "x", To: []string{"mail"}})
+	}
+	if w.outbox(s, msgs...); y[0].tries != 9 {
+		t.Errorf("%d tries", y[0].tries)
+	}
+}
+
+// Mails go out at a pace that SNS takes, its second tries included.
+func TestMailPace(t *testing.T) {
+	f := newFakeAWS(t)
+	m := &monitor{Now: time.Now}
+	f.use(m, &memPush{})
+	mail := m.Notifiers[0].(snsMail)
+	mail.pace.every = 60 * time.Millisecond
+	began := time.Now()
+	for range 3 {
+		if err := mail.Send(context.Background(), &message{Title: "T", Body: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := time.Since(began); d < 120*time.Millisecond {
+		t.Errorf("3 mails in %v", d)
+	}
+	f.down["sns"] = "refused"
+	began = time.Now()
+	if err := mail.Send(context.Background(), &message{Title: "T", Body: "x"}); err == nil || time.Since(began) < 180*time.Millisecond {
+		t.Errorf("%v: three tries in %v", err, time.Since(began))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	mail.pace.every, began = 5*time.Second, time.Now()
+	if err := mail.Send(ctx, &message{Title: "T", Body: "x"}); err == nil || time.Since(began) > 3*time.Second {
+		t.Error("waited on")
+	}
+}
+
 // The end of the time for all sends is not one channel's silence.
 func TestTimeIsUp(t *testing.T) {
 	w := newWorld(t, "prod")
@@ -673,6 +740,56 @@ func TestMailboxes(t *testing.T) {
 	w.mon.Notifiers[0] = mail
 	if r := w.run(); contains(r.Checked, "mail goes") && len(r.Checked) == 1 {
 		t.Errorf("%+v", r)
+	}
+}
+
+// SNS took the mails of a run and then suspended the subscription: they come
+// again once it is confirmed. Those before the last look at it don't.
+func TestSuspended(t *testing.T) {
+	w, f, _ := onFake(t, "prod")
+	before := w.log.id(w.published(41).index)
+	w.run()
+	w.run()
+	ids := []string{w.log.id(w.unknown(pemOf(w.key))), w.log.id(w.published(42).index)}
+	r := w.run()
+	if !r.Heartbeat {
+		t.Fatalf("%+v", r)
+	}
+	went := w.stateIn(f).Went
+	f.subs, f.mails = "PendingConfirmation", nil
+	for range 2 {
+		if r := w.run(); r.Heartbeat || r.Unsent == 0 || len(f.mails) != 0 {
+			t.Errorf("%+v", r)
+		}
+	}
+	f.subs = testTopic + ":0123"
+	r = w.run()
+	told := strings.Join(f.mails, "\n")
+	if !r.Heartbeat || r.Unsent != 0 || !strings.Contains(told, ids[0]) || strings.Count(told, ids[1]) != strings.Count(all(went), ids[1]) || strings.Contains(told, before) {
+		t.Errorf("%+v\n%q", r, f.mails)
+	}
+	// Once.
+	f.mails = nil
+	if w.run(); len(f.mails) != 0 || len(w.stateIn(f).Went) != 0 {
+		t.Errorf("%q", f.mails)
+	}
+	// A run that sends in two goes notes each once.
+	s, r := newState("prod"), &report{}
+	s.Outbox = []*message{{ID: "1", Title: "T", Body: "x", To: []string{"mail"}}}
+	w.mon.deliver(context.Background(), s, r)
+	if w.mon.deliver(context.Background(), s, r); len(s.Went) != 1 {
+		t.Errorf("%d", len(s.Went))
+	}
+	// While that can't be read, what goes out is remembered, up to a limit.
+	s = newState("prod")
+	s.went([]*message{{ID: "1", Body: strings.Repeat("x", 100)}, {ID: "2", Body: strings.Repeat("x", 100)}, {ID: "3"}}, 550)
+	if len(s.Went) != 2 || s.Went[0].ID != "2" {
+		t.Errorf("%d", len(s.Went))
+	}
+	// Another channel still has it, and this one not.
+	m := (&message{ID: "1", Took: map[string]bool{"mail": true, "phone": true}}).again("mail")
+	if !slices.Equal(m.whole(), []string{"phone"}) || !slices.Equal(m.To, []string{"mail"}) {
+		t.Errorf("%+v", m)
 	}
 }
 

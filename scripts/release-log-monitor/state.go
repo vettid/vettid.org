@@ -85,7 +85,10 @@ type state struct {
 	Kept []*message `json:"kept,omitempty"`
 	// GaveWay is when a text last gave way to a short one, by channel and text.
 	GaveWay map[string]time.Time `json:"gave_way,omitempty"`
-	lost    bool                 // there is no state, and this one is not written
+	// Went are the messages that a channel took since it was last seen to reach
+	// the owner: if it turns out not to, they are sent again (reached).
+	Went []*message `json:"went,omitempty"`
+	lost bool       // there is no state, and this one is not written
 	// Keys are the SPKIs (base64) of the keys that the log was last read
 	// for, and that are watched until the owner accepts that one is gone.
 	Keys []string `json:"keys,omitempty"`
@@ -273,6 +276,25 @@ type message struct {
 
 // on names its text on a channel.
 func (m *message) on(channel string) string { return channel + " " + version([]byte(m.Body))[:32] }
+
+// again is the message for one channel, as if that had not had it.
+func (m *message) again(channel string) *message {
+	c := &message{ID: m.ID, At: m.At, Severity: m.Severity, Title: m.Title, Body: m.Body, Joined: m.Joined, Short: m.Short, To: []string{channel}, Took: maps.Clone(m.Took)}
+	delete(c.Took, channel)
+	return c
+}
+
+// went notes what a channel took. Of more than most bytes the oldest go.
+func (s *state) went(msgs []*message, most int) {
+	s.Went = append(s.Went, msgs...)
+	n := 0
+	for i := len(s.Went) - 1; i >= 0; i-- {
+		if n += s.Went[i].size(); n > most {
+			s.Went = s.Went[i+1:]
+			return
+		}
+	}
+}
 
 // size is about how many bytes it has in the state.
 func (m *message) size() int { return len(m.Title) + len(m.Body) + 200 }

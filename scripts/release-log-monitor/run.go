@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -92,6 +93,15 @@ type report struct {
 	blind bool
 	// off are the channels that this run tries no more, and why.
 	off map[string]error
+	// failed is how long each channel's failures took, and went what those
+	// took whose way to the owner can be checked.
+	failed map[string]time.Duration
+	went   []*message
+}
+
+// reacher is a channel that can say whether what it takes reaches the owner.
+type reacher interface {
+	Reaches(context.Context) (string, error)
 }
 
 func (r *report) giveUp(channel string, err error) {
@@ -162,9 +172,7 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 		return r
 	}
 	for _, n := range m.Notifiers {
-		c, ok := n.(interface {
-			Reaches(context.Context) (string, error)
-		})
+		c, ok := n.(reacher)
 		if !ok {
 			continue
 		}
@@ -176,8 +184,15 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 			if errors.Is(err, errNobody) || rctx.Err() != nil {
 				r.giveUp(n.Name(), err)
 			}
-		} else if len(r.Checked) > 0 { // alone, it is no check of the log
-			r.Checked = append(r.Checked, who)
+			if errors.Is(err, errNobody) && len(s.Went) > 0 {
+				r.Warnings = append(r.Warnings, fmt.Sprintf("%s took %d messages since it was last seen to reach you. They wait again, since they may have reached nobody", n.Name(), len(s.Went)))
+				s.Outbox, s.Went = append(s.Outbox, s.Went...), nil
+			}
+		} else {
+			s.Went = nil
+			if len(r.Checked) > 0 { // alone, it is no check of the log
+				r.Checked = append(r.Checked, who)
+			}
 		}
 		cancel()
 	}
@@ -285,8 +300,8 @@ func (m *monitor) save(ctx context.Context, s *state, was string) (string, error
 }
 
 // send brings a message to a channel, and notes on it what arrived there. A
-// channel that gives no answer in time is not tried again in this run: its
-// waiting would use up the other one's time.
+// channel that gives no answer in time, or whose failures took FailTime, is not
+// tried again in this run: it would use up the other one's time.
 func (m *monitor) send(ctx context.Context, name string, msg *message, r *report) error {
 	if err := r.off[name]; err != nil {
 		return err
@@ -294,10 +309,17 @@ func (m *monitor) send(ctx context.Context, name string, msg *message, r *report
 	i := slices.IndexFunc(m.Notifiers, func(n notifier) bool { return n.Name() == name })
 	sctx, cancel := context.WithTimeout(ctx, m.limits().SendTime)
 	defer cancel()
+	began := time.Now()
 	err := m.Notifiers[i].Send(sctx, msg)
 	if err != nil && !errors.Is(err, errCut) {
 		if sctx.Err() != nil && ctx.Err() == nil {
 			r.giveUp(name, fmt.Errorf("it gave no answer in time (%w)", err))
+		}
+		if r.failed == nil {
+			r.failed = map[string]time.Duration{}
+		}
+		if r.failed[name] += time.Since(began); r.failed[name] >= m.limits().FailTime && r.off[name] == nil {
+			r.giveUp(name, fmt.Errorf("it failed for too long in this run (%w)", err))
 		}
 		return err
 	}
@@ -305,10 +327,13 @@ func (m *monitor) send(ctx context.Context, name string, msg *message, r *report
 		msg.Took = map[string]bool{}
 	}
 	msg.Took[name] = err == nil
+	if _, ok := m.Notifiers[i].(reacher); ok {
+		r.went = append(r.went, msg.again(name))
+	}
 	return nil
 }
 
-// deliver sends what waits. A message that a channel refuses for good, or
+// deliver sends what waits, the alarms first. A message that a channel refuses for good, or
 // that has waited for shortAfter, gives way there to a short one that names
 // it, so that it does not hold up the rest; but only once the short one has
 // arrived, which it does not while the channel is down. A text that gave way
@@ -322,6 +347,8 @@ func (m *monitor) deliver(ctx context.Context, s *state, r *report) {
 		return
 	}
 	warn := func(format string, a ...any) { r.Warnings = append(r.Warnings, fmt.Sprintf(format, a...)) }
+	rank := func(msg *message) int { return slices.Index([]string{sevAlarm, sevLow, msg.Severity}, msg.Severity) }
+	slices.SortStableFunc(s.Outbox, func(a, b *message) int { return cmp.Compare(rank(a), rank(b)) })
 	var left []*message
 	down := map[string]bool{} // these took no short one either
 	for i := 0; i < len(s.Outbox); i++ {
@@ -387,6 +414,8 @@ func (m *monitor) deliver(ctx context.Context, s *state, r *report) {
 		warn("message %s of %s (%s) is kept in the state: no channel has taken it whole yet", msg.ID, msg.At.UTC().Format(time.RFC3339), msg.Title)
 		return false
 	})
+	s.went(r.went, m.limits().MaxOutbox)
+	r.went = nil
 }
 
 // runResult is what a check gives back to run.

@@ -135,6 +135,7 @@ func (d toFake) use(m *monitor, p *memPush) {
 	h := m.Hearts[1].(pings)
 	h.http.Transport, h.pause = d, 0
 	m.Hearts[1] = h
+	m.Notifiers[0].(snsMail).pace.every = 0
 	m.Notifiers = append(m.Notifiers, phone{p})
 }
 

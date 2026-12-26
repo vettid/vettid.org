@@ -27,8 +27,12 @@ import (
 )
 
 // awsRunTime is when a run on the AWS host stops itself. What it has still to
-// write and send then takes at most seven minutes more. One that is still there
-// at awsKillTime hangs where nothing stops it, and is ended: under the hour in all.
+// write and send then takes at most 4 minutes and 20 seconds more. One whose
+// check ended by itself just before may need up to 10 minutes and 20 seconds,
+// if every step takes all of its time (the signs of life, and telling that one
+// failed, come on top). awsKillTime cuts that short, as it does a run that
+// hangs where nothing stops it: under the hour in all. The state was written
+// before that, and what it still says is to be sent, the next run sends.
 const awsRunTime, awsKillTime = 48 * time.Minute, 56 * time.Minute
 
 // useAWS takes a run's surroundings from the task's environment. Credentials
@@ -69,7 +73,8 @@ func (m *monitor) onAWS(c aws.Config, bucket, topic string, mailboxes int, pings
 	m.Store = s3Store{s3.NewFromConfig(c), bucket}
 	// The phone's service is not chosen yet. It goes here, as
 	// phone{service}, after the mail.
-	m.Notifiers = []notifier{snsMail{sns.NewFromConfig(c), topic, mailboxes}}
+	pace := &paced{next: c.HTTPClient, every: mailPause}
+	m.Notifiers = []notifier{snsMail{sns.NewFromConfig(c, func(o *sns.Options) { o.HTTPClient = pace }), topic, mailboxes, pace}}
 	m.Hearts = []heartbeat{cloudWatchBeat{cloudwatch.NewFromConfig(c), m.Now}, newPings(pings)}
 }
 
@@ -159,6 +164,32 @@ type snsMail struct {
 	client    *sns.Client
 	topic     string
 	mailboxes int // that the owner has there
+	pace      *paced
+}
+
+// mailPause is the least time between two requests to SNS. Above 10 mails a
+// second it suspends a mailbox's subscription, and goes on taking messages:
+// three names at once stay below that.
+const mailPause = 400 * time.Millisecond
+
+// paced lets a time pass after each request before the next one. It is below
+// the SDK's own second tries, since each of them can be a mail as well.
+type paced struct {
+	next  aws.HTTPClient
+	every time.Duration
+	last  time.Time // when the latest one ended
+}
+
+func (p *paced) Do(r *http.Request) (*http.Response, error) {
+	if wait := p.every - time.Since(p.last); wait > 0 {
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(wait):
+		}
+	}
+	defer func() { p.last = time.Now() }()
+	return p.next.Do(r)
 }
 
 // SNS takes 262,144 bytes and a subject of less than 100 characters.
