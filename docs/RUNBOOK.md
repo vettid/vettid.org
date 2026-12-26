@@ -38,7 +38,7 @@ npm run deploy:all                                # everything
 
 ## Stacks
 
-Stateful stacks (Dns, Signup, Playbooks, Auth, Data, AdminAccess, RelayData, PushData, Audit, Vault; in staging StageDns) have
+Stateful stacks (Dns, Signup, Playbooks, Auth, Data, AdminAccess, RelayData, PushData, Audit, ReleaseMonitor, Vault; in staging StageDns) have
 CloudFormation termination protection on (`lib/app.ts`); deleting one means
 turning that off in code (or the console) first.
 
@@ -65,6 +65,7 @@ turning that off in code (or the console) first.
 | `VettidOrgProteusAlertForwardStack` | **In the proteus account** (605628228301): the same forwarder. Deployed from this repository with `--profile proteus`. See "Security alerts". |
 | `VettidOrgCiReadOnlyStack`, `VettidOrgVaultCiReadOnlyStack` | Prod only, one per production account (management; vettid-vault-prod with `--profile vault-prod`): the GitHub Actions OIDC provider and the read-only role `vettid-org-ci-drift-readonly` for the drift check. See "Production drift". |
 | `VettidOrgRelayStack` | relay.vettid.org: VPC (no NAT; S3 + DynamoDB gateway endpoints), ElastiCache Serverless Valkey (IAM auth, TLS), ECS Fargate service (2–8 tasks, rolling deploys), ALB with PQ TLS. Logs to `/vettid-org/<stage>/relay-service`. Only deployed when `relayImage` is set. |
+| `VettidOrgReleaseMonitorStack` | Only with context `releaseMonitorImage`. Management account: the release log monitor as an hourly Fargate task per name, its state bucket `vettid-org-release-monitor-<account>`, its mail topic, VPC, schedules and silence alarms. Stateful. See "Release log monitor". |
 | `VettidOrgPushDataStack` | Only with context `pushStages`. Management account, for both channels: the key `alias/vettid-org-push` (the secrets `vettid-org/<stage>/push/{apns,fcm,blob-keys}` under it are created by the operator, not by a stack), the log groups `/vettid-org/<stage>/push-service` (14 days), the zone `push.staging.vettid.org`, the alarm topic `vettid-org-push-alerts`. Stateful. See "Push gateway". |
 | `VettidOrgPushStack` | Only with `pushImage` or `stagingPushImage`. push.vettid.org and push.staging.vettid.org: one Fargate service per channel (2 tasks) in the relay's cluster, behind the relay's ALB (host rule, own certificate, own target group), task role, security group, alarms. No state. |
 | `VettidOrgStagePushDelegationStack` | **Staging only**, once context `stagingPushZoneNs` is set: the one NS record delegating push.staging.vettid.org to the management account's zone. |
@@ -102,7 +103,9 @@ A task writes the metric `VettID/Jobs` `JobDone` (dimension `Job`) when a
 run finishes. `job-silent-…` reads its absence, so **a new one is in ALARM
 from its first deploy until the task's first finished run**: minutes, but up
 to a day for the two daily tasks. The `…-waiting` and `vault-notices-refused`
-alarms read a count that every run writes, and keep their state between runs. The pause watcher has its own alarm
+alarms read a count that every run writes, and keep their state between runs. The release log
+monitor's `job-silent-release-monitor-<name>` read its heartbeats instead (3 hours) and stay in ALARM
+while its schedule is off ("Release log monitor"). The pause watcher has its own alarm
 (`vault-service-watch-silent`), and the mailing list's sweep alarms on
 errors ("Mailing list").
 
@@ -2789,10 +2792,10 @@ signed manifests on `master` and tells the owner of every use of a manifest
 key (VAULT-RELEASES §7.1 "The monitor"). It only reads public data: it holds
 no key and can send nothing to a log.
 
-**It is not scheduled anywhere yet.** It will run hourly as an ECS task in the
-main account (`-host aws`, below). Until then a run is started by hand and
-writes its state, messages and heartbeats as files. **Nobody is told of an entry
-while no run is scheduled.**
+**It runs hourly only once context `releaseMonitorSchedules` lists its names**
+(`cdk.json`; "Running it in AWS" below), as an ECS task in the main account.
+Until then a run is started by hand and writes its state, messages and
+heartbeats as files. **Nobody is told of an entry while no run is scheduled.**
 
 ```
 cd scripts/release-log-monitor
@@ -2846,6 +2849,102 @@ cmp /tmp/mine /tmp/theirs
 Only the binary is reproducible, not the whole image: `git` and the CA
 certificates are what Alpine's package repository had on the day it was built.
 The digest fixes what runs.
+
+**Running it in AWS** (`VettidOrgReleaseMonitorStack`, main account): one
+Fargate task (0.25 vCPU, 1 GB) an hour for `staging` (at :23) and one for
+`repository` (at :53). `prod` joins them before its log is first used. Cost a
+month, an estimate from list prices: about $2.50, and at most about $14 if
+every staging run takes its full time, as it can while the first backlog is read.
+
+*First start* (all by the owner; nothing here runs by itself until step 8):
+
+1. **Healthchecks.io:** a check for `staging` and one for `repository`, each
+   with a period of 1 hour and a grace time of 2 hours, telling you by mail. A
+   check that was never pinged does not alarm: step 6 pings both.
+2. **The secret and the mailbox,** so that neither gets into the shell's history:
+
+   ```
+   read -rsp 'address of the check staging: ' S; echo; read -rsp 'address of the check repository: ' R; echo
+   S="$S" R="$R" jq -nc '{staging: env.S, repository: env.R}' | aws secretsmanager create-secret \
+     --name vettid/release-monitor/pings --secret-string file:///dev/stdin --query ARN --output text; unset S R
+   read -rp 'mailbox: ' M; aws ssm put-parameter --name /vettid-org/release-monitor/mail --type String --value "$M"; unset M
+   ```
+3. **A PR** that puts `releaseMonitorImage` (the digest, once you have compared
+   its binary, above) and `releaseMonitorPingsSecretArn` (what step 2 printed)
+   into `cdk.json`. **No `releaseMonitorSchedules` yet.**
+4. **Deploy,** in a checkout of `master` after `npm ci`:
+   `npx cdk diff VettidOrgReleaseMonitorStack`, then
+   `npx cdk deploy VettidOrgReleaseMonitorStack`. The two alarms
+   `vettid-org-job-silent-release-monitor-staging` and `…-repository` go to
+   ALARM at once and mail the security alerts. **That is by design, until the first
+   good run.**
+5. **Confirm the mailbox. Don't click the link in the mail:** then anyone with one
+   of the monitor's mails could end the subscription. CloudFormation can't ask
+   for more, so copy the `Token=` value out of the link (it is good for 2 days):
+
+   ```
+   out() { aws cloudformation describe-stacks --stack-name VettidOrgReleaseMonitorStack --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+   T=$(out TopicArn); B=$(out Bucket); NET=$(out Network)
+   SUB=$(aws sns confirm-subscription --topic-arn "$T" --token <token> --authenticate-on-unsubscribe true --query SubscriptionArn --output text)
+   aws sns get-subscription-attributes --subscription-arn "$SUB" --query Attributes.ConfirmationWasAuthenticated
+   ```
+
+   It must say `"true"`. If you did click the link: `aws sns unsubscribe
+   --subscription-arn <ARN>`, then `aws sns subscribe --topic-arn "$T" --protocol
+   email --notification-endpoint <mailbox>`, and confirm the new mail this way.
+6. **The first run of each name by hand:**
+
+   ```
+   run() { aws ecs run-task --cluster vettid-org-release-monitor --task-definition vettid-org-release-monitor --launch-type FARGATE \
+     --network-configuration "$NET" --query '[tasks[0].taskArn, failures]' \
+     --overrides "$(jq -nc '{containerOverrides:[{name:"Monitor",command:$ARGS.positional}]}' --args -- "$@")"; }
+   run -channel staging -bootstrap
+   run -channel repository -bootstrap
+   aws logs tail /vettid-org/prod/release-monitor --since 1h
+   ```
+
+   Expect `"heartbeat": true` for both, `mail goes to confirmed mailboxes: 1`
+   under `checked`, the test message in the mailbox (from `repository`), a ping
+   in each of the two checks, both alarms back to OK, and two objects in the
+   bucket. `scan lag` stays open on staging until the backlog is read (about 8 days).
+7. **Drill, once per name,** with the schedules still off: two hours after step 6,
+   `run -channel staging` once more. An hour or two later `repository` alone
+   must be reported silent, by Healthchecks and by the security alerts, and
+   `staging` about two hours after it, by both. If the wrong name is
+   reported, or only one of the two mails comes, repair that first.
+8. **On:** a PR with `"releaseMonitorSchedules": "staging,repository"` in
+   `cdk.json`, then deploy. Within 2 hours both alarms are OK again.
+
+*A step the owner starts* (below) is `run -channel <name> <option>` there. If a
+scheduled run is under way, the later of the two to save is refused: start it again.
+
+*A new version:* a PR with the new digest, compared first, then deploy.
+
+*Switching off:* `npx cdk deploy -c releaseMonitorSchedules= VettidOrgReleaseMonitorStack`
+at once, and a PR that takes the names out of `cdk.json`, or the next deploy
+switches it on again. A run that is under way ends by itself. The state
+stays, and the next run goes on from it. **Both silence alarms then come and stay,
+since nobody is watching.** If it is meant to last: pause the two checks, and
+`aws cloudwatch disable-alarm-actions --alarm-names vettid-org-job-silent-release-monitor-staging vettid-org-job-silent-release-monitor-repository`
+(`enable-alarm-actions` when it is on again).
+
+*Putting an older state back* (versions are kept for 14 days). Switch the
+schedules off first. What was accepted, dropped or kept since that version is
+lost; entries found since are found and told again.
+
+```
+N=staging; aws s3api list-object-versions --bucket "$B" --prefix "$N.json" --query 'Versions[].[VersionId,LastModified,Size]' --output text
+aws s3api get-object --bucket "$B" --key "$N.json" --version-id <version> /tmp/state.json
+aws s3api put-object --bucket "$B" --key "$N.json" --body /tmp/state.json --content-type application/json \
+  --if-match "$(aws s3api head-object --bucket "$B" --key "$N.json" --query ETag --output text)"
+```
+
+The bucket refuses a put without `--if-match`, or, if the object is gone,
+`--if-none-match '*'`.
+
+*If the first deploy fails,* the empty bucket and the log group
+`/vettid-org/prod/release-monitor` stay, and a second try finds their names
+taken: delete both by hand, after a look that they are empty.
 
 **What a run does.** It reads the pinned keys (`lib/config.ts`
 `manifestKeys`), the rows, the trusted roots and the acknowledged list from

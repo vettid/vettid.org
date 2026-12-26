@@ -17,6 +17,7 @@ import { VettidOrgAuditStack } from './stacks/audit-stack';
 import { VettidOrgAlertForwardStack } from './stacks/alert-forward-stack';
 import { VettidOrgRelayStack } from './stacks/relay-stack';
 import { VettidOrgRelayDataStack } from './stacks/relay-data-stack';
+import { VettidOrgReleaseMonitorStack } from './stacks/release-monitor-stack';
 import { VettidOrgPushStack } from './stacks/push-stack';
 import { VettidOrgPushDataStack } from './stacks/push-data-stack';
 import { VettidOrgCallsStack } from './stacks/calls-stack';
@@ -308,6 +309,16 @@ export function buildApp(app: cdk.App): void {
   const audit = new VettidOrgAuditStack(app, 'VettidOrgAuditStack', { config, ...stateful });
   alertForward('VettidOrgProteusAlertForwardStack', ORG.members.proteus);
   for (const f of forwarders) f.addStackDependency(audit);
+
+  // ---- The release log monitor (VAULT-RELEASES §7.1; RUNBOOK "Release log monitor") ----
+  // An hourly task in the main account, apart from the vault account whose
+  // key it watches. Its silence alarms go to the audit stack's topic.
+  if (config.releaseMonitor) {
+    const monitor = new VettidOrgReleaseMonitorStack(app, 'VettidOrgReleaseMonitorStack', { config, monitor: config.releaseMonitor, ...stateful });
+    monitor.addStackDependency(audit);
+  } else {
+    cdk.Annotations.of(app).addInfoV2('vettid:release-monitor-unconfigured', 'VettidOrgReleaseMonitorStack skipped: set context releaseMonitorImage (digest-pinned)');
+  }
 
   // ---- Production drift check (RUNBOOK "Production drift") ----
   // The read-only role .github/workflows/drift.yml assumes, in each
