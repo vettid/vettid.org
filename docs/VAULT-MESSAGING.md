@@ -16117,10 +16117,14 @@ the newer state had sent.)
   the deadline has returned short, and what those collects returned has
   been handled (nothing of that contact held back, §7.5: a message held
   for one contact holds back that contact's judgment only; the
-  mailboxes stay the vault's). It counts only from `DrainPointAfter`
-  (180 seconds) after an unlock, since receipts can still be leased to
-  the process before; a batch's receipts are taken before anything is
-  judged by it. If none completes, the deadline plus 14 days moves it
+  mailboxes stay the vault's; a message collected and not yet handled
+  holds back every contact's, bounded by the 14-day end below). It counts
+  only from `DrainPointAfter` (180 seconds) after an unlock, since
+  receipts can still be leased to the process before; earlier, only for
+  messages 17 days past their deadline, so that a vault only ever opened
+  for short times gets its answer too (nothing about them can still wait
+  at the relay). A batch's receipts are taken before anything is judged
+  by it, the 14-day end included. If none completes, the deadline plus 14 days moves it
   too (the bound for a contact whose messages stay held), but never in the
   first 240 seconds after an unlock (a receipt waiting at the relay is
   taken in first). It is written, and the event sent, only when it newly
@@ -16175,10 +16179,16 @@ stored outcome, whose connection has no record, shows `not_confirmed`.
   `message.not_delivered` for `not_delivered` and `refused`,
   `message.delivery_unconfirmed` for `not_confirmed`. The computed case
   makes at most one `message.delivery_unconfirmed` item per connection a
-  day, judged by the write that moves `confirmed_through`; its `ref` is
+  day, judged by the write that moves `confirmed_through` (what is
+  covered and what was told are two questions: a message covered again
+  after a clock came back is not told twice); its `ref` is
   the first message's `message_id`, not an inner `id` (the inner `id`
   need not be on record any more). An app uses either `ref` only to tell
-  items apart. A message is told at most once per deadline.
+  items apart. A message is told at most once per deadline, whatever the
+  path: its notice is decided once, at the end of the write, from the
+  final state (a receipt, an open copy, told already), with what will be
+  gone by then (the contact's name, the member's delete) noted when its
+  end is.
 - **Devices** get one `sync.event{kind: "conversation.changed",
   connection_id}` ("read this conversation again") when an outcome or
   `confirmed_through` changes, from memory when room is short (§7.5); a
