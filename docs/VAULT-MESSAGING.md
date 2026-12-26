@@ -9281,8 +9281,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
     - each held entry is not delivered (§8.3 case 5,
       `drop.undelivered_mailbox_unknown`), and the member is told
       `message.not_delivered` (owner decision 2026-11-12); (0.100.32)
-      for one already tried, `message.delivery_unconfirmed`; (0.101.3) for a text message, by its fact, §8.3 "Each message's
-outcome";
+      for one already tried, `message.delivery_unconfirmed`; (0.101.3)
+      for a text message, by its fact, §8.3 "Each message's outcome";
     - the connection becomes `stale` if it is not already.
 
 **What the member sees while deposits are held.**
@@ -15599,8 +15599,9 @@ The same applies when the connection ends while the entry waits:
    (0.90.0) Between two vaults, a vault that implements §3.4.2 holds
    such a deposit instead (RK14). It ends here at the hold's 60 days
    (the member told `message.not_delivered`, (0.100.32) or
-   `message.delivery_unconfirmed` for an entry already tried; (0.101.3) for a text message, by its fact, §8.3 "Each message's
-outcome", and the connection `stale`
+   `message.delivery_unconfirmed` for an entry already tried; (0.101.3)
+   for a text message, by its fact, §8.3 "Each message's outcome", and
+   the connection `stale`
    if it is not already), or as the connection's end says. An entry the
    relay accepted into a mailbox that then ended is deposited again on
    the peer's `relay.mailbox.closed`, or, pinned 60 days after the
@@ -20892,8 +20893,9 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `message.not_delivered` and `message.delivery_unconfirmed` (`ref` =
   the first message's inner `id`, `connection_id`, `connection_name`,
   `count`, priority `normal`; for each `drop.undelivered_*` or
-  `drop.held_unsealable` of the member's own message to a connection; (0.101.3) for a text message, by its fact, §8.3 "Each message's
-outcome"; `delivery_unconfirmed` for
+  `drop.held_unsealable` of the member's own message to a connection;
+  (0.101.3) for a text message, by its fact, §8.3 "Each message's
+  outcome"; `delivery_unconfirmed` for
   `undelivered_window` and for the late window at deposit (§8.3), (0.100.32)
   and for a held entry already tried, and
   `not_delivered` for the rest; not for the
