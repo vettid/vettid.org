@@ -17,7 +17,7 @@
     "check:manifest": "ts-node --transpile-only --prefer-ts-exts scripts/vault/check-manifest.ts",
     "release-log": "ts-node --transpile-only --prefer-ts-exts scripts/vault/release-log.ts",
     "release-log:vectors": "cd scripts/release-log && go run .",
-    "check:release-log": "cd scripts/release-log && go run . -check && go test -p 1 -count=1 ./...",
+    "check:release-log": "cd scripts/release-log && go run . -check && go test -p 1 -count=1 ./... && cd ../release-log-monitor && go vet ./... && go test -p 1 -count=1 ./...",
     "vault:manifest": "ts-node --transpile-only --prefer-ts-exts scripts/vault/manifest.ts",
     "staging:seed": "ts-node --transpile-only --prefer-ts-exts scripts/staging/seed.ts",
     "staging:mail": "ts-node --transpile-only --prefer-ts-exts scripts/staging/mail.ts",

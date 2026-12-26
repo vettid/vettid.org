@@ -164,6 +164,7 @@ type mutation struct {
 	highSLog      bool              // the checkpoint and SET signatures with a high s
 	keyid, hint   string            // the envelope signature's keyid; the publicKey hint
 	expiredLog    bool              // logged in the expired log
+	bodySigURL    bool              // the body's signature in the URL-safe base64 alphabet
 	cpSizeText    string            // the checkpoint's size line, as text
 }
 
@@ -273,6 +274,10 @@ func served(k keySet, m mutation) []byte {
 	// (RFC 8785). envelopeHash is of the envelope as submitted (with its
 	// payload); the apps do not use it.
 	submitted := compact(envelopeJSON{Payload: b64(manifest), PayloadType: pt, Signatures: []envelopeSig{{Sig: b64(dsseSig), KeyID: m.keyid}}})
+	bodySig := b64(dsseSig)
+	if m.bodySigURL {
+		bodySig = base64.URLEncoding.EncodeToString(dsseSig)
+	}
 	body := jcs(map[string]any{
 		"apiVersion": apiVersion,
 		"kind":       "dsse",
@@ -280,7 +285,7 @@ func served(k keySet, m mutation) []byte {
 			"envelopeHash": map[string]any{"algorithm": "sha256", "value": hexSHA256(submitted)},
 			"payloadHash":  map[string]any{"algorithm": "sha256", "value": hexSHA256(manifest)},
 			"signatures": []any{map[string]any{
-				"signature": b64(dsseSig),
+				"signature": bodySig,
 				"verifier":  b64(publicPEM(k.manifest)),
 			}},
 		},
@@ -443,6 +448,8 @@ var vectors = []vector{
 		mut: func(keySet) mutation { return mutation{origin: testHost} }},
 	{Name: "checkpoint-size-not-decimal", Tests: "a checkpoint whose tree size line is not decimal (\"eight\"), validly signed by the log key; an app that compares the size line with the proof's size before parsing it gives proof_checkpoint_mismatch", Reason: "checkpoint_malformed", Also: []string{"proof_checkpoint_mismatch"}, Message: msgFailed,
 		mut: func(keySet) mutation { return mutation{cpSizeText: "eight"} }},
+	{Name: "body-signature-url-safe", Tests: "an entry whose body has the envelope's signature in the URL-safe base64 alphabet, validly logged: only canonical standard base64 is accepted there", Reason: "body_signature", Message: msgFailed,
+		mut: func(keySet) mutation { return mutation{bodySigURL: true} }},
 }
 
 func trustedRoot(k keySet) []byte {

@@ -453,9 +453,8 @@ func TestSigstoreGoAcceptsPassingVectors(t *testing.T) {
 		pb.GetDsseEnvelope().Payload, _ = base64.StdEncoding.DecodeString(d.Manifest) // the app restores the payload
 		b, err := bundle.NewBundle(pb)
 		if err != nil {
-			// sigstore-go refuses an entry of an apiVersion it lacks while
-			// reading the bundle.
-			if e.File != "mutation/entry-api-version.json" {
+			// sigstore-go already refuses these two while reading the bundle.
+			if e.File != "mutation/entry-api-version.json" && e.File != "mutation/body-signature-url-safe.json" {
 				t.Errorf("%s: %v", e.File, err)
 			}
 			continue
@@ -748,6 +747,14 @@ func TestEachRuleIsReported(t *testing.T) {
 		{"another payloadHash algorithm", "body_payload_hash", body(func(x m) { spec(x)["payloadHash"].(m)["algorithm"] = "sha512" })},
 		{"two body signatures", "body_signature", body(func(x m) { spec(x)["signatures"] = append(spec(x)["signatures"].([]any), sig0(x)) })},
 		{"another body signature", "body_signature", body(func(x m) { sig0(x)["signature"] = b64(signDER(k.manifest, []byte("x"))) })},
+		{"a body signature with a line break in its base64", "body_signature", body(func(x m) {
+			s := sig0(x)["signature"].(string)
+			sig0(x)["signature"] = s[:8] + "\n" + s[8:]
+		})},
+		{"a verifier with a line break in its base64", "body_verifier", body(func(x m) {
+			s := sig0(x)["verifier"].(string)
+			sig0(x)["verifier"] = s[:8] + "\n" + s[8:]
+		})},
 		{"a verifier that is another key", "body_verifier", body(func(x m) { sig0(x)["verifier"] = b64(publicPEM(k.unpinned)) })},
 		{"a verifier that is a CERTIFICATE block", "body_verifier", body(func(x m) {
 			sig0(x)["verifier"] = b64(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: spkiDER(k.manifest)}))

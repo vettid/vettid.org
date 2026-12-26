@@ -270,6 +270,19 @@
       "message": "release_log_failed",
       "message_text": "VettID's release list could not be checked against the public log",
       "attestation_line": 2
+    },
+    {
+      "file": "mutation/body-signature-url-safe.json",
+      "kind": "mutation-only",
+      "tests": "an entry whose body has the envelope's signature in the URL-safe base64 alphabet, validly logged: only canonical standard base64 is accepted there",
+      "result": "fail",
+      "reason": "body_signature",
+      "acceptable_reasons": [
+        "body_signature"
+      ],
+      "message": "release_log_failed",
+      "message_text": "VettID's release list could not be checked against the public log",
+      "attestation_line": 2
     }
   ]
 }
