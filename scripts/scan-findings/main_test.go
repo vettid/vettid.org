@@ -219,7 +219,8 @@ func TestFailedQueryIsAnError(t *testing.T) {
 			change(w)
 			f.answers = w
 			code, out, errOut := runOnce(t, f, state)
-			if code != 1 || out != "" || !strings.Contains(errOut, "not checked, nothing reported") {
+			if code != 1 || out != "" || !strings.Contains(errOut, "not checked, nothing reported") ||
+				(strings.HasPrefix(name, "an odd") && !strings.Contains(errOut, "unexpected repository name")) {
 				t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
 			}
 			after, err := os.ReadFile(state)
@@ -334,7 +335,7 @@ func TestOutOfSightIsNotCleared(t *testing.T) {
 		if i == 0 {
 			if code != 0 || len(got) != 3 || !strings.HasPrefix(got[0], "UNCHECKED example-org/alpha#7 ") ||
 				!strings.HasPrefix(got[1], "UNCHECKED example-org/alpha: the scheduled workflow") ||
-				!strings.HasSuffix(got[1], "(its repository is no longer checked)") ||
+				!strings.HasSuffix(got[1], "(no longer checked)") ||
 				got[2] != "checked 1 repositories: 0 new, 0 cleared, 2 unchecked, 0 still open" {
 				t.Fatalf("archived: exit %d, %q %s", code, out, errOut)
 			}
@@ -380,6 +381,25 @@ func TestIssueNotOpenedByTheScan(t *testing.T) {
 func TestOutputFailureLeavesTheState(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state.json")
 	f := &fakeGH{t: t, answers: world()}
+
+	// With a state: it stays byte for byte.
+	if code, _, errOut := runOnce(t, f, state); code != 0 {
+		t.Fatal(errOut)
+	}
+	before, _ := os.ReadFile(state)
+	w := world()
+	w[issuesPath("alpha")] = `[]`
+	f.answers = w
+	if code, _, errOut := runTo(t, f, state, &failWriter{}); code != 1 || !strings.Contains(errOut, "writing the output, the state is unchanged") {
+		t.Fatalf("exit %d, %q", code, errOut)
+	}
+	if after, _ := os.ReadFile(state); !bytes.Equal(before, after) {
+		t.Fatalf("the state changed:\n%s\n%s", before, after)
+	}
+
+	// Without one: none is written.
+	state = filepath.Join(t.TempDir(), "state.json")
+	f.answers = world()
 	code, _, errOut := runTo(t, f, state, &failWriter{})
 	if code != 1 || !strings.Contains(errOut, "writing the output, the state is unchanged") {
 		t.Fatalf("exit %d, %q", code, errOut)
@@ -389,5 +409,66 @@ func TestOutputFailureLeavesTheState(t *testing.T) {
 	}
 	if code, out, _ := runOnce(t, f, state); code != 0 || !strings.Contains(out, "2 new") {
 		t.Fatalf("the next run: %d %q", code, out)
+	}
+}
+
+// A state that cannot be written: exit 1 after the output, and the same
+// findings again next time.
+func TestStateWriteFailure(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "missing-folder", "state.json")
+	f := &fakeGH{t: t, answers: world()}
+	for i := 0; i < 2; i++ {
+		code, out, errOut := runOnce(t, f, state)
+		if code != 1 || !strings.Contains(out, "2 new") || !strings.Contains(errOut, "so these show again next time") {
+			t.Fatalf("run %d: exit %d, %q %q", i, code, out, errOut)
+		}
+	}
+}
+
+// A repository with issues off keeps its issue findings, and only its
+// own: a closed issue in a repository whose name starts the same clears.
+func TestIssuesOffKeepsOnlyItsOwn(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state.json")
+	w := world()
+	w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"},"has_issues":true},{"name":"alpha-2","owner":{"login":"example-org"},"has_issues":true}]`
+	w[issuesPath("alpha-2")] = `[{"number":5,"title":"security: vulnerability scan findings","html_url":"v","user":{"login":"github-actions[bot]"}}]`
+	w[wfsPath("alpha-2")] = `{"workflows":[]}`
+	f := &fakeGH{t: t, answers: w}
+	if code, out, errOut := runOnce(t, f, state); code != 0 || !strings.Contains(out, "3 new") {
+		t.Fatalf("exit %d, %q %s", code, out, errOut)
+	}
+	w[reposPath] = `[{"name":"alpha","owner":{"login":"example-org"},"has_issues":false},{"name":"alpha-2","owner":{"login":"example-org"},"has_issues":true}]`
+	w[issuesPath("alpha-2")] = `[]`
+	code, out, errOut := runOnce(t, f, state)
+	got := lines(out)
+	if code != 0 || len(got) != 2 || !strings.HasPrefix(got[0], "CLEARED example-org/alpha-2#5 ") ||
+		got[1] != "checked 2 repositories: 0 new, 1 cleared, 0 unchecked, 2 still open" {
+		t.Fatalf("exit %d, %q %s", code, out, errOut)
+	}
+}
+
+// A red workflow that is deleted, or has no scheduled run left, is not
+// called cleared.
+func TestWorkflowGoneIsUnchecked(t *testing.T) {
+	for name, change := range map[string]func(map[string]string){
+		"deleted":      func(w map[string]string) { w[wfsPath("alpha")] = `{"workflows":[]}` },
+		"no runs left": func(w map[string]string) { w[runsPath("alpha", "1")] = `{"workflow_runs":[]}` },
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := filepath.Join(t.TempDir(), "state.json")
+			f := &fakeGH{t: t, answers: world()}
+			if code, _, errOut := runOnce(t, f, state); code != 0 {
+				t.Fatal(errOut)
+			}
+			w := world()
+			change(w)
+			f.answers = w
+			code, out, errOut := runOnce(t, f, state)
+			got := lines(out)
+			if code != 0 || len(got) != 2 || !strings.HasPrefix(got[0], "UNCHECKED example-org/alpha: the scheduled workflow \"roots\"") ||
+				got[1] != "checked 2 repositories: 0 new, 0 cleared, 1 unchecked, 1 still open" {
+				t.Fatalf("exit %d, %q %s", code, out, errOut)
+			}
+		})
 	}
 }

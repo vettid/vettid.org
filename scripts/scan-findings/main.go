@@ -18,7 +18,8 @@
 // longer failed) is printed once as CLEARED and forgotten. A finding that
 // can no longer be seen is not called cleared:
 //   - one whose repository is no longer checked (archived, disabled, or out
-//     of the login's sight) is printed once as UNCHECKED and forgotten;
+//     of the login's sight), or whose workflow is gone or has no scheduled
+//     run left, is printed once as UNCHECKED and forgotten;
 //   - one whose workflow is not active, whose latest scheduled run is
 //     still running, was cancelled or skipped, or whose repository has
 //     issues turned off, keeps its earlier state.
@@ -234,10 +235,12 @@ func listRepos(gh runner, owner string) ([]checked, error) {
 
 // scope is what one run saw: the repositories it checked, and the keys,
 // and the key prefixes, whose state it could not learn and which keep
-// their earlier state.
+// their earlier state, and the workflows whose latest scheduled run
+// passed.
 type scope struct {
 	repos    map[string]bool
 	keep     map[string]bool
+	passed   map[string]bool
 	keepPfx  []string
 	repoSeen int
 }
@@ -268,7 +271,7 @@ func issueKeyPrefix(full string) string { return "issue " + full + "#" }
 
 // scan asks GitHub for the account's findings, and says what it saw.
 func scan(gh runner, org string) (found []finding, sc scope, err error) {
-	sc = scope{repos: map[string]bool{}, keep: map[string]bool{}}
+	sc = scope{repos: map[string]bool{}, keep: map[string]bool{}, passed: map[string]bool{}}
 	names, err := listRepos(gh, org)
 	if err != nil {
 		return nil, sc, err
@@ -279,7 +282,7 @@ func scan(gh runner, org string) (found []finding, sc scope, err error) {
 		if !r.Issues {
 			sc.keepPfx = append(sc.keepPfx, issueKeyPrefix(full))
 		}
-		f, k, err := scanRepo(gh, full, r.Issues)
+		f, k, p, err := scanRepo(gh, full, r.Issues)
 		if err != nil {
 			return nil, sc, fmt.Errorf("%s: %w", full, err)
 		}
@@ -287,16 +290,19 @@ func scan(gh runner, org string) (found []finding, sc scope, err error) {
 		for _, key := range k {
 			sc.keep[key] = true
 		}
+		for _, key := range p {
+			sc.passed[key] = true
+		}
 	}
 	sc.repoSeen = len(names)
 	return found, sc, nil
 }
 
-func scanRepo(gh runner, full string, issues bool) (found []finding, keep []string, err error) {
+func scanRepo(gh runner, full string, issues bool) (found []finding, keep, passed []string, err error) {
 	if issues {
 		found, err = scanIssues(gh, full)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	return scanWorkflows(gh, full, found)
@@ -331,10 +337,10 @@ func scanIssues(gh runner, full string) (found []finding, err error) {
 	return found, nil
 }
 
-func scanWorkflows(gh runner, full string, found []finding) (_ []finding, keep []string, err error) {
+func scanWorkflows(gh runner, full string, found []finding) (_ []finding, keep, passed []string, err error) {
 	out, err := gh("api", "--paginate", "repos/"+full+"/actions/workflows?per_page=100")
 	if err != nil {
-		return nil, nil, fmt.Errorf("listing workflows: %w", err)
+		return nil, nil, nil, fmt.Errorf("listing workflows: %w", err)
 	}
 	var wfs []workflow
 	err = decodeAll(out, func(page struct {
@@ -347,7 +353,7 @@ func scanWorkflows(gh runner, full string, found []finding) (_ []finding, keep [
 		return nil
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading workflows: %w", err)
+		return nil, nil, nil, fmt.Errorf("reading workflows: %w", err)
 	}
 	for _, wf := range wfs {
 		key := fmt.Sprintf("red %s %s", full, wf.Path)
@@ -357,13 +363,13 @@ func scanWorkflows(gh runner, full string, found []finding) (_ []finding, keep [
 		}
 		out, err := gh("api", fmt.Sprintf("repos/%s/actions/workflows/%d/runs?event=schedule&per_page=1", full, wf.ID))
 		if err != nil {
-			return nil, nil, fmt.Errorf("the latest scheduled run of %s: %w", wf.Path, err)
+			return nil, nil, nil, fmt.Errorf("the latest scheduled run of %s: %w", wf.Path, err)
 		}
 		var runs struct {
 			Runs *[]wfRun `json:"workflow_runs"`
 		}
 		if err := json.Unmarshal(out, &runs); err != nil || runs.Runs == nil {
-			return nil, nil, fmt.Errorf("reading the latest scheduled run of %s: %v", wf.Path, errors.Join(err, errors.New("no workflow_runs field")))
+			return nil, nil, nil, fmt.Errorf("reading the latest scheduled run of %s: %v", wf.Path, errors.Join(err, errors.New("no workflow_runs field")))
 		}
 		if len(*runs.Runs) == 0 {
 			continue // never run on a schedule
@@ -378,11 +384,12 @@ func scanWorkflows(gh runner, full string, found []finding) (_ []finding, keep [
 				Text: fmt.Sprintf("%s: the scheduled workflow %q (%s) failed (%s, %s): %s", full, wf.Name, wf.Path, r.Conclusion, r.CreatedAt, r.HTMLURL),
 			})
 		case r.Conclusion == "success":
+			passed = append(passed, key)
 		default:
 			keep = append(keep, key) // cancelled, skipped, neutral, ...
 		}
 	}
-	return found, keep, nil
+	return found, keep, passed, nil
 }
 
 // readState reads the state file; a missing file is an empty state.
@@ -460,6 +467,9 @@ func update(old state, found []finding, sc scope) (added, cleared, unchecked []f
 			unchecked = append(unchecked, finding{Key: k, Text: text})
 		case sc.kept(k):
 			next.Findings[k] = text
+		case strings.HasPrefix(k, "red ") && !sc.passed[k]:
+			// The workflow is gone, or has no scheduled run left.
+			unchecked = append(unchecked, finding{Key: k, Text: text})
 		default:
 			cleared = append(cleared, finding{Key: k, Text: text})
 		}
@@ -502,7 +512,7 @@ func run(gh runner, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(&out, "CLEARED", f.Text)
 	}
 	for _, f := range unchecked {
-		fmt.Fprintln(&out, "UNCHECKED", f.Text, "(its repository is no longer checked)")
+		fmt.Fprintln(&out, "UNCHECKED", f.Text, "(no longer checked)")
 	}
 	fmt.Fprintf(&out, "checked %d repositories: %d new, %d cleared, %d unchecked, %d still open\n",
 		sc.repoSeen, len(added), len(cleared), len(unchecked), len(next.Findings))
