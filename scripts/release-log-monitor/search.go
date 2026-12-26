@@ -27,8 +27,8 @@ type logClient struct {
 	tap   *statusTap
 	// quick: the request may be sent once; no pause follows its failure.
 	quick bool
-	// split: a request for several entries has failed in this run while the
-	// log answered others, so the next one is not repeated as a whole.
+	// split: an entry was not served in this run while the log answered for
+	// others, so a request for several that fails is not repeated as a whole.
 	split bool
 }
 
@@ -164,10 +164,10 @@ func tooFast(err error) bool {
 }
 
 // ask asks for up to MaxBatch entries. If the log gives no whole answer for
-// them together, it asks for each alone: one entry that the log can't serve
-// must not keep the others from being seen. An error means that the log
-// answers nothing now, or that the run ended; what has an answer is given
-// with it.
+// them together, it asks for each half, and so on: one entry that the log
+// can't serve must not keep the others from being seen. An error means that
+// the log answers nothing now, or that the run ended; what has an answer is
+// given with it, in order.
 func (c *channelRun) ask(ctx context.Context, l *logClient, wants []want) ([]given, error) {
 	out := make([]given, len(wants))
 	match := func(i int, got map[string]*rekor.Entry) {
@@ -184,52 +184,59 @@ func (c *channelRun) ask(ctx context.Context, l *logClient, wants []want) ([]giv
 	if l.split {
 		tries = 1
 	}
-	got, err := l.entries(ctx, wants, tries)
-	if err == nil {
-		for i := range wants {
+	sure := false   // since the first failure, the log answered for another entry
+	var since []int // what was refused after the last answer for another one
+	var part func(from, to, tries int) error
+	part = func(from, to, tries int) error {
+		got, err := l.entries(ctx, wants[from:to], tries)
+		if err != nil && !ends(err) && !tooFast(err) && to-from > 1 {
+			mid := from + (to-from+1)/2
+			if err := part(from, mid, 1); err != nil {
+				return err
+			}
+			return part(mid, to, 1)
+		}
+		if err != nil && !ends(err) && !tooFast(err) {
+			// One alone. Whether that is about the entry, another one tells.
+			if !sure {
+				var stop error
+				if sure, stop = c.answers(ctx, l, wants); stop != nil {
+					return stop
+				}
+			}
+			if !sure {
+				return err
+			}
+			if got, err = l.entries(ctx, wants[from:to], 1); err != nil && !ends(err) && !tooFast(err) {
+				out[from] = given{state: refused, err: err}
+				since = append(since, from)
+				l.split = true
+				return nil
+			}
+		}
+		if err != nil {
+			return err
+		}
+		sure, since = true, nil
+		for i := from; i < to; i++ {
 			match(i, got)
 		}
-		return out, nil
+		return nil
 	}
-	if ends(err) || tooFast(err) {
+	if err := part(0, len(wants), tries); err != nil || len(since) == 0 {
 		return out, err
 	}
-	whole := err
-	sure := false // the log answers for other entries
-	for i := range wants {
-		err := whole
-		if len(wants) > 1 {
-			for range 2 {
-				if got, err = l.entries(ctx, wants[i:i+1], 1); err == nil || ends(err) || tooFast(err) {
-					break
-				}
-				if serr := c.m.sleep(ctx, time.Second); serr != nil {
-					return out, serr
-				}
-			}
-		}
-		switch {
-		case err == nil:
-			match(i, got)
-			sure = true
-			continue
-		case ends(err) || tooFast(err):
-			return out, err
-		}
-		if !sure {
-			if sure, err = c.answers(ctx, l, wants); err != nil {
-				return out, err
-			} else if !sure {
-				return out, whole
-			}
-		}
-		out[i] = given{state: refused, err: err}
-		if out[i].err == nil {
-			out[i].err = whole
+	// The log may have stopped answering in the middle of it.
+	still, err := c.answers(ctx, l, wants)
+	if err == nil && !still {
+		err = out[since[0]].err
+	}
+	if err != nil {
+		for i := since[0]; i < len(out); i++ {
+			out[i] = given{}
 		}
 	}
-	l.split = true
-	return out, nil
+	return out, err
 }
 
 // answers says whether the log serves an entry that it has served before,

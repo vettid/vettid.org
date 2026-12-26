@@ -72,6 +72,8 @@ type fakeLog struct {
 	terms      map[string]int    // the searches, if someone counts them
 	oldKey     *ecdsa.PrivateKey // the inactive shards', if it is another
 	hugeIndex  bool              // so do the searches
+	hugeFor    string            // or one, by its term
+	noProof    uint64            // no consistency proof from this size
 	view       int               // entries of the active shard that it shows; 0: all
 }
 
@@ -273,6 +275,10 @@ func (l *fakeLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		first, _ := strconv.ParseUint(q.Get("firstSize"), 10, 64)
 		last, _ := strconv.ParseUint(q.Get("lastSize"), 10, 64)
+		if l.noProof > 0 && first == l.noProof {
+			w.WriteHeader(503)
+			return
+		}
 		for _, s := range l.shards {
 			if strconv.FormatInt(s.tree, 10) == q.Get("treeID") {
 				hashes := []string{}
@@ -311,7 +317,7 @@ func (l *fakeLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if l.hugeIndex {
+		if l.hugeIndex || l.hugeFor == want {
 			_, _ = w.Write(bytes.Repeat([]byte(" "), maxIndexAnswer+2))
 			return
 		}
@@ -667,3 +673,11 @@ var errDown = errors.New("down")
 
 func b64(b []byte) string  { return base64.StdEncoding.EncodeToString(b) }
 func itoa(n uint64) string { return strconv.FormatUint(n, 10) }
+
+func mustKey(k *ecdsa.PrivateKey) manifestKey {
+	x, err := parseKey(b64(spkiOf(k)))
+	if err != nil {
+		panic(err)
+	}
+	return x
+}

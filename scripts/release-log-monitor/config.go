@@ -43,23 +43,31 @@ type limits struct {
 	// SearchTime and ScanTime bound the same two parts.
 	SearchRequests, ScanRequests int
 	SearchTime, ScanTime         time.Duration
-	// AttemptTime bounds one attempt of a request.
-	AttemptTime time.Duration
+	// AttemptTime bounds one attempt of a request; LoadTime one reading of
+	// master, its fetch included; RulesTime the reading of the rules.
+	AttemptTime, LoadTime, RulesTime time.Duration
 	// RowSearches is how many of the rows that need no search in every run are
 	// searched in one, in turn; HoleAsks how many of the entries that the log
 	// did not serve are asked for again.
 	RowSearches, HoleAsks int
 	// MaxOthers bounds the remembered entries that need no more looking at,
-	// MaxHoles those the log does not serve. FloodNames is how many names may
-	// be left for later runs before the index counts as flooded.
-	MaxOthers, MaxHoles, FloodNames int
-	// MaxKept is the largest answer (its body) kept whole; MaxMessage the
-	// most bytes of one message.
-	MaxKept, MaxMessage int
+	// MaxHoles those that the log does not serve and the owner did not
+	// acknowledge, each with an alarm of its own. MaxPassed bounds the hashes
+	// of the ones beyond that, which are only counted. FloodNames is how many
+	// names may be left for later runs before the index counts as flooded.
+	MaxOthers, MaxHoles, MaxPassed, FloodNames int
+	// MaxItems bounds the entries of ours that are kept, and the open alarms
+	// about entries.
+	MaxItems int
+	// MaxKept is the largest answer (its body) kept whole, MaxKeptAll all of
+	// them together; MaxMessage the most bytes of one message, MaxOutbox of
+	// those that wait, beyond which only new alarms are added.
+	MaxKept, MaxKeptAll, MaxMessage, MaxOutbox int
 }
 
 var defaults = limits{SearchRequests: 300, ScanRequests: 700, SearchTime: 4 * time.Minute, ScanTime: 8 * time.Minute, AttemptTime: 20 * time.Second,
-	RowSearches: 40, HoleAsks: 20, MaxOthers: 200_000, MaxHoles: 5_000, FloodNames: 3_000, MaxKept: 64 << 10, MaxMessage: 200_000}
+	LoadTime: 2 * time.Minute, RulesTime: 2 * time.Minute, RowSearches: 40, HoleAsks: 20, MaxOthers: 200_000, MaxHoles: 5_000, MaxPassed: 20_000,
+	FloodNames: 3_000, MaxItems: 5_000, MaxKept: 64 << 10, MaxKeptAll: 4 << 20, MaxMessage: 200_000, MaxOutbox: 4 << 20}
 
 const (
 	// scanLag is about a day's growth of the staging log: a scan that stays
@@ -81,6 +89,8 @@ const (
 	// maxSingles is the most messages of one kind a run sends one by one;
 	// more go out together.
 	maxSingles = 10
-	// startMargin is how long before a key's creation its scan starts.
+	// startMargin is how long before a key's creation its scan starts. It
+	// holds as long as entries are out of the order of their times by less: an
+	// assumption, for which the measured disorder is evidence and no proof.
 	startMargin = 24 * time.Hour
 )

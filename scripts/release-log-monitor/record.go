@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -49,8 +50,10 @@ type row struct {
 
 // acknowledgment is one finding of one entry that the owner approved, by PR.
 type acknowledgment struct {
-	UUID           string `json:"uuid"`
-	LogIndex       int64  `json:"log_index"`
+	UUID     string `json:"uuid"`
+	LogIndex int64  `json:"log_index"`
+	// LogIndexTo makes it a range, both ends included, of unserved entries.
+	LogIndexTo     int64  `json:"log_index_to,omitempty"`
 	PayloadSHA256  string `json:"payload_sha256"`
 	Finding        string `json:"finding"`
 	Reason         string `json:"reason"`
@@ -66,13 +69,35 @@ var acknowledgeable = []string{classUnknown, classSecond, classElsewhere, classI
 // key is what the finding it acknowledges is about.
 func (a *acknowledgment) key() string {
 	if a.Finding == classUnserved && a.UUID == "" {
+		if a.LogIndexTo > 0 {
+			return fmt.Sprintf("index %d to %d", a.LogIndex, a.LogIndexTo)
+		}
 		return indexKey(a.LogIndex)
 	}
 	return a.UUID
 }
 
+// maxRange is the widest range of unserved entries in one acknowledgment.
+const maxRange = 1_000_000
+
+// unserved says whether it acknowledges the unserved entry: by its ID, or its
+// global index if it has none.
+func (a *acknowledgment) unserved(id string, index int64) bool {
+	if a.Finding != classUnserved || a.UUID != id {
+		return false
+	}
+	return id != "" || index == a.LogIndex || index > a.LogIndex && index <= a.LogIndexTo
+}
+
+func (c *channelRecord) unservedAck(h *hole) bool {
+	return h.Class == classUnserved && slices.ContainsFunc(c.Acks, func(a acknowledgment) bool { return a.unserved(h.ID, h.Index) })
+}
+
 func (a *acknowledgment) valid() bool {
 	if _, err := time.Parse(time.DateOnly, a.AcknowledgedAt); err != nil || strings.TrimSpace(a.Reason) == "" || !slices.Contains(acknowledgeable, a.Finding) || a.LogIndex < 0 {
+		return false
+	}
+	if a.LogIndexTo != 0 && (a.Finding != classUnserved || a.UUID != "" || a.LogIndexTo <= a.LogIndex || a.LogIndexTo-a.LogIndex >= maxRange) {
 		return false
 	}
 	if a.Finding == classUnserved {
@@ -164,6 +189,8 @@ type gitSource struct {
 	// Fetch updates origin/master first. Remote is what origin must be.
 	Fetch  bool
 	Remote *regexp.Regexp
+	// Time bounds one reading, its fetch included.
+	Time time.Duration
 }
 
 const masterRef = "refs/remotes/origin/master"
@@ -178,6 +205,10 @@ func (g gitSource) git(ctx context.Context, args ...string) ([]byte, error) {
 		}
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
+	// At the end of its time git is asked to stop, and with it what it
+	// started; soon after, nothing is waited for any more.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	if err := cmd.Run(); err != nil {
@@ -187,6 +218,12 @@ func (g gitSource) git(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func (g gitSource) Load(ctx context.Context, last string) (*record, error) {
+	limit := g.Time
+	if limit == 0 {
+		limit = defaults.LoadTime
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	shallow, err := g.git(ctx, "rev-parse", "--is-shallow-repository")
 	if err != nil {
 		return nil, err

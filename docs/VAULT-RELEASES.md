@@ -2,7 +2,7 @@
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
 version: 0.1.46
-date: 2026-12-25
+date: 2026-12-26
 owner: Al Liebl (Mesmer)
 changelog:
   - 0.1.0: V5 plan. Release pipeline, keys, infrastructure, release
@@ -491,7 +491,10 @@ changelog:
     signature; an acknowledgment or a row that appears later; production's
     keys in the staging scan; what the search for a scan's start can miss;
     how often an open alarm is repeated. "A way back": the form in which a
-    reason names a log entry.
+    reason names a log entry. Choice 5: the program can't scan production, so
+    what follows a failed canary or a flooded index is an open choice of the
+    owner's. Erratum: §7.1 "Low s, and who signs": two vaultctl commands
+    sign, one for `sig` and one for the envelope (vettid-vault#439).
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -1864,12 +1867,17 @@ that it is the medium `intent` was given: a second one with a start of the
 same row would pass. Only a machine that still has the start sees the
 difference. Hence the rule in the RUNBOOK never to start a second one.
 
-**Low s, and who signs.** `vaultctl manifest sign` (vettid-vault)
-produces both signatures, the served `sig` and the envelope, in low s,
-including key B's YubiKey path; `scripts/vault/manifest.ts` drives it, as
-it does today (chosen; not in the spec: the alternative, letting
-`manifest.ts` sign the envelope, would put a second signing code path
-for key B outside vaultctl). W12 therefore includes vettid-vault.
+**Low s, and who signs.** vaultctl (vettid-vault) makes both signatures,
+each with a command of its own: `vaultctl manifest sign` the served
+`sig`, and `vaultctl manifest sign-envelope` the envelope. For key B,
+signed offline on its YubiKey, `import-sig` and `import-envelope-sig`
+take the two signatures in. All four write low s (vettid-vault#439).
+`scripts/vault/sign-manifest.ts` drives them. Before anything is signed
+it runs `vaultctl manifest digest -envelope`, which refuses a manifest
+that is not canonical or is over 49,152 bytes (chosen; not in the spec:
+the alternative, letting the script sign the envelope, would put a
+second signing code path for key B outside vaultctl). W12 therefore
+includes vettid-vault.
 
 `upload` (the bucket copy, a canary) and `publish` take the served
 document with its `tlog`, so the canary tester's file carries it too
@@ -2310,13 +2318,16 @@ The log protects members from the first production build.
   version), so an iOS-pinned key leaves the set by an owner decision,
   recorded in the PR that removes it. (0.1.46) The monitor doesn't take a
   key's disappearance from the file for that decision: it alarms (`key
-  removed`) and watches the key until an owner-run step accepts it.
+  removed`) and watches the key until an owner-run step accepts it. After
+  that it still looks for the key, and reports its uses as notices.
 - **What is the key's** (0.1.46). An entry is under a manifest key when the
   key is the entry's **verifier**: a public key or a certificate (the first
-  PEM block), an SSH key that is that ECDSA key, or, in an OpenPGP ring, the
-  key that made the signature or a primary key with its own valid
-  self-signature. Anyone can make a key of their own that contains our key's
-  numbers, so everything else is a report (`key mentioned`, below).
+  PEM block), or an SSH key that is that ECDSA key. Anyone can make a key of
+  their own that contains our key's numbers, so everything else is a report
+  (`key mentioned`, below). That includes every OpenPGP entry with those
+  numbers in it: the monitor doesn't judge who signed one. Our tools make
+  none, so a thief who does is reported and not alarmed about ("Not
+  guaranteed").
 - **Logs.** Every log that a supported app build of the channel accepts
   (**Which logs**, above): the channel's v1 log, each shard from its
   start point (*Its method*, "Where a scan starts"). (0.1.46) The staging
@@ -2391,11 +2402,14 @@ open (0.1.46, chosen):
   entry, by its ID or its index, while it answers for others. The search
   and the scan go on past it, the monitor asks for it again in later runs,
   and it stays an alarm until it is served or acknowledged. Otherwise a
-  single such entry would hide all that is logged after it.
+  single such entry would hide all that is logged after it. Beyond 5,000 that
+  are not acknowledged, the rest is counted under one alarm. An entry whose
+  body the monitor can't read is this alarm too.
 - **`index flooded`** (0.1.46): the index names more entries for our keys
   than runs can read, or more than one answer may hold. Anyone can do that. The
   search then no longer covers the log, and on production nothing else
-  does, so it calls for the full scan of choice 5.
+  does: what follows is choice 5's open question. The same alarm, with its own
+  text, says that the monitor's memory is full.
 - **`key removed`** (0.1.46): a key left `manifestKeys` (*Keys*, above).
 - **`history rewritten`** (0.1.46): `master` doesn't descend from the commit
   that the monitor last read, so the record itself may have been
@@ -2447,9 +2461,13 @@ as its known entries. Per log:
   verifier is the bare public key, so it cannot find an entry that
   carries the key inside a certificate. This is the rule (owner, 2026-12-04, GC #23178,
   choice 5 (a)): the possible miss is stated under "Not guaranteed",
-  and a full scan of production v1, from the start point below, is
-  added if the canary ever fails, or (0.1.46) if the index is flooded
-  (`index flooded`, above): the search no longer covers the log then either.
+  and a full scan of production v1, from the start point below, was to be
+  added if the canary ever fails. (0.1.46) The monitor can't do that, nor
+  when the index is flooded (`index flooded`, above): the log grows by about 2
+  to 10 million entries a day (measured 2026-12-26), and one reader manages at
+  most about 1.7 million. From then on production's log is **not watched for
+  that key**, beyond the searches for our own rows' manifests. Nothing is
+  signed or published with the key until the owner has decided (choice 5).
 - **Staging v1:** a full scan of each shard from its start point
   (below) onward.
 - **Where a scan starts** (owner, 2026-12-04, GC #23178, choice 4 (b)),
@@ -2528,7 +2546,9 @@ What the monitor can and cannot see follows from what the apps accept:
   - Rekor v1 has no witnesses, so a split view (a log that shows phones
     one tree and the monitor another) is not detected;
   - an entry in another log is not seen, but the apps trust no other
-    log.
+    log;
+  - (0.1.46) an OpenPGP entry that our key did sign is only a report (`key
+    mentioned`). No app accepts one.
 - **Detection, not prevention.** A phone that has been served a manifest
   logged by a key thief accepts it. The theft becomes public, and the
   owner hears of it within about an hour (about 3 while Rekor is
@@ -2579,8 +2599,11 @@ section left open, and the text above follows them:
    backlog clears (*Its method*, "Where a scan starts"; *When*).
 5. **How production's v1 log is watched** (choice 5 (a)). By the search
    of Rekor's index, with its canary; the possible miss is stated under
-   "Not guaranteed", and a full scan is added if the canary fails, or (0.1.46) if the
-   index is flooded.
+   "Not guaranteed". (0.1.46) **Open, the owner's:** what follows if the
+   canary fails or the index is flooded. The full scan that was to be added
+   then is more than the monitor can do (*Its method*, "Production v1"): it is
+   either a new key, or a separate reader of the whole log as a project of
+   its own. Until that is decided nothing is signed or published with the key.
 6. **The second channel** (choice 6 (b)). A push or SMS to the owner's
    phone, which shares no outage with email (*When*).
 7. **Who opens the PRs to the code-owned paths** (choice 7 (a)). The

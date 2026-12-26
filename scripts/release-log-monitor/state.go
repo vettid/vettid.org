@@ -39,16 +39,30 @@ type state struct {
 	// does for others: by ID, or by global index ("index 123").
 	Holes     map[string]*hole `json:"holes,omitempty"`
 	HolePlace string           `json:"hole_place,omitempty"`
+	// Passed are the SHA-256 hashes, one after the other, of the holes beyond
+	// MaxHoles (passKey), and PassedBy what is said of them together, by class
+	// and by who came across them.
+	Passed   []byte                 `json:"passed,omitempty"`
+	PassedBy map[string]*passedOver `json:"passed_by,omitempty"`
+	passed   map[[32]byte]bool
 	// Good is an entry that the log served (its ID).
 	Good string `json:"good,omitempty"`
 	// Shards is every tree that the log ever listed.
 	Shards map[string]savedShard `json:"shards,omitempty"`
-	// RowPlace is the serial that was last searched for in turn.
-	RowPlace int64 `json:"row_place,omitempty"`
+	// RowPlace is the serial that was last searched for in turn, and OpenPlace
+	// the one among the rows that are searched for in every run.
+	RowPlace  int64 `json:"row_place,omitempty"`
+	OpenPlace int64 `json:"open_place,omitempty"`
+	// Cut: there were more entries of ours, or alarms about them, than
+	// MaxItems, so some are not here.
+	Cut bool `json:"cut,omitempty"`
 	// LogKeys are the log keys (their IDs) that the roots had; Dropped those
 	// whose removal the owner accepted.
 	LogKeys []string `json:"log_keys,omitempty"`
 	Dropped []string `json:"dropped,omitempty"`
+	// Unread is, by tree, how many entries of it the owner accepted as never
+	// read, with its log key.
+	Unread map[string]uint64 `json:"unread,omitempty"`
 	// Open are the alarms that are open, by finding key.
 	Open map[string]*openAlarm `json:"open,omitempty"`
 	// Outbox is what is still to be sent.
@@ -56,6 +70,9 @@ type state struct {
 	// Keys are the SPKIs (base64) of the keys that the log was last read
 	// for, and that are watched until the owner accepts that one is gone.
 	Keys []string `json:"keys,omitempty"`
+	// Retired are the SPKIs of the keys whose removal the owner accepted:
+	// their uses are told as notices.
+	Retired []string `json:"retired,omitempty"`
 	// Runs in a row without an answer: of the log, of master.
 	LogFailures    int `json:"log_failures"`
 	RecordFailures int `json:"record_failures"`
@@ -87,13 +104,33 @@ type scanned struct {
 
 // hole is an entry that the log did not serve, or not so that it verifies.
 type hole struct {
-	Class string    `json:"class"`
-	ID    string    `json:"id,omitempty"`
-	Index int64     `json:"index"`
-	Tree  string    `json:"tree,omitempty"`
+	Class string `json:"class"`
+	ID    string `json:"id,omitempty"`
+	Index int64  `json:"index"`
+	Tree  string `json:"tree,omitempty"`
+	// By is what came across it: the scan, or the searches that name it.
+	By    string    `json:"by"`
 	Why   string    `json:"why"`
 	Since time.Time `json:"since"`
+	// Told: the owner heard of it, by an alarm or, if it was acknowledged
+	// beforehand, by a notice.
+	Told bool `json:"told,omitempty"`
 }
+
+// passedOver counts holes that have no record of their own.
+type passedOver struct {
+	Class string `json:"class"`
+	By    string `json:"by"`
+	Count int    `json:"count"`
+	// The lowest and the highest: global indexes, or leaf hashes.
+	Low    int64     `json:"low"`
+	High   int64     `json:"high"`
+	LowID  string    `json:"low_id,omitempty"`
+	HighID string    `json:"high_id,omitempty"`
+	Since  time.Time `json:"since"`
+}
+
+const byScan, bySearch = "the scan", "a search"
 
 // savedShard is a tree's place in the log and, once it has ended, its final
 // checkpoint, "<size>:<root hash>".
@@ -119,8 +156,12 @@ type message struct {
 	To       []string  `json:"to"`
 }
 
+// stateV is the state's format. It changes with every change of its members:
+// there is no conversion.
+const stateV = 2
+
 func newState(name string) *state {
-	s := &state{V: 1, Name: name}
+	s := &state{V: stateV, Name: name}
 	s.fill()
 	return s
 }
@@ -141,14 +182,26 @@ func (s *state) fill() {
 	if s.Shards == nil {
 		s.Shards = map[string]savedShard{}
 	}
+	if s.PassedBy == nil {
+		s.PassedBy = map[string]*passedOver{}
+	}
+	if s.Unread == nil {
+		s.Unread = map[string]uint64{}
+	}
 }
 
 func parseState(raw []byte, name string) (*state, error) {
+	var is struct {
+		V int `json:"v"`
+	}
+	if json.Unmarshal(raw, &is) == nil && is.V != stateV {
+		return nil, fmt.Errorf("it is of format %d, and this program knows format %d alone and converts none, so a clean one has to be started, and that tells again what is in the log", is.V, stateV)
+	}
 	s := &state{}
 	if err := strict(raw, s); err != nil {
 		return nil, err
 	}
-	if s.V != 1 || s.Name != name || len(s.Others)%32 != 0 {
+	if s.V != stateV || s.Name != name || len(s.Others)%32 != 0 || len(s.Passed)%32 != 0 {
 		return nil, errors.New("not a state of this version and name")
 	}
 	s.fill()
@@ -167,6 +220,11 @@ func parseState(raw []byte, name string) (*state, error) {
 			return nil, fmt.Errorf("the unserved entry %.80q is malformed", k)
 		}
 	}
+	for k, p := range s.PassedBy {
+		if p == nil {
+			return nil, fmt.Errorf("the count of %.80q is malformed", k)
+		}
+	}
 	for k, o := range s.Open {
 		if o == nil {
 			return nil, fmt.Errorf("the open alarm %.80q is malformed", k)
@@ -177,7 +235,7 @@ func parseState(raw []byte, name string) (*state, error) {
 			return nil, errors.New("a message in the outbox is malformed")
 		}
 	}
-	for _, k := range s.Keys {
+	for _, k := range append(append([]string(nil), s.Keys...), s.Retired...) {
 		if _, err := parseKey(k); err != nil {
 			return nil, fmt.Errorf("a watched key is malformed: %w", err)
 		}
@@ -224,6 +282,63 @@ func (s *state) addOther(h [32]byte, most int) bool {
 	return true
 }
 
+// passKey is a hole's hash in Passed.
+func passKey(class, key string) [32]byte { return sha256.Sum256([]byte(class + " " + key)) }
+
+func (s *state) passedSet() map[[32]byte]bool {
+	if s.passed == nil {
+		s.passed = make(map[[32]byte]bool, len(s.Passed)/32)
+		for o := s.Passed; len(o) >= 32; o = o[32:] {
+			s.passed[[32]byte(o)] = true
+		}
+	}
+	return s.passed
+}
+
+// pass counts a hole that gets no record of its own. A search names the same
+// ones again in every run, so one that it named is counted only if it can be
+// remembered; false if it can't.
+func (s *state) pass(key string, h *hole, most int) bool {
+	set, k := s.passedSet(), passKey(h.Class, key)
+	if set[k] {
+		return true
+	}
+	if len(set) < most {
+		set[k] = true
+		s.Passed = append(s.Passed, k[:]...)
+	} else if h.ID != "" {
+		return false
+	}
+	by := byScan
+	if h.ID != "" {
+		by = bySearch
+	}
+	p := s.PassedBy[h.Class+", "+by]
+	if p == nil {
+		p = &passedOver{Class: h.Class, By: by, Low: h.Index, High: h.Index, Since: h.Since}
+		s.PassedBy[h.Class+", "+by] = p
+	}
+	p.Count++
+	if h.ID == "" {
+		p.Low, p.High = min(p.Low, h.Index), max(p.High, h.Index)
+	} else {
+		leaf := leafOf(h.ID)
+		if p.LowID == "" {
+			p.LowID, p.HighID = leaf, leaf
+		}
+		p.LowID, p.HighID = min(p.LowID, leaf), max(p.HighID, leaf)
+	}
+	return true
+}
+
+// waiting is about how many bytes the outbox has.
+func (s *state) waiting() (n int) {
+	for _, m := range s.Outbox {
+		n += len(m.Title) + len(m.Body) + 200
+	}
+	return n
+}
+
 func (s *state) forgetOthers() { s.Others, s.others = nil, nil }
 
 // settle moves entries that the owner was told of, and that can become no
@@ -233,6 +348,27 @@ func (s *state) settle(ids map[string]bool, most int) {
 		if it := s.Items[id]; settled && it != nil && it.Told && s.addOther(sha256.Sum256([]byte(id)), most) {
 			delete(s.Items, id)
 		}
+	}
+}
+
+// cuts are the entries that may be left out beyond a bound, newest first: not
+// the rows' own.
+func (s *state) cuts(v verdict) []string {
+	var ids []string
+	for id := range s.Items {
+		if !v.main[id] {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return s.Items[ids[i]].LogIndex > s.Items[ids[j]].LogIndex })
+	return ids
+}
+
+// cut leaves out entries beyond the bound, after their alarms were raised.
+func (s *state) cut(v verdict, most int) {
+	ids := s.cuts(v)
+	for _, id := range ids[:max(len(ids)-most, 0)] {
+		delete(s.Items, id)
 	}
 }
 
@@ -250,7 +386,9 @@ func (s *state) post(now time.Time, severity, title, body string, to []string) {
 // is no longer found ends only if the part of the run that would have found
 // it was complete, and a sticky one only by an acknowledgment. acked says
 // which findings the owner acknowledged.
-func (s *state) merge(now time.Time, found []finding, complete map[string]bool, acked func(finding) bool, to []string, maxBody int) {
+func (s *state) merge(now time.Time, found []finding, complete map[string]bool, acked func(finding) bool, to []string, l limits) {
+	// With so much waiting already, what was said once is not said again.
+	remindNow := s.waiting() < l.MaxOutbox
 	is := map[string]bool{}
 	groups := map[string][]string{}
 	var order []string
@@ -273,7 +411,7 @@ func (s *state) merge(now time.Time, found []finding, complete map[string]bool, 
 			case o == nil:
 				s.Open[f.Key] = &openAlarm{finding: f, Since: now, Sent: now}
 				say(f.Severity, f.Class, "", f.Detail)
-			case now.Sub(o.Sent) >= remind:
+			case remindNow && now.Sub(o.Sent) >= remind:
 				o.finding, o.Sent = f, now
 				say(f.Severity, f.Class, "still open", f.Detail)
 			default:
@@ -304,7 +442,7 @@ func (s *state) merge(now time.Time, found []finding, complete map[string]bool, 
 		case !o.Sticky && complete[o.Scope]:
 			delete(s.Open, k)
 			say(sevNotice, o.Class, "over", o.Detail)
-		case now.Sub(o.Sent) >= remind:
+		case remindNow && now.Sub(o.Sent) >= remind:
 			o.Sent = now
 			say(o.Severity, o.Class, "still open", o.Detail)
 		}
@@ -326,7 +464,7 @@ func (s *state) merge(now time.Time, found []finding, complete map[string]bool, 
 			continue
 		}
 		// Every one of them is in a message that is stored with this state.
-		parts := chunks(details, maxBody)
+		parts := chunks(details, l.MaxMessage)
 		for i, body := range parts {
 			t := fmt.Sprintf("%s: %d", title, len(details))
 			if len(parts) > 1 {

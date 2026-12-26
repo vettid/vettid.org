@@ -54,6 +54,7 @@ const (
 	classForgeable = "forgeable"
 	classMention   = "key mentioned"
 	classKeySet    = "key set changed"
+	classMoved     = "trees moved"
 )
 
 // finding is one thing found. Key names it from run to run.
@@ -117,6 +118,8 @@ type verdict struct {
 	settled map[string]bool
 	// keep: the log's whole answer is worth keeping.
 	keep map[string]bool
+	// main are the rows' own entries.
+	main map[string]bool
 }
 
 // approved: the row's manifest may have an entry of ours in the log.
@@ -126,11 +129,15 @@ func (w *row) approved() bool { return w.State != "abandoned" || w.form != "" }
 // entries and record give the same findings. foreign are the records of the
 // channels, by key_id, whose keys have no business in this log. explained are
 // the entries that the owner acknowledged as a use of the key, or that the
-// reason of an acknowledged commit names.
-func classify(ch channel, rec *channelRecord, foreign map[string]*channelRecord, watched []manifestKey, k known, items []*item, explained map[string]bool, now time.Time) verdict {
+// reason of an acknowledged commit names. The uses of a retired key, whose
+// removal the owner accepted, are judged like any other and told as notices.
+func classify(ch channel, rec *channelRecord, foreign map[string]*channelRecord, watched, retired []manifestKey, k known, items []*item, explained map[string]bool, now time.Time) verdict {
 	items = append([]*item(nil), items...)
 	sort.Slice(items, func(i, j int) bool { return items[i].LogIndex < items[j].LogIndex })
-	v := verdict{settled: map[string]bool{}, keep: map[string]bool{}}
+	v := verdict{settled: map[string]bool{}, keep: map[string]bool{}, main: map[string]bool{}}
+	in := func(keys []manifestKey, id string) bool {
+		return slices.ContainsFunc(keys, func(k manifestKey) bool { return k.ID == id })
+	}
 	// first is the signature a pending row's entries are held to until the
 	// row itself names one: its first dsse entry's, under the row's key.
 	first := map[int64]*item{}
@@ -138,13 +145,18 @@ func classify(ch channel, rec *channelRecord, foreign map[string]*channelRecord,
 	envelopes := map[string]int64{} // of approved entries: their serial, by hash
 	mainEntry := map[int64]string{} // a row's own entry, or its first here
 	// A copy of an explained entry: the same signature over the same payload,
-	// or, where a kind does not show it, the same key and payload.
+	// or, where a kind does not show it, the same key and payload. The latter
+	// only if the explained entry holds an envelope too: a signature over the
+	// payload itself is of something else.
 	copies := map[string]bool{}
 	for _, it := range items {
 		w := rec.row(it.Payload)
 		for _, u := range it.Uses {
 			if explained[it.ID] && u.Sig != "" {
-				copies[string(u.Sig)+" "+it.Payload], copies[u.Key+" "+it.Payload] = true, true
+				copies[string(u.Sig)+" "+it.Payload] = true
+				if it.Kind == "dsse" || it.Kind == "intoto" {
+					copies[u.Key+" "+it.Payload] = true
+				}
 			}
 			if it.Kind != "dsse" || w == nil || u.Key != w.KeyID || u.Sig == "" {
 				continue
@@ -165,15 +177,26 @@ func classify(ch channel, rec *channelRecord, foreign map[string]*channelRecord,
 			}
 		}
 	}
+	for _, id := range mainEntry {
+		v.main[id] = true
+	}
 	for _, it := range items {
 		about := it.describe(ch)
+		quiet := false // the use at hand is a retired key's
 		add := func(class, severity, what string, sticky bool) {
+			if quiet {
+				return // its notice says it
+			}
 			v.keep[it.ID] = true
 			v.findings = append(v.findings, finding{Class: class, Severity: severity, Key: class + " " + it.ID, Detail: what + ": " + about, Scope: scopeEntries, Sticky: sticky, ID: it.ID})
 		}
 		// One notice an entry, whatever number of our signatures it has.
 		notice, batched, open := "", "", false // open: it may still become something else
+		gone := ""
 		for _, u := range it.Uses {
+			if quiet = foreign[u.Key] == nil && in(retired, u.Key); quiet {
+				gone = u.Key
+			}
 			where, replay := k.of(u.Sig)
 			w := rec.row(it.Payload)
 			isCopy := !explained[it.ID] && copies[string(u.Sig)+" "+it.Payload]
@@ -181,9 +204,9 @@ func classify(ch channel, rec *channelRecord, foreign map[string]*channelRecord,
 			if u.Sig == "" && it.Kind != "intoto" && it.Kind != "cose" {
 				unread = " (the entry's signature can't be read, so it can't be compared)"
 			}
-			if foreign[u.Key] == nil && !slices.ContainsFunc(watched, func(k manifestKey) bool { return k.ID == u.Key }) {
-				// A key whose removal was accepted, or another channel's whose
-				// record can't be read now: nothing new is said about it.
+			if foreign[u.Key] == nil && !quiet && !in(watched, u.Key) {
+				// Another channel's key, whose record can't be read now:
+				// nothing new is said about it.
 				open, v.keep[it.ID] = true, true
 				continue
 			}
@@ -284,7 +307,22 @@ func classify(ch channel, rec *channelRecord, foreign map[string]*channelRecord,
 			}
 		}
 		if len(it.Uses) == 0 {
-			batched = classMention + ": key " + strings.Join(it.Mentions, ", ") + " is in it, and nothing shows that it signed it"
+			what := "nothing shows that it signed it"
+			if it.OpenPGP {
+				what = "it is an OpenPGP entry; the monitor doesn't judge who signed it"
+			}
+			if it.Torn {
+				what += ". Not all of the OpenPGP data could be decoded; what could was searched for our keys"
+			}
+			batched = classMention + ": key " + strings.Join(it.Mentions, ", ") + " is in it, and " + what
+		}
+		if gone != "" {
+			// It is what it is, unless the key is pinned again: then every
+			// entry is read anew.
+			open = slices.ContainsFunc(it.Uses, func(u use) bool { return !in(retired, u.Key) }) && open || v.main[it.ID]
+			if v.keep[it.ID] = v.keep[it.ID] && open; notice != "" {
+				notice = "key " + gone + ", whose removal you accepted, was used: " + notice
+			}
 		}
 		switch {
 		case notice != "":

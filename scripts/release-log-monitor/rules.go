@@ -119,7 +119,9 @@ const repositoryName = "repository"
 // there now by its hash.
 func (m *monitor) checkRules(ctx context.Context, s *state, r *report) runResult {
 	res := runResult{complete: map[string]bool{}, acked: func(finding) bool { return false }}
-	now, err := m.Rules.read(ctx)
+	rctx, cancel := context.WithTimeout(ctx, m.limits().RulesTime)
+	defer cancel()
+	now, err := m.Rules.read(rctx)
 	if err != nil {
 		r.Unchecked = append(r.Unchecked, "the repository's rules: "+err.Error())
 		if m.Admin.Bootstrap || m.Admin.AcceptRules != "" {

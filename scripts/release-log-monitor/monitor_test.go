@@ -483,7 +483,7 @@ func TestIndexGap(t *testing.T) {
 		w.open(w.runNow(context.Background())) // within the index's ten minutes
 		r := w.run()
 		w.open(r, classIndexGap)
-		if says := strings.Contains(r.Open[0], "a full scan has to be added"); says != (w.ch.Name == "prod") {
+		if says := strings.Contains(r.Open[0], "not watched for the key"); says != (w.ch.Name == "prod") {
 			t.Errorf("%q", r.Open)
 		}
 		// A search without an answer does not clear it.

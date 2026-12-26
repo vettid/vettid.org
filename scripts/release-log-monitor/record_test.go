@@ -136,15 +136,15 @@ func TestBodiesOfRekor(t *testing.T) {
 	other, _ := parseKey(b64(spkiOf(newKey(t))))
 	bare := map[string]string{"dsse": "sha256:", "intoto-1": "sha256:", "intoto-2": "sha256:", "rekord": "", "hashedrekord": "", "cose": "", "dsse-urlsafe": "sha256:", "intoto-2-urlsafe": "sha256:"}
 	signed := map[string]bool{"dsse": true, "dsse-cert": true, "intoto-2": true, "rekord": true, "hashedrekord": true, "dsse-urlsafe": true, "intoto-2-urlsafe": true}
-	// A stranger's, with our key's numbers in it.
-	foreign := map[string]bool{"ssh-foreign": true, "pgp-foreign": true}
+	// A stranger's, with our key's numbers in it, and every OpenPGP one.
+	foreign := map[string]bool{"ssh-foreign": true, "pgp-foreign": true, "pgp-ours": true, "pgp-self-signed": true}
 	if len(file.Bodies) != 14 {
 		t.Fatalf("%d bodies", len(file.Bodies))
 	}
 	for _, b := range file.Bodies {
 		f, ok := readBody(b.Body, []manifestKey{other, key})
 		if foreign[b.Name] {
-			if !ok || len(f.Uses) != 0 || !slices.Equal(f.Mentions, []string{key.ID}) {
+			if !ok || len(f.Uses) != 0 || !slices.Equal(f.Mentions, []string{key.ID}) || f.OpenPGP != strings.HasPrefix(b.Name, "pgp") || f.Torn {
 				t.Errorf("%s: %+v", b.Name, f)
 			}
 			continue
@@ -413,6 +413,10 @@ func TestReadChannel(t *testing.T) {
 		"ack: no reason":        {ch.Acknowledged: ack(m{"reason": " "})},
 		"ack: hole, negative":   {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": -1})},
 		"ack: hole, payload":    {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "payload_sha256": hex("a", 64)})},
+		"ack: range, back":      {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index": 7, "log_index_to": 7})},
+		"ack: range, wide":      {ch.Acknowledged: ack(m{"finding": classUnserved, "uuid": "", "log_index_to": maxRange + 1})},
+		"ack: range, an ID":     {ch.Acknowledged: ack(m{"finding": classUnserved, "log_index": 0, "log_index_to": 9})},
+		"ack: range, others":    {ch.Acknowledged: ack(m{"log_index_to": 9})},
 		"ack: no ID":            {ch.Acknowledged: ack(m{"uuid": ""})},
 		"ack: short ID":         {ch.Acknowledged: ack(m{"uuid": hex("c", 64)})},
 		"ack: date":             {ch.Acknowledged: ack(m{"acknowledged_at": "today"})},
@@ -434,7 +438,7 @@ func TestReadChannel(t *testing.T) {
 func TestCommandUsage(t *testing.T) {
 	var out, errs strings.Builder
 	for _, args := range [][]string{{"nonsense"}, {"run"}, {"run", "-dir", "x", "-accept-shard", "1"}, {"-dir", "x", "-channel", "nope"}, {"-dir", "x", "-accept-rules", "1"},
-		{"find-start", "-channel", "staging"}, {"-dir", "x", "-bootstrap", "-bootstrap-replaces", "1"}} {
+		{"find-start", "-channel", "staging"}, {"-dir", "x", "-bootstrap", "-bootstrap-replaces", "1"}, {"-dir", "x", "-channel", "staging", "-unread", "1"}} {
 		if code := command(context.Background(), args, &out, &errs); code != 2 {
 			t.Errorf("%q: %d", args, code)
 		}

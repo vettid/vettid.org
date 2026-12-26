@@ -33,6 +33,8 @@ type monitor struct {
 	ScanRequests int
 	ScanTime     time.Duration
 	Admin        admin
+	// Read is readBody unless a test says otherwise.
+	Read func(body []byte, keys []manifestKey) (facts, bool)
 }
 
 // admin is what an owner-run job asks for; the zero value asks nothing.
@@ -44,6 +46,7 @@ type admin struct {
 	AcceptMaster      string // the commit of a master that was rewritten
 	AcceptKeyRemoval  string // the key_id of a key that left lib/config.ts
 	AcceptLogKey      string // the ID of a log key that left the roots
+	Unread            uint64 // with it: how many entries were never read
 	ForgetShard       string // the ID of a tree that the log no longer lists
 }
 
@@ -78,6 +81,8 @@ type report struct {
 	// silent: no heartbeat, since something other than the budget kept the
 	// search or the scan from its end.
 	silent bool
+	// blind: not one search of the log had an answer.
+	blind bool
 }
 
 func isUnavailable(err error) bool { return errors.Is(err, rekor.ErrUnavailable) }
@@ -113,7 +118,7 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 	} else if s, err = parseState(raw, name); err != nil {
 		s = newState(name)
 		if !m.Admin.Bootstrap || strings.ToLower(m.Admin.BootstrapReplaces) != version(raw) {
-			noState = &finding{Class: classNoState, Severity: sevAlarm, Key: classNoState, Detail: fmt.Sprintf("the state can't be read (%v); -bootstrap has to name its SHA-256, %s", err, version(raw))}
+			noState = &finding{Class: classNoState, Severity: sevAlarm, Key: classNoState, Detail: fmt.Sprintf("the state can't be read: %v. To start clean: -channel %s -bootstrap -bootstrap-replaces %s", err, name, version(raw))}
 		}
 	} else if m.Admin.Bootstrap && (len(s.Pin) > 0 || s.Rules != nil) {
 		r.Error = "-bootstrap refused: there is a state"
@@ -130,7 +135,7 @@ func (m *monitor) run(ctx context.Context, name string, check func(ctx context.C
 	if noState != nil {
 		res.findings = append([]finding{*noState}, res.findings...)
 	}
-	s.merge(now, res.findings, res.complete, res.acked, m.to(), m.limits().MaxMessage)
+	s.merge(now, res.findings, res.complete, res.acked, m.to(), m.limits())
 	if res.settle != nil {
 		res.settle(s)
 	}

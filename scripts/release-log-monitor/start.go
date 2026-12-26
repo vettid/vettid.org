@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sigstore/rekor/pkg/util"
+
 	"github.com/vettid/votes/rekor"
 )
 
@@ -49,6 +51,10 @@ type shardStart struct {
 	// cps are the checkpoints that the evidence rests on, verified: the
 	// recorded one, and those of the proofs on both sides of the start.
 	cps []*rekor.Checkpoint
+	// unproven is the log key (its ID, or the hint in the checkpoint) that the
+	// evidence is under, if the roots do not have it: then nothing here was
+	// verified, and nothing may rest on it.
+	unproven string
 }
 
 type probe struct {
@@ -87,7 +93,20 @@ func (s *startFile) check(ch channel, logs rekor.Logs) error {
 }
 
 func (sh *shardStart) check(ch channel, logs rekor.Logs, t time.Time) error {
-	sh.cps = nil
+	sh.cps, sh.unproven = nil, ""
+	// A log key that left the roots takes the evidence under it along. That
+	// is no malformed file: the record is still read, so that the owner's step
+	// (-accept-log-key) can be taken, and the scan does not use the start.
+	for _, p := range sh.Probes {
+		if p.Entry != nil && p.Entry.LogID != "" && logs[p.Entry.LogID] == nil {
+			sh.unproven = cut(p.Entry.LogID)
+			return nil
+		}
+	}
+	if hint := strangeHint(sh.Checkpoint, logs); hint != "" {
+		sh.unproven = hint + "..."
+		return nil
+	}
 	times := map[uint64]time.Time{}
 	var last time.Time
 	var size uint64
@@ -130,6 +149,25 @@ func (sh *shardStart) check(ch channel, logs rekor.Logs, t time.Time) error {
 		}
 	}
 	return nil
+}
+
+// strangeHint is the key hint of a checkpoint's signature if every one is of
+// a key that the logs do not have.
+func strangeHint(note string, logs rekor.Logs) string {
+	var sc util.SignedCheckpoint
+	if sc.UnmarshalText([]byte(note)) != nil {
+		return ""
+	}
+	hint := ""
+	for _, s := range sc.Signatures {
+		hint = fmt.Sprintf("%08x", s.Hash)
+		for id := range logs {
+			if strings.HasPrefix(id, hint) {
+				return ""
+			}
+		}
+	}
+	return hint
 }
 
 // logHolds: the entry passed the log's checks, whatever its body is.
@@ -277,8 +315,8 @@ func (v *logView) link(ctx context.Context, a, b *rekor.Checkpoint) error {
 // findStart finds where the scan for a key starts in every shard, by binary
 // search over verified entries. Times are in index order only roughly, so an
 // entry at or after T can stand some minutes' worth of entries before the
-// index found; none from after the key's creation can, as T is 24 hours
-// before that.
+// index found. That none from after the key's creation can is an assumption:
+// T is 24 hours before it, and the disorder has to stay below that.
 func findStart(ctx context.Context, c *rekor.Client, ch channel, logs rekor.Logs, keyID string, created time.Time, source string, now func() time.Time) (*keyStart, error) {
 	if created.After(now()) {
 		return nil, fmt.Errorf("the key's creation, %s, is in the future", created.UTC().Format(time.RFC3339))

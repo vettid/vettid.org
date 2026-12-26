@@ -13,9 +13,9 @@
 //	go run . find-start -repo <clone> -channel staging -key <key_id> -created <RFC 3339> -source <text>
 //	go run . keys [-config <lib/config.ts>]                    the keys as it reads them
 //
-// Exit codes: 0 nothing is open and something was checked, 1 a run failed, 2
-// usage, 3 alarms are open, messages are unsent, or a name was not checked at
-// all.
+// Exit codes: 0 nothing is open and every name was checked, at least in part,
+// 1 a run failed, 2 usage, 3 alarms are open, messages are unsent, a name was
+// not checked at all, or no search of a log had an answer.
 package main
 
 import (
@@ -119,7 +119,7 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 		}
 		f := c.Start
 		if f == nil {
-			f = &startFile{Comment: "Where the monitor's scan starts, per key and shard, with the evidence. Made by `go run . find-start`; changed only by a pull request the owner approves (docs/VAULT-RELEASES.md §7.1). The start is exact only as far as the entries' times are in index order: one from just after t can stand just before it. None from after the key's creation can, which is 24 hours after t; the disorder measured in the entries read is in every run's output (docs/RUNBOOK.md, Release log monitor)."}
+			f = &startFile{Comment: "Where the monitor's scan starts, per key and shard, with the evidence. Made by `go run . find-start`; changed only by a pull request the owner approves (docs/VAULT-RELEASES.md §7.1). The start is exact only as far as the entries' times are in index order: one from just after t can stand just before it. That none from after the key's creation can, which is 24 hours after t, is an assumption: the disorder has to stay below 24 hours. What was measured of it, in the entries read, is in every run's output (docs/RUNBOOK.md, Release log monitor)."}
 		}
 		f.Keys = append(slices.DeleteFunc(f.Keys, func(x keyStart) bool { return x.KeyID == *key }), *k)
 		if err := f.check(*ch, c.Logs); err != nil {
@@ -140,12 +140,13 @@ func command(ctx context.Context, args []string, out, errs io.Writer) int {
 		fs.StringVar(&m.Admin.AcceptMaster, "accept-master", "", "owner-run: accept a master whose history was replaced, by its commit")
 		fs.StringVar(&m.Admin.AcceptKeyRemoval, "accept-key-removal", "", "owner-run: stop watching the key (key_id) that left lib/config.ts")
 		fs.StringVar(&m.Admin.AcceptLogKey, "accept-log-key", "", "owner-run: accept that the log key (its ID) left the roots")
+		fs.Uint64Var(&m.Admin.Unread, "unread", 0, "with -accept-log-key: the number of entries under it that were never read, and now never will be")
 		fs.StringVar(&m.Admin.ForgetShard, "forget-shard", "", "owner-run: accept that the log no longer lists the tree")
 		if !parse() || *dir == "" {
 			return usage("usage: -repo <clone> -dir <folder> [-fetch] [-channel <channel>]")
 		}
 		a := m.Admin
-		if (a.Pin != (rekor.Admin{}) || a.AcceptMaster+a.AcceptKeyRemoval+a.AcceptLogKey+a.ForgetShard != "") && ch == nil || m.Admin.AcceptRules != "" && *only != repositoryName || m.Admin.BootstrapReplaces != "" && (!m.Admin.Bootstrap || *only == "") {
+		if (a.Pin != (rekor.Admin{}) || a.AcceptMaster+a.AcceptKeyRemoval+a.AcceptLogKey+a.ForgetShard != "") && ch == nil || m.Admin.AcceptRules != "" && *only != repositoryName || m.Admin.BootstrapReplaces != "" && (!m.Admin.Bootstrap || *only == "") || a.Unread != 0 && a.AcceptLogKey == "" {
 			return usage("an owner-run step needs -channel, and is for that one alone")
 		}
 		if err := os.MkdirAll(*dir, 0o700); err != nil {
@@ -184,7 +185,7 @@ func exitCode(reports []*report) int {
 		if r.Error != "" {
 			return 1
 		}
-		if len(r.Open) > 0 || r.Unsent > 0 || len(r.Checked) == 0 {
+		if len(r.Open) > 0 || r.Unsent > 0 || len(r.Checked) == 0 || r.blind {
 			code = 3
 		}
 	}

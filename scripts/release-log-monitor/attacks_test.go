@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vettid/votes/rekor"
 )
 
 // What anyone who can write to a public log may try, and what a run has to
@@ -107,9 +109,17 @@ func TestNoEntryServed(t *testing.T) {
 		// So does one that asks to be asked less often.
 		w.log.refuse = map[int64]bool{}
 		w.log.down["/api/v1/log/entries/retrieve"] = 429
+		before := w.log.calls["/api/v1/log/entries/retrieve"]
 		w.open(w.run(), classUnavailable)
 		if len(w.state().Holes) != 0 {
 			t.Error("a hole for a log that is busy")
+		}
+		most := allTries // each part of the run tries its request again, and asks for nothing smaller
+		if w.ch.Scan {
+			most *= 2
+		}
+		if n := w.log.calls["/api/v1/log/entries/retrieve"] - before; n != most {
+			t.Errorf("%d requests to a busy log, not %d", n, most)
 		}
 	})
 }
@@ -143,7 +153,8 @@ func TestWholeBatchLeftOut(t *testing.T) {
 	}
 }
 
-// More such entries than the state has room for: the scan stops there.
+// More such entries than get an alarm of their own: the rest is counted under
+// one, and nothing behind them is missed.
 func TestTooManyHoles(t *testing.T) {
 	w := newWorld(t, "staging")
 	w.limit(func(l *limits) { l.MaxHoles = 2 })
@@ -152,10 +163,139 @@ func TestTooManyHoles(t *testing.T) {
 	for i := range int64(4) {
 		w.log.refuse[from+3+i] = true
 	}
+	w.unknown(certOf(t, w.key))
 	r := w.run()
-	w.open(r, classUnserved, classUnserved, classUnavailable)
-	if to := w.state().Scan["1001"].To; int64(to) != from+5 || r.Heartbeat {
-		t.Errorf("read to %d, from %d; %+v", to, from, r)
+	w.open(r, classUnserved, classUnserved, classUnserved, classUnknown)
+	if more := strings.Join(r.Open, "\n"); r.Behind != 0 || !strings.Contains(more, "2 more entries without a usable answer") || !strings.Contains(more, fmt.Sprintf("from %d to %d", from+5, from+6)) || !strings.Contains(more, "Found by the scan") {
+		t.Errorf("%+v", r)
+	}
+	ack := func(from, to int64) {
+		w.rec.Acks = append(w.rec.Acks, acknowledgment{LogIndex: from, LogIndexTo: to, Finding: classUnserved})
+	}
+	// The acknowledged ones leave the count, one by one or as a range, and
+	// make room for the next.
+	ack(from+3, 0)
+	ack(from+5, 0)
+	r = w.run()
+	w.open(r, classUnserved, classUnserved, classUnknown)
+	if !strings.Contains(strings.Join(r.Open, "\n"), "1 more entries") || !contains(classesOf(w.mail.got), classUnserved+" (acknowledged)") {
+		t.Errorf("%q, %q", r.Open, classesOf(w.mail.got))
+	}
+	next := int64(len(w.log.active().entries))
+	w.log.fill(2, w.clock)
+	w.log.refuse[next] = true
+	w.open(w.run(), classUnserved, classUnserved, classUnserved, classUnknown)
+	if w.state().Holes[indexKey(next)] == nil {
+		t.Error("no room was made")
+	}
+	w.rec.Acks = nil
+	ack(from+3, next)
+	w.open(w.run(), classUnknown)
+}
+
+// The same with entries that the index names, whatever their number.
+func TestManyUnservedNames(t *testing.T) {
+	both(t, func(t *testing.T, w *world) {
+		w.limit(func(l *limits) { l.MaxHoles = 3; l.HoleAsks = 1 })
+		w.mon.ScanRequests = 2000
+		var ids []string
+		for range 60 {
+			at := w.unknown(pemOf(w.key))
+			w.log.refuse[at] = true
+			ids = append(ids, w.log.id(at))
+		}
+		w.unknown(pemOf(w.key))
+		for range 3 {
+			w.run()
+		}
+		s := w.state()
+		if n := len(s.Items); n != 1 {
+			t.Fatalf("%d entries of ours were read", n)
+		}
+		open := ""
+		for _, o := range s.Open {
+			open += o.Detail + "\n"
+		}
+		if !strings.Contains(open, "57 more entries") || !strings.Contains(open, "Found by the search for key "+w.keyID()) || !strings.Contains(open, "Found by a search; their leaf hashes are from") {
+			t.Errorf("%s", open)
+		}
+		// Not asked for again in every run.
+		before := w.log.calls["/api/v1/log/entries/retrieve"]
+		w.mon.ScanRequests = 1
+		w.run()
+		if n := w.log.calls["/api/v1/log/entries/retrieve"] - before; n > 5 {
+			t.Errorf("%d requests", n)
+		}
+		for _, id := range ids {
+			w.rec.Acks = append(w.rec.Acks, acknowledgment{UUID: id, Finding: classUnserved})
+		}
+		w.run()
+		for _, o := range w.state().Open {
+			if o.Class == classUnserved && !(w.ch.Scan && strings.Contains(o.Detail, "index")) {
+				t.Errorf("%s", o.Detail)
+			}
+		}
+	})
+}
+
+// One bad entry among ten costs few requests, and no pause once the log is
+// known to answer for others.
+func TestCostOfUnserved(t *testing.T) {
+	w := newWorld(t, "staging")
+	w.log.refuse = map[int64]bool{}
+	from := len(w.log.active().entries)
+	w.log.fill(200, w.clock)
+	for i := 7; i < 200; i += 10 {
+		w.log.refuse[int64(from+i)] = true
+	}
+	pause := time.Duration(0)
+	w.mon.Sleep = func(ctx context.Context, d time.Duration) error {
+		if d != rekor.Gap {
+			pause += d
+		}
+		return ctx.Err()
+	}
+	before := w.log.calls["/api/v1/log/entries/retrieve"]
+	r := w.run()
+	if n := w.log.calls["/api/v1/log/entries/retrieve"] - before; r.Behind != 0 || len(w.state().Holes) != 20 || n > 200 || pause > 20*time.Second {
+		t.Errorf("%d requests, pauses of %v, %d holes, %d behind", n, pause, len(w.state().Holes), r.Behind)
+	}
+	t.Logf("pauses of %v, %d requests", pause, w.log.calls["/api/v1/log/entries/retrieve"]-before)
+}
+
+// The log stops answering in the middle of a request's parts: no hole.
+func TestOutageAmongHoles(t *testing.T) {
+	w := newWorld(t, "staging")
+	from := int64(len(w.log.active().entries))
+	w.log.fill(10, w.clock)
+	w.log.refuse[from+9] = true
+	n := 0
+	w.log.onRetrieve = func() {
+		if n++; n > allTries+1 { // the whole, and its first half
+			for i := range from + 20 {
+				w.log.refuse[i] = true
+			}
+		}
+	}
+	w.run()
+	if h := w.state().Holes; len(h) != 0 {
+		t.Errorf("%d holes", len(h))
+	}
+}
+
+// A new one is told of once, also if it was acknowledged beforehand.
+func TestAcknowledgedBeforehand(t *testing.T) {
+	w := newWorld(t, "staging")
+	w.limit(func(l *limits) { l.MaxHoles = 0 }) // it needs no room among the others
+	at := int64(len(w.log.active().entries))
+	w.log.fill(3, w.clock)
+	w.log.refuse[at] = true
+	w.rec.Acks = []acknowledgment{{LogIndex: at, Finding: classUnserved}}
+	for range 3 {
+		w.open(w.run())
+	}
+	if s := all(w.mail.got); strings.Count(s, "You acknowledged it beforehand") != 1 || !strings.Contains(s, fmt.Sprintf("index %d,", at)) {
+		t.Errorf("%s", s)
 	}
 }
 
@@ -236,7 +376,7 @@ func TestOthersWhole(t *testing.T) {
 func TestFlood(t *testing.T) {
 	says := func(t *testing.T, w *world, r *report) {
 		t.Helper()
-		if s := strings.Join(r.Open, ""); strings.Contains(s, "full scan has to be added now") == w.ch.Scan {
+		if s := strings.Join(r.Open, ""); strings.Contains(s, "not watched for the key") == w.ch.Scan || strings.Contains(s, "scan has to be added") {
 			t.Errorf("%q", s)
 		}
 	}
@@ -269,7 +409,11 @@ func TestFlood(t *testing.T) {
 	both(t, func(t *testing.T, w *world) { // the memory is full
 		w.limit(func(l *limits) { l.MaxOthers = 5; l.SearchRequests = 6 })
 		w.log.alsoNames = w.foreign(100)
-		w.open(w.run(), classFlood)
+		r := w.run()
+		w.open(r, classFlood, classIncomplete)
+		if !contains(r.Open, classFlood+": "+w.ch.Host+": the monitor's memory is full") {
+			t.Errorf("%q", r.Open)
+		}
 	})
 }
 
@@ -304,11 +448,17 @@ func TestIndexDown(t *testing.T) {
 		for i := range int64(6) {
 			w.approve(41 + i)
 		}
+		k := mustKey(newKey(t))
+		w.rec.Keys = append(w.rec.Keys, k)
+		w.rec.Start.Keys = append(w.rec.Start.Keys, keyStart{KeyID: k.ID})
 		w.log.down["/api/v1/index/retrieve"] = 503
 		w.log.calls = map[string]int{}
 		w.run()
 		if n := w.log.calls["/api/v1/index/retrieve"]; n != 10 {
 			t.Errorf("%d requests", n)
+		}
+		if p := w.state().OpenPlace; p != 0 {
+			t.Errorf("the turn moved to %d with nothing asked", p)
 		}
 	})
 }
@@ -385,7 +535,7 @@ func bodies(t *testing.T) (spki string, get func(name string) []byte) {
 // A stranger's SSH or OpenPGP key with our key's numbers somewhere in it.
 func TestForeignContainers(t *testing.T) {
 	spki, get := bodies(t)
-	for name, want := range map[string][]string{"ssh-foreign": nil, "pgp-foreign": nil, "rekord-ssh": {classElsewhere}, "pgp-ours": {classElsewhere}} {
+	for name, want := range map[string][]string{"ssh-foreign": nil, "pgp-foreign": nil, "rekord-ssh": {classElsewhere}, "pgp-ours": nil} {
 		w := newWorld(t, "staging")
 		k, err := parseKey(spki)
 		if err != nil {
@@ -397,6 +547,9 @@ func TestForeignContainers(t *testing.T) {
 		w.open(w.run(), want...)
 		if want == nil && !contains(classesOf(w.mail.got), classMention) {
 			t.Errorf("%s: %q", name, classesOf(w.mail.got))
+		}
+		if strings.HasPrefix(name, "pgp") != strings.Contains(all(w.mail.got), "an OpenPGP entry; the monitor doesn't judge who signed it") {
+			t.Errorf("%s: %s", name, all(w.mail.got))
 		}
 	}
 }
