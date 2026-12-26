@@ -15817,17 +15817,22 @@ followed at once, at the position of the message that carries it
     recorded ends so; evidence replaces the reason `storage`, never the
     other way round, whatever order they come in, and a suspension on
     evidence, a block, a removal or a revocation stays as it is;
-  - the links come in an `identity.rotate` or a rekey `hs.init` under the
-    contact's current epoch, or in a reconnect `hs.init` from the new
-    `ik` of the last refused link, which passes every check of an
-    ordinary reconnect and ends the pause only at its `hs.fin`, once
-    `sig_I` proves that key; the carrier brings no rights of its own;
-  - every refused link comes again, exactly and in order; another
-    successor of a refused link's old `ik` is fork evidence, in an
-    `hs.init` too; if one is missing or differs, nothing changes;
-  - the links pass the same checks as ever, and are stored, and the
-    pause ends, in one write, all or nothing; if the room is short again,
-    the pause stays exactly as it was;
+  - the links come in an `identity.rotate` under the contact's current
+    epoch, or in a reconnect `hs.init` from the new `ik` of the last
+    refused link: it is answered while paused, and at its `hs.fin`, once
+    `sig_I` proves that key, the pause is lifted for the ordinary path
+    with all its checks (§6.6 F1 on the epoch it named, §3.4.2 rule U,
+    the refused and rejected keys); the carrier brings no rights of its
+    own;
+  - every refused link comes again, exactly and in order; a valid (signed)
+    other successor of a refused link's old `ik` is fork evidence, in an
+    `hs.init` too, after its sender checks; an unsigned one is nothing; if
+    one is missing or differs, nothing changes;
+  - the links pass the same checks as ever, and are stored (a link to
+    follow in the chain; a link to keep as seen as seen, or in the chain
+    once followed), and the pause ends, in one write, all or nothing; if
+    the room is short again or a check refuses, the pause and the
+    contact's links stay exactly as they were;
   - the member is told (`connection.resumed_storage`), in the place of
     the pause's item: turns of both are one item;
   - the way back lasts while the contact holds a valid standing token
@@ -15920,7 +15925,7 @@ relay down for 14 of the days, a device away, an identity rotation, 200
 withdrawals), checked after every write: the
 accounts added up, each stayed within its bound and content within L;
 at the end nothing was owed to a contact that answers, with none, half
-or all of them answering. A contact that answers waited as long as the
+or all of them answering (about 13 minutes). A contact that answers waited as long as the
 relay's outage lasted, and after it at most 4 hours 30 minutes with half
 of them silent and 10 hours 30 minutes with all answering.
 
