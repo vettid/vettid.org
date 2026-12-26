@@ -1,7 +1,7 @@
 ---
 title: VAULT-RELEASES
 status: approved (owner, 2026-10-04)
-version: 0.1.44
+version: 0.1.45
 date: 2026-12-25
 owner: Al Liebl (Mesmer)
 changelog:
@@ -457,6 +457,16 @@ changelog:
     candidate that a row names does not change; the full validation is
     judged for the last commit only, which needs `check:manifest` required
     on `master`.
+  - 0.1.45: 2026-12-25 (W12 part 3, the sign step; lead's decisions, card
+    #8501). §7.1: staging's cutover is its first intent row on `master`,
+    after which nothing is signed past the log; the signatures and the
+    timestamp are on the backup medium before the upload, a run takes back
+    from it what the machine lost, and `sig` is destroyed there too (steps
+    6 and 8, "Abandoning a row"); step 7 says which refusals spend the
+    serial at once and which are looked into first; the chosen values: a
+    new timestamp within 5 minutes of the machine's clock, 60 seconds
+    between the entry's and the timestamp's times, every root accepts the
+    timestamp, the `submitted` marker.
 related:
   - VAULT-PLAN.md (§4 V5 points here; D1–D5)
   - VAULT-MESSAGING.md (0.100.24) §11.10 release updates, §11.10.8 release constants (`calls_stun`), §12.5 deletion, §13.5, §13.9
@@ -1623,20 +1633,58 @@ earlier step:
    document (`sig`, `key_id`, no `tlog`) and the envelope.
 5. **Timestamp.** Get one RFC 3161 timestamp from the instance's
    timestamp authority, and write it. A retry reuses it and never asks
-   again.
+   again. (0.1.45, chosen) It is written only if **every** root file of the
+   channel accepts it over the envelope's signature, and if its time is
+   within **5 minutes** of the signing machine's clock. If not, nothing
+   has been uploaded: the root files are put right by PR, or the row is
+   abandoned. A timestamp that is reused is checked against the roots
+   again, but no longer against the clock: a retry may come days later.
 6. **Submit** the `dsse` entry (the envelope, with the manifest key as
    its verifier). Rekor answers `409` when the same entry already exists
    (a retry after a lost answer); the existing entry is fetched. If no
    answer arrived at all, the entry is looked up before any second
    submit, by the payload's hash in Rekor's index.
+
+   **What must be safe first** (0.1.45): the row needs `sig_sha256`, and
+   the log's entry does not hold `sig`, so a `sig` lost after the submit
+   would leave an entry whose row can never be completed. Before the
+   submit, the manifest bytes, the unlogged served document, the envelope
+   (these two hold both signatures) and the timestamp are therefore
+   copied to the backup medium (step 8), each synced and read back. If
+   that fails, nothing is submitted. A run that finds one of these files
+   missing on its machine takes it back from the medium, once it passes
+   the checks a new one passes, and never makes it a second time. If the
+   machine and the medium hold different files, the run stops.
+
+   **The `submitted` marker** (0.1.45, chosen) is a file written on the
+   machine and on the medium right before the first submit. From then on
+   the row can't be abandoned. It is removed only if the log clearly
+   answers that it did not take that first submit; after a submit without
+   an answer it stays, whatever a later one is answered.
 7. **Check the bundle offline**, as an app does, against **each**
    trusted root that a supported app build in that channel pins
-   (`vault/release-log/<channel>/`, below), and check its timestamp. If
+   (`vault/release-log/<channel>/`, below), and check its timestamp. The
+   entry's time may be at most **60 seconds** before the timestamp's
+   (0.1.45, chosen: two servers' clocks); there is no upper limit. If
    any of them would refuse it, stop: a member's app must never be the
-   first to find out that a log key changed (§14 risk 13). The entry
-   exists by now, so the row is completed as `logged` (step 8), no
-   served document with this `tlog` is ever written or published, and
-   the serial is spent: the next attempt signs the next serial after a
+   first to find out that a log key changed (§14 risk 13). No served
+   document is ever written or published that has not passed this whole
+   check. What the refusal means for the serial (0.1.45):
+   - **It is spent at once** if every reason is one that asking the log
+     again can't change: a root does not accept the log, or its key at the
+     entry's time, or can't be used; or the `tlog` or the served document
+     is over its size limit.
+   - **The entry is fetched again** if any reason is in the evidence the
+     log returned: the inclusion proof, the checkpoint, the signed time
+     (SET), or the entry's time before the timestamp's. One bad answer can
+     cause these. Nothing is recorded, the answer is kept aside, and the
+     next run looks the entry up; it is not submitted again. The row stays
+     `pending` meanwhile, so the monitor's `stale pending` alarm (3 days)
+     limits how long that goes unnoticed. If it stays so, the owner may
+     have the serial spent (`sign --spend`).
+
+   A spent serial's entry exists, so its row is completed as `logged`
+   (step 8), and the next attempt signs the next serial after a
    new intent PR. The row carries `unserved: true`, a bookkeeping state:
    the document is not served and no file is kept. **The entry is not
    served, not untrusted**: a build whose root accepts the entry would
@@ -1646,10 +1694,15 @@ earlier step:
    choice 3 (d); the `unserved` bullet of the record, below).
 8. **Complete.** Fill in the row (below), with `sig_sha256` and without
    `sig`, and write the served document with `tlog` (VAULT-MESSAGING
-   §11.10.1). Before the publication, that file is the only copy of
-   `sig`, so the step also writes a **backup** of it at once, off the
+   §11.10.1). Before the publication, `sig` is only in that file
+   and in the unlogged one, so the step also writes a **backup** of it at once, off the
    signing machine's disk (an encrypted medium the owner keeps, never a
-   public place; the RUNBOOK names it). If both are lost, the serial is
+   public place; the RUNBOOK names it). (0.1.45) The entry is copied
+   there first, so the same document can be made again from the medium
+   alone; it then passes step 7 again. The medium holds `sig` from just
+   before step 6 on, under the same rule as the machine: it stays with
+   the owner, and is destroyed when the row is marked `unserved` or
+   `abandoned` (below). If both are lost, the serial is
    spent: its row is marked `unserved` in its own PR, and the next
    attempt signs the next serial after a new intent PR.
 
@@ -1661,13 +1714,18 @@ carries `sig_sha256`, the SHA-256 of the 64-byte `sig`, and the served
 document stays with the owner and, for a canary, the tester. The
 publication PR adds `sig` to the row and commits the served document.
 A serial that is never published (a failed canary, an `unserved` row)
-never has its `sig` on `master`.
+never has its `sig` on `master`. (0.1.45) The unlogged and the served
+document of an `unserved` row are destroyed on the signing machine and on
+the backup medium. If the medium is not at hand, the sign step says so and
+names the files the owner has to delete there.
 
 **Abandoning a row.** A row may be marked `abandoned` only before step
 6, and the serial is then spent: the next attempt signs the next serial
 after a new intent PR, leaving a gap in `signed`, as for any serial
 never published (§7). **Abandoned means not approved**: the unlogged
-served document and the envelope written in step 4 are destroyed, and
+served document and the envelope written in step 4 are destroyed, on the
+signing machine and on the backup medium (as for an `unserved` row,
+above; 0.1.45), and
 any entry that later matches an `abandoned` row's hash is the `unknown
 manifest` alarm. After a submit, the step retries or looks the entry up
 until the row is `logged`. An entry, once made, is never left
@@ -2067,12 +2125,16 @@ What changes is which **manifests** an app accepts:
    first such serial of a channel is that channel's **cutover serial**
    `C`. The served document gains `tlog` at that channel's next
    publication. App builds without the check ignore the new member, so
-   nothing breaks.
+   nothing breaks. (0.1.45) **When a channel starts:** production always
+   goes through the log. Staging starts with its first intent row: until
+   that row is on `master`, it is signed as before W12, without the log;
+   from then on the sign step signs nothing for it past the log, and there
+   is no way back.
 2. **Production: `C` = 1.** Production has signed nothing (its
    `signed_serial` is 0), so every production manifest is logged,
    production release 1's canary included. Production app builds pin
    `C` = 1 now. **No production app build ships without the check.**
-3. **Staging:** `C` is its first serial signed after step 1. Staging app
+3. **Staging:** `C` is the serial of its first intent row (step 1). Staging app
    builds pin it once it is known, and ship with the check only after
    a serial ≥ `C` is served in that channel.
 4. App builds that require the log pin `C` per channel

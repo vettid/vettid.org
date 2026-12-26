@@ -2554,9 +2554,11 @@ keeps, not on this machine's disk (`--backup`, or `VAULT_MANIFEST_BACKUP`).
 2. **Sign.** On an up-to-date `master` checkout (a new branch for the row):
    `npm run vault:manifest -- sign --channel prod --backup /media/<medium>`
    runs every check and signs nothing. Then the same with `--log-for-real`:
-   it signs, stamps, logs, checks the bundle offline against every root in
-   `vault/release-log/<channel>/`, and writes
-   `local/vault/<channel>/served-<s>.json`, its backup and the completed row.
+   it signs, stamps, copies the signatures to the medium, logs, checks the
+   bundle offline against every root in `vault/release-log/<channel>/`, and
+   writes `local/vault/<channel>/served-<s>.json`, its backup and the
+   completed row. Keep the medium: from here to the publication it holds the
+   only second copy of `sig`, and it is as confidential.
 3. **Canary:** commit the row in a pull request of its own; once merged,
    `upload --in local/vault/<channel>/served-<s>.json`, then the canary as
    below.
@@ -2567,7 +2569,8 @@ keeps, not on this machine's disk (`--backup`, or `VAULT_MANIFEST_BACKUP`).
 
 **If `sign` stops**, run it again: `status` (and `sign` itself) says where
 the serial stands, and each step whose file exists in `local/vault/<channel>/`
-is checked and not repeated. Never delete or copy those files by hand.
+is checked and not repeated. Files this machine lost are taken back from the
+medium (`--backup`), checked. Never delete or copy those files by hand.
 
 | It says | Do |
 |---|---|
@@ -2576,14 +2579,19 @@ is checked and not repeated. Never delete or copy those files by hand.
 | the entry does not pass the offline check | run it again (the entry is fetched again); if it stays, the owner decides on `sign --spend` |
 | serial N is spent (a root would refuse it) | commit the row (`unserved`) in its own pull request; next `intent` |
 | the timestamp does not verify under a root | nothing was uploaded; that root lacks the authority: fix the roots by pull request, or `abandon` |
-| the served document is missing | copy it back from the backup; both lost: complete the row, then `unserve` |
+| `the backup … is not …` | the machine and the medium hold different files: stop, find out which was used |
+| a file is missing, and its backup is not taken | the copy is damaged or another serial's: look for another copy; before the upload, `abandon` |
+| the served document is missing | run it again with the medium; `sig` lost there too: merge the row, then `unserve` |
 
 **Giving a serial up**, each in a pull request of its own: before the upload,
 `abandon --channel <c> --serial <s>`; after it,
 `unserve --channel <c> --serial <s>`. When its candidate failed, add
 `--failed-release <N>` (deletes N's entry and records it in
-`failed_releases`; VAULT-RELEASES §10.1 "If the canary fails"). Destroy the
-backup of an unserved document too.
+`failed_releases`; VAULT-RELEASES §10.1 "If the canary fails"). Give
+`--backup` here too: both destroy what holds `sig` on this machine and on the
+medium. Without the medium they print `THE OWNER HAS TO DO THIS` and the files
+to delete there; do it as soon as it is at hand. The canary phone's copy is
+removed by hand.
 
 **Key B:** give its `key_id` to `intent --key-id`. `sign --offline
 --log-for-real` prints the first digest; sign it on the offline machine, run

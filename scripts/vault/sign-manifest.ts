@@ -14,6 +14,11 @@
  * or not at all and before the next step starts. A step whose file exists is
  * checked again, never made again: nothing is signed, stamped or uploaded
  * twice. A file missing before one that exists stops the run.
+ *
+ * Before the upload the same files are copied to the backup medium: once the
+ * log has the entry, the row needs a `sig` that must not be lost. A run that
+ * finds a file missing here takes it back from there, checked. What is
+ * destroyed here (`sig`) is destroyed there too, or the owner is told to.
  */
 import { execFileSync } from 'node:child_process';
 import { accessSync, chmodSync, closeSync, constants, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -59,7 +64,7 @@ import {
   withTlog,
 } from '../../lib/vault/sign-step';
 import { LogRefused, PublicLog } from './public-log';
-import { NamedBytes, checkRecord, git, isBlob, rootFiles, runGo, verifyTlogs } from './release-record';
+import { NamedBytes, blob, checkRecord, git, isBlob, rootFiles, runGo, verifyTlogs } from './release-record';
 
 /** `vaultctl manifest` (vettid-vault), the one place that signs. */
 export interface Signer {
@@ -84,7 +89,7 @@ export interface SignContext {
   readonly signer: Signer;
   /** The public log for the approved row, or null: then nothing is signed either. */
   readonly log: ((row: SignedRow) => PublicLog) | null;
-  /** Where the served document's backup goes (step 8), off this machine's disk. */
+  /** The backup medium's folder (steps 6 and 8), off this machine's disk. */
   readonly backup?: string;
   /** Paths that must be as on origin/master: what decides, and what it is decided with. */
   readonly tools: readonly string[];
@@ -116,6 +121,11 @@ const DONE: Record<(typeof ORDER)[number] | 'served' | 'row', string> = {
 };
 const file = (c: SignContext, step: Step, serial: number) => join(c.work, NAMES[step](serial));
 const has = (c: SignContext, step: Step, serial: number) => existsSync(file(c, step, serial));
+/** The step's file on the backup medium. */
+const copyName = (c: SignContext, step: Step, serial: number) => `vettid-${c.channel}-${NAMES[step](serial)}`;
+const hasCopy = (c: SignContext, step: Step, serial: number) => !!c.backup && existsSync(join(c.backup, copyName(c, step, serial)));
+/** True once an upload may have been made, as this machine or the medium knows. */
+const started = (c: SignContext, serial: number) => has(c, 'submitted', serial) || hasCopy(c, 'submitted', serial);
 
 /** What has been done for a serial on this machine. */
 export function standing(c: Pick<SignContext, 'work'>, serial: number): string {
@@ -207,18 +217,18 @@ function master(c: SignContext): Master {
     const changed = [['diff', '--name-only', commit], ['ls-files', '--others', '--exclude-standard']].map((q) => git(c.root, [...q, '--', ...c.tools]).toString()).join('').trim();
     if (changed) throw new Error(`these files are not as on origin/master (${commit.slice(0, 12)}), so what they check is not what was approved: ${changed.split('\n').join(', ')}`);
   }
-  const blob = (path: string) => {
+  const at = (path: string) => {
     const [mode, , id] = git(c.root, ['ls-tree', commit, '--', path]).toString().split(/\s/);
-    return mode && isBlob(mode) ? git(c.root, ['cat-file', 'blob', id]) : null;
+    return mode && isBlob(mode) ? blob(c.root, id) : null;
   };
-  const listBytes = blob(listPath(c));
+  const listBytes = at(listPath(c));
   if (!listBytes) throw new Error(`origin/master has no ${listPath(c)}`);
   const list = validateReleaseFile(parseReleaseList(listBytes.toString('utf8'), c.channel), c.channel, c.account, c.now());
   const roots = rootFiles(c.root, commit, c.channel).map((f) => {
     if (!isBlob(f.mode)) throw new Error(`${f.path} on origin/master is not a regular file`);
-    return { name: f.path, bytes: git(c.root, ['cat-file', 'blob', f.id]) };
+    return { name: f.path, bytes: blob(c.root, f.id) };
   });
-  return { commit, listBytes, list, served: blob(SERVED_PATHS[c.channel]), roots };
+  return { commit, listBytes, list, served: at(SERVED_PATHS[c.channel]), roots };
 }
 
 const listPath = (c: Pick<SignContext, 'channel'>) => releaseFilePath('', c.channel).replace(/^\//, '');
@@ -247,7 +257,7 @@ function approved(c: SignContext): Approved {
   const manifest = renderRow(m.list, row, c.account, c.now());
   if (sha256Hex(manifest) !== row.manifest_sha256) throw new Error(`serial ${row.serial}: the approved manifest_sha256 ${row.manifest_sha256} is not that of the bytes origin/master renders (${sha256Hex(manifest)})`);
   // These may turn with time alone, so once the upload has started they no longer hold up the record of it.
-  if (!has(c, 'submitted', row.serial)) {
+  if (!started(c, row.serial)) {
     const prev = m.served ? servedManifest(m.served) : null;
     const problems = signProblems(applyReleasePatch(m.list, row.release_patch), row.serial, row.issued_at, prev, c.now());
     if (problems.length) throw new Error(`refusing to sign:\n  ${problems.join('\n  ')}`);
@@ -281,7 +291,7 @@ function rootProblems(c: SignContext, roots: readonly NamedBytes[]): string[] {
 }
 
 function backupProblem(c: SignContext): string | null {
-  if (!c.backup) return 'no backup folder is given (--backup, or VAULT_MANIFEST_BACKUP): the served document is the only copy of sig until it is published';
+  if (!c.backup) return 'no backup folder is given (--backup, or VAULT_MANIFEST_BACKUP): sig must have a second copy before the upload, and until it is published';
   try {
     if (!statSync(c.backup).isDirectory()) return `${c.backup} is not a folder`;
     accessSync(c.backup, constants.W_OK);
@@ -292,6 +302,74 @@ function backupProblem(c: SignContext): string | null {
   if (inside(c.root) || inside(c.work)) return `the backup folder ${c.backup} is inside this repository`;
   const sameDisk = c.sameDisk ?? ((a, b) => statSync(a).dev === statSync(b).dev);
   return sameDisk(c.backup, c.work) ? `the backup folder ${c.backup} is on the same disk as ${c.work}: it must be off this machine's disk` : null;
+}
+
+// ---- the backup medium -------------------------------------------------------------
+
+/** Copies the steps' files to the medium: each synced and read back. Throws unless the medium holds them all. */
+function mirror(c: SignContext, serial: number, steps: readonly Step[]): void {
+  for (const x of steps) {
+    const bytes = readFileSync(file(c, x, serial));
+    const copy = join(c.backup!, copyName(c, x, serial));
+    if (!existsSync(copy)) {
+      // Not by a hard link: a removable medium may have none.
+      const tmp = `${copy}.part`;
+      writeFileSync(tmp, bytes, { mode: 0o600 });
+      sync(tmp);
+      renameSync(tmp, copy);
+      sync(c.backup!);
+    }
+    if (!readFileSync(copy).equals(bytes)) throw new Error(`the backup ${copy} is not ${file(c, x, serial)}`);
+  }
+}
+
+/** Brings back what this machine lost and the medium holds, each file checked as if it had just been made. Two different files of one step stop everything. */
+function restore(c: SignContext, a: Approved): void {
+  const { row, manifest, spki } = a;
+  const s = row.serial;
+  const dsseSig = () => envelopeSig(readFileSync(file(c, 'envelope', s)), manifest, spki);
+  const check: Record<(typeof ORDER)[number], (b: Buffer) => void> = {
+    manifest: (b) => {
+      if (!b.equals(manifest)) throw new Error('it holds other bytes than those approved on origin/master');
+    },
+    unlogged: (b) => void unloggedSig(b, manifest, spki),
+    envelope: (b) => void envelopeSig(b, manifest, spki),
+    timestamp: (b) => void timestampTime(c, b, dsseSig(), a.roots),
+    submitted: () => undefined,
+    entry: (b) => {
+      if (whoseEntry(readEntryFile(b.toString('utf8')), row.manifest_sha256, spki, dsseSig()) !== 'ours') throw new Error('it is the entry of another envelope');
+    },
+  };
+  for (const x of ORDER) {
+    if (!hasCopy(c, x, s)) continue;
+    const copy = join(c.backup!, copyName(c, x, s));
+    const bytes = readFileSync(copy);
+    if (has(c, x, s)) {
+      if (!readFileSync(file(c, x, s)).equals(bytes)) throw new Error(`the backup ${copy} is not ${file(c, x, s)}: stop, and find out which was used`);
+      continue;
+    }
+    try {
+      check[x](bytes);
+    } catch (e) {
+      throw new Error(`${file(c, x, s)} is missing, and its backup ${copy} is not taken: ${(e as Error).message}`);
+    }
+    writeNew(file(c, x, s), bytes);
+    c.say(`${NAMES[x](s)} was missing: brought back from ${copy}`);
+  }
+}
+
+/** Destroys the steps' files, here and on the medium; without the medium, says what the owner has to destroy. */
+function destroy(c: SignContext, serial: number, steps: readonly Step[]): void {
+  const left = (dir: string, name: string) => readdirSync(dir).filter((f) => f === name || f === `${name}.part` || f.startsWith(`.${name}.tmp-`)).map((f) => join(dir, f));
+  for (const f of steps.flatMap((x) => left(c.work, NAMES[x](serial)))) rmSync(f);
+  const copies = steps.map((x) => copyName(c, x, serial));
+  if (backupProblem(c)) {
+    c.say(`THE OWNER HAS TO DO THIS: the backup medium is not at hand, and what it holds of serial ${serial} is not destroyed. Delete there: ${copies.join(', ')}`);
+    return;
+  }
+  for (const f of copies.flatMap((n) => left(c.backup!, n))) rmSync(f);
+  sync(c.backup!);
+  c.say(`destroyed here and in ${c.backup}, where they were: ${copies.join(', ')}. Any other copy is the owner's to destroy.`);
 }
 
 /** vaultctl renders the patched list too, checks it after the served manifest, and that the log would take it: both renders must agree byte for byte. */
@@ -359,23 +437,31 @@ async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignR
   const s = row.serial;
   const path = (step: Step) => file(c, step, s);
   c.say(`${c.channel} serial ${s}: approved on origin/master ${a.commit.slice(0, 12)} (manifest_sha256 ${row.manifest_sha256}, key ${row.key_id})`);
-  if (has(c, 'row', s)) return finish(c, a);
+  const done0 = has(c, 'row', s) ? readCompletion(c, s) : null;
+  if (done0 && (done0.unserved || has(c, 'served', s))) return finish(c, a);
+  const noBackup = backupProblem(c);
+  if (!noBackup) restore(c, a);
 
   // Out of order: a file that is gone is not made again when a later one was made from it.
   const missing = ORDER.find((x) => !has(c, x, s));
   const later = missing && ORDER.slice(ORDER.indexOf(missing) + 1).find((x) => has(c, x, s));
+  if (missing && done0) {
+    putList(c, a, listWithRow(a.list, s, { state: 'logged', ...done0 }), []); // the entry is recorded whatever became of sig
+    throw new Error(`${path('served')} is missing, and what it was made from is not here${noBackup ? ` (${noBackup})` : ''}; its row is completed in ${listPath(c)}. Give the backup medium and run again; if sig is lost there too, the serial is spent: merge the row, then \`unserve\``);
+  }
   if (later) throw new Error(`${path(missing)} is missing, but ${NAMES[later](s)} exists: a step is never made twice; find the file, or have the serial spent`);
   if (missing !== 'manifest' && !readFileSync(path('manifest')).equals(manifest)) throw new Error(`${path('manifest')} holds other bytes than those approved on origin/master: stop, and find out which were meant`);
 
-  const problems = [...(has(c, 'submitted', s) ? [] : rootProblems(c, roots)), ...[backupProblem(c)].filter((p) => p !== null)];
+  const problems = [...(has(c, 'submitted', s) ? [] : rootProblems(c, roots)), ...(noBackup ? [noBackup] : [])];
   if (problems.length) throw new Error(`refusing to sign:\n  ${problems.join('\n  ')}`);
   if (!has(c, 'submitted', s)) renderBoth(c, a.list, row, manifest, a.served);
-  if (!c.log) throw new Error('every check before the signing passes. Nothing was signed: signing goes with an upload to the public log, which is permanent, so it needs --log-for-real');
-  const log = c.log(row);
+  if (!c.log && !has(c, 'entry', s)) throw new Error('every check before the signing passes. Nothing was signed: signing goes with an upload to the public log, which is permanent, so it needs --log-for-real');
+  let opened: PublicLog | undefined;
+  const log = () => (opened ??= c.log!(row));
   if (missing === 'manifest') writeNew(path('manifest'), manifest);
 
   // An entry of ours that this folder knows nothing of: signed elsewhere, or the files are lost.
-  if (!has(c, 'envelope', s) && mine(await log.find(row.manifest_sha256), row, spki, null).length) {
+  if (!has(c, 'envelope', s) && mine(await log().find(row.manifest_sha256), row, spki, null).length) {
     throw new Error(`the log already holds an entry of key ${row.key_id} for this manifest, but its envelope is not here: do not sign a second one`);
   }
 
@@ -408,7 +494,7 @@ async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignR
   // 5. One timestamp over the envelope's signature.
   if (!has(c, 'timestamp', s)) {
     const { query } = JSON.parse((c.go ?? runGo)('timestamp-query', JSON.stringify({ signature: dsseSig }))) as { query: string };
-    const token = await log.timestamp(Buffer.from(query, 'base64'));
+    const token = await log().timestamp(Buffer.from(query, 'base64'));
     const at = timestampTime(c, token, dsseSig, roots);
     if (Math.abs(at - c.now().getTime()) > CLOCK_SKEW_MS) throw new Error(`the new timestamp says ${seconds(at)}, more than 5 minutes from this machine's clock (${seconds(c.now().getTime())}): one of the two is wrong`);
     writeNew(path('timestamp'), token);
@@ -419,15 +505,18 @@ async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignR
   // 6. The entry: looked up first, uploaded once.
   if (!has(c, 'entry', s)) {
     stillApproved(c, a);
-    let entry: RekorEntry | undefined = mine(await log.find(row.manifest_sha256), row, spki, dsseSig)[0];
+    let entry: RekorEntry | undefined = mine(await log().find(row.manifest_sha256), row, spki, dsseSig)[0];
     const before = has(c, 'submitted', s);
+    // The upload can't be taken back: first, all that the row and the served document need is on the medium.
+    mirror(c, s, ['manifest', 'unlogged', 'envelope', 'timestamp']);
     // From here on the serial can no longer be abandoned.
     if (!before) writeNew(path('submitted'), `${seconds(c.now().getTime())}\n`);
+    mirror(c, s, ['submitted']);
     if (!entry) {
       try {
-        entry = await log.submit(envelope, spki);
+        entry = await log().submit(envelope, spki);
       } catch (e) {
-        if (e instanceof LogRefused && !before) rmSync(path('submitted'));
+        if (e instanceof LogRefused && !before) for (const f of [join(c.backup!, copyName(c, 'submitted', s)), path('submitted')]) rmSync(f);
         throw e;
       }
       if (whoseEntry(entry, row.manifest_sha256, spki, dsseSig) !== 'ours') throw new Error(`the log answered with entry ${entry.id}, which is not this envelope's: not recorded; run again to look the entry up`);
@@ -444,6 +533,7 @@ async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignR
   if (entry.integratedTime * 1000 < stamped - ORDER_SKEW_MS) reasons.push(`entry_before_timestamp: logged ${done.integrated_time}, stamped ${seconds(stamped)}`);
   if (reasons.length) {
     const why = [...new Set(reasons)].join('; ');
+    if (done0) throw new Error(`the row is completed, but its document no longer passes the offline check: ${why}. It is not written: merge the row, then \`unserve\``);
     if (!spends(reasons) && !spend) {
       renameSync(path('entry'), join(c.work, `refused-entry-${s}.json`));
       throw new Error(`the entry does not pass the offline check: ${why}\n`
@@ -455,11 +545,12 @@ async function steps(c: SignContext, a: Approved, spend: boolean): Promise<SignR
     return finish(c, a);
   }
 
-  // 8. The served document, its backup, and the row.
+  // 8. The served document, its backup, and the row. The entry's copy comes first: with it the medium alone can make the same document again.
+  mirror(c, s, ORDER);
   if (has(c, 'served', s)) {
     if (!readFileSync(path('served')).equals(served)) throw new Error(`${path('served')} exists with other bytes`);
   } else writeNew(path('served'), served);
-  writeNew(path('row'), `${JSON.stringify(done, null, 2)}\n`);
+  if (!done0) writeNew(path('row'), `${JSON.stringify(done, null, 2)}\n`);
   return finish(c, a);
 }
 
@@ -504,41 +595,28 @@ function offlineReasons(c: SignContext, m: Master, served: Buffer, done: Complet
 
 const readCompletion = (c: SignContext, serial: number) => JSON.parse(readFileSync(file(c, 'row', serial), 'utf8')) as Completion;
 
+/** The files that hold `sig`, which is over another message than the envelope's and never public before the publication. */
+const SECRET = ['unlogged', 'served'] as const;
+
 /** Step 8's end, run again as often as needed: the backup, the row in the working tree's list; for a spent serial, `sig` destroyed. */
 function finish(c: SignContext, a: Approved): SignResult {
   const s = a.row.serial;
   const done = readCompletion(c, s);
   const completed = listWithRow(a.list, s, { state: 'logged', ...done });
-  if (done.unserved) {
-    for (const x of ['unlogged', 'served'] as const) rmSync(file(c, x, s), { force: true });
-  } else {
-    const served = file(c, 'served', s);
-    if (!existsSync(served)) {
-      putList(c, a, completed, []); // the entry is recorded whatever became of sig
-      throw new Error(`${served} is missing; its row is completed in ${listPath(c)}. Bring the document back from its backup and run again; if both are lost, the serial is spent: merge the row, then \`unserve\``);
-    }
+  if (done.unserved) destroy(c, s, SECRET);
+  else {
     const problem = backupProblem(c);
     if (problem) throw new Error(problem);
-    const bytes = readFileSync(served);
-    if (sha256Hex(Buffer.from((JSON.parse(bytes.toString('utf8')) as { sig: string }).sig, 'base64')) !== done.sig_sha256) throw new Error(`${served} does not carry the sig of its row`);
-    const copy = join(c.backup!, `vettid-${c.channel}-${NAMES.served(s)}`);
-    if (!existsSync(copy)) writeCopy(copy, bytes);
-    if (!readFileSync(copy).equals(bytes)) throw new Error(`the backup ${copy} is not ${served}`);
-    c.say(`backup: ${copy}`);
+    const { sig } = JSON.parse(readFileSync(file(c, 'served', s), 'utf8')) as { sig: string };
+    if (sha256Hex(Buffer.from(sig, 'base64')) !== done.sig_sha256) throw new Error(`${file(c, 'served', s)} does not carry the sig of its row`);
+    mirror(c, s, ['served']);
+    c.say(`backup: ${join(c.backup!, copyName(c, 'served', s))}`);
   }
   putList(c, a, completed, []);
   const problems = treeProblems(c);
   if (problems.length) throw new Error(`the row is completed, but check:manifest would refuse this branch:\n  ${problems.join('\n  ')}`);
   c.say(`serial ${s}: its row is completed in ${listPath(c)}${done.unserved ? ' (unserved)' : ''}`);
   return { serial: s, served: !done.unserved };
-}
-
-/** On a removable medium: hard links may not be there. */
-function writeCopy(path: string, bytes: Buffer): void {
-  const tmp = `${path}.part`;
-  writeFileSync(tmp, bytes, { mode: 0o600 });
-  sync(tmp);
-  renameSync(tmp, path);
 }
 
 /** Puts the new list into the working tree, whose list must be origin/master's, or one of `also`, or already the new one. */
@@ -691,10 +769,8 @@ export function unserve(c: SignContext, serial: number, failed?: number): Promis
     const row = openRow(m.list);
     if (row?.serial !== serial || row.state !== 'logged') throw new Error(`serial ${serial} is not a logged, unpublished row on origin/master`);
     const text = listWithRow(withFailure(m.list, row, failed), serial, { unserved: true });
-    await checkedChange(c, [listFile(c)], () => putList(c, m, text, []), () => {
-      for (const x of ['unlogged', 'served'] as const) rmSync(file(c, x, serial), { force: true });
-    });
-    c.say(`serial ${serial}: marked unserved in ${listPath(c)}; its document here is destroyed. Destroy its backup (vettid-${c.channel}-${NAMES.served(serial)}) and the canary phone's copy too.`);
+    await checkedChange(c, [listFile(c)], () => putList(c, m, text, []), () => destroy(c, serial, SECRET));
+    c.say(`serial ${serial}: marked unserved in ${listPath(c)}. Remove the canary phone's copy too.`);
   });
 }
 
@@ -704,15 +780,17 @@ export function abandon(c: SignContext, serial: number, failed?: number): Promis
     const m = master(c);
     const row = openRow(m.list);
     if (row?.serial !== serial || row.state !== 'pending') throw new Error(`serial ${serial} is not a pending row on origin/master`);
-    if ((['submitted', 'entry', 'row'] as const).some((x) => has(c, x, serial))) throw new Error(`${standing(c, serial)}: its upload has started, so it can no longer be abandoned; run sign until it is logged, then unserve it`);
+    const noBackup = backupProblem(c);
+    if (c.backup && noBackup) throw new Error(noBackup);
+    // Without the files of `intent` or `sign` this machine can't tell whether another run, or this one before a loss, got to the upload.
+    if (noBackup && !has(c, 'manifest', serial)) throw new Error(`nothing is known here of serial ${serial}: give the backup medium (--backup), which knows whether its upload has started`);
+    if (started(c, serial) || (['entry', 'row'] as const).some((x) => has(c, x, serial) || hasCopy(c, x, serial))) throw new Error(`${standing(c, serial)}: its upload has started, so it can no longer be abandoned; run sign until it is logged, then unserve it`);
     const text = listWithRow(withFailure(m.list, row, failed), serial, { state: 'abandoned' });
     await checkedChange(c, [listFile(c)], () => putList(c, m, text, []), () => {
       if (!has(c, 'abandoned', serial)) writeNew(file(c, 'abandoned', serial), `${seconds(c.now().getTime())}\n`);
-      for (const f of readdirSync(c.work)) {
-        if ([NAMES.unlogged(serial), NAMES.envelope(serial), NAMES.timestamp(serial)].some((n) => f === n || f === `${n}.part` || f.startsWith(`.${n}.tmp-`))) rmSync(join(c.work, f));
-      }
+      destroy(c, serial, ['unlogged', 'envelope', 'timestamp']);
     });
-    c.say(`serial ${serial}: marked abandoned in ${listPath(c)}; what was signed here is destroyed.`);
+    c.say(`serial ${serial}: marked abandoned in ${listPath(c)}`);
   });
 }
 
@@ -726,10 +804,13 @@ export type SigningKey =
   /** A PEM test key (the tests). */
   | { readonly kind: 'test'; readonly file: string };
 
+/** Runs vaultctl: its standard output. Throws if it fails. */
+export type Run = (bin: string, args: string[], env: NodeJS.ProcessEnv) => string;
+const spawned: Run = (bin, args, env) => execFileSync(bin, args, { env, stdio: ['ignore', 'pipe', 'inherit'] }).toString('utf8');
+
 /** The Signer over a vaultctl binary (vettid-vault cmd/vaultctl). Only the row's own key is given as a pin, so vaultctl signs with no other. */
-export function vaultctl(bin: string, key: SigningKey, work: string): Signer {
-  const run = (args: string[], env: Record<string, string> = {}) =>
-    execFileSync(bin, ['manifest', ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'inherit'] }).toString('utf8');
+export function vaultctl(bin: string, key: SigningKey, work: string, exec: Run = spawned): Signer {
+  const run = (args: string[], env: Record<string, string> = {}) => exec(bin, ['manifest', ...args], { ...process.env, ...env });
   const pinned = (spki: string, use: (pin: string) => void) => {
     const pin = join(work, `pin-${keyId(spki)}.b64`);
     writeFileSync(pin, `${spki}\n`);

@@ -12,8 +12,8 @@
  *   npx ts-node --transpile-only scripts/vault/manifest.ts sign    --channel prod --backup /media/<medium> [--log-for-real]
  *   npx ts-node --transpile-only scripts/vault/manifest.ts upload  --channel prod --in local/vault/prod/served-<serial>.json
  *   npx ts-node --transpile-only scripts/vault/manifest.ts publish --channel prod --in local/vault/prod/served-<serial>.json [--no-commit]
- *   npx ts-node --transpile-only scripts/vault/manifest.ts unserve --channel prod --serial N [--failed-release N]
- *   npx ts-node --transpile-only scripts/vault/manifest.ts abandon --channel prod --serial N [--failed-release N]
+ *   npx ts-node --transpile-only scripts/vault/manifest.ts unserve --channel prod --serial N [--failed-release N] [--backup /media/<medium>]
+ *   npx ts-node --transpile-only scripts/vault/manifest.ts abandon --channel prod --serial N [--failed-release N] [--backup /media/<medium>]
  *
  * **Through the record** (VAULT-RELEASES §7.1; scripts/vault/sign-manifest.ts
  * has the steps): production always, staging from its first `signed` row on.
@@ -27,7 +27,9 @@
  *   the envelope, stamps and logs the envelope, checks the bundle offline
  *   against every pinned root, and writes the served document, its backup
  *   and the completed row. Run it again after any failure: it goes on where
- *   it stopped, and never signs or uploads twice. Without `--log-for-real` it
+ *   it stopped, and never signs or uploads twice. The signatures are copied
+ *   to the backup medium before the upload, and a file this machine lost is
+ *   taken back from there. Without `--log-for-real` it
  *   runs the checks and signs nothing: an upload is public and permanent.
  *   Key B: `--offline` prints each digest to sign; `--served-sig FILE` and
  *   `--envelope-sig FILE` take the signatures. `--spend` records a logged
@@ -39,6 +41,8 @@
  * - `unserve` marks a logged serial as never to be served (a failed canary
  *   with `--failed-release`, a lost `sig`, an urgent change); `abandon` gives
  *   a pending one up before its upload. Each is a pull request of its own.
+ *   Both destroy what was signed, here and on the backup medium; without the
+ *   medium they print what the owner has to delete there.
  *
  * **Staging before its cutover**, the older flow:
  *

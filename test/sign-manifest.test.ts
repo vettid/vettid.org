@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { KeyObject, generateKeyPairSync, sign } from 'node:crypto';
 import { LABEL, keyId } from '../lambda/shared/manifest';
 import { Channel, RELEASE_ROOT_DIRS, RELEASE_TLOG_URLS, ReleaseFile, SERVED_PATHS, SignedRow, manifestEntries, releaseLogUrl, renderManifest, renderPatched, sha256Hex } from '../lib/vault/release-list';
@@ -23,6 +24,9 @@ jest.setTimeout(120_000);
 const ROOT = path.join(__dirname, '..');
 const GO_DIR = path.join(ROOT, 'scripts/release-log');
 const FAKE = path.join(ROOT, 'test/fixtures/fake-vaultctl.cjs');
+/** The same, in this process. The run without a fault and key B's start it as the program it plays. */
+const INLINE = 'inline';
+const fake = createRequire(__filename)(FAKE) as { run: (args: string[], env: NodeJS.ProcessEnv) => string };
 const ACCOUNT = '347272280361';
 const LIST = 'vault/releases/staging.json';
 const SERVED = SERVED_PATHS.staging;
@@ -75,16 +79,21 @@ class World {
   log!: StandIn;
   c!: SignContext;
 
-  static async make(o: { roots?: (l: StandIn) => Record<string, string>; list?: any; channel?: Channel } = {}): Promise<World> {
-    const w = new World(o.channel);
+  /** Its folder is empty; its log is running. */
+  static async empty(channel?: Channel): Promise<World> {
+    const w = new World(channel);
     w.log = await StandIn.start(tsaBin, w.channel);
     w.log.now = NOW;
     worlds.push(w);
+    return w;
+  }
+  static async make(o: { roots?: (l: StandIn) => Record<string, string>; list?: any; channel?: Channel } = {}): Promise<World> {
+    const w = await World.empty(o.channel);
     for (const d of [w.root, w.work, w.backup]) fs.mkdirSync(d);
     fs.writeFileSync(w.calls, '');
     execFileSync('git', ['init', '-q', '--bare', '-b', 'master', path.join(w.home, 'origin.git')]);
     w.git('init', '-q', '-b', 'master');
-    w.git('remote', 'add', 'origin', path.join(w.home, 'origin.git'));
+    w.git('remote', 'add', 'origin', '../origin.git'); // relative: a world is copied whole
     const list = o.list ?? base();
     w.write(w.listPath, text(list));
     if (w.channel === 'staging') {
@@ -97,10 +106,10 @@ class World {
     w.c = w.context();
     return w;
   }
-  context(o: Partial<SignContext> = {}, signing: SigningKey = { kind: 'test', file: KEY_FILE }, bin = FAKE): SignContext {
+  context(o: Partial<SignContext> = {}, signing: SigningKey = { kind: 'test', file: KEY_FILE }, bin = INLINE): SignContext {
     return {
       root: this.root, channel: this.channel, account: ACCOUNT, manifestKeys: [SPKI], retiredKeys: [], work: this.work,
-      signer: vaultctl(bin, signing, this.work), log: () => new HttpLog(this.log.url, `${this.log.url}/api/v1/timestamp`, 5_000),
+      signer: vaultctl(bin, signing, this.work, bin === INLINE ? (_, args, env) => fake.run(args, env) : undefined), log: () => new HttpLog(this.log.url, `${this.log.url}/api/v1/timestamp`, 5_000),
       backup: this.backup, tools: ['tool.ts'], now: () => this.now, say: (l) => this.said.push(l), sameDisk: () => false, go, ...o,
     };
   }
@@ -137,6 +146,17 @@ class World {
     return renderPatched(l, l.signed!.at(-1)!);
   }
   sign = (o: Partial<SignContext> = {}, opts = {}) => signManifest({ ...this.c, ...o }, opts);
+  copy = (name: string) => path.join(this.backup, `vettid-${this.channel}-${name}`);
+  /** What the backup medium holds, by the names used here. */
+  copies = () => fs.readdirSync(this.backup).map((f) => f.replace(`vettid-${this.channel}-`, '')).sort();
+  /** The backup medium is lost. */
+  noCopies(): void {
+    for (const f of fs.readdirSync(this.backup)) fs.rmSync(path.join(this.backup, f));
+  }
+  /** This machine's files are lost. */
+  noFiles(): void {
+    for (const f of fs.readdirSync(this.work)) fs.rmSync(this.file(f));
+  }
   /** Nothing was signed, stamped or uploaded. */
   untouched(): void {
     expect(this.made()).toEqual([]);
@@ -155,7 +175,20 @@ afterEach(async () => {
   worlds = [];
 });
 /** A world whose intent is merged; its vaultctl calls are counted. */
-async function ready(o: Parameters<typeof World.make>[0] = {}): Promise<World> {
+let approvedWorld: string | undefined;
+async function ready(o?: Parameters<typeof World.make>[0]): Promise<World> {
+  if (!o) {
+    // Made once, by the real steps; each test gets a copy.
+    if (!approvedWorld) {
+      approvedWorld = path.join(dir, 'approved');
+      fs.cpSync((await ready({})).home, approvedWorld, { recursive: true });
+    }
+    const w = await World.empty();
+    process.env.FAKE_VAULTCTL_LOG = w.calls;
+    fs.cpSync(approvedWorld, w.home, { recursive: true });
+    w.c = w.context();
+    return w;
+  }
   const w = await World.make(o);
   process.env.FAKE_VAULTCTL_LOG = w.calls;
   return w.approve();
@@ -234,7 +267,7 @@ describe('from the intent to the published proof', () => {
     const messages = { served: Buffer.concat([Buffer.from(`${LABEL}\0`), m]), envelope: pae(m) };
     const files = { served: path.join(w.home, 'a.sig'), envelope: path.join(w.home, 'b.sig') };
     for (const k of ['served', 'envelope'] as const) fs.writeFileSync(files[k], sigOver(key, messages[k]));
-    const run = (k: Omit<SigningKey & { kind: 'offline' }, 'kind'>) => signManifest(w.context({}, { kind: 'offline', ...k }));
+    const run = (k: Omit<SigningKey & { kind: 'offline' }, 'kind'>) => signManifest(w.context({}, { kind: 'offline', ...k }, FAKE));
     await expect(run({})).rejects.toThrow(new RegExp(digest(messages.served)));
     await expect(run({ servedSig: files.envelope })).rejects.toThrow();
     await expect(run({ servedSig: files.served })).rejects.toThrow(new RegExp(digest(messages.envelope)));
@@ -509,7 +542,7 @@ describe('the timestamp', () => {
     const v = await ready();
     v.log.faults.submit = 'down';
     await expect(v.sign()).rejects.toThrow(NoAnswer);
-    fs.writeFileSync(v.file('timestamp-4.tsr'), fs.readFileSync(w.file('timestamp-4.tsr')));
+    for (const f of [v.file('timestamp-4.tsr'), v.copy('timestamp-4.tsr')]) fs.copyFileSync(w.file('timestamp-4.tsr'), f);
     v.log.faults = {};
     await expect(v.sign()).rejects.toThrow(/timestamp_invalid/);
     expect(v.log.uploads).toBe(0);
@@ -645,7 +678,8 @@ describe('the offline check', () => {
     w.once();
     expect(w.row()).toMatchObject({ state: 'logged', unserved: true, entry_id: [...w.log.entries.keys()][0] });
     expect([w.has('served-4.json'), w.has('unlogged-4.json')]).toEqual([false, false]);
-    expect(fs.readdirSync(w.backup)).toEqual([]);
+    expect(w.copies()).toEqual(PUBLIC.slice(1));
+    expect(w.said.join('\n')).toMatch(/destroyed here and in .*unlogged-4.json, vettid-staging-served-4.json/);
     expect(await w.sign()).toEqual({ serial: S, served: false }); // again: nothing new
     w.once();
     w.merge();
@@ -680,7 +714,7 @@ describe('a run that stops goes on where it stopped', () => {
     // As if it had been killed right after this step.
     for (const later of STEPS.slice(i + 1)) fs.rmSync(w.file(later));
     w.git('checkout', '-q', '--', LIST);
-    fs.rmSync(path.join(w.backup, 'vettid-staging-served-4.json'));
+    w.noCopies(); // what the medium brings back is tested below
     const before = [w.made().length, w.log.uploads, w.log.timestamps];
     if (i < 1) w.log.entries.clear(); // no envelope yet, so nothing was logged
     expect(await w.sign()).toEqual({ serial: S, served: true });
@@ -688,19 +722,22 @@ describe('a run that stops goes on where it stopped', () => {
     expect(more).toEqual([i < 1 ? 1 : 0, i < 1 ? 1 : 0, i < 2 ? 1 : 0]);
     if (i >= 2) expect(fs.readFileSync(w.file('served-4.json'))).toEqual(doc);
     expect(w.row().state).toBe('logged');
-    expect(fs.readdirSync(w.backup)).toEqual(['vettid-staging-served-4.json']);
+    if (i < STEPS.length - 1) expect(w.copies()).toEqual(COPIES);
+    else expect(w.copies()).toEqual(['served-4.json']); // all the others were made for the upload
   });
 
   test.each(['manifest-4.bin', 'unlogged-4.json', 'envelope-4.json', 'timestamp-4.tsr', 'submitted-4'])('a missing %s is not made again once a later file exists', async (gone) => {
     const w = await ready();
     await w.sign();
     for (const f of [gone, 'served-4.json', 'row-4.json']) fs.rmSync(w.file(f));
+    w.noCopies();
     await expect(w.sign()).rejects.toThrow(new RegExp(`${gone} is missing, but \\S+ exists`));
     w.once();
   });
 
   test('vaultctl fails or is killed: before it wrote, half way, and right after', async () => {
     const w = await ready();
+    w.c = w.context({}, undefined, FAKE);
     for (const [fault, made] of [['sign:fail', 0], ['sign:killed', 1], ['sign:late', 2]] as const) {
       process.env.FAKE_VAULTCTL_FAULT = fault;
       await expect(w.sign()).rejects.toThrow(/Command failed/);
@@ -730,17 +767,36 @@ describe('a run that stops goes on where it stopped', () => {
     w.once();
   });
 
-  test('the served document is lost: its backup brings it back; a changed one is refused', async () => {
+  test('the served document is lost: made again, checked and the same; not when sig is lost too', async () => {
+    const w = await ready();
+    await w.sign();
+    const doc = fs.readFileSync(w.file('served-4.json'));
+    fs.rmSync(w.file('served-4.json'));
+    await w.sign({ log: null }); // nothing is asked of the log
+    expect(fs.readFileSync(w.file('served-4.json'))).toEqual(doc);
+    w.once();
+    fs.writeFileSync(w.copy('served-4.json'), 'x');
+    await expect(w.sign()).rejects.toThrow(/the backup .* is not/);
+    w.noCopies();
+    for (const f of ['unlogged-4.json', 'served-4.json']) fs.rmSync(w.file(f));
+    w.git('checkout', '-q', '--', LIST);
+    await expect(w.sign()).rejects.toThrow(/served-4.json is missing, and what it was made from is not here.*Give the backup medium/);
+    expect(w.row().state).toBe('logged'); // so that it can be unserved
+    w.once();
+  });
+
+  test('the served document is lost, and a root pinned since refuses it: not written', async () => {
     const w = await ready();
     await w.sign();
     fs.rmSync(w.file('served-4.json'));
+    const before = fs.readFileSync(w.file('row-4.json'));
     w.git('checkout', '-q', '--', LIST);
-    await expect(w.sign()).rejects.toThrow(/Bring the document back from its backup/);
-    expect(w.row().state).toBe('logged'); // so that it can be unserved if both are lost
-    fs.copyFileSync(path.join(w.backup, 'vettid-staging-served-4.json'), w.file('served-4.json'));
-    await w.sign();
-    fs.writeFileSync(path.join(w.backup, 'vettid-staging-served-4.json'), 'x');
-    await expect(w.sign()).rejects.toThrow(/the backup .* is not/);
+    w.write(`${RELEASE_ROOT_DIRS.staging}/new.json`, w.log.trustedRoot({ log: testKey('unpinned-log') }));
+    w.merge();
+    await expect(w.sign()).rejects.toThrow(/its document no longer passes the offline check: .*log_/);
+    expect(w.has('served-4.json')).toBe(false);
+    expect(fs.readFileSync(w.file('row-4.json'))).toEqual(before);
+    w.once();
   });
 
   test('says where it stands', async () => {
@@ -749,6 +805,142 @@ describe('a run that stops goes on where it stopped', () => {
     expect(standing(w.c, 9)).toBe('serial 9: nothing done here yet');
     await w.sign();
     expect(w.said.at(-1)).toBe('where it stands: serial 4: rendered, served signature made, envelope signed, time stamped, upload started, entry in the log, checked offline, served document written, row completed');
+  });
+});
+
+// ---- the backup medium ----------------------------------------------------------------
+
+/** What the medium holds once a serial is signed; without what holds sig. */
+const COPIES = ['entry-4.json', 'envelope-4.json', 'manifest-4.bin', 'served-4.json', 'submitted-4', 'timestamp-4.tsr', 'unlogged-4.json'];
+const PUBLIC = ['entry-4.json', 'envelope-4.json', 'manifest-4.bin', 'submitted-4', 'timestamp-4.tsr'];
+
+describe('the backup medium', () => {
+  /** Signed and uploaded; the answer was lost. */
+  const uploaded = async () => {
+    const w = await ready();
+    w.log.faults.submit = 'lost';
+    await expect(w.sign()).rejects.toThrow(NoAnswer);
+    w.log.faults = {};
+    return w;
+  };
+
+  test('holds the signatures, the timestamp and the marker before the upload', async () => {
+    const w = await ready();
+    let held: string[] = [];
+    const real = w.c.log!;
+    const log: SignContext['log'] = (row) => {
+      const l = real(row);
+      return { timestamp: (q) => l.timestamp(q), find: (h) => l.find(h), submit: (e, k) => {
+        held = w.copies();
+        for (const f of held) expect(fs.readFileSync(w.copy(f))).toEqual(fs.readFileSync(w.file(f)));
+        return l.submit(e, k);
+      } };
+    };
+    await w.sign({ log });
+    expect(held).toEqual(['envelope-4.json', 'manifest-4.bin', 'submitted-4', 'timestamp-4.tsr', 'unlogged-4.json']);
+    expect(fs.statSync(w.copy('unlogged-4.json')).mode & 0o077).toBe(0);
+    expect(w.copies()).toEqual(COPIES);
+  });
+
+  /** `then` runs once the envelope is signed: after the medium was first looked at. */
+  const spoiled = (w: World, then: () => void) => ({ signer: { ...w.c.signer, signEnvelope: (...a: [string, string, string]) => {
+    w.c.signer.signEnvelope(...a);
+    then();
+  } } });
+  test.each(['manifest-4.bin', 'unlogged-4.json', 'envelope-4.json', 'timestamp-4.tsr', 'submitted-4'])('no upload when %s can not be copied, or reads back as something else', async (f) => {
+    const w = await ready();
+    await expect(w.sign(spoiled(w, () => fs.writeFileSync(w.copy(f), 'x')))).rejects.toThrow(new RegExp(`the backup .*${f} is not`));
+    expect(w.log.uploads).toBe(0);
+    const v = await ready();
+    await expect(v.sign(spoiled(v, () => fs.mkdirSync(`${v.copy(f)}.part`)))).rejects.toThrow(/EISDIR/);
+    expect(v.log.uploads).toBe(0);
+  });
+
+  test('all of this machine\'s files lost after the upload: brought back, nothing made twice', async () => {
+    const w = await uploaded();
+    w.noFiles();
+    w.now = new Date(NOW.getTime() + 30 * 86_400_000);
+    expect(await w.sign()).toEqual({ serial: S, served: true });
+    w.once();
+    expect(w.said.filter((l) => /brought back/.test(l))).toHaveLength(5);
+    expect(w.row().sig_sha256).toBe(sha256Hex(Buffer.from(JSON.parse(fs.readFileSync(w.copy('unlogged-4.json'), 'utf8')).sig, 'base64')));
+  });
+  test('lost after the whole of it: the same document again', async () => {
+    const w = await ready();
+    await w.sign();
+    const doc = fs.readFileSync(w.file('served-4.json'));
+    w.noFiles();
+    await w.sign();
+    w.once();
+    expect(fs.readFileSync(w.file('served-4.json'))).toEqual(doc);
+  });
+
+  const others = () => generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
+  test.each<[string, (w: World) => Buffer | string, RegExp]>([
+    ['manifest-4.bin', () => 'x', /other bytes than those approved/],
+    ['unlogged-4.json', (w) => {
+      const d = JSON.parse(fs.readFileSync(w.copy('unlogged-4.json'), 'utf8'));
+      return JSON.stringify({ ...d, sig: sigOver(others(), Buffer.from('x')).toString('base64') });
+    }, /not taken/],
+    ['envelope-4.json', (w) => {
+      const e = JSON.parse(fs.readFileSync(w.copy('envelope-4.json'), 'utf8'));
+      return JSON.stringify({ ...e, payload: Buffer.from('x').toString('base64') });
+    }, /envelope of another manifest/],
+    ['timestamp-4.tsr', () => 'x', /timestamp_malformed/],
+  ])('a copy of %s that is not the approved one is not taken, and nothing is made in its place', async (f, bad, re) => {
+    const w = await uploaded();
+    fs.writeFileSync(w.copy(f), bad(w));
+    w.noFiles();
+    const e = w.sign();
+    await expect(e).rejects.toThrow(/is missing, and its backup .* is not taken/);
+    await expect(e).rejects.toThrow(re);
+    expect(w.has(f)).toBe(false);
+    w.once();
+  });
+  test('the entry of another envelope is not taken', async () => {
+    const w = await ready();
+    await w.sign();
+    const [id, e] = w.log.logUnder(others(), w.manifest());
+    fs.writeFileSync(w.copy('entry-4.json'), JSON.stringify({ [id]: e }));
+    w.noFiles();
+    await expect(w.sign()).rejects.toThrow(/not taken: it is the entry of another envelope/);
+    expect(w.has('entry-4.json')).toBe(false);
+  });
+  test('it holds another file than this machine: stop, before anything is signed', async () => {
+    const w = await ready();
+    fs.writeFileSync(w.copy('manifest-4.bin'), 'x');
+    await expect(w.sign()).rejects.toThrow(/find out which was used/);
+    w.untouched();
+  });
+
+  test('a refused upload takes the marker back there too', async () => {
+    const w = await ready();
+    w.log.faults.submit = 'refuse';
+    await expect(w.sign()).rejects.toThrow(/HTTP 400/);
+    expect(w.copies()).toEqual(['envelope-4.json', 'manifest-4.bin', 'timestamp-4.tsr', 'unlogged-4.json']);
+    await abandon(w.c, S);
+    expect(w.copies()).toEqual(['manifest-4.bin']);
+    expect(w.said.join('\n')).toMatch(/destroyed here and in/);
+  });
+  test('without it, abandon and unserve say what the owner has to destroy', async () => {
+    const w = await ready();
+    w.log.faults.submit = 'refuse';
+    await expect(w.sign()).rejects.toThrow(/HTTP 400/);
+    await abandon({ ...w.c, backup: undefined }, S);
+    expect(w.said.join('\n')).toMatch(/THE OWNER HAS TO DO THIS.*vettid-staging-unlogged-4.json, vettid-staging-envelope-4.json, vettid-staging-timestamp-4.tsr/);
+    const v = await ready();
+    await v.sign();
+    v.merge();
+    await unserve({ ...v.c, backup: undefined }, S);
+    expect(v.said.join('\n')).toMatch(/THE OWNER HAS TO DO THIS.*vettid-staging-unlogged-4.json, vettid-staging-served-4.json/);
+  });
+  test('it knows of an upload that this machine has forgotten: not abandoned', async () => {
+    const w = await uploaded();
+    w.noFiles();
+    await expect(abandon(w.c, S)).rejects.toThrow(/can no longer be abandoned/);
+    await expect(abandon({ ...w.c, backup: undefined }, S)).rejects.toThrow(/nothing is known here of serial 4: give the backup medium/);
+    await expect(abandon({ ...w.c, backup: path.join(w.home, 'gone') }, S)).rejects.toThrow(/ENOENT/);
+    expect(w.row().state).toBe('pending');
   });
 });
 
@@ -824,7 +1016,8 @@ describe('a serial that is spent', () => {
     expect(w.row()).toMatchObject({ state: 'logged', unserved: true });
     expect(w.row().sig).toBeUndefined();
     expect([w.has('served-4.json'), w.has('unlogged-4.json')]).toEqual([false, false]);
-    expect(w.said.at(-1)).toMatch(/Destroy its backup/);
+    expect(w.copies()).toEqual(PUBLIC);
+    expect(w.said.at(-1)).toMatch(/Remove the canary phone's copy/);
   });
   test('abandoned before the upload: what was signed is destroyed, and never signed here again', async () => {
     const w = await ready();

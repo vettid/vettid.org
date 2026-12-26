@@ -50,8 +50,11 @@ export class StandIn {
 
   private constructor(private readonly tsaBin: string, private readonly channel: Channel, readonly tsa: { key: string; leaf: string; root: string }) {}
 
+  /** One timestamp authority for all the stand-ins of a test file: a root pinned for one holds for the next. */
+  private static tsa?: { key: string; leaf: string; root: string };
+
   static async start(tsaBin: string, channel: Channel = 'staging'): Promise<StandIn> {
-    const s = new StandIn(tsaBin, channel, JSON.parse(execFileSync(tsaBin, { input: '{"op":"init"}', encoding: 'utf8' })));
+    const s = new StandIn(tsaBin, channel, StandIn.tsa ??= JSON.parse(execFileSync(tsaBin, { input: '{"op":"init"}', encoding: 'utf8' })) as { key: string; leaf: string; root: string });
     s.server = createServer((req, res) => {
       s.answer(req).then(({ status, body, headers }) => {
         if (status === 0) return void req.socket.destroy();

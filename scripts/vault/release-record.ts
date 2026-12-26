@@ -33,7 +33,7 @@ export function requireFullHistory(root: string): void {
 
 const blobCache = new Map<string, Buffer>();
 /** A blob's bytes, read once: its ID is their hash. */
-function blob(root: string, id: string): Buffer {
+export function blob(root: string, id: string): Buffer {
   if (!blobCache.has(id)) blobCache.set(id, git(root, ['cat-file', 'blob', id]));
   return blobCache.get(id)!;
 }
