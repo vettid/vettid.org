@@ -1887,8 +1887,9 @@ alone. The open
     second hard link works and leaves the held name as it was.
 
   **Still to show, in the PR of the code that holds links, before it
-  merges** (0.1.23). With the installed launcher and service, for each
-  class, N = 30. The run's own runner has the member-folder grant only.
+  merges** (0.1.23). With the launcher's release build and the service's
+  own start code in a Windows service (a throwaway one for the test, as in
+  the connector's other tests of a run), for each class, N = 30. The run's own runner has the member-folder grant only.
   The actors that try to change the entry are the member, another runner
   and an elevated administrator, each given the rights for the operation
   (for the other runner, a grant with write and delete just for the test),
