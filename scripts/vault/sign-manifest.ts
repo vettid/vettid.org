@@ -464,7 +464,7 @@ interface Marker {
   readonly shard: string;
   /** The last search for another signature of our key got no answer, and the owner went on. */
   readonly index_down?: true;
-  /** Another signature of our key that a run has stopped for and named: its entry's ID. */
+  /** Another signature of our key that a run has stopped for and named: its entry's ID. Never taken out: an entry stays in the log. */
   readonly second?: string;
   /** Since when the log could not be asked for our entry. */
   readonly lookup_failed?: string;
@@ -556,15 +556,18 @@ function stampFromServed(c: SignContext, a: Approved): void {
   const sig = envelopeSig(readFileSync(file(c, 'envelope', s)), a.manifest, a.spki);
   for (const from of [file(c, 'served', s), ...(c.backup ? [copy(c, 'served', s)] : [])]) {
     if (!existsSync(from)) continue;
+    let token: Buffer;
     try {
-      const token = Buffer.from(servedTimestamp(readFileSync(from)) ?? '', 'base64');
+      token = Buffer.from(servedTimestamp(readFileSync(from)) ?? '', 'base64');
       timestampTime(c, token, sig, a.roots, true);
-      writeNew(file(c, 'timestamp', s), token);
-      c.say(`${NAMES.timestamp(s)} was missing: taken from ${from}`);
-      return;
     } catch (e) {
       c.say(`the timestamp in ${from} is not taken: ${(e as Error).message}`);
+      continue;
     }
+    // A failed write is no lost timestamp: it stops the run.
+    writeNew(file(c, 'timestamp', s), token);
+    c.say(`${NAMES.timestamp(s)} was missing: taken from ${from}`);
+    return;
   }
 }
 /** The timestamp (base64) in a served document's `tlog`, or null. */
@@ -701,7 +704,7 @@ async function steps(c: SignContext, a: Approved, spend: boolean, indexDown: boo
   if (missing === 'manifest') writeNew(path('manifest'), manifest);
 
   // An entry of ours that this folder knows nothing of: signed elsewhere, or the files are lost.
-  if (!has(c, 'envelope', s) && (await search(c, log(), row, spki, indexDown))?.some((e) => whoseEntry(e, row.manifest_sha256, spki, null) === 'second')) {
+  if (!has(c, 'envelope', s) && (await search(c, log(), row, spki, null, indexDown))?.some((e) => whoseEntry(e, row.manifest_sha256, spki, null) === 'second')) {
     throw new Error(`the log already holds an entry of key ${row.key_id} for this manifest, but its envelope is not here: do not sign a second one`);
   }
 
@@ -751,7 +754,7 @@ async function steps(c: SignContext, a: Approved, spend: boolean, indexDown: boo
 
   // 6. The entry: looked up first, uploaded once.
   const complete = (e: RekorEntry, unserved: boolean): Completion => ({ ...completionOf(c.channel, sig, dsseSig, e, unserved), ...(marker(c, s)?.index_down ? { index_down: true } : {}) });
-  const spent = (e: RekorEntry, second?: RekorEntry) => {
+  const spent = (e: RekorEntry, second?: Second) => {
     writeNew(path('row'), `${JSON.stringify({ ...complete(e, true), ...(second ? { second_entry_id: second.id } : {}) }, null, 2)}\n`);
     return finish(c, a);
   };
@@ -813,9 +816,12 @@ const passes = (f: () => unknown) => {
 
 const same = (a: RekorEntry, b: RekorEntry) => entryFile(a) === entryFile(b);
 
+/** An entry with another signature of our key. */
+type Second = Pick<RekorEntry, 'id'>;
+
 /** The first entry of our key with a signature that is not ours, if there is one: it stops everything. Copies of ours, which anyone can log, are only shown. */
-function secondOf(c: SignContext, found: readonly RekorEntry[], row: SignedRow, spki: string, ours: Ours): RekorEntry | undefined {
-  let second: RekorEntry | undefined;
+function secondOf(c: SignContext, found: readonly RekorEntry[], row: SignedRow, spki: string, ours: Ours, known: Marker | null): Second | undefined {
+  let second: Second | undefined;
   for (const e of found) {
     const is = whoseEntry(e, row.manifest_sha256, spki, ours);
     if (is === 'second') {
@@ -824,15 +830,18 @@ function secondOf(c: SignContext, found: readonly RekorEntry[], row: SignedRow, 
     }
     if (is === 'copy') c.say(`the log also holds entry ${e.id}, a copy of our signature that we did not upload; it is passed over`);
   }
-  return second;
+  // Once found, it counts, whatever the index says later.
+  return known?.second ? { id: known.second } : second;
 }
-const stopFor = (e: RekorEntry, row: SignedRow, then: string) => new Error(`STOP: the log holds entry ${e.id}, an envelope signature of key ${row.key_id} over this manifest that is not ours. Only the key can make one, so somebody else used it: tell the owner first. ${then}`);
+const stopFor = (e: Second, row: SignedRow, then: string) => new Error(`STOP: the log holds entry ${e.id}, an envelope signature of key ${row.key_id} over this manifest that is not ours. Only the key can make one, so somebody else used it: tell the owner first. ${then}`);
 
 /** The entries of our key over this manifest, by the log's index; null if it has no whole answer and the owner goes on without. */
-async function search(c: SignContext, log: PublicLog, row: SignedRow, spki: string, indexDown: boolean): Promise<RekorEntry[] | null> {
+async function search(c: SignContext, log: PublicLog, row: SignedRow, spki: string, ours: Ours | null, indexDown: boolean): Promise<readonly RekorEntry[] | null> {
   try {
     return await log.find(row.manifest_sha256, spki);
   } catch (e) {
+    // Not all of it, but enough to stop for.
+    if (e instanceof NoIndex && e.read.some((x) => whoseEntry(x, row.manifest_sha256, spki, ours) === 'second')) return e.read;
     const why = `whether our key has signed this manifest elsewhere cannot be seen in the log's index: ${(e as Error).message}`;
     // Not for an entry that the index names and the log does not return, nor once one was found.
     const passable = e instanceof NoIndex && !marker(c, row.serial)?.second;
@@ -861,7 +870,7 @@ async function lookup(log: PublicLog, row: SignedRow, envelope: Buffer, spki: st
 }
 
 /** Step 6: the envelope's entry, looked up, or uploaded. */
-async function entryOf(c: SignContext, a: Approved, log: PublicLog, envelope: Buffer, ours: Ours, stampProblems: readonly string[], spend: boolean, indexDown: boolean): Promise<{ entry: RekorEntry; second?: RekorEntry }> {
+async function entryOf(c: SignContext, a: Approved, log: PublicLog, envelope: Buffer, ours: Ours, stampProblems: readonly string[], spend: boolean, indexDown: boolean): Promise<{ entry: RekorEntry; second?: Second }> {
   const { row, spki } = a;
   const s = row.serial;
   const known = marker(c, s);
@@ -874,8 +883,8 @@ async function entryOf(c: SignContext, a: Approved, log: PublicLog, envelope: Bu
   } catch (e) {
     down = e; // the index may still know our entry
   }
-  const indexed = await search(c, log, row, spki, indexDown);
-  const second = secondOf(c, indexed ?? [], row, spki, ours);
+  const indexed = await search(c, log, row, spki, ours, indexDown);
+  const second = secondOf(c, indexed ?? [], row, spki, ours, known);
   for (const e of indexed ?? []) if (!found.some((f) => f.id === e.id) && whoseEntry(e, row.manifest_sha256, spki, ours) === 'ours') found.push(e);
   if (down && !found.length) throw down;
   const there = pick(c, found, known);
@@ -1210,10 +1219,10 @@ async function neverLogged(c: SignContext, m: Master, row: SignedRow, opts: { lo
   });
   if (since && !given) writeMarker(c, s, answered);
   if (there.length) throw new Error(`the log holds entry ${there.map((e) => e.id).join(', ')}: run sign, then unserve it`);
-  const found = await search(c, log, row, spki, !!opts.indexDown);
+  const found = await search(c, log, row, spki, ours, !!opts.indexDown);
   const late = found?.find((e) => whoseEntry(e, row.manifest_sha256, spki, ours) === 'ours');
   if (late) throw new Error(`STOP: the log's index holds entry ${late.id}, but its lookup did not find it: run sign`);
-  const second = secondOf(c, found ?? [], row, spki, ours);
+  const second = secondOf(c, found ?? [], row, spki, ours, known);
   if (second && !(opts.spend && known.second === second.id)) {
     writeMarker(c, s, { ...marker(c, s)!, second: second.id });
     throw stopFor(second, row, 'Then the owner may give the serial up: abandon --submitted --spend');

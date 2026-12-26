@@ -16,7 +16,12 @@ import { RekorEntry, rekorEntry, whoseEntry } from '../../lib/vault/sign-step';
 /** No answer came, or one that does not say whether the request was carried out. */
 export class NoAnswer extends Error {}
 /** The log's index gave no whole answer: whatever its status, that proves nothing. */
-export class NoIndex extends NoAnswer {}
+export class NoIndex extends NoAnswer {
+  /** What was read of our key's entries all the same. */
+  constructor(message: string, readonly read: readonly RekorEntry[] = []) {
+    super(message);
+  }
+}
 /** The log answered, with its own error, that it did not take the upload. */
 export class LogRefused extends Error {}
 /** This log has the request switched off, or no longer has it: asking again does not help. */
@@ -44,7 +49,7 @@ export const TSA_URLS: Record<Channel, string> = {
 
 const LOOPBACK = ['127.0.0.1', '[::1]'];
 const MAX_ANSWER = 16 << 20;
-/** More entries than this are not fetched one by one: the search then has no answer. */
+/** Of more entries than this only the first are fetched, and the search has no answer. */
 const MAX_FOUND = 200;
 const ENTRIES = '/api/v1/log/entries';
 /** An entry's ID as Rekor takes and gives it: the leaf hash, with or without the shard's tree ID, in either case. */
@@ -159,12 +164,15 @@ export class HttpLog implements PublicLog {
     // An ID may come without its shard.
     const both = new Set(lists.at(-1)!.map((x) => x.slice(-64)));
     const ids = lists[0].filter((x) => both.has(x.slice(-64)));
-    if (ids.length > MAX_FOUND) throw new NoIndex([`the log's index names ${ids.length} entries, over ${MAX_FOUND}`, ...errors].join('; '));
+    const many = ids.length > MAX_FOUND ? [`the log's index names ${ids.length} entries, over ${MAX_FOUND}`, ...errors].join('; ') : null;
+    // One list alone may be anybody's: nothing of it is read.
+    if (many && lists.length < 2) throw new NoIndex(many);
     const out: RekorEntry[] = [];
-    for (const id of ids) {
+    for (const id of ids.slice(0, MAX_FOUND)) {
       const e = await this.get(id);
       if (whoseEntry(e, payloadSha256, spki, null) !== 'other') out.push(e);
     }
+    if (many) throw new NoIndex(many, out);
     return out;
   }
 

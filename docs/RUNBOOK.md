@@ -2654,6 +2654,14 @@ none of this: `upload`, `publish` and `unserve` work without the medium.
 1. Look in `local/vault/<channel>/` on every machine where `sign` ran. If
    `submitted-<s>` is there, an upload may have happened. If a machine's files
    are gone too, assume that one has.
+
+   **If `served-<s>.json` and `row-<s>.json` are both there,** the serial is
+   not lost: `publish --channel <channel> --in
+   local/vault/<channel>/served-<s>.json` without `--backup` completes the row
+   and publishes it (step 4 above). For a canary first, write `row-<s>.json`'s
+   members and `"state": "logged"` into the row by hand and merge it; then go
+   on with `upload` as usual. The steps below are only for a serial that the
+   owner does not want any more, or that lacks one of the two files.
 2. In a pull request of its own, which the owner merges before the next
    `intent`, edit the serial's row in `vault/releases/<channel>.json` by hand:
    - **no upload:** `"state": "abandoned"`, and nothing else changes;
@@ -2662,7 +2670,10 @@ none of this: `upload`, `publish` and `unserve` work without the medium.
      - `submitted`: `jq -r .last submitted-<s>`;
      - `sig_sha256`: `jq -r .sig unlogged-<s>.json | base64 -d | sha256sum`
        (64 hex digits);
-     - `dsse_sig`: `jq -r '.signatures[0].sig' envelope-<s>.json`.
+     - `dsse_sig`: `jq -r '.signatures[0].sig' envelope-<s>.json`;
+
+     and two more if `submitted-<s>` has them: its `second` (another signature
+     of our key) as `second_entry_id`, and `"index_down": true`.
 
      They go in now or never: an abandoned row gains no member. If the files
      are gone, leave all three out and say so in the pull request: an entry

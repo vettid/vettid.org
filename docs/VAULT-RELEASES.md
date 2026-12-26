@@ -1686,8 +1686,9 @@ once it is saved, so the log never gets two signatures:
    with entries about the public PEM as a file, and the payload's list too. So
    both are asked for, and only what is in both is fetched. If one is not
    available or too large (16 MiB), the other is enough alone. What is to be
-   fetched may be at most 200 entries (chosen). Otherwise the index has given
-   **no answer**, and neither has one that says 404, 405, 410 or 501. That
+   fetched may be at most 200 entries (chosen); if both lists name more, the
+   first 200 are read all the same, and another signature of our key among
+   them stops the run. Otherwise the index has given **no answer**, and neither has one that says 404, 405, 410 or 501. That
    proves nothing: `sign` and `abandon --submitted` stop. They go on only on
    the owner's word (`--index-down`), and the row records it (`index_down`).
    The word does not count for an entry that the index names and the log does
@@ -1696,7 +1697,8 @@ once it is saved, so the log never gets two signatures:
    below); a copy of ours is shown and passed over, and does not count.
    Not seen here: an entry under a certificate for our key, which Rekor
    indexes by the certificate; the monitor's scan finds it. Before the
-   first submit both the lookup and the index have to answer. If the
+   first submit both the lookup and the index have to answer (the index: or
+   `--index-down`, above). If the
    envelope is in more than one shard, all are shown, and the row takes the
    one in the shard that the `submitted` marker names. That is how one is
    chosen, not proof of which submit made it: anyone who has the envelope can
@@ -1827,6 +1829,8 @@ the row `pending` for good. Each ends only on the owner's word:
   names the other entry in `second_entry_id`; if there are several, the first
   one found, and the run shows all. The first run that finds one always stops
   and names it, whatever it was given: `--spend` counts from the next run on.
+  The marker keeps its ID, on the medium too, and it counts in every later
+  run, even if the index then answers without it.
 - **The log can no longer be asked** for the entry: `abandon --submitted
   --lookup-down`, after the same 24 hours, with the same row, and not for a
   short outage: only once tries of `abandon --submitted` have failed over at

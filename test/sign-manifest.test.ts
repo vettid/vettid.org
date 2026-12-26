@@ -796,7 +796,10 @@ describe('the upload', () => {
     // Once it was found, the index has to answer.
     w.log.faults = { index: { status: 503, body: {} } };
     await expect(w.sign({}, { spend: true, indexDown: true })).rejects.toThrow(/cannot be seen in the log's index/);
-    w.log.faults = {};
+    // Nor is it forgotten when the index answers without it: no run serves the serial.
+    w.log.faults = { blind: true };
+    for (let i = 0; i < 2; i++) await expect(w.sign()).rejects.toThrow(new RegExp(`STOP: .*${second}`));
+    expect(JSON.parse(fs.readFileSync(w.copy('submitted-4'), 'utf8')).second).toBe(second);
     expect([w.has('entry-4.json'), w.has('row-4.json')]).toEqual([false, false]); // or the next run would go on
     await expect(abandon(w.c, S, undefined, { submitted: true, spend: true })).rejects.toThrow(/not before/);
     expect(await w.sign({}, { spend: true })).toEqual({ serial: S, outcome: 'spent' });
@@ -903,7 +906,7 @@ describe('the upload', () => {
       expect(await find(k, p)).toEqual([ours]);
       expect(w.log.gets).toBe(1);
     }
-    for (const [k, p] of [[flood, off(502)], [off(502), flood], [flood, flood], [off(502), off(502)]]) {
+    for (const [k, p] of [[flood, off(502)], [off(502), flood], [off(502), off(502)]]) {
       await expect(find(k, p)).rejects.toThrow(NoIndex);
       expect(w.log.gets).toBe(0);
     }
@@ -914,6 +917,21 @@ describe('the upload', () => {
     w.log.faults = { index: { [KEYS]: flood } };
     expect((await w.sign()).outcome).toBe('served');
     w.once();
+  });
+  test('more than 200 entries in both lists: the first 200 are read, and a second signature among them stops the run', async () => {
+    const w = await ready();
+    w.log.faults.submit = 'lost';
+    await expect(w.sign()).rejects.toThrow(NoAnswer);
+    const others = Array.from({ length: 205 }, (_, i) => w.log.logUnder(key, Buffer.from(`another serial ${i}`))[0]);
+    const [second] = w.log.logUnder(key, w.manifest());
+    const at = (n: number) => ({ index: { status: 200, body: [...others.slice(0, n), second, ...others.slice(n)] } });
+    w.log.faults = at(200);
+    w.log.gets = 0;
+    await expect(w.sign()).rejects.toThrow(/cannot be seen in the log's index: the log's index names 206 entries, over 200/);
+    expect(w.log.gets).toBe(200);
+    w.log.faults = at(199);
+    await expect(w.sign({}, { indexDown: true })).rejects.toThrow(new RegExp(`STOP: .*${second}`));
+    expect(w.row().state).toBe('pending');
   });
   test('the lookup is down: the index\'s entry is taken, and without one nothing is uploaded again', async () => {
     const w = await ready();
@@ -1125,6 +1143,18 @@ describe('the offline check', () => {
       expect(w.log.timestamps).toBe(1);
       w.once();
     }
+  });
+  test('a timestamp from the served document that cannot be written stops the run, and the document stays', async () => {
+    const w = await ready();
+    await w.sign();
+    for (const n of ['timestamp-4.tsr', 'row-4.json', 'entry-4.json']) for (const f of [w.file(n), w.copy(n)]) fs.rmSync(f, { force: true });
+    w.git('checkout', '-q', '--', LIST);
+    fs.symlinkSync('nowhere', w.file('timestamp-4.tsr')); // not there, and not to be made
+    await expect(w.sign({}, { spend: true })).rejects.toThrow(/EEXIST/);
+    expect([w.row().state, w.has('served-4.json'), w.copies().includes('served-4.json')]).toEqual(['pending', true, true]);
+    fs.rmSync(w.file('timestamp-4.tsr'));
+    expect((await w.sign()).outcome).toBe('served');
+    w.once();
   });
   test('evidence that stays bad is spent only when told to', async () => {
     const w = await ready();
@@ -1714,13 +1744,23 @@ describe('a serial that is spent', () => {
       const [second] = w.log.logUnder(key, w.manifest());
       later(w);
       await expect(w.sign({}, { spend: true })).rejects.toThrow(/STOP: .*abandon --submitted --spend/);
-      // Another one than the run before named: named first, too.
+      // The one that was named counts, though the index now shows only another one.
       expect(w.log.entries.delete(second)).toBe(true);
-      const [other] = w.log.logUnder(key, w.manifest());
-      for (const spend of [true, false]) await expect(abandon(w.c, S, undefined, { submitted: true, spend })).rejects.toThrow(new RegExp(`STOP: .*${other}.*abandon --submitted --spend`));
+      w.log.logUnder(key, w.manifest());
+      await expect(abandon(w.c, S, undefined, { submitted: true })).rejects.toThrow(new RegExp(`STOP: .*${second}.*abandon --submitted --spend`));
       for (const o of [{ spend: true }, { indexDown: true }]) await expect(abandon(w.c, S, undefined, o)).rejects.toThrow(/go with abandon --submitted/);
       await abandon(w.c, S, undefined, { submitted: true, spend: true });
-      expect(w.row()).toMatchObject({ state: 'abandoned', submitted: '2027-03-01T10:00:00Z', second_entry_id: other });
+      expect(w.row()).toMatchObject({ state: 'abandoned', submitted: '2027-03-01T10:00:00Z', second_entry_id: second });
+    });
+    test('another signature that abandon found first: named before the word counts, and never forgotten', async () => {
+      const w = await stuck();
+      const [second] = w.log.logUnder(key, w.manifest());
+      later(w);
+      await expect(abandon(w.c, S, undefined, { submitted: true, spend: true })).rejects.toThrow(new RegExp(`STOP: .*${second}`));
+      w.log.faults = { blind: true };
+      await expect(abandon(w.c, S, undefined, { submitted: true })).rejects.toThrow(new RegExp(`STOP: .*${second}`));
+      await abandon(w.c, S, undefined, { submitted: true, spend: true });
+      expect(w.row()).toMatchObject({ state: 'abandoned', second_entry_id: second });
     });
   });
   test('not once it is logged', async () => {
