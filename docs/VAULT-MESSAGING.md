@@ -37,25 +37,39 @@ changelog:
     state object had no bound below the parent's limit: a busy or
     hostile connection could make every write fail, and a state too
     large for the unlock's own write did not open. Now:
-    - the whole state, as stored, may hold at most 55 MiB, measured at
-      each write and counted from above where things are made between
-      writes; nothing is dropped or refused on that estimate alone, and
-      kept answers are evicted first;
-    - past it, a connection's message is dropped without a mark (calls,
-      receipts and identity rotations within a reserve), and a device's or
-      agent's request is refused with `limit` unless its type is on the
-      list of what goes through; pure reads are volatile; a refusal before
-      the handler leaves no mark;
-    - one connection, or one agent, may hold at most a quarter of it, a
-      connection's undelivered outbox included; at most 16 apps and
-      desktops;
+    - the member's content may fill the state up to 47 MiB (L); every
+      other byte is in an account with a fixed term above it (copies to
+      16 devices, strangers' requests, the vault's own work, withdrawals,
+      the feed, fork evidence, a spare answer, the audit log), measured at
+      each write and adding up to it exactly, with a door for each that
+      takes or refuses before anything is stored;
+    - each contact holds a fixed reservation in content (36,842 bytes:
+      its record and upkeep, a rekey's and a reconnect's answer, one
+      rotation not followed); work within it is never refused, and a new
+      connection without room for one is refused;
+    - the vault's own work that does not fit is owed, not stored, and
+      served as room comes; a withdrawal owes no body, only a mark on the
+      record that is there anyway; `connection.removed` is tried as any
+      outbox entry;
+    - a contact's rekey answers are kept per line, at most 4, and those
+      that are fork evidence have a term of their own, so that a full
+      vault still notices a copy; epoch records and token records are
+      capped;
+    - past the limit, a connection's message is dropped without a mark
+      (calls, receipts and identity rotations within a reserve), and a
+      device's or agent's request is refused with `limit` unless its type
+      is on the list of what goes through; pure reads are volatile; a
+      refusal before the handler leaves no mark;
+    - one connection, or one agent, may hold at most a quarter of L; at
+      most 16 apps and desktops;
     - one admission point before anything is stored, with an entry for
       every inbound type and sender (read, keep, reserve, normal);
     - a stranger's connection request keeps only its names until
       approved; handshake tokens at most 1 KiB; at most 128 requests each
       way;
     - the member is warned at 80% (again below 70%) and told when the
-      vault or a conversation is full;
+      vault or a conversation is full, or a connection could not be
+      added;
     - a whole conversation can be deleted in one request; a removed
       peer's dedupe marks and kept answers go with it;
     - at the unlock, expired entries, then kept answers, then as a last
@@ -63,9 +77,11 @@ changelog:
     - a refused write backs off on its own deadline while collecting goes
       on, a lock goes at once, and the host is alarmed
       (`alarm.state_unsaved`, §11.5, §13.7).
-    The numbers (55 MiB, a quarter, 80% and 70%, the reserves, 16
-    devices) and the texts are proposed, for the owner. **For vaults,
-    apps and the parent.** Sections: §7.5 (new), §10.1 (`storage`,
+    The numbers (47 MiB, the reservation, a quarter, 80% and 70%, the
+    reserves, 16 devices) and the texts are proposed, for the owner.
+    **For vaults, apps and the parent.** Sections: §6.6 (epoch history,
+    replay marks of evidence), §7.2 (token records), §7.4
+    (`connection.removed`), §7.5 (new), §8.3, §10.1 (`storage`,
     `devices`), §10.4 (`message.delete`), §10.9 (the feed kinds,
     `drop.full`), §11.5, §13.7.
   - 0.101.0: draft, 2026-12-25, with AGENT-PLAN 0.1.47 and
@@ -8242,7 +8258,9 @@ each recipient Q).
       follows its vault's update or is paired again. A vault's deposits
       to a device's old mailbox that the device did not collect before
       the relay's grace ended are lost, as before 0.90.0.
-  - **A deleted peer whose `connection.removed` was lost.** The member
+  - **A deleted peer whose `connection.removed` was lost.** (0.101.2)
+    It is tried for 14 days (§7.4), so it is lost only if the peer's relay
+    does not take it in that time. Then the member
     sees up to 60 days of "Waiting to reach …" before
     `message.not_delivered`. If this side was in its own S1, its stale
     text is the `relay_moved` one ("both moved"), which is then wrong.
@@ -13590,10 +13608,16 @@ count at activation, so a rotation between `hs.resp` and `hs.fin` is
 not lost), and (0.100.3) its epoch signer (P's side, §3.4.1 Terms) and
 any "rejected at resolve" mark. An entry without a recorded epoch signer
 (from before 0.100.3) is dropped from the history at a resolve. The window runs from the superseding, not from the
-activation, and entries are pruned by it; at most 512
-ids per connection, the oldest dropped first. The cap costs availability
-only: a busy connection that rekeys every 10,000 messages could push out
-entries still inside the window, and a reconnect naming one is refused.
+activation, and entries are pruned by it; (0.101.2, §7.5) at most 32
+ids per connection, the oldest superseded dropped first, never one still
+named (the current, the confirmed, a pending or an abandoned one still
+accepted, one an open handshake names, the newest usable one). Once its
+keys are gone, a superseded entry is kept slim: its id, its flags and
+its establishment, which order two epochs, not its signer nor the
+details of a destruction or demotion; like an entry from before 0.100.3
+it is dropped at a resolve. The cap costs availability only: a busy
+connection that rekeys often could push out entries still inside the
+window, and a reconnect naming one is refused.
 The history is part of the vault's state, so a backup holds it. Person
 connections and a service vault keep no history. (0.86.0) An
 epoch enters it only once it has been current; a pending epoch, and one
@@ -13724,7 +13748,14 @@ already answered, identified by its transcript hash `th1` (§6.3). This
 check comes **first**, before anything is done with the message: it is
 dropped without an answer and audited (`reconnect_refused`). The marks of
 answered `th1`s are kept at least for the durable `ts` window of §8.4 (16
-days in the past plus 5 minutes in the future). A reconnect `hs.init`
+days in the past plus 5 minutes in the future). (0.101.2, §7.5) Except
+in the evidence term: the mark of an answer that is fork evidence goes
+when that answer is dropped from the term, so that a contact opening
+line after line cannot fill it with marks. A replayed `hs.init` whose
+mark is gone gets a new answer, which only the holder of the
+initiator's keys can finish (a copy that does shows itself); an
+`hs.fin` to the dropped answer finds nothing; a copy older than the
+window is refused by its time. A reconnect `hs.init`
 changes **no state** (tokens, rotation chain, active or stale) until
 `sig_I` verifies at `hs.fin`; the answer `hs.resp` is the only thing sent
 before. A restored responder loses its marks with the state it
@@ -15206,14 +15237,16 @@ denylisted when the request or pairing ends without one (§7.4).
   Within either bound the vault answers `too_soon` (body
   `{allowed_after}`), and the peer asks again after `allowed_after`.
   (0.101.2, §7.5) **The vault keeps at most 4 token records a peer and
-  kind:** to make room, those that ended go first, then those it denied
-  once the relay has confirmed the denial (the relay keeps a denial for
-  the longest token lifetime, so it outlives the token); never the
-  newest, nor one not denied. With none to drop (the relay not reached),
-  a peer's refresh is answered `too_soon` an hour on rather than one
-  dropped. The vault's own re-mints and the tokens of a handshake are not
-  refused for it: they come through the relay its denials go to, so
-  their records go as the relay confirms each denial.
+  kind, on every path** (a peer's refresh, the vault's own re-mints, a
+  handshake's tokens). Only the cap denies: to make room, those that
+  ended go first, then those it denied once the relay has confirmed the
+  denial (the relay keeps a denial for the longest token lifetime, so it
+  outlives the token), then the oldest that no handshake protects; never
+  one §6.3.1 protects (an open handshake's, the newest handshake's, the
+  newest re-mint). A denial the relay has not taken is owed: the token's
+  record keeps a mark, is not pruned, and housekeeping sends the denial
+  again. With nothing it may drop, a peer's refresh is answered
+  `too_soon` an hour on.
   (0.97.1) The hourly bound also limits the vault's answer to an update
   (§3.4.1 rule U), which carries fresh tokens, from a connection or a
   device, as built. The 24-hour bound does not, since an update's
@@ -15323,7 +15356,7 @@ The actions for each event are applied in one flush, in the order listed:
 
 | Event | Actions |
 |---|---|
-| Connection removed | Send `connection.removed` (best effort). Denylist the `jti` of every token the vault issued to the peer (standing and reconnect, including those minted in handshakes still in flight, (0.85.0) those issued to an earlier relay key of the peer, and those issued by an earlier mailbox of the vault still in its grace, at that mailbox, §3.4.1 S7), so that none of them is accepted again. Delete the tokens held for the peer, its session keys and its outbox entries ((0.88.7) each waiting durable message audited `drop.undelivered_removed`, §8.3 "Not delivered"). (0.90.2) Delete the entries kept and pinned for it by §3.4.2 RK14 step 3. |
+| Connection removed | Send `connection.removed`: (0.101.2, §7.5) tried as any outbox entry, not once, sealed before the keys go and kept as its envelope, its address and its deposit token only (no key of the old session; nothing from the peer is accepted meanwhile), in the removed contact's reservation. Its end is the outbox's usual one, 14 days at most, audited `drop.undelivered_removed`. If the member adds the same person again (its identity or relay key) before it is out, it goes (audited), so that it does not end the new connection. A block sends it the same way, without a reason. Denylist the `jti` of every token the vault issued to the peer (standing and reconnect, including those minted in handshakes still in flight, (0.85.0) those issued to an earlier relay key of the peer, and those issued by an earlier mailbox of the vault still in its grace, at that mailbox, §3.4.1 S7), so that none of them is accepted again. Delete the tokens held for the peer, its session keys and its outbox entries ((0.88.7) each waiting durable message audited `drop.undelivered_removed`, §8.3 "Not delivered"). (0.90.2) Delete the entries kept and pinned for it by §3.4.2 RK14 step 3. |
 | Peer blocked | As for connection removed, plus a block entry on the peer's `ik` and relay key (§10.4) ((0.85.0) and on each earlier relay key and ancestor `ik` the vault still keeps for it, §3.4.1) |
 | Device unlinked | End its access session and drop its held and pending requests (§6.8). (0.88.13, owner decision 2026-11-11) End its call in progress, `unavailable`, the peer vault and the owner devices told (§10.10); so for an app a transfer or a recovery replaces. Send `device.unlinked` (best effort). Denylist `sub`. Remove the device from the unlock keys. Delete its wake reference. |
 | Agent revoked | As for device unlinked, plus revoke all of the agent's LEASH grants |
@@ -15370,29 +15403,74 @@ state too large for the unlock's own write did not open again. The
 parts' own caps do not keep it under: at their caps, with the worst
 escapes, the capped parts alone hold several hundred MiB.
 
-**One limit and one ceiling.** The member's content may fill the state,
-as stored (the bytes the vault's JSON encoder writes, escapes included),
-up to `state_limit` (L), 48 MiB (50,331,648 bytes; the owner's number).
-Above it the object holds fixed terms, the upkeep band and a margin
-(16,776,878 bytes in all):
+**One limit, and accounts for everything else.** The member's content
+may fill the state, as stored (the bytes the vault's JSON encoder
+writes, escapes included), up to `state_limit` (L), 47 MiB (49,283,072
+bytes; proposed to the owner, 1 MiB below the earlier 48 so that the
+audit log has a term of its own and the object keeps room to spare).
+Every byte of the state is in one **account**, each with its own bound;
+L is content's. Above it the object holds the other accounts' fixed
+terms (16,979,328 bytes in all):
 
-| Part | Bytes |
+| Account or term | Bytes |
 |---|---|
-| The shared reserve (2 MiB) | 2,097,152 |
-| The member's app's own reserve (256 KiB) | 262,144 |
-| One admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each) | 5,256,576 |
-| The unlock's own write (256 KiB) | 262,144 |
-| Strangers' pending connection requests (128 at most 8.5 KiB each: at worst 8,281 bytes measured while one waits for `hs.fin`, with what it adds: its queued `hs.resp`, its tokens' records, a feed item, the most features of the longest names; 7,909 as a request) | 1,114,112 |
-| The upkeep band U (3 MiB): the vault's own work in flight, below | 3,145,728 |
-| The margin M (3 MiB) above the ceiling, for what must not be lost, below | 3,145,728 |
-| **Sum** | **15,283,584** |
+| The shared reserve (2 MiB), a level on content | 2,097,152 |
+| The member's app's own reserve (256 KiB), a level on content | 262,144 |
+| **Copies**: one admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each), and each device's record with its token records (5 KiB a device; 3,883 measured) | 5,338,496 |
+| The unlock's own write (256 KiB), a level on content | 262,144 |
+| **Requests**: strangers' pending connection requests (128 at most 8.5 KiB each: at worst 8,281 bytes measured while one waits for `hs.fin`, with what it adds: its queued `hs.resp`, its tokens' records, a feed item, the most features of the longest names; 7,909 as a request) | 1,114,112 |
+| **Own work** U (3 MiB): the vault's own handshakes, re-mints and tellings in flight, and its own bookkeeping (its keys, its identity chain, its counters and flags) | 3,145,728 |
+| **Withdrawals** M (3 MiB): the member's withdrawals and removals on their way | 3,145,728 |
+| **The feed**: 1,000 items of at most 1 KiB as stored | 1,024,000 |
+| **Evidence**: answers that are fork evidence, for all contacts (below) | 262,144 |
+| **Spare**: one contact's reconnect answer past its reservation (below) | 65,536 |
+| **The audit log**: bounded in bytes, its own oldest entries first | 262,144 |
+| **Sum** | **16,979,328** |
 
-That leaves 1,493,294 bytes to spare (TestStateLimitFitsMaxObject). The
-**ceiling** C is L, the terms and U: 62,469,504 bytes. The reserves are levels, not
-accounts: the waiting copies of a large message can use the app's, while
-the steps that always work (keep, below) need none. The vault's code holds the sum as
-named constants in one place, and a test of the parent fails if the
+That leaves 846,126 bytes to spare (TestStateLimitFitsMaxObject). The
+reserves and the unlock's write are levels on content, not accounts:
+the waiting copies of a large message can use the app's, while the steps
+that always work (keep, below) need none. The vault's code holds the sum
+as named constants in one place, and a test of the parent fails if the
 parts no longer fit.
+
+**Each entry is stamped** with its account and the contact it is for,
+when it is made, and the stamp never changes. The accounts are measured
+from the encoding at each write and add up to it exactly: a field or an
+entry with no account fails the vault's tests. A field's or an entry's
+key and the comma before it are placed with it. Between two writes the
+**door** of each account takes what is stored (its real bytes, padded
+as stored), or does not: what it does not take leaves nothing. A test
+checks, after every write of the long runs, that the accounts add up
+and each is within its bound.
+
+**A contact's reservation.** Each contact holds a fixed reservation in
+content, counted in full from the moment it is added, used or not:
+- its **upkeep**, at least a flat 17 KiB: its record (all of it but the
+  name and profile it supplies, which are content in its quarter), its
+  retired epochs (at most 24, §6.3.1), its epoch records (at most 32,
+  below), its token records (at most 4 of each kind, §7.2) and its
+  replay marks. Measured at all the caps with its times set: 16,278
+  bytes;
+- its **open answers**: room for one rekey answer (4,608 bytes; 4,324
+  measured, its record and its `hs.resp` queued beside it while the
+  relay has not taken it), one reconnect answer (10,240; 9,968
+  measured), and one rotation of the vault's own that the contact has not
+  followed (4,586: a rotation statement of 1,968 bytes and a relay link
+  of 325, in both answers). It is fixed: rotations in a row do not grow
+  it.
+
+That is 36,842 bytes a contact. What a contact really holds is less:
+about 3 to 5 KB (its record of about 3 KB, a few epochs, two tokens),
+measured in a 60-day run. Work within its reservation is never refused
+for room. With L at 47 MiB:
+
+| Contacts | Reserved | Share of L | Held in practice | Left for content |
+|---|---|---|---|---|
+| 100 | 3.68 MB | 7.5% | 0.3 to 0.5 MB | 45.6 MB |
+| 500 | 18.4 MB | 37.4% | 1.5 to 2.5 MB | 30.9 MB |
+| 1,000 | 36.8 MB | 74.8% | 3 to 5 MB | 12.4 MB |
+
 
 **How it is counted.**
 - **Measured exactly at each write.** Between two writes, what is taken
@@ -15598,81 +15676,140 @@ stands, also when it was locked at the approval. Requests kept from
 before 0.101.2 keep what they had until they expire; no vault outside
 the test vaults holds any.
 
-**The ceiling.** One check, on the whole state as the gate estimates it
-(as last measured, plus everything taken in since, queued work
-included), not on a write, so nothing piles up over many writes:
-- **Content** (everything a member's step or a contact's message stores:
-  messages, their copies, answers kept, a new connection's record) needs
-  the state within `L` (with the reserves above) **and** within C. In the
-  rare case that the vault's own work holds the band while the content
-  grows, a member can be refused below `L` for a while.
-- **A contact's standing upkeep** counts under `L` as a flat 7,680 bytes
-  a contact or device, charged when it is added, instead of its measured
-  bytes: its retired epochs (at most 24, §6.3.1) and its token records
-  (at most 4 of each kind, §7.2), 7,272 bytes at both caps measured. It
-  never takes the band. If it would bring the content past `L`, new
-  content is refused; nothing is deleted.
-- **Work the vault starts or fans out by itself**, and a contact's own
-  rekey or reconnect answered here, each ask one question before
-  anything is stored: does it fit within C? Its measured bound is taken:
-  a rekey 22 KiB, a reconnect 24 KiB, a contact's rekey or reconnect 24
-  KiB, re-minted tokens 8 KiB, a token refresh 4 KiB, an identity
-  rotation's telling 34 KiB a peer (answers included). A contact **heard
-  from** within the last 3 days (anything of its that opened, a
-  handshake answer included) may use the band up to C; any other only up
-  to C less half the band, so that silent contacts hold at most half of
-  it and are still tried. If it does not fit, nothing is stored: the
-  contact or device gets an **owed mark** (a few bytes: which work, and
-  since when), and housekeeping serves the marks while there is room,
-  reconnects first, then those heard from most recently, then the
-  oldest. A contact's own rekey that does not fit is not answered: its
-  current epoch goes on, and our own rekey is owed. No re-mint for a
-  contact whose token from it has ended.
-- **Above C**, a device's or an agent's copy and an answer go from memory
-  (a device reads its lists again at its next opening); a feature's
-  fan-out to contacts (a profile, a vote) is refused, and the feature
-  keeps it pending and sends it again.
-- **What must not be lost** is stored within C + M: the withdrawals
-  (`data.revoked`, `location.stopped`, `connection.approved`), feed items
-  (the feed's own cap, 1,000 items, keeps them within M) and, always,
-  `connection.removed` (a removal frees more than it stores). Past C + M a
-  withdrawal is owed with its body (a few tens of bytes, never more than
-  the grant it replaces). A vault deletion's notices that do not fit are
-  owed too, and its delivery step sends them from memory within its own
-  bound.
-- **While it waits:** an owed rekey leaves the current epoch in use, so
-  messages go on both ways; an owed reconnect leaves the member's
-  messages waiting in the outbox ("Not confirmed" once `stale`), and the
-  contact's still arrive while its token lasts. Writing to a contact
-  whose token ended starts its reconnect as before, through the same
-  question. An identity rotation not yet told to a contact leaves that
-  contact on the old identity key, and the current epoch carries messages
-  both ways until it is told. Silent contacts can hold their half of the
-  band for up to 16 days each (a handshake's end). There is no promise of
-  a time, only measured ones: in 60 simulated days with 1,000 contacts of
-  a full vault (rekeys daily, a relay down for 14 of the days, a device
-  away, an identity rotation, 200 withdrawals), a contact that answers
-  waited at most 15 hours 45 minutes with all contacts answering and 7
-  hours 30 minutes with half of them silent, and through the relay's
-  outage as long as the outage lasted.
+**Where work goes.** Each step's stored work is in one account, decided
+by what it is:
+- **content**, the contact's it is for: a message, its copies, an answer
+  kept, a contact's own handshake answered here (in its reservation);
+- **copies**: what goes to the member's own apps and desktops;
+- **own work**: what the vault starts by itself (its rekeys, reconnects,
+  re-mints, refreshes, identity tellings, `hs.fin` and `hs.confirm`);
+- **requests**: a stranger's handshake;
+- **withdrawals**: `data.revoked`, `location.stopped`,
+  `connection.approved` and `connection.removed`.
 
-**What grows past the limit by itself** is bounded and held by the
-headroom:
-- the unlock's own records;
-- timers;
-- strangers' pending requests and handshakes (at most 128 each way, each
-  bounded: below);
-- a rekey's `hs.init` marks (one rekey at a time per peer);
+**Own work's door.** Work the vault starts by itself asks one question
+before anything is stored: does it fit in own work's account? A contact
+**heard from** within the last 3 days (anything of its that opened, a
+handshake answer included) may use all of it; any other only half, so
+that silent contacts hold at most half and are still tried. Heard is
+noted first, before the question, on the same clock. If it does not fit,
+nothing is stored: the contact or device gets an **owed mark** (a few
+bytes: which work, and since when), and housekeeping serves the marks
+while there is room: a new identity first, then reconnects, then those
+heard from most recently, then the oldest. A mark's reason is checked
+again when it is served, and an activation clears what it was owed for.
+No re-mint for a contact whose token from it has ended.
+
+**A contact's own handshakes** are answered in its reservation, at any
+fill, as a whole (the answer's record, its queued `hs.resp` and the
+`hs.init`'s replay mark) before anything of it is kept:
+- **Rekeys, per line.** A line is the `hs.init`'s signer and the epoch it
+  rekeys. One open answer per line; a later `hs.init` (by its inner time)
+  replaces only the answer of its own line, and an older or equal one is
+  not answered. At most 4 rekey answers a contact in all, 3 of them on
+  lines other than the one the vault holds as current; past that the
+  oldest of the other lines goes. The current line's answer is in the
+  reservation; another line's is fork evidence (§3.4.1) and goes in the
+  evidence term.
+- **Reconnects**: up to 4 (§6.6 H5). With content full, the newest goes
+  in the reservation and the oldest is dropped. One that names a forked
+  epoch is evidence. If the newest does not fit even so (a chain longer
+  than the reservation holds), it may take the **spare** term, one
+  contact at a time; a newer one of the same contact replaces it there,
+  and another contact waits meanwhile. So a pair whose own tokens have
+  run out, with content full and three rotations not followed, still
+  comes together.
+- **The evidence term** (256 KiB for all contacts) holds the answers
+  that show a copy, so that a full vault still notices one. When it is
+  full, the oldest answer of the contact holding the most goes, with an
+  audit entry (`evidence_answer_dropped`); another contact's evidence
+  stays.
+- **Replay marks** stay their 16 days and 5 minutes (§6.6 "Replay"), in
+  their answer's account. Only in the evidence term, a mark goes with
+  its answer: a replayed `hs.init` whose mark is gone gets a new answer,
+  which only the holder of the initiator's keys can finish (a copy that
+  does shows itself); an `hs.fin` to the dropped answer finds nothing;
+  and a copy older than 16 days is refused by its time.
+
+**Epoch records** (§6.6 "Epoch history") are capped at 32 a contact.
+Once its keys are gone, a superseded record keeps its id, its flags and
+its establishment, which order two epochs (about 185 bytes), not its
+signer nor the details of a destruction or demotion. Past 32 the oldest
+superseded record goes, never one still named: the current, the
+confirmed, a pending or an abandoned one still accepted, one an open
+handshake names, the newest usable one. A reconnect that names an epoch
+with no record is refused.
+
+**Token records** are at most 4 a kind and peer on every path (§7.2):
+the vault's own re-mints, a handshake's tokens and a peer's refresh.
+Only the cap denies: to make room, those that ended go first, then
+those denied once the relay has confirmed the denial, then the oldest
+not protected; never one §6.3.1 protects (an open handshake's, the
+newest handshake's, the newest re-mint). A revocation the relay has not
+taken is owed: its record keeps a mark and is not pruned until it is
+taken.
+
+**What must not be lost** is stored in the withdrawals' account (M):
+`data.revoked`, `location.stopped`, `connection.approved` and
+`connection.removed`. A withdrawal owes no body: what is owed is a
+**"not told" mark** on the record that is there anyway (a grant's
+`revoke_untold`, a share's stop mark, the token record's revocation
+mark, a mark per recipient for a deletion), and housekeeping sends it
+again from the record. A removal's notice is sealed before the keys go,
+into the removed contact's reservation; it is best effort (§7.4), one
+try, and the tokens' revocations at the relay are what binds. Every
+accepted withdrawal reaches its end through content full, a relay's
+outage and a crash (TestStateWithdrawalsArrive).
+
+**While it waits:** an owed rekey leaves the current epoch in use, so
+messages go on both ways; an owed reconnect leaves the member's messages
+waiting in the outbox ("Not confirmed" once `stale`), and the contact's
+still arrive while its token lasts. Writing to a contact whose token
+ended starts its reconnect as before, through the same question. An
+identity rotation not yet told to a contact leaves that contact on the
+old identity key, and the current epoch carries messages both ways
+until it is told. A rotation itself is never refused for room. There is
+no promise of a time, only measured ones (below, "Measured").
+
+**A new contact needs room.** Since each contact holds its reservation
+from the moment it is added, a new connection is refused where it is
+committed to, before anything is kept, unless content as counted plus
+one reservation (36,842 bytes) is within L: making an invitation, the
+vault's own accept of one, and the member's approval of a request are
+answered `limit` (`{limit: "storage", max}`), the same code as elsewhere,
+so the apps need one text. Several open invitations do not each reserve
+room: the check at the commit is what counts. A first-contact `hs.init`
+on an invitation made while there was room is not answered when the room
+went in between: the invitation stays unused, the vault audits
+`connection_refused_storage`, and the member gets the feed item below.
+With nothing else stored, L holds at most 1,337 contacts. A removal
+always goes through in a full vault and frees the contact's reservation,
+less its removal notice until that is sent: it is the member's way out
+with many contacts.
+
+**What content does not hold** is in an account of its own, each
+bounded:
+- the unlock's own records and timers;
+- strangers' pending requests and handshakes (requests: at most 128 each
+  way, each bounded: below);
+- a contact's handshake answers and their replay marks (its
+  reservation, the evidence term or the spare term, above);
 - a peer's upkeep that the vault handles before the gate (a relay token
-  or identity rotation on the "earlier, after its cut-off" path);
-- the notices of the limit itself: feed items and audit rows (capped)
-  and the flags of §7.5 (a few bytes each);
-- what one admitted input sends. Every outbox entry is counted when it
-  is queued, so the limit is passed by at most one input's copies: to
-  16 devices, about 5 MB for the largest message; to every connection,
-  about 1 to 6 KB each for a profile, a presence or a vote, so this
-  holds for up to about 1,300 connections (the vault has no cap on them;
-  card GC #34239 looks at it again).
+  or identity rotation on the "earlier, after its cut-off" path), on the
+  reserve;
+- the notices of the limit itself: feed items (the feed's term), audit
+  rows (the audit log's term) and the flags of §7.5 (own work);
+- what one admitted input sends to the member's devices: its copies to
+  16 devices, about 5 MB for the largest message (the copies' term). What
+  it fans out to every connection (a profile, a presence, a vote) is
+  content for each, taken at its door or refused (the feature keeps it
+  pending and sends it again).
+
+**Measured** (TestStateCeiling60Days, by hand; a CI-sized run of 40
+contacts with half of them answering runs with every build). In 60
+simulated days with 1,000 contacts of a full vault (rekeys daily, a
+relay down for 14 of the days, a device away, an identity rotation, 200
+withdrawals), checked after every write: MEASURED_RESULT
 
 **The member is told** (feed items, the texts proposed):
 - **At 80%** of `state_limit`: `storage.warning` (`ref` = `vault`), "Your
@@ -15681,6 +15818,11 @@ headroom:
 - **When it is full**, at most once a day: `storage.full` (`ref` =
   `vault`), "Your vault is full. New messages can't be received until
   you delete old conversations."
+- **When a new connection could not be added** for want of room (its
+  `hs.init` came after the room went): `storage.connection_refused`
+  (`ref` = `vault`), "A new connection could not be added because your
+  vault is full. Delete old conversations or remove connections you no
+  longer use."
 - **At 80% of one connection's quarter**: `storage.conversation_warning`
   (`ref` = its `connection_id`), "<Name>'s conversation is almost at its
   limit. Delete it or some of its messages to make room." Once each time
@@ -15775,9 +15917,17 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   10 minutes that phone has no UTK until its own resync is allowed.
 - One sender's refusals before the gate (`rate_limited`,
   `stale_or_future`, `unknown_kid`) and its drops (`drop.full`) write
-  audit rows, and the audit keeps the newest 1,000 for all senders
-  together: one contact's flood can push the other senders' rows out of
-  History. The state stays bounded. Card proposed on GC #23805.
+  audit rows, and the audit log keeps the newest that fit its term (at
+  most 1,000) for all senders together: one contact's flood can push the
+  other senders' rows out of History. Nothing else displaces them, and
+  the state stays bounded. Card proposed on GC #23805.
+- Many lines of rekey answers from one contact (rotating its identity
+  again and again) can push that contact's own older evidence out of
+  the evidence term: at most 3 other lines a contact are kept. Whether a
+  contact that overflows its lines is evidence in itself is open.
+- The 80% warning counts each contact's whole reservation: with 1,000
+  contacts an empty vault stands at about 75%, and from about 1,070
+  contacts it warns with little to delete. Its text is the owner's.
 - A device's request refused `session_required` or
   `owner_check_required` keeps no mark (as every refusal before the
   handler): an app retries it under the same inner `id`, so that a copy
@@ -16128,8 +16278,10 @@ Each `drop.undelivered_*` entry has `ref` = the message's inner `id`
 (§10.9).
 Each such entry ends with its own audit entry (bounded as every
 `drop.*`, §10.9), never silently. A connection that is only `stale`
-keeps its entries. Handshake messages, `hs.confirm` and best-effort
-notices (`connection.removed`, `connection.declined`) are not covered.
+keeps its entries. Handshake messages, `hs.confirm` and the best-effort
+notice `connection.declined` are not covered. (0.101.2) `connection.removed`
+is tried as any entry and ends audited `drop.undelivered_removed`
+(§7.4).
 (0.88.10; vettid-vault #218, GC #6875; owner decisions #6866 a, #7711 a,
 #7806 a) The hook is complete: the re-stamp and the check at deposit
 below, the clean end, and the member's notice.
@@ -16999,7 +17151,7 @@ an answer to an unknown or expired id is dropped.
     | `attachment_storage` (0.32.0, release A) | 1,073,741,824 bytes of stored attachments, content and thumbnails, sent and received | `message.send` with an attachment (§10.5.1) |
     | `attachments` (0.32.0, release A) | 4,096 stored attachments | `message.send` with an attachment |
     | `attachment_fetches` (0.32.0, release A) | 2 `content` fetches in progress per device | `message.attachment.get` |
-    | `storage` (0.101.2) | `state_limit` bytes of the vault's state, as stored (§7.5) | a request that adds, past the limit; a message to a connection at its quarter |
+    | `storage` (0.101.2) | `state_limit` bytes of the vault's state, as stored (§7.5) | a request that adds, past the limit; a message to a connection at its quarter; a new connection without room for its reservation (`connection.invite.create`, `connection.invite.accept`, `connection.approve`) |
     | `devices` (0.101.2) | 16 apps and desktops | `device.pair.create`, `device.pair.approve` (§7.5) |
 
     A count that is part of a request's shape is `bad_request`, not a
@@ -21195,7 +21347,9 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `storage.conversation_warning` (`ref` = `connection_id`, each time
   that connection's part passes 80% of its quarter) and
   `storage.conversation_full` (`ref` = `connection_id`, at most once a
-  day for that connection, at its quarter) (§7.5),
+  day for that connection, at its quarter) and
+  `storage.connection_refused` (`ref` = `vault`, a first contact's
+  `hs.init` not answered for want of room) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
   (`device_id`, priority `high`: a device whose `features` lack
   `hs_confirm`, §6.3.1 "An app from before release 29"),
