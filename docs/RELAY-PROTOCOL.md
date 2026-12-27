@@ -451,17 +451,22 @@ GET /v1/mailbox?wait=25&max=32       (owner-signed)
     the owner's next collect would be short without those messages.
   - **When it looked.** With `wait=0` the relay always looks during the
     request. An empty answer to a waiting collect MAY rest on an earlier
-    look (vettid-relay: by default at most 5 minutes; a deposit since then normally
-    voids it, but that signal can be lost). An owner that needs to know
-    asks with `wait=0`.
+    look (vettid-relay: by default at most 5 minutes; a deposit since then
+    normally voids it, but that signal can be lost). An owner that needs to
+    know asks with `wait=0`.
   - **What it doesn't say:** anything about leased messages. One whose
     answer was lost, or whose lease could not be given back, is hidden
     until its lease ends (which can be before
-    `visibility_timeout_seconds`, when it is given back). So an owner MUST
-    NOT take a short batch for a drained mailbox until
-    `visibility_timeout_seconds` after the last collect attempt that failed
-    or was not answered, a repeat inside its client included. It is no
-    snapshot either: a message can be deposited while the relay looks.
+    `visibility_timeout_seconds`, when it is given back). A relay that
+    doesn't notice a broken connection can even lease messages for it as
+    late as the end of its `wait`. So after a collect attempt that failed
+    or was not answered, a repeat inside its client included, an owner MUST
+    NOT take a short batch for a drained mailbox unless that batch's
+    collect started at least `visibility_timeout_seconds`, plus the
+    attempt's `wait`, plus 5 s, after the attempt ended. An owner that
+    doesn't know its earlier attempts, for example after a restart, counts
+    from its start, with the longest `wait` it uses. It is no snapshot
+    either: a message can be deposited while the relay looks.
 - **Delivery is at-least-once.** A message not acked within its lease reappears
   in later collects. Receivers MUST deduplicate by `msg_id`.
 
