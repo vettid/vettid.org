@@ -2840,7 +2840,7 @@ commit and compare:
 
 ```
 cd scripts/release-log-monitor
-GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /tmp/mine .
+GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -gcflags=all=-c=1 -ldflags "-s -w -buildid=" -o /tmp/mine .
 docker cp "$(docker create --platform linux/arm64 ghcr.io/vettid/release-log-monitor@<digest>)":/release-log-monitor /tmp/theirs
 cmp /tmp/mine /tmp/theirs
 ```
