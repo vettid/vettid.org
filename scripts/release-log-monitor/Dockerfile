@@ -4,7 +4,7 @@
 # /work alone, a scratch volume for the clone.
 #   docker buildx build --platform linux/arm64 -t release-log-monitor scripts/release-log-monitor
 
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.12-alpine3.24@sha256:f473c015711368d851c672cbbffac9492ca04923772cac4ca142e41a1c18f183 AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
