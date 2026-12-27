@@ -73,6 +73,15 @@ func (s *startFile) of(keyID string) *keyStart {
 	return nil
 }
 
+// saysEnded: a key's start says that a tree had ended before it, with evidence
+// that can't be proven.
+func (f *startFile) saysEnded(key, tree string) bool {
+	if f == nil || f.of(key) == nil {
+		return false
+	}
+	return slices.ContainsFunc(f.of(key).Shards, func(s shardStart) bool { return s.TreeID == tree && s.Ended && s.unproven != "" })
+}
+
 // check verifies the file's own evidence: T, and that the entries on both
 // sides of each start are the log's and lie on both sides of T.
 func (s *startFile) check(ch channel, logs rekor.Logs) error {
@@ -108,7 +117,7 @@ func (sh *shardStart) check(ch channel, logs rekor.Logs, t time.Time) error {
 		sh.unproven = hint + "..."
 		return nil
 	}
-	if sh.Start == 0 && len(sh.Probes) == 0 {
+	if sh.Start == 0 && len(sh.Probes) == 0 && !sh.Ended {
 		return nil // read from its beginning, which needs no evidence (findStart)
 	}
 	times := map[uint64]time.Time{}

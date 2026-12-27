@@ -15,6 +15,7 @@ const (
 	sevAlarm  = "alarm"  // both channels, at once, and again while it is open
 	sevLow    = "low"    // an alarm of lower severity: sent the same way
 	sevNotice = "notice" // the first channel, once
+	sevTest   = "test"   // both channels, once: the monthly test
 	sevReport = "report" // the first channel, once, all of a run in one message
 )
 
@@ -48,6 +49,7 @@ const (
 	classLogKey     = "log key dropped"
 	classRules      = "rules changed"
 	classRulesBlind = "rules unreadable"
+	classHeartbeat  = "sign of life failed"
 
 	classEntry     = "new entry"
 	classReplayed  = "replayed"
@@ -83,6 +85,7 @@ const (
 	scopeRules   = "rules"
 	scopeHoles   = "holes"
 	scopeFlood   = "flood"
+	scopeBeat    = "beat"
 )
 
 // item is a log entry that has a manifest key in it, verified.

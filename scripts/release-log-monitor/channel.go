@@ -195,11 +195,12 @@ func (m *monitor) checkChannel(ch channel) func(ctx context.Context, s *state, r
 	}
 }
 
-// roomFor is how many more entries of ours can have an alarm.
-func (c *channelRun) roomFor() int {
+// roomFor is how many more entries of ours can have an alarm. One that the
+// owner acknowledged ends in this run.
+func (c *channelRun) roomFor(acked func(finding) bool) int {
 	n := c.m.limits().MaxItems
 	for _, o := range c.s.Open {
-		if o.Scope == scopeEntries {
+		if o.Scope == scopeEntries && !acked(o.finding) {
 			n--
 		}
 	}
@@ -209,7 +210,11 @@ func (c *channelRun) roomFor() int {
 // room: once there is some again for entries of ours that had no alarm, the
 // scan's come back by reading, the index's by their names.
 func (c *channelRun) room() {
-	if c.s.Cut && c.roomFor() > 0 {
+	acked := func(f finding) bool { // as acknowledged() says once the log was asked
+		it := c.s.Items[f.ID]
+		return it != nil && slices.ContainsFunc(c.rec.Acks, func(a acknowledgment) bool { return a.UUID == f.ID && a.Finding == f.Class && a.names(it) })
+	}
+	if c.s.Cut && c.roomFor(acked) > 0 {
 		c.s.Cut = false
 		maps.DeleteFunc(c.s.Scan, func(tree string, _ *scanned) bool { sh := c.view.shard(tree); return sh == nil || !sh.closed })
 	}
@@ -230,7 +235,7 @@ func (c *channelRun) memory(v verdict, acked func(finding) bool) {
 		why = append(why, fmt.Sprintf("%d messages wait to be sent", len(s.Outbox)))
 	}
 	// The entries of ours that are alarms have one each, up to MaxItems.
-	own, room := map[string]bool{}, c.roomFor()
+	own, room := map[string]bool{}, c.roomFor(acked)
 	for _, o := range s.Open {
 		if o.Scope == scopeEntries {
 			own[o.ID] = true
@@ -373,6 +378,9 @@ func (c *channelRun) owner(rec *record) error {
 		s.Keys = slices.Delete(s.Keys, i, i+1)
 	}
 	if a.AcceptLogKey != "" {
+		if !hex64.MatchString(a.AcceptLogKey) {
+			return fmt.Errorf("-accept-log-key %.80q is no log ID (64 hex digits, lowercase)", a.AcceptLogKey)
+		}
 		if _, there := c.rec.Logs[a.AcceptLogKey]; there || !a.Bootstrap && !slices.Contains(slices.Concat(s.LogKeys, s.Dropped), a.AcceptLogKey) {
 			return fmt.Errorf("-accept-log-key names %s, which is no log key that left the roots", a.AcceptLogKey)
 		}
@@ -537,28 +545,65 @@ func (c *channelRun) log(ctx context.Context) error {
 // log is known: what the scan did not come to can't be read any more, and the
 // owner says how much that is, so that it is not accepted unseen.
 func (c *channelRun) unreadRest() error {
+	for _, sh := range c.view.shards {
+		if !sh.closed {
+			delete(c.s.Unread, sh.cp.TreeID)
+		}
+	}
 	a := c.m.Admin
 	if a.AcceptLogKey == "" {
 		return nil
 	}
-	rest, trees, sum := map[string]uint64{}, []string{}, uint64(0)
+	if a.Bootstrap && !slices.ContainsFunc(c.view.shards, func(sh shard) bool {
+		return sh.closed && isUnder(rekor.Shard{SignedTreeHead: sh.note}, []string{a.AcceptLogKey}, c.rec.Logs)
+	}) {
+		return fmt.Errorf("-accept-log-key %s: the log lists no tree under it, so a clean start does not need it", a.AcceptLogKey)
+	}
+	rest, trees, sum, before := map[string]*neverRead{}, []string{}, uint64(0), uint64(0)
+	var none []string // the keys that the scan has no start for
+	for _, k := range c.keys {
+		if c.rec.Start == nil || c.rec.Start.of(k.ID) == nil {
+			none = append(none, k.ID)
+		}
+	}
 	for i := range c.view.shards {
 		sh := &c.view.shards[i]
-		if n, from := c.unread(sh); sh.closed && n > c.s.Unread[sh.cp.TreeID] {
-			rest[sh.cp.TreeID] = n
+		if !sh.closed {
+			continue
+		}
+		if n, from := c.unaccepted(sh); n == 0 {
+			n, _ = c.unread(sh, c.keys)
+			before += n
+		} else {
+			var ids []string // a key whose start says that the tree had ended before it can still get another one
+			for _, k := range c.keys {
+				if _, claims := c.unread(sh, []manifestKey{k}); claims != "" {
+					ids = append(ids, k.ID)
+				}
+			}
+			rest[sh.cp.TreeID] = &neverRead{Count: n, Keys: ids}
 			trees = append(trees, fmt.Sprintf("%d of tree %s, counted from %s", n, sh.cp.TreeID, from))
 			sum += n
 		}
 	}
+	all := "every entry under it was read"
+	if !c.ch.Scan {
+		all = "this log is only searched, so its entries were not read one by one"
+	} else if before > 0 {
+		all = fmt.Sprintf("%d entries were never read, as you accepted before, and every other one was", before)
+	}
+	if c.ch.Scan && len(none) > 0 {
+		all += "; but none for key " + strings.Join(none, ", ") + ", which has no start"
+	}
 	if sum != a.Unread {
-		what := "every entry under it was read"
+		what := all
 		if sum > 0 {
 			what = fmt.Sprintf("%d entries under it were never read (%s), and never will be once it is accepted. Let a run finish with the key back in the roots, or accept that with -unread %d", sum, strings.Join(trees, ", "), sum)
 		}
 		return fmt.Errorf("-accept-log-key %s with -unread %d: %s", a.AcceptLogKey, a.Unread, what)
 	}
 	maps.Copy(c.s.Unread, rest)
-	what := "every entry under it had been read"
+	what := all
 	if sum > 0 {
 		what = fmt.Sprintf("%d entries were never read (%s), and nobody will be told what is in them", sum, strings.Join(trees, ", "))
 	}
@@ -1411,6 +1456,10 @@ func (c *channelRun) canary() {
 	}
 }
 
+func (a acknowledgment) names(it *item) bool {
+	return it.LogIndex == a.LogIndex && it.Payload == a.PayloadSHA256
+}
+
 // acknowledged checks the acknowledged list against the entries, and gives
 // which findings it covers. One that could not be checked covers nothing yet.
 func (c *channelRun) acknowledged() map[string]bool {
@@ -1437,7 +1486,7 @@ func (c *channelRun) acknowledged() map[string]bool {
 				return w.EntryID == a.UUID && w.LogIndex == a.LogIndex && w.ManifestSHA256 == a.PayloadSHA256
 			})
 		case it != nil:
-			ok = it.LogIndex == a.LogIndex && it.Payload == a.PayloadSHA256
+			ok = a.names(it)
 		case !c.done["acknowledged"]:
 			c.unchecked("%s: entry %s could not be compared with the log: it covers nothing yet", c.ch.Acknowledged, a.UUID)
 			continue

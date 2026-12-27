@@ -2787,13 +2787,12 @@ manifests only, through the release log: **Key B** above.
 `scripts/release-log-monitor` (Go) compares the public log with the record of
 signed manifests on `master` and tells the owner of every use of a manifest
 key (VAULT-RELEASES §7.1 "The monitor"). It only reads public data: it holds
-no key, needs no AWS access and can send nothing to a log.
+no key and can send nothing to a log.
 
-**It is not scheduled anywhere yet.** The program is built and tested; its
-host, the mail and phone channels and the heartbeat's alarm wait for the
-owner's decision. Until then a run is started by hand and writes its state,
-messages and heartbeats as files. **Nobody is told of an entry while no run
-is scheduled.**
+**It is not scheduled anywhere yet.** It will run hourly as an ECS task in the
+main account (`-host aws`, below). Until then a run is started by hand and
+writes its state, messages and heartbeats as files. **Nobody is told of an entry
+while no run is scheduled.**
 
 ```
 cd scripts/release-log-monitor
@@ -2810,6 +2809,43 @@ one search of a log had an answer, or no manifest key is pinned for a channel.
 The output says per name what was `checked` and what was `unchecked`. Three names
 have a state each: `prod`, `staging`, and `repository` (the rules of
 vettid/vettid.org on GitHub).
+
+**In an ECS task** (`-host aws -clone -fetch -repo <scratch folder>`) the
+program uses the task's own role and nothing else; anywhere else it refuses to
+start. It takes from the environment:
+
+| Variable | What it is |
+|---|---|
+| `MONITOR_BUCKET` | The bucket of the states, one object per name: `prod.json`, `staging.json`, `repository.json`. Each is written only over the version that was read (`If-Match`; the first with `If-None-Match`), so of two runs at once the later one to save fails and sends nothing that it found. |
+| `MONITOR_TOPIC` | The SNS topic (its ARN) that mails the owner. Every run reads its subscriptions (`sns:ListSubscriptionsByTopic`) and says under `checked` how many mailboxes are confirmed. If none is, for example since the link in a mail ended it, SNS would take the mails and nobody get them: they wait, `unchecked` says so, and there is no heartbeat. |
+| `MONITOR_MAILBOXES` | How many confirmed mailboxes the topic must have (default 1). With fewer, the mails go out, but `unchecked` says so and there is no heartbeat. |
+| `MONITOR_PINGS` | **Secret:** the addresses of the Healthchecks.io checks, `{"prod": "https://hc-ping.com/<uuid>", "staging": …, "repository": …}`. Who has one can fake that sign of life. No output, error or message names it. Each name needs a check of its own: names with the same address get no sign of life there, and an alarm says so. |
+
+The heartbeats go to those checks and to CloudWatch (namespace
+`VettID/ReleaseLogMonitor`, metric `Heartbeat`, dimension `Name`). The phone's
+service is not chosen yet: until it is built in, mail is the only way, and
+every run warns of that. A run stops itself after 48 minutes, saves and sends
+what it has, and ends within the hour; one that hangs is ended after 56 minutes,
+with exit code 1 and without a heartbeat. For a catch-up there, use
+`-scan-time 40m`, repeated.
+
+**The image** is `ghcr.io/vettid/release-log-monitor` (arm64, not root; it writes
+only to `/work`). `.github/workflows/release-log-monitor.yml` publishes it from
+`master` and prints its digest and its binary's SHA-256; a deployment names the
+digest. **Before a digest is used,** build the binary yourself from the same
+commit and compare:
+
+```
+cd scripts/release-log-monitor
+GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /tmp/mine .
+docker cp "$(docker create --platform linux/arm64 ghcr.io/vettid/release-log-monitor@<digest>)":/release-log-monitor /tmp/theirs
+cmp /tmp/mine /tmp/theirs
+```
+
+`GOTOOLCHAIN` is the version in the Dockerfile: another one gives another binary.
+Only the binary is reproducible, not the whole image: `git` and the CA
+certificates are what Alpine's package repository had on the day it was built.
+The digest fixes what runs.
 
 **What a run does.** It reads the pinned keys (`lib/config.ts`
 `manifestKeys`), the rows, the trusted roots and the acknowledged list from
@@ -2854,11 +2890,54 @@ date: read `behind` and the open alarms for that.
 they are open; `(over)` says that one cleared. Notices and reports go to mail
 only, once. A channel on which something waits gets no reminders until that is
 sent; the other channel still does. More than 10 of one kind in a run go out
-together, in as many messages as it takes to name every entry. No message that
-waits is ever dropped: once 4 MB of them wait, what is new is joined into
-larger ones (up to 200 kB each), which still name every entry. If the state
-can't be written, one message says so and nothing found in that run is sent:
-the next run finds it again.
+together, in as many messages as it takes to name every entry. Once 4 MB of messages
+wait, what is new is joined into larger ones (up to 200 kB each), which still
+name every entry. If the state can't be written, one message says so and
+nothing found in that run is sent: the next run finds it again. While that
+lasts, it is told in the first hours and then once a day. If a message waits
+for a channel that is no longer configured, it goes to the first one that is,
+unless another one has it; the output says so. **The first run of
+each month that gets to `repository` sends a test message on every channel,** as
+does the first one with a new channel. If it doesn't come on one of them, that
+channel is broken: with nothing to send, the monitor can't notice it.
+
+**When a channel doesn't take a message.** The text is in the state
+(`<name>.json`) from before the first try until a channel has taken all of it,
+so it does not depend on a run's output or on a run that gets to its end. If a
+channel refuses a message for good, or doesn't take it for 3 hours, it gets a
+**short one** in its place, so that the rest can go on. The short one gives the
+message's title (`unknown manifest`, `new entry`) and ID, but not the entry. It
+says `Read it in <channel>` only if that channel has the whole text.
+
+| What happens | What you get, and when |
+|---|---|
+| A channel is down | Nothing there until it is back, and then everything, with the next run. The other channel has the alarms at once: alarms go out before notices, and a channel that gives no answer within 20 seconds, or whose failures took 30 seconds together, is not tried again in that run. While a message waits there is no heartbeat, so the silence alarms come. With nothing to send, only a mail subscription that is gone, or that can't be read, shows at once; a dead phone shows with the monthly test message. |
+| SNS suspended the mail subscription. It does that above 10 mails a second and goes on taking messages. The monitor waits 0.4 seconds between two mails | From the next run on: `the topic has no confirmed mailbox` under `unchecked`, no heartbeat, and so the silence alarms. The subscription is `PendingConfirmation` again, and SNS deletes it after 30 days. **Confirm it again** (below): what went out since the last run that saw it confirmed is then sent again. |
+| It is back after 3 hours or more, and one more try fails | The short one, and the message itself right after it. |
+| One channel refuses the message, and another one has it | The short one on the first, which names the other. The other one is told too. |
+| No channel takes it: the only one, or each of them, refuses it, or fails with it for 3 hours while a short one gets through | The short one on each, which says that the monitor keeps the text. **It is sent again with every run,** on every channel, also a notice that is for mail only, until one takes it. For an alarm the short one comes again every 24 hours, in place of each reminder; for a notice it comes once. The heartbeat goes on, since everything else does. |
+| The phone takes only the beginning of a long text (10 parts), and mail refuses it | As above: the beginning is not the text, and only mail is tried again. Parts that arrived are not sent twice. |
+| Over 1 MB of such texts are kept | A further one is not replaced by a short one. It waits, and with it the heartbeat, so the silence alarms come. Nothing is dropped. |
+| The run ends after sending and before it saves | The next run sends the same again: twice, but not never. |
+
+To confirm a suspended subscription, let SNS mail a new token (`aws sns subscribe
+--topic-arn <topic> --protocol email --notification-endpoint <mailbox>`), and
+**don't click its link:** copy the `Token=` value out of it and run `aws sns
+confirm-subscription --topic-arn <topic> --token <token>
+--authenticate-on-unsubscribe true`. With the link, anyone who has one of the
+mails could end the subscription. If you confirm it before the name's next run,
+that run can't know that it was suspended, and sends nothing again: read what
+may be lost under `went` in the state before you confirm (`jq -r '.went[] |
+.title, .body' <name>.json`). An alarm comes again anyway, 24 hours after it was
+last sent, as long as it is open; a notice does not.
+
+If a kept text doesn't come within a day of its short one, the channels won't
+take that text at all, and you have to read it yourself: it is under `kept` in
+the state (`jq -r '.kept[] | .title, .body' <name>.json`). It is also in the
+output of the run that gave it up, and every run's output names it with its ID.
+Once you have read it, `-channel <name> -drop-kept <ID>` drops it (the output
+has it once more). For an alarm that is still open, the next reminder brings it
+back: acknowledge that first. A clean start (`-bootstrap`) forgets all of them.
 
 | Alarm | What it means | What the owner does |
 |---|---|---|
@@ -2888,6 +2967,7 @@ the next run finds it again.
 | `log key dropped` | The trusted root in `vault/release-log/<channel>/` no longer has a log key that it had. Entries under it can't be verified any more. | Restore it, unless the owner decided it: then `-accept-log-key <log ID>`, before which staging's scan should have read the tree to its end (below). If the log still signs with that key, nothing can be checked, and that stays an alarm. |
 | `rules changed` | What anyone can read of the repository's rulesets or `master`'s protection changed. It stays open even when they are changed back. | Look at the change and who made it, then `-accept-rules <hash>`. |
 | `rules unreadable` | GitHub gave no whole answer for 3 runs. | Nothing if it clears. |
+| `sign of life failed` (lower) | CloudWatch or Healthchecks did not take a heartbeat, so its alarm for a silent monitor can't be relied on, or comes although the monitor runs. | Nothing if it clears. `HTTP 200, OK (not found)`: the check is gone from Healthchecks, or the secret has a wrong address. `another name has the same address`: correct the secret. |
 
 **Entries that are only counted.** Beyond 5,000 unserved entries with an alarm
 each, further ones are counted under one more alarm, `<n> more entries`, with
@@ -2915,7 +2995,7 @@ them:
    trees under that key are then taken as the log lists them now. On staging
    all of their entries count as never read, and the answer gives the number
    for `-unread`. It takes one log ID: with trees under two dropped keys, a
-   clean start is not possible.
+   clean start is not possible. An ID that no listed tree is under is refused.
 4. Let the runs finish. On staging the scan begins again at its start (about 8
    days of hourly runs, or a day of catch-up). Entries that others logged as
    copies are told once more.
@@ -2995,7 +3075,9 @@ nothing.
   `-accept-log-key <log ID>` too (repeated for several). It writes such a tree
   with its beginning as the start, which claims nothing. For a new key the
   tree is then unread, and every run says so under `unchecked`, until you take
-  this step again with the same log ID and `-unread <number>`.
+  this step again with the same log ID and `-unread <number>`. The number
+  holds for the keys that are watched then, so each further new key needs the step
+  again. If the log key comes back to the roots, the number is forgotten.
 - **Rules:** `-channel repository -accept-rules <hash in the alarm>`. The
   public API does not show who may bypass a ruleset, only that it was
   updated, so look at the bypass list in GitHub's settings yourself.
@@ -3064,7 +3146,8 @@ and 700 requests and 8 minutes for the scan (`config.go`). **The longest a run
 of all three names can take is about 41 minutes:** production 13 (two readings
 of `master` at 2 minutes each, its `git fetch` included, 4 for the searches,
 and 5 to save, send, save again and put the heartbeat), staging 21 (the same
-and 8 for the scan) and the rules 7 (2 to read them and those 5). Give the job
+and 8 for the scan) and the rules 7 (2 to read them and those 5). A heartbeat
+that fails adds up to 5 each, and AWS up to 2 to read each state. Give the job
 more than that; a normal run takes a minute or two. A failed request is
 repeated after 1, 2, 4 and 8 seconds, so a log without answers costs a run
 about 2 minutes. Production is only searched: a handful of requests a run, plus
@@ -3076,7 +3159,9 @@ and with the limits in `config.go` reached at once it was about 43 MB (measured
 2026-12-26 with a made-up state). **That is no maximum.** On top can come:
 waiting messages during a long outage of a channel, which are never dropped;
 the rows' own entries; and acknowledged entries. What keeps the state should
-have room to spare.
+have room to spare. A run with that state took 384 MB of memory at its peak
+(measured 2026-12-26), and `git clone`, which it starts, took 247 MB: 1 GB is
+enough for both.
 
 **Tests:** `npm run check:release-log` (against a stand-in log, never a real one).
 
