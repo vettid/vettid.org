@@ -12,9 +12,11 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY *.go ./
 # The same commit gives the same binary anywhere (CI builds it a second time,
-# outside this image, and compares).
+# outside this image, and compares). -c=1: with several threads in one package
+# Go 1.26.12's compiler gave another binary in about 1 of 12 builds (measured
+# 2026-12-27).
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o /release-log-monitor .
+    go build -trimpath -buildvcs=false -gcflags=all=-c=1 -ldflags "-s -w -buildid=" -o /release-log-monitor .
 
 FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk add --no-cache ca-certificates-bundle git \
