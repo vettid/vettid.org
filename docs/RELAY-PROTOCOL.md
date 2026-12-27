@@ -451,7 +451,7 @@ GET /v1/mailbox?wait=25&max=32       (owner-signed)
     the owner's next collect would be short without those messages.
   - **When it looked.** With `wait=0` the relay always looks during the
     request. An empty answer to a waiting collect MAY rest on an earlier
-    look (vettid-relay: at most 5 minutes; a deposit since then normally
+    look (vettid-relay: by default at most 5 minutes; a deposit since then normally
     voids it, but that signal can be lost). An owner that needs to know
     asks with `wait=0`.
   - **What it doesn't say:** anything about leased messages. One whose
