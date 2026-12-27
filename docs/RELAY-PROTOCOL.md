@@ -456,10 +456,12 @@ GET /v1/mailbox?wait=25&max=32       (owner-signed)
     asks with `wait=0`.
   - **What it doesn't say:** anything about leased messages. One whose
     answer was lost, or whose lease could not be given back, is hidden
-    until its lease ends, so after a collect that failed or was not
-    answered, no short batch shows a drained mailbox until
-    `visibility_timeout_seconds` have passed. It is no snapshot either: a
-    message can be deposited while the relay looks.
+    until its lease ends (which can be before
+    `visibility_timeout_seconds`, when it is given back). So an owner MUST
+    NOT take a short batch for a drained mailbox until
+    `visibility_timeout_seconds` after the last collect attempt that failed
+    or was not answered, a repeat inside its client included. It is no
+    snapshot either: a message can be deposited while the relay looks.
 - **Delivery is at-least-once.** A message not acked within its lease reappears
   in later collects. Receivers MUST deduplicate by `msg_id`.
 
