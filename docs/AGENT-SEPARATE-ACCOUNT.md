@@ -1,15 +1,25 @@
 ---
 title: AGENT-SEPARATE-ACCOUNT
 status: approved by the owner 2026-11-05 (§9); design note. AGENT-PLAN and the code follow it; passages marked as built (with a vettid-agent PR) record the code
-version: 0.1.22
+version: 0.1.23
 date: 2026-12-26
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): install, process model, keys at rest, runs and proxies
 related:
   - AGENT-LINUX-RUNTIME.md (0.1.6, draft) §11 — who counts as an administrator on Linux
-  - AGENT-PLAN.md (0.1.49) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
+  - AGENT-PLAN.md (0.1.50) AG1a, AG3, AG4, AG11, §4.2, §4.6, §4.7, §4.9, A3.8, A3.9, A5
   - VAULT-MESSAGING.md (0.101.0) §10.11 "Ways to use a secret", "Git transfers"
 changelog:
+  - 0.1.23: 2026-12-26, erratum (card GC #24510; vettid/vettid-agent#200,
+    a measurement that is not merged): §3 (c), "A link held as itself":
+    measurement (a) is made, and all four link classes are held as
+    designed (three rounds, after the reviews). The numbers, what the hold doesn't stop, and what doesn't
+    apply to a class are given there. Changed: the numbers are of the
+    open itself, taken by a test's own process, since the installed
+    binaries can't hold a link before the code exists. What only they can show
+    is now a condition for merging that code, and the interim refusal
+    ends with that merge. With AGENT-PLAN 0.1.50. Measurement (b), OneDrive,
+    is still open.
   - 0.1.22: 2026-12-26, erratum with AGENT-PLAN 0.1.49 (card GC #15815;
     vettid/vettid-agent#192): §2, both places that say "never the
     runner's SID": one exception, each slot's runner's read-attributes
@@ -1676,8 +1686,8 @@ alone. The open
   it refuses ("in use" if one or more was busy, else "not openable"),
   so many reparse points listed first cannot make a folder with real
   entries run unheld.
-  **(0.1.8) A link held as itself (owner decision, GC #24510; design
-  until measured, below).** When the listing gives no entry that is
+  **(0.1.8) A link held as itself (owner decision, GC #24510; measured,
+  0.1.23, below).** When the listing gives no entry that is
   not a reparse point (read to its end, or stopped at the 65,536 bound
   with none seen), and only then (ordinary entries all busy or denied
   still refuse as above, without trying links), the launcher holds a
@@ -1753,13 +1763,14 @@ alone. The open
   at check (1) if done before it).
   **The cost** is that of any held entry: nobody can delete, rename or
   replace that link for the run, nor make a hard link over its name.
-  **The interim and the gate:** until the measurements below
-  in (a) are given by an erratum to this note (replacing "design" with
-  numbers, as 0.1.7 did with #89), a folder whose entries are all reparse points
+  **The interim and the gate:** until the code that holds links is
+  merged, a folder whose entries are all reparse points
   is refused as "the working folder not openable", never run unheld;
   that refusal is a small code change that may merge before the
   measurements, as card #24510's first PR, with its A3.10c test. The
-  code that holds links merges only after that erratum. A link class
+  measurements in (a) had to be given by an erratum to this note first;
+  0.1.23 is that erratum (the numbers follow the list below), and it
+  names what the code's own PR still has to show. A link class
   whose measurement in (a) fails, or cannot be made, is not held; (b)
   is observation only, with no pass or fail effect on the code, its
   expected results stated as expectations; and any change to
@@ -1769,7 +1780,8 @@ alone. The open
   parent, tag and placeholder state before and after as seen by an
   observer with placeholders exposed, N = 30 per variant as in #89, the
   hold taken by the installed launcher and service binaries (not by a
-  test's own process). Each operation against a held entry passes only
+  test's own process; 0.1.23: for (a) see "Still to show" below; the observer with placeholders
+  exposed is (b)'s only). Each operation against a held entry passes only
   when it is refused while held (the sharing violation or denial
   recorded) and succeeds in an unheld control run; each query passes
   only when it gives the stated result, recorded; a variant that does
@@ -1808,6 +1820,105 @@ alone. The open
   with (a), and its results go to the owner with the lead's
   recommendation. Not measured, stated: ReFS (links
   there are never held).
+  **(0.1.23) What (a) gave** (vettid/vettid-agent#200, run 51950232561 at
+  48688c4: Windows Server 2025, build 26100, NTFS, this one build only;
+  N = 30 per class, operation, actor and maker of the link). The hold is
+  the launcher's open as above, relative to the working folder's handle,
+  taken by the test's own process. It was measured with that handle open,
+  and with only a copy with `FILE_READ_ATTRIBUTES|SYNCHRONIZE` left in a
+  runner's process after the handle was closed, which is the state once the
+  launcher has exited; both gave the same. The actors were the member, a
+  runner (its plain logon token) and an elevated administrator, each
+  given full control of the folder and the links, so that only the hold
+  could refuse; all three gave the same result in every row of the
+  operations on the entry. The links were made
+  by the administrator and again by the member's own account (not the
+  mount point: `SetVolumeMountPoint` refused the member).
+  - **All four classes pass** (file and directory symbolic link,
+    junction, mount point). Refused 30 of 30 while held, and done 30 of
+    30 without a hold: delete, POSIX delete, a delete-on-close open,
+    rename, POSIX rename, a move out of the folder, a file renamed onto
+    the name with POSIX semantics, and a hard link over the name with
+    replace and POSIX semantics; for a file link also the rename and the
+    hard link onto the name without POSIX semantics. Each refusal was a sharing
+    violation, or for the last two access denied; none left a pending
+    delete. Afterwards the path still led to the entry with the same file id
+    and reparse data, and it could be deleted.
+  - **#89's attack:** with the hold the folder was never emptied, so
+    setting the junction failed as "the directory is not empty" (0 of 30
+    succeeded for each class and actor, against 30 of 30 without a hold).
+    With `FSCTL_DELETE_REPARSE_POINT` first, the link became an ordinary
+    entry with the same file id, which was still held: its delete was
+    refused, and so was the junction.
+  - **What the hold doesn't stop:** whoever may write the link's
+    attributes or data can change its target or remove its reparse point
+    (30 of 30). A runner with only the member-folder grant (0x1200a9)
+    can't (access denied, 30 of 30). So the hold keeps the entry, not what the link
+    means. That can't empty or replace the working folder, nor widen what
+    the program may do. It can lead a program that goes through the link
+    elsewhere during the run, and no check reports it, as with any other
+    link in the folder. Sharing read only wouldn't change it: an open with
+    `FILE_WRITE_ATTRIBUTES|SYNCHRONIZE` only, which the sharing check
+    doesn't count, still does both (30 of 30). The sharing stays as above.
+  - **The rights matter:** a first open with only
+    `FILE_READ_ATTRIBUTES|SYNCHRONIZE` doesn't stop a delete or a rename
+    of the link (done 30 of 30). The copy above works because the
+    reservation belongs to the launcher's open.
+  - **The link is never followed:** the open works with the target
+    missing and with the target open without sharing (30 of 30; not
+    measured for the mount point).
+  - **Opens relative to the program's copy** reach nothing but the link
+    itself: a child's name gives `STATUS_REPARSE_POINT_NOT_RESOLVED` (for
+    a file link `STATUS_OBJECT_PATH_NOT_FOUND`, and by path too); an empty
+    name gives `STATUS_IO_REPARSE_DATA_INVALID`, or with
+    `FILE_OPEN_REPARSE_POINT` the link itself (the same file id). By path
+    the same account follows the link.
+  - **Through a duplicate** `FileAttributeTagInfo` gives the class's tag
+    (junctions and mount points share one) and
+    `GetFinalPathNameByHandleW` the link's own path. `AccessCheck` grants
+    a runner under the member-folder grant the hold's rights for every
+    class, file links too.
+  - **Not applicable, with the reason:** `FILE_DISPOSITION_ON_CLOSE`
+    ("not supported" for a link without a hold; with it, the open it needs
+    is refused). Onto the name of one of the three folder classes: a
+    rename or a hard link without POSIX semantics (access denied without a hold)
+    and a POSIX rename of a folder ("not a directory"). A second hard link
+    to one of those (can't be made). Deleting a file link through a
+    second hard link works and leaves the held name as it was.
+
+  **Still to show, in the PR of the code that holds links, before it
+  merges** (0.1.23). With the launcher's release build and the service's
+  own start code in a Windows service (a throwaway one for the test, as in
+  the connector's other tests of a run), for each class, N = 30. The run's own runner has the member-folder grant only.
+  The actors that try to change the entry are the member, another runner
+  and an elevated administrator, each given the rights for the operation
+  (for the other runner, a grant with write and delete just for the test),
+  so that only the hold can refuse. Each such row asserts the exact
+  refusal and has a control without a hold that succeeds; "not supported"
+  and any unexpected error are told apart from a refusal:
+  - an unchanged link passes check (1): the service reads its file id,
+    parent, name and class itself, the report's kind is `link`, and the
+    exact string that `GetFinalPathNameByHandleW` returns is recorded; and
+    each kind change at check (1) above has its stated outcome;
+  - #89's attack end to end, delete, rename, and an ordinary file renamed
+    onto the name with POSIX semantics, after the launcher has exited and
+    while the program runs;
+  - the reparse point removed after check (1): that this succeeds and the
+    entry is then an ordinary one with the same file id is asserted
+    first; then the delete and the junction are refused;
+  - the program's copy has `FILE_READ_ATTRIBUTES|SYNCHRONIZE` only, and
+    opens relative to it, with the program's restricted token, reach
+    nothing that the same token doesn't reach by path;
+  - AGENT-PLAN A3.10c's tests for the link-holding code (a class not
+    measured, another file system, the order and the 4,096, and a
+    report that gives "only reparse points" as the reason nothing is
+    held, which the service always refuses).
+
+  The rule about a refusal and its control is for the rows that try to
+  change the entry; the other rows assert their own stated result. The
+  state as seen by an observer with placeholders exposed belongs to (b).
+
+  A class that fails one of these is not held.
   A failure to list a folder `AccessCheck` reports
   listable refuses the run as "the start". Finding none to hold
   otherwise (a listing read to its end that is empty, or a folder not
@@ -1855,7 +1966,7 @@ alone. The open
   deletes and rebuilds it fail for the whole run; a write through a
   shared open is not refused. The order above keeps this to entries
   tools seldom replace. **A folder with nothing to hold** (empty or not
-  listable; 0.1.8: a folder of only reparse points holds a link of a measured class after the measured erratum, and otherwise, or until then, is refused; someone who can delete every entry
+  listable; 0.1.8: a folder of only reparse points holds a link of a measured class once the code that holds links is merged (0.1.23), and otherwise, or until then, is refused; someone who can delete every entry
   can force the first, and could already empty the folder; a folder
   with entries none of which can be held is refused above, GC #24385)
   gets no hold: the report says so, and it keeps the
