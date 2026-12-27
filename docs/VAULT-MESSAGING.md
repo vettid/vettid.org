@@ -15833,8 +15833,9 @@ followed at once, at the position of the message that carries it
   none followed. A link kept as seen takes its place at the state's
   write, so one the same message then follows needs none. The links are
   then followed one at a time; the first that finds no room is kept as
-  seen, those after it are not, and the connection is paused on the last
-  key followed, all in one write. A partly followed handshake
+  seen when the seen door has a place for it, those after it are not,
+  and the connection is paused on the last key followed, all in one
+  write. A partly followed handshake
   establishes nothing (no epoch; its tokens denied). The same message
   again, or links already followed, change nothing.
 - **A handshake's links wait in its answer.** The links a rekey's or a
@@ -15850,10 +15851,14 @@ followed at once, at the position of the message that carries it
   4,710 bytes with one link, 6,679 with two, 24,400 with eleven), past
   which an answer takes the spare term, one contact at a time, or is not
   taken (the contact tries again): its links are then kept as seen, at
-  the door, as those of any message not followed. **The cases left:** a
-  contact that starts a reconnect or a rekey in a full vault with two or
-  more links and then stays away past the handshake's time, or whose
-  answer finds no room at all, is paused, as before.
+  the door, as those of any message not followed. **The cases left:** with
+  content full, a contact whose reconnect or rekey carries two or more
+  links (six or more with the link term free) is paused, as before, when
+  its answer ends with those links not followed in one of four ways: the
+  contact stays away past the handshake's time; its answer finds no
+  room at all; its `hs.init` crosses the vault's own rekey and loses, so
+  it gets no answer; or the vault's own identity rotation ends the
+  waiting answer.
 - **The pause ends by the contact's removal.** The member removes the
   contact; the removal's notice reaches the contact's vault, which
   removes the connection too, and then either side connects again with
@@ -15903,7 +15908,7 @@ secret for a result that could not be kept) are kept and sent again; a
 revoked grant is not pruned before it is told. A denied
 `connection.authenticate.response` the queue does not take is not kept:
 nothing was used, the contact's request times out, and when it asks
-again the member is asked again. A `data.value` the queue does not
+again, after §10.4.1's cooldown, the member is asked again. A `data.value` the queue does not
 take counts no use. `connection.approved` is in the requests'
 term: with no room there the approval is refused (`limit`) and nothing
 of it is kept. A removal's notice is sealed before the keys go, into the
