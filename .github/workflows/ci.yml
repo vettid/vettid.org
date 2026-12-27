@@ -31,7 +31,7 @@ jobs:
           cache: npm
       # Go: check:manifest's offline check of a served tlog, its test, and
       # check:release-log below.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: scripts/release-log/go.mod
           cache-dependency-path: scripts/release-log/go.sum
