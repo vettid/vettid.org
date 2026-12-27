@@ -1,6 +1,6 @@
 # VettID Relay Protocol
 
-**Version:** 0.14.2 (draft)
+**Version:** 0.14.3 (draft)
 **Status:** Pre-implementation draft for review
 
 ## 1. Purpose & design principles
@@ -438,6 +438,17 @@ GET /v1/mailbox?wait=25&max=32       (owner-signed)
   (cap 25), returning early if a deposit arrives; on timeout returns
   `{ "messages": [] }`. If the mailbox is deleted meanwhile (§6.10), the
   parked request ends at once with `404 mailbox_unknown`.
+- **A short batch (0.14.3).** An answer with fewer than `max` messages, an
+  empty one included, says that when the relay looked, every other
+  unexpired message of the mailbox was leased. Owners rely on it to judge
+  a mailbox drained. So a relay that finds a message there to be leased
+  but can't lease it MUST NOT answer without it: it tries again, or
+  answers with an error (`internal`; `rate_limited` when other collectors
+  keep winning). Before an error it SHOULD give back the leases this
+  collect took, since the owner's next collect would be short without
+  those messages. It says nothing about messages that are leased: one
+  whose answer was lost, or whose lease could not be given back, is
+  collected again only after `visibility_timeout_seconds`.
 - **Delivery is at-least-once.** A message not acked within its lease reappears
   in later collects. Receivers MUST deduplicate by `msg_id`.
 
@@ -2074,6 +2085,14 @@ Properties:
 The push gateway API is specified separately.
 
 ## 10. Changelog
+
+- **0.14.3** — 2026-12-27 (erratum, card GC #35671, from the reviews of
+  vettid/vettid-vault#443; as vettid/vettid-relay builds it): §6.3 says
+  what a batch of fewer than `max` messages means, and that a relay which
+  can't lease a message it found fails the collect instead of leaving the
+  message out. Before this, vettid-relay could answer with some of the
+  waiting messages when a lease write failed, and the vault took the
+  mailbox for drained. No wire change.
 
 - **0.14.2** — 2026-12-04 (erratum, owner choice a in GC #23094,
   from the blind pair on vettid/vettid-vault#355): a
