@@ -85,7 +85,7 @@ jobs:
         run: |
           docker cp "$(docker create --platform linux/arm64 release-log-monitor:ci)":/release-log-monitor "$RUNNER_TEMP/in-image"
           cd scripts/release-log-monitor
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$RUNNER_TEMP/outside" .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -gcflags=all=-c=1 -ldflags "-s -w -buildid=" -o "$RUNNER_TEMP/outside" .
           sha256sum "$RUNNER_TEMP/in-image" "$RUNNER_TEMP/outside"
           cmp "$RUNNER_TEMP/in-image" "$RUNNER_TEMP/outside"
           echo "sha256=$(sha256sum < "$RUNNER_TEMP/outside" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
