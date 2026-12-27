@@ -554,7 +554,7 @@ func TestSearchCap(t *testing.T) {
 	c := &channelRun{m: w.mon, ch: w.ch, s: newState("prod"), r: &report{}, rec: w.rec, now: w.clock, done: map[string]bool{}}
 	c.client = w.mon.client(w.ch.Host, 3)
 	var err error
-	if c.view, err = readLog(context.Background(), c.client, w.ch, w.rec.Logs, func(string) string { return "" }, w.mon.Now); err != nil {
+	if c.view, err = readLog(context.Background(), c.client, w.ch, w.rec.Logs, nil, w.mon.Now); err != nil {
 		t.Fatal(err)
 	}
 	if left, err := c.fetch(context.Background(), ids, func(string) {}); left != 20 || !ends(err) || c.s.known() != 20 {
@@ -831,7 +831,7 @@ func TestFindStart(t *testing.T) {
 	l.fill(3, T.Add(72*time.Hour))
 	w.mon.Base = func(string) string { return l.srv.URL }
 	find := func(created time.Time) *keyStart {
-		k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, l.logs(), "k", created, "a test", func() time.Time { return t0.Add(2000 * time.Hour) })
+		k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, l.logs(), nil, "k", created, "a test", func() time.Time { return t0.Add(2000 * time.Hour) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1108,7 +1108,7 @@ func TestRules(t *testing.T) {
 	}))
 	defer srv.Close()
 	phone, heart, clock := &memNotifier{name: "phone"}, &memHeart{}, t0
-	mon := &monitor{Store: &memStore{docs: map[string][]byte{}}, Notifiers: []notifier{&memNotifier{name: "mail"}, phone}, Heart: heart, Now: func() time.Time { return clock },
+	mon := &monitor{Store: &memStore{docs: map[string][]byte{}}, Notifiers: []notifier{&memNotifier{name: "mail"}, phone}, Hearts: []heartbeat{heart}, Now: func() time.Time { return clock },
 		Rules: &rulesClient{Base: srv.URL, Repo: "o/r", HTTP: srv.Client()}}
 	run := func(classes ...string) *report {
 		t.Helper()

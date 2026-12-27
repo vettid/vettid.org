@@ -55,6 +55,8 @@ export interface AppConfig {
    * one.
    */
   readonly push: { readonly gateways: readonly PushGatewayConfig[] };
+  /** The release log monitor's task, in the prod app only. Undefined: no image, no stack. */
+  readonly releaseMonitor?: ReleaseMonitorConfig;
   /**
    * The calling service (CALLING-SERVICE §8; CALLS-PLAN §13), staging app
    * only: set when context `callsStages` names the stage. Undefined: no
@@ -791,6 +793,7 @@ export function loadConfig(node: Node): AppConfig {
       ...loadRelayPairCodeKey(node),
     },
     push: { gateways: loadPush(node, stage) },
+    ...loadReleaseMonitor(node, stage),
     calls: loadCalls(node, stage, zoneName),
     adminAccess: {
       headscaleLoginServer: String(node.tryGetContext('headscaleLoginServer') ?? ''),
@@ -926,6 +929,47 @@ function nameServersFromContext(node: Node, key: string, zone: string): string[]
 // A complete Secrets Manager ARN (with its 6-character suffix): ECS reads the
 // secret by it, and the task's execution role is granted that one secret.
 const SECRET_ARN = /^arn:aws:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$/;
+
+/**
+ * What the release log monitor watches in AWS: its names (RUNBOOK "Release
+ * log monitor"). `prod` joins them once its log is in use, before its first signature.
+ */
+export const RELEASE_MONITOR_NAMES = ['staging', 'repository'] as const;
+
+export interface ReleaseMonitorConfig {
+  /** Context `releaseMonitorImage`: pinned by digest, after the binary was compared. */
+  readonly image: string;
+  /**
+   * Context `releaseMonitorPingsSecretArn`: the complete ARN of the secret
+   * with the Healthchecks addresses, created by the owner.
+   */
+  readonly pingsSecretArn: string;
+  /** Context `releaseMonitorSchedules`: the names that run every hour. Empty: none does. */
+  readonly schedules: readonly (typeof RELEASE_MONITOR_NAMES)[number][];
+}
+
+function loadReleaseMonitor(node: Node, stage: string): { releaseMonitor?: ReleaseMonitorConfig } {
+  if (stage !== PROD_STAGE) return {};
+  const get = (key: string): string => String(node.tryGetContext(key) ?? '').trim();
+  const [image, pingsSecretArn] = [get('releaseMonitorImage'), get('releaseMonitorPingsSecretArn')];
+  const listed = get('releaseMonitorSchedules').split(',').map((s) => s.trim()).filter(Boolean);
+  const schedules = RELEASE_MONITOR_NAMES.filter((n) => listed.includes(n));
+  if (schedules.length !== listed.length) {
+    throw new Error(`context releaseMonitorSchedules: expected some of ${RELEASE_MONITOR_NAMES.join(',')}, got ${JSON.stringify(listed.join(','))}`);
+  }
+  if (!image) {
+    if (listed.length) throw new Error('context releaseMonitorSchedules: needs releaseMonitorImage; without it there is no stack and nothing runs');
+    return {};
+  }
+  // A tag can be moved; only a digest names one image (as relayImage).
+  if (!/^ghcr\.io\/vettid\/release-log-monitor@sha256:[0-9a-f]{64}$/.test(image)) {
+    throw new Error(`context releaseMonitorImage: expected ghcr.io/vettid/release-log-monitor@sha256:<64 hex>, got ${JSON.stringify(image)}`);
+  }
+  if (!SECRET_ARN.test(pingsSecretArn)) {
+    throw new Error(`context releaseMonitorPingsSecretArn: expected a complete Secrets Manager secret ARN, got ${JSON.stringify(pingsSecretArn)}`);
+  }
+  return { releaseMonitor: { image, pingsSecretArn, schedules } };
+}
 
 function loadRelayPairCodeKey(node: Node): { pairCodeKeyArn?: string } {
   const raw = node.tryGetContext('relayPairCodeKeyArn');

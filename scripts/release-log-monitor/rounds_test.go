@@ -148,7 +148,7 @@ func evidenced(t *testing.T) *world {
 	w := newWorld(t, "staging")
 	w.clock = t0.Add(101 * time.Hour)
 	w.log.fill(20, t0.Add(100*time.Hour))
-	k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, w.rec.Logs, w.keyID(), t0.Add(90*time.Hour), "a test", func() time.Time { return w.clock })
+	k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, w.rec.Logs, nil, w.keyID(), t0.Add(90*time.Hour), "a test", func() time.Time { return w.clock })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestKeyEndedWithItsTree(t *testing.T) {
 	}
 	later := func() time.Time { return w.clock.Add(time.Hour) }
 	read := func() (*logView, error) {
-		return readLog(context.Background(), w.mon.client(w.ch.Host, 5), w.ch, logs, func(string) string { return "" }, later)
+		return readLog(context.Background(), w.mon.client(w.ch.Host, 5), w.ch, logs, nil, later)
 	}
 	if v, err := read(); err != nil || len(v.shards) != 2 || v.shards[0].closed {
 		t.Fatalf("%+v %v", v, err)
@@ -405,7 +405,7 @@ func TestStateOfAnotherFormat(t *testing.T) {
 	w.store.docs["staging"] = jsonOf(st)
 	r := w.run()
 	h := version(w.store.docs["staging"])
-	if !contains(r.Findings, classNoState+": the state can't be read: it is of format 1, and this program knows format 4 alone and converts none") || !strings.HasSuffix(r.Findings[0], "To start clean: -channel staging -bootstrap -bootstrap-replaces "+h) {
+	if !contains(r.Findings, classNoState+": the state can't be read: it is of format 1, and this program knows format 6 alone and converts none") || !strings.HasSuffix(r.Findings[0], "To start clean: -channel staging -bootstrap -bootstrap-replaces "+h) {
 		t.Fatalf("%q", r.Findings)
 	}
 	w.mon.Admin = admin{Bootstrap: true, BootstrapReplaces: h}
@@ -539,11 +539,18 @@ func (w *world) mustWait() int { s := w.state(); return s.waiting() }
 
 // The largest state there can be, near enough (docs/RUNBOOK.md).
 func TestLargestState(t *testing.T) {
+	b := jsonOf(largestState(newWorld(t, "prod")))
+	t.Logf("%.1f MB", float64(len(b))/1e6)
+	if len(b) > 45e6 {
+		t.Errorf("%d bytes", len(b))
+	}
+}
+
+func largestState(e *world) *state {
 	l := defaults
 	s := newState("prod")
 	s.Others["1"] = make([]byte, 32*l.MaxOthers)
 	s.Passed = make([]byte, 32*l.MaxPassed)
-	e := newWorld(t, "prod")
 	at := e.unknown(pemOf(e.key))
 	entry := e.log.entry(at)
 	body := l.MaxKeptAll
@@ -563,13 +570,9 @@ func TestLargestState(t *testing.T) {
 		s.Open["h"+id] = &openAlarm{finding: finding{Class: classUnserved, Severity: sevAlarm, Key: classUnserved + " " + id, Detail: strings.Repeat("d", 650), Scope: scopeHoles, ID: id}}
 	}
 	for range l.MaxOutbox / l.MaxMessage {
-		s.Outbox = append(s.Outbox, &message{Body: strings.Repeat("m", l.MaxMessage), To: []string{"mail", "phone"}})
+		s.Outbox = append(s.Outbox, &message{Severity: sevAlarm, Title: "ALARM", Body: strings.Repeat("m", l.MaxMessage), To: []string{"mail", "phone"}})
 	}
-	b := jsonOf(s)
-	t.Logf("%.1f MB", float64(len(b))/1e6)
-	if len(b) > 45e6 {
-		t.Errorf("%d bytes", len(b))
-	}
+	return s
 }
 
 // ---- a key whose removal was accepted --------------------------------------------------------

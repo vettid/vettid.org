@@ -38,7 +38,7 @@ npm run deploy:all                                # everything
 
 ## Stacks
 
-Stateful stacks (Dns, Signup, Playbooks, Auth, Data, AdminAccess, RelayData, PushData, Audit, Vault; in staging StageDns) have
+Stateful stacks (Dns, Signup, Playbooks, Auth, Data, AdminAccess, RelayData, PushData, Audit, ReleaseMonitor, Vault; in staging StageDns) have
 CloudFormation termination protection on (`lib/app.ts`); deleting one means
 turning that off in code (or the console) first.
 
@@ -65,6 +65,7 @@ turning that off in code (or the console) first.
 | `VettidOrgProteusAlertForwardStack` | **In the proteus account** (605628228301): the same forwarder. Deployed from this repository with `--profile proteus`. See "Security alerts". |
 | `VettidOrgCiReadOnlyStack`, `VettidOrgVaultCiReadOnlyStack` | Prod only, one per production account (management; vettid-vault-prod with `--profile vault-prod`): the GitHub Actions OIDC provider and the read-only role `vettid-org-ci-drift-readonly` for the drift check. See "Production drift". |
 | `VettidOrgRelayStack` | relay.vettid.org: VPC (no NAT; S3 + DynamoDB gateway endpoints), ElastiCache Serverless Valkey (IAM auth, TLS), ECS Fargate service (2–8 tasks, rolling deploys), ALB with PQ TLS. Logs to `/vettid-org/<stage>/relay-service`. Only deployed when `relayImage` is set. |
+| `VettidOrgReleaseMonitorStack` | Only with context `releaseMonitorImage`. Management account: the release log monitor as an hourly Fargate task per name, its state bucket `vettid-org-release-monitor-<account>`, its mail topic, VPC, schedules and silence alarms. Stateful. See "Release log monitor". |
 | `VettidOrgPushDataStack` | Only with context `pushStages`. Management account, for both channels: the key `alias/vettid-org-push` (the secrets `vettid-org/<stage>/push/{apns,fcm,blob-keys}` under it are created by the operator, not by a stack), the log groups `/vettid-org/<stage>/push-service` (14 days), the zone `push.staging.vettid.org`, the alarm topic `vettid-org-push-alerts`. Stateful. See "Push gateway". |
 | `VettidOrgPushStack` | Only with `pushImage` or `stagingPushImage`. push.vettid.org and push.staging.vettid.org: one Fargate service per channel (2 tasks) in the relay's cluster, behind the relay's ALB (host rule, own certificate, own target group), task role, security group, alarms. No state. |
 | `VettidOrgStagePushDelegationStack` | **Staging only**, once context `stagingPushZoneNs` is set: the one NS record delegating push.staging.vettid.org to the management account's zone. |
@@ -102,7 +103,9 @@ A task writes the metric `VettID/Jobs` `JobDone` (dimension `Job`) when a
 run finishes. `job-silent-…` reads its absence, so **a new one is in ALARM
 from its first deploy until the task's first finished run**: minutes, but up
 to a day for the two daily tasks. The `…-waiting` and `vault-notices-refused`
-alarms read a count that every run writes, and keep their state between runs. The pause watcher has its own alarm
+alarms read a count that every run writes, and keep their state between runs. The release log
+monitor's `job-silent-release-monitor-<name>` read its heartbeats instead (3 whole clock hours) and stay in ALARM
+while its schedule is off ("Release log monitor"). The pause watcher has its own alarm
 (`vault-service-watch-silent`), and the mailing list's sweep alarms on
 errors ("Mailing list").
 
@@ -2787,13 +2790,12 @@ manifests only, through the release log: **Key B** above.
 `scripts/release-log-monitor` (Go) compares the public log with the record of
 signed manifests on `master` and tells the owner of every use of a manifest
 key (VAULT-RELEASES §7.1 "The monitor"). It only reads public data: it holds
-no key, needs no AWS access and can send nothing to a log.
+no key and can send nothing to a log.
 
-**It is not scheduled anywhere yet.** The program is built and tested; its
-host, the mail and phone channels and the heartbeat's alarm wait for the
-owner's decision. Until then a run is started by hand and writes its state,
-messages and heartbeats as files. **Nobody is told of an entry while no run
-is scheduled.**
+**It runs hourly only once context `releaseMonitorSchedules` lists its names**
+(`cdk.json`; "Running it in AWS" below), as an ECS task in the main account.
+Until then a run is started by hand and writes its state, messages and
+heartbeats as files. **Nobody is told of an entry while no run is scheduled.**
 
 ```
 cd scripts/release-log-monitor
@@ -2805,11 +2807,206 @@ go run . -repo ../.. -fetch -dir <folder> -channel staging one channel (prod, st
 `origin/master` is read, never the working tree. Without `-fetch` the run works
 with what the clone has, and says how old that is. Exit codes: 0 nothing is
 open and every name was checked, at least in part; 1 a run failed; 2 usage; 3
-an alarm is open, a message was not sent, nothing was checked for a name, or
-not one search of a log had an answer.
+an alarm is open, a message was not sent, nothing was checked for a name, not
+one search of a log had an answer, or no manifest key is pinned for a channel.
 The output says per name what was `checked` and what was `unchecked`. Three names
 have a state each: `prod`, `staging`, and `repository` (the rules of
 vettid/vettid.org on GitHub).
+
+**In an ECS task** (`-host aws -clone -fetch -repo <scratch folder>`) the
+program uses the task's own role and nothing else; anywhere else it refuses to
+start. It takes from the environment:
+
+| Variable | What it is |
+|---|---|
+| `MONITOR_BUCKET` | The bucket of the states, one object per name: `prod.json`, `staging.json`, `repository.json`. Each is written only over the version that was read (`If-Match`; the first with `If-None-Match`), so of two runs at once the later one to save fails and sends nothing that it found. |
+| `MONITOR_TOPIC` | The SNS topic (its ARN) that mails the owner. Every run reads its subscriptions (`sns:ListSubscriptionsByTopic`) and says under `checked` how many mailboxes are confirmed. If none is, for example since the link in a mail ended it, SNS would take the mails and nobody get them: they wait, `unchecked` says so, and there is no heartbeat. |
+| `MONITOR_MAILBOXES` | How many confirmed mailboxes the topic must have (default 1). With fewer, the mails go out, but `unchecked` says so and there is no heartbeat. |
+| `MONITOR_PINGS` | **Secret:** the addresses of the Healthchecks.io checks, `{"prod": "https://hc-ping.com/<uuid>", "staging": …, "repository": …}`. Who has one can fake that sign of life. No output, error or message names it. Each name needs a check of its own: names with the same address get no sign of life there, and an alarm says so. |
+
+The heartbeats go to those checks and to CloudWatch (namespace
+`VettID/ReleaseLogMonitor`, metric `Heartbeat`, dimension `Name`). The phone's
+service is not chosen yet: until it is built in, mail is the only way, and
+every run warns of that. A run stops itself after 48 minutes, saves and sends
+what it has, and ends within the hour; one that hangs is ended after 56 minutes,
+with exit code 1 and without a heartbeat. For a catch-up there, use
+`-scan-time 40m`, repeated.
+
+**The image** is `ghcr.io/vettid/release-log-monitor` (arm64, not root; it writes
+only to `/work`). `.github/workflows/release-log-monitor.yml` publishes it from
+`master` and prints its digest and its binary's SHA-256; a deployment names the
+digest. **Before a digest is used,** build the binary yourself from the same
+commit and compare:
+
+```
+cd scripts/release-log-monitor
+GOTOOLCHAIN=go1.26.12 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -gcflags=all=-c=1 -ldflags "-s -w -buildid=" -o /tmp/mine .
+docker cp "$(docker create --platform linux/arm64 ghcr.io/vettid/release-log-monitor@<digest>)":/release-log-monitor /tmp/theirs
+cmp /tmp/mine /tmp/theirs
+```
+
+`GOTOOLCHAIN` is the version in the Dockerfile: another one gives another binary.
+Only the binary is reproducible, not the whole image: `git` and the CA
+certificates are what Alpine's package repository had on the day it was built.
+The digest fixes what runs.
+
+**Running it in AWS** (`VettidOrgReleaseMonitorStack`, main account): one
+Fargate task (0.25 vCPU, 1 GB) an hour for `staging` (at :23) and one for
+`repository` (at :53). `prod` joins them before its log is first used. Cost a
+month, an estimate from list prices: about $2.50, and at most about $14 if
+every staging run takes its full time, as it can while the first backlog is read.
+
+*First start* (all by the owner; nothing here runs by itself until step 8):
+
+1. **Healthchecks.io:** a check for `staging` and one for `repository`, each
+   with a period of 1 hour and a grace time of 2 hours 30 minutes, telling you by mail. A
+   check that was never pinged does not alarm: step 6 pings both.
+2. **The secret and the mailbox,** so that neither gets into the shell's history:
+
+   ```
+   read -rsp 'address of the check staging: ' S; echo; read -rsp 'address of the check repository: ' R; echo
+   S="$S" R="$R" jq -nc '{staging: env.S, repository: env.R}' | aws secretsmanager create-secret \
+     --name vettid/release-monitor/pings --secret-string file:///dev/stdin --query ARN --output text; unset S R
+   read -rp 'mailbox: ' M; aws ssm put-parameter --name /vettid-org/release-monitor/mail --type String --value "$M"; unset M
+   ```
+3. **A PR** that puts `releaseMonitorImage` (the digest, once you have compared
+   its binary, above) and `releaseMonitorPingsSecretArn` (what step 2 printed)
+   into `cdk.json`. **No `releaseMonitorSchedules` yet.** First check that anyone
+   can pull the image, or no run starts: `skopeo inspect --no-creds
+   --override-arch arm64 docker://<releaseMonitorImage>` must show it (the image
+   is for arm64 only; without the option an x86 computer finds none).
+4. **Deploy,** in a checkout of `master` after `npm ci`:
+   `npx cdk diff --exclusively VettidOrgReleaseMonitorStack`, then
+   `npx cdk deploy --exclusively VettidOrgReleaseMonitorStack`. Without
+   `--exclusively` the security alerts' stack (`VettidOrgAuditStack`) is deployed too.
+   The diff also has CDK's own
+   Lambda `CustomVpcRestrictDefaultSG…` and its role, which close the VPC's
+   default security group. The two alarms
+   `vettid-org-job-silent-release-monitor-staging` and `…-repository` go to
+   ALARM at once and mail the security alerts. **That is by design, until the first
+   good run.**
+5. **Confirm the mailbox. Don't click the link in the mail:** then anyone with one
+   of the monitor's mails could end the subscription. CloudFormation can't ask
+   for more, so copy the `Token=` value out of the link (it is good for 2 days):
+
+   ```
+   out() { aws cloudformation describe-stacks --stack-name VettidOrgReleaseMonitorStack --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+   T=$(out TopicArn); B=$(out Bucket); NET=$(out Network)     # again in each new shell: all of this section uses them
+   SUB=$(aws sns confirm-subscription --topic-arn "$T" --token <token> --authenticate-on-unsubscribe true --query SubscriptionArn --output text)
+   aws sns get-subscription-attributes --subscription-arn "$SUB" --query Attributes.ConfirmationWasAuthenticated
+   ```
+
+   It must say `"true"`. If you did click the link: `aws sns unsubscribe
+   --subscription-arn <ARN>`, then `aws sns subscribe --topic-arn "$T" --protocol
+   email --notification-endpoint <mailbox>`, and confirm the new mail this way. The
+   same if the token has expired, without the unsubscribe. **The stack does not know a
+   subscription made by hand:** see "Changing the mailbox" below.
+
+   Then check that the bucket refuses a put without a condition:
+   `aws s3api put-object --bucket "$B" --key x.json` must answer `AccessDenied`. If
+   it doesn't, stop: two runs could undo each other's work.
+6. **The first run of each name by hand:**
+
+   ```
+   run() { aws ecs run-task --cluster vettid-org-release-monitor --task-definition vettid-org-release-monitor --launch-type FARGATE \
+     --network-configuration "$NET" --query '[tasks[0].taskArn, failures]' \
+     --overrides "$(jq -nc '{containerOverrides:[{name:"Monitor",command:$ARGS.positional}]}' --args -- "$@")"; }
+   run -channel staging -bootstrap
+   run -channel repository -bootstrap
+   aws logs tail /vettid-org/prod/release-monitor --since 1h
+   ```
+
+   Expect `"heartbeat": true` for both, `mail goes to confirmed mailboxes: 1`
+   under `checked`, the test message in the mailbox (from `repository`), a ping
+   in each of the two checks, and two objects in the bucket. Both alarms are OK
+   after the next full hour, since they read whole hours. `scan lag` stays open on staging until the backlog is read (about 8 days).
+7. **Drill, once per name,** with the schedules still off: two hours after step 6,
+   `run -channel staging` once more. After a name's last good run, Healthchecks
+   reports it after 3 hours 30 minutes, and the security alerts after 3 to 4 hours, at
+   a full hour. So `repository` alone must come first, 1 to 2 hours after this
+   run, by both, and `staging` 2 hours after it, by both. If the wrong name is
+   reported, or only one of the two mails comes, repair that first.
+8. **On:** a PR with `"releaseMonitorSchedules": "staging,repository"` in
+   `cdk.json`, then deploy (with `--exclusively`). Within 3 hours the security
+   alerts must mail that both alarms are **OK**. They are in ALARM since the
+   drill, and mail nothing new if no run starts: **a missing OK mail means that it isn't
+   running.** Then look at the first scheduled run of each name (`aws logs tail
+   /vettid-org/prod/release-monitor --since 3h`): its output has that one
+   `"name"`, and not three.
+
+*A step the owner starts* (below) is `run -channel <name> <option>` there. If a
+scheduled run is under way, the later of the two to save is refused: start it again.
+
+*A new version:* a PR with the new digest, compared and pulled without a login
+first (step 3), then the diff and the deploy as in step 4.
+
+*Changing the mailbox* (`cdk diff` shows nothing for it, since only the
+parameter's value changes; deploy all the same)*:* `aws ssm put-parameter --overwrite` as in step 2, then
+the diff and the deploy as in step 4: CloudFormation reads the parameter then, makes a new
+subscription, and removes the one that it made before. Confirm the new one as in step 5. Until
+then the mails wait, and there is no heartbeat. **Then look for one made by hand** (after a clicked
+link, or an expired token): it stays on the old address, still gets every mail, and counts as a mailbox.
+
+```
+aws sns list-subscriptions-by-topic --topic-arn "$T" --query 'Subscriptions[].[SubscriptionArn,Endpoint]' --output text
+aws sns unsubscribe --subscription-arn <the old address's>
+```
+
+Only the new address may be left, once.
+
+*Switching off:* `npx cdk deploy --exclusively -c releaseMonitorSchedules= VettidOrgReleaseMonitorStack`
+at once, and a PR that takes the names out of `cdk.json`, or the next deploy
+switches it on again. A run that is under way ends by itself. The state
+stays, and the next run goes on from it. **Both silence alarms then come and stay,
+since nobody is watching.** If it is meant to last: pause the two checks, and
+`aws cloudwatch disable-alarm-actions --alarm-names vettid-org-job-silent-release-monitor-staging vettid-org-job-silent-release-monitor-repository`
+(`enable-alarm-actions` when it is on again).
+
+*Putting an older state back* (versions are kept for 14 days). Switch the
+schedules off first. What was accepted, dropped or kept since that version is
+lost; entries found since are found and told again.
+
+```
+N=staging; aws s3api list-object-versions --bucket "$B" --prefix "$N.json" --query 'Versions[].[VersionId,LastModified,Size]' --output text
+aws s3api get-object --bucket "$B" --key "$N.json" --version-id <version> /tmp/state.json
+aws s3api put-object --bucket "$B" --key "$N.json" --body /tmp/state.json --content-type application/json \
+  --if-match "$(aws s3api head-object --bucket "$B" --key "$N.json" --query ETag --output text)"
+```
+
+The bucket refuses a put without `--if-match`, or, if the object is gone,
+`--if-none-match '*'`.
+
+*If the first deploy fails,* the stack is in `ROLLBACK_COMPLETE` and has to be
+deleted before the next try, which its termination protection prevents. It holds
+nothing, and the bucket and the log group go with the rollback:
+
+```
+S=VettidOrgReleaseMonitorStack
+aws cloudformation describe-stacks --stack-name $S --query 'Stacks[0].StackStatus' --output text      # ROLLBACK_COMPLETE, or stop here
+aws cloudformation describe-stack-events --stack-name $S --output text \
+  --query 'StackEvents[?ResourceStatus==`DELETE_SKIPPED` || ResourceStatus==`DELETE_FAILED`].[ResourceType,PhysicalResourceId]'      # prints nothing
+aws cloudformation update-termination-protection --stack-name $S --no-enable-termination-protection
+aws cloudformation delete-stack --stack-name $S
+aws cloudformation wait stack-delete-complete --stack-name $S
+```
+
+If the second one prints something, look at it, and remove it by hand if it is empty
+("Recovering from a failed first deployment of the data stack").
+
+*Removing the stack.* Taking `releaseMonitorImage` out of `cdk.json` alone removes
+nothing: the stack stays in the account as it is. Switch the schedules off,
+and wait until no run is under way (`aws ecs list-tasks --cluster
+vettid-org-release-monitor`). Take all three values out of `cdk.json` (PR). Then the last three
+commands above, and by hand any subscription made by hand, the secret, the
+parameter and the two checks. **The bucket with the states and the log group stay.**
+
+*Making it again.* First copy the two states away: AWS doesn't say what a
+rolled-back creation does to what it took over. Their names are taken, so CloudFormation has to take
+them over: put the values back without the schedules, and deploy with
+`npx cdk deploy --exclusively --import-existing-resources VettidOrgReleaseMonitorStack`.
+Then go on from step 5; in step 6 without `-bootstrap`, since the states are there. (Not
+tried yet. If it is refused, delete the bucket with
+its versions and the log group, deploy, and put the states back with `--if-none-match '*'`.)
 
 **What a run does.** It reads the pinned keys (`lib/config.ts`
 `manifestKeys`), the rows, the trusted roots and the acknowledged list from
@@ -2852,12 +3049,57 @@ date: read `behind` and the open alarms for that.
 
 **Messages.** Alarms go to both channels at once and again every 24 hours while
 they are open; `(over)` says that one cleared. Notices and reports go to mail
-only, once. More than 10 of one kind in a run go out together, in as many
-messages as it takes to name every entry. No message that waits is ever
-dropped: once 4 MB of them wait, reminders stop, and what is new is joined into
-larger ones (up to 200 kB each), which still name every entry. If the state
-can't be written, one message says so and nothing found in that run is sent:
-the next run finds it again.
+only, once. A channel on which something waits gets no reminders until that is
+sent; the other channel still does. More than 10 of one kind in a run go out
+together, in as many messages as it takes to name every entry. Once 4 MB of messages
+wait, what is new is joined into larger ones (up to 200 kB each), which still
+name every entry. If the state can't be written, one message says so and
+nothing found in that run is sent: the next run finds it again. While that
+lasts, it is told in the first hours and then once a day. If a message waits
+for a channel that is no longer configured, it goes to the first one that is,
+unless another one has it; the output says so. **The first run of
+each month that gets to `repository` sends a test message on every channel,** as
+does the first one with a new channel. If it doesn't come on one of them, that
+channel is broken: with nothing to send, the monitor can't notice it.
+
+**When a channel doesn't take a message.** The text is in the state
+(`<name>.json`) from before the first try until a channel has taken all of it,
+so it does not depend on a run's output or on a run that gets to its end. If a
+channel refuses a message for good, or doesn't take it for 3 hours, it gets a
+**short one** in its place, so that the rest can go on. The short one gives the
+message's title (`unknown manifest`, `new entry`) and ID, but not the entry. It
+says `Read it in <channel>` only if that channel has the whole text.
+
+| What happens | What you get, and when |
+|---|---|
+| A channel is down | Nothing there until it is back, and then everything, with the next run. The other channel has the alarms at once: alarms go out before notices, and a channel that gives no answer within 20 seconds, or whose failures took 30 seconds together, is not tried again in that run. While a message waits there is no heartbeat, so the silence alarms come. With nothing to send, only a mail subscription that is gone, or that can't be read, shows at once; a dead phone shows with the monthly test message. |
+| SNS suspended the mail subscription. It does that above 10 mails a second and goes on taking messages. The monitor waits 0.4 seconds between two mails | From the next run on: `the topic has no confirmed mailbox` under `unchecked`, no heartbeat, and so the silence alarms. The subscription is `PendingConfirmation` again, and SNS deletes it after 30 days. **Confirm it again** (below): what went out since the last run that saw it confirmed is then sent again. |
+| It is back after 3 hours or more, and one more try fails | The short one, and the message itself right after it. |
+| One channel refuses the message, and another one has it | The short one on the first, which names the other. The other one is told too. |
+| No channel takes it: the only one, or each of them, refuses it, or fails with it for 3 hours while a short one gets through | The short one on each, which says that the monitor keeps the text. **It is sent again with every run,** on every channel, also a notice that is for mail only, until one takes it. For an alarm the short one comes again every 24 hours, in place of each reminder; for a notice it comes once. The heartbeat goes on, since everything else does. |
+| The phone takes only the beginning of a long text (10 parts), and mail refuses it | As above: the beginning is not the text, and only mail is tried again. Parts that arrived are not sent twice. |
+| Over 1 MB of such texts are kept | A further one is not replaced by a short one. It waits, and with it the heartbeat, so the silence alarms come. Nothing is dropped. |
+| The run ends after sending and before it saves | The next run sends the same again: twice, but not never. |
+
+To confirm a suspended subscription, let SNS mail a new token (`aws sns subscribe
+--topic-arn <topic> --protocol email --notification-endpoint <mailbox>`), and
+**don't click its link:** copy the `Token=` value out of it and run `aws sns
+confirm-subscription --topic-arn <topic> --token <token>
+--authenticate-on-unsubscribe true`. With the link, anyone who has one of the
+mails could end the subscription. If you confirm it before the name's next run,
+that run can't know that it was suspended, and sends nothing again: read what
+may be lost under `went` in the state before you confirm (`aws s3 cp
+"s3://$B/$N.json" - | jq -r '.went[] | .title, .body'`, with `B` and `N` as
+in the section above). An alarm comes again anyway, 24 hours after it was
+last sent, as long as it is open; a notice does not.
+
+If a kept text doesn't come within a day of its short one, the channels won't
+take that text at all, and you have to read it yourself: it is under `kept` in
+the state (`aws s3 cp "s3://$B/$N.json" - | jq -r '.kept[] | .title, .body'`). It is also in the
+output of the run that gave it up, and every run's output names it with its ID.
+Once you have read it, `-channel <name> -drop-kept <ID>` drops it (the output
+has it once more). For an alarm that is still open, the next reminder brings it
+back: acknowledge that first. A clean start (`-bootstrap`) forgets all of them.
 
 | Alarm | What it means | What the owner does |
 |---|---|---|
@@ -2879,7 +3121,7 @@ the next run finds it again.
 | `shard changed` | The log began a new tree, or no longer lists one that it listed before. | A new one: check Sigstore's announcement and that the apps' roots cover it, then `-accept-shard`. One that is gone: ask Sigstore; `-forget-shard` only after an explanation. Meanwhile the search goes on, and staging's scan waits with its place kept, so do it soon. |
 | `stale` | The log did not grow between the last runs, so it may be showing an old tree. | Nothing if it clears. |
 | `no state` | No state, one that can't be read, one of another format, or one that was changed. | First run: `-bootstrap`. Another format (after an update of the program): nothing converts it; start clean with the options that the alarm gives, and what is in the log is told once more. Otherwise find out who changed it, restore it, or bootstrap again. |
-| `no scan start` | A staging key has no start in `scan-start/staging.json`, the file names an ended shard that the log shows otherwise, or its evidence is under a log key that the roots don't list. In the last case the tree is not read any further, nothing of that start is recorded, and there is no heartbeat. | Run `find-start` (below) and merge the file. That does not work while the log lists an ended tree under a dropped log key. |
+| `no scan start` | A staging key has no start in `scan-start/staging.json`, the file names an ended shard that the log shows otherwise, or its evidence is under a log key that the roots don't list. In the last case the tree is not read any further, nothing of that start is recorded, and there is no heartbeat. | Run `find-start` (below) and merge the file. While the log lists an ended tree under a dropped log key, it needs `-accept-log-key`. |
 | `record unreadable` | `master` could not be read for 3 runs, or holds something the monitor can't read (at once). | Fix the file named in the alarm. |
 | `acknowledged list` | An acknowledgment names an entry that is not in the log as it says, or a range that the scan had not passed whole before the run. Or a range that was in force left the list. | Correct the list; until then it covers nothing. A refused range needs a fresh acknowledgment (below). A range that left: put it back, since its entries have no alarm any more. |
 | `key removed` | A key left `manifestKeys`. It is still watched. | Restore it, unless you removed it on purpose and no supported build pins it any more (§7.1 "Keys"): then `-accept-key-removal <key_id>`. It is still looked for after that, and its uses are notices. |
@@ -2887,6 +3129,7 @@ the next run finds it again.
 | `log key dropped` | The trusted root in `vault/release-log/<channel>/` no longer has a log key that it had. Entries under it can't be verified any more. | Restore it, unless the owner decided it: then `-accept-log-key <log ID>`, before which staging's scan should have read the tree to its end (below). If the log still signs with that key, nothing can be checked, and that stays an alarm. |
 | `rules changed` | What anyone can read of the repository's rulesets or `master`'s protection changed. It stays open even when they are changed back. | Look at the change and who made it, then `-accept-rules <hash>`. |
 | `rules unreadable` | GitHub gave no whole answer for 3 runs. | Nothing if it clears. |
+| `sign of life failed` (lower) | CloudWatch or Healthchecks did not take a heartbeat, so its alarm for a silent monitor can't be relied on, or comes although the monitor runs. | Nothing if it clears. `HTTP 200, OK (not found)`: the check is gone from Healthchecks, or the secret has a wrong address. `another name has the same address`: correct the secret. |
 
 **Entries that are only counted.** Beyond 5,000 unserved entries with an alarm
 each, further ones are counted under one more alarm, `<n> more entries`, with
@@ -2909,9 +3152,12 @@ them:
 3. Remove the state file and run with `-bootstrap` for that channel. (With the
    file still there, `-bootstrap` is refused.) What only the state knew is gone
    with it: the recorded checkpoint, and the keys whose removal was accepted,
-   which are not searched for any more. Don't do this for a channel after
-   `-accept-log-key`: without the old state the ended trees under that key
-   can't be verified, and no run gets past that.
+   which are not searched for any more. After `-accept-log-key`, give that
+   option again together with `-bootstrap`, with the same log ID: the ended
+   trees under that key are then taken as the log lists them now. On staging
+   all of their entries count as never read, and the answer gives the number
+   for `-unread`. It takes one log ID: with trees under two dropped keys, a
+   clean start is not possible. An ID that no listed tree is under is refused.
 4. Let the runs finish. On staging the scan begins again at its start (about 8
    days of hourly runs, or a day of catch-up). Entries that others logged as
    copies are told once more.
@@ -2974,8 +3220,8 @@ nothing.
   for it can't be completed, a notice says so once, when that begins, and
   `unchecked` in every run. Once no key is left in `manifestKeys`, the searches
   still go on, but staging's scan does not, so it no longer looks for
-  production's keys either. Such a run ends with 0 and nothing open: only the
-  missing heartbeat shows it.
+  production's keys either. Such a run has no alarm for it: exit code 3 and the
+  missing heartbeat show it.
 - **A replaced `master`:** `-channel <c> -accept-master <commit>`, the full
   commit in the alarm.
 - **A dropped log key:** `-channel <c> -accept-log-key <log ID>`. The ended
@@ -2987,8 +3233,13 @@ nothing.
   and the answer says which. The number is in the answer and in a notice, and a
   warning in every run after that. What nobody read, nobody will be told of.
   The committed evidence of the scan's start under that key can't be verified
-  any more either: it is not used. `find-start` can't replace it while the log
-  lists an ended tree under a dropped key.
+  any more either: it is not used. To replace it, give `find-start` the option
+  `-accept-log-key <log ID>` too (repeated for several). It writes such a tree
+  with its beginning as the start, which claims nothing. For a new key the
+  tree is then unread, and every run says so under `unchecked`, until you take
+  this step again with the same log ID and `-unread <number>`. The number
+  holds for the keys that are watched then, so each further new key needs the step
+  again. If the log key comes back to the roots, the number is forgotten.
 - **Rules:** `-channel repository -accept-rules <hash in the alarm>`. The
   public API does not show who may bypass a ruleset, only that it was
   updated, so look at the bypass list in GitHub's settings yourself.
@@ -3011,7 +3262,8 @@ nothing.
   it again with a later `acknowledged_at` (a day later at least), and it is
   judged anew. Restoring an older list doesn't count. A range that
   is in force must not leave the list, except with the state (a clean start,
-  above). An acknowledgment that can't be compared with the log yet covers
+  above). One that stands for no entry may: a warning in the run's output names
+  it. An acknowledgment that can't be compared with the log yet covers
   nothing. Other entries of an acknowledged signature
   over the same payload are notices. An `intoto` envelope over it is one only
   if what was acknowledged is a `dsse` or `intoto` entry itself.
@@ -3056,7 +3308,8 @@ and 700 requests and 8 minutes for the scan (`config.go`). **The longest a run
 of all three names can take is about 41 minutes:** production 13 (two readings
 of `master` at 2 minutes each, its `git fetch` included, 4 for the searches,
 and 5 to save, send, save again and put the heartbeat), staging 21 (the same
-and 8 for the scan) and the rules 7 (2 to read them and those 5). Give the job
+and 8 for the scan) and the rules 7 (2 to read them and those 5). A heartbeat
+that fails adds up to 5 each, and AWS up to 2 to read each state. Give the job
 more than that; a normal run takes a minute or two. A failed request is
 repeated after 1, 2, 4 and 8 seconds, so a log without answers costs a run
 about 2 minutes. Production is only searched: a handful of requests a run, plus
@@ -3068,7 +3321,9 @@ and with the limits in `config.go` reached at once it was about 43 MB (measured
 2026-12-26 with a made-up state). **That is no maximum.** On top can come:
 waiting messages during a long outage of a channel, which are never dropped;
 the rows' own entries; and acknowledged entries. What keeps the state should
-have room to spare.
+have room to spare. A run with that state took 384 MB of memory at its peak
+(measured 2026-12-26), and `git clone`, which it starts, took 247 MB: 1 GB is
+enough for both.
 
 **Tests:** `npm run check:release-log` (against a stand-in log, never a real one).
 

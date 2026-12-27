@@ -43,6 +43,9 @@ type limits struct {
 	// SearchTime and ScanTime bound the same two parts.
 	SearchRequests, ScanRequests int
 	SearchTime, ScanTime         time.Duration
+	// SendTime bounds one try of one channel. FailTime is how long its failures
+	// may take together before a run tries it no more.
+	SendTime, FailTime time.Duration
 	// AttemptTime bounds one attempt of a request; LoadTime one reading of
 	// master, its fetch included; RulesTime the reading of the rules.
 	AttemptTime, LoadTime, RulesTime time.Duration
@@ -61,13 +64,16 @@ type limits struct {
 	MaxItems int
 	// MaxKept is the largest answer (its body) kept whole, MaxKeptAll all of
 	// them together; MaxMessage the most bytes of one message, MaxOutbox of
-	// those that wait, beyond which reminders stop and what is new is joined.
+	// those that wait, beyond which what is new is joined.
 	MaxKept, MaxKeptAll, MaxMessage, MaxOutbox int
+	// MaxKeptTexts is the most bytes of the messages that no channel took whole
+	// and that are kept for it; further ones wait like any that is not sent.
+	MaxKeptTexts int
 }
 
 var defaults = limits{SearchRequests: 300, ScanRequests: 700, SearchTime: 4 * time.Minute, ScanTime: 8 * time.Minute, AttemptTime: 20 * time.Second,
-	LoadTime: 2 * time.Minute, RulesTime: 2 * time.Minute, RowSearches: 40, HoleAsks: 20, MaxOthers: 200_000, MaxHoles: 5_000, MaxPassed: 20_000,
-	FloodNames: 3_000, MaxItems: 5_000, MaxKept: 64 << 10, MaxKeptAll: 4 << 20, MaxMessage: 200_000, MaxOutbox: 4 << 20}
+	SendTime: 20 * time.Second, FailTime: 30 * time.Second, LoadTime: 2 * time.Minute, RulesTime: 2 * time.Minute, RowSearches: 40, HoleAsks: 20, MaxOthers: 200_000, MaxHoles: 5_000, MaxPassed: 20_000,
+	FloodNames: 3_000, MaxItems: 5_000, MaxKept: 64 << 10, MaxKeptAll: 4 << 20, MaxMessage: 200_000, MaxOutbox: 4 << 20, MaxKeptTexts: 1 << 20}
 
 const (
 	// scanLag is about a day's growth of the staging log: a scan that stays
@@ -86,6 +92,9 @@ const (
 	unpublishedAfter = 7 * 24 * time.Hour
 	// remind is how often an open alarm is sent again.
 	remind = 24 * time.Hour
+	// shortAfter is how long a message waits for a channel before a short one
+	// is tried in its place.
+	shortAfter = 3 * time.Hour
 	// maxSingles is the most messages of one kind a run sends one by one;
 	// more go out together.
 	maxSingles = 10

@@ -841,6 +841,7 @@ type deadlines struct {
 	at map[string]time.Time
 }
 
+func (d *deadlines) Name() string                          { return d.notifier.Name() }
 func (d *deadlines) mark(ctx context.Context, what string) { d.at[what], _ = ctx.Deadline() }
 func (d *deadlines) Save(ctx context.Context, name string, b []byte, was string) (string, error) {
 	d.mark(ctx, "save")
@@ -859,14 +860,14 @@ func (d *deadlines) Beat(ctx context.Context, name, what string) error {
 func TestTimeAfterTheCheck(t *testing.T) {
 	w := newWorld(t, "prod")
 	d := &deadlines{w.store, w.phone, w.heart, map[string]time.Time{}}
-	w.mon.Store, w.mon.Notifiers, w.mon.Heart = d, []notifier{d}, d
+	w.mon.Store, w.mon.Notifiers, w.mon.Hearts = d, []notifier{d}, []heartbeat{d}
 	w.unknown(pemOf(w.key))
 	var checked time.Time
 	w.src.loads = 0
 	w.src.on = func(int, *fakeSource) { time.Sleep(10 * time.Millisecond); checked = time.Now() }
 	w.run()
-	for _, what := range []string{"save", "send", "beat"} {
-		if d.at[what].Before(checked.Add(time.Minute)) {
+	for what, least := range map[string]time.Duration{"save": time.Minute, "send": defaults.SendTime, "beat": time.Minute} {
+		if d.at[what].Before(checked.Add(least)) {
 			t.Errorf("%s has until %v; the check ended at %v", what, d.at[what], checked)
 		}
 	}
@@ -970,7 +971,7 @@ func TestMalformed(t *testing.T) {
 	w := newWorld(t, "staging")
 	good := string(w.store.docs["staging"])
 	for _, bad := range []string{
-		`"items":{"x":null}`, `"scan":{"1001":null}`, `"open":{"x":null}`, `"holes":{"x":null}`, `"outbox":[null]`, `"keys":["AAAA"]`, `"others":"AAAA"`,
+		`"items":{"x":null}`, `"scan":{"1001":null}`, `"open":{"x":null}`, `"unread":{"1001":null}`, `"holes":{"x":null}`, `"outbox":[null]`, `"kept":[null]`, `"keys":["AAAA"]`, `"others":"AAAA"`,
 	} {
 		var st map[string]json.RawMessage
 		_ = json.Unmarshal([]byte(good), &st)
@@ -1068,7 +1069,7 @@ func TestDisorder(t *testing.T) {
 	if w.state().Scan["1001"].Late != 7 {
 		t.Error("forgotten")
 	}
-	_, err := findStart(context.Background(), w.mon.client(w.ch.Host, 100).rekor, w.ch, w.rec.Logs, "k", w.clock.Add(time.Second), "a test", func() time.Time { return w.clock })
+	_, err := findStart(context.Background(), w.mon.client(w.ch.Host, 100).rekor, w.ch, w.rec.Logs, nil, "k", w.clock.Add(time.Second), "a test", func() time.Time { return w.clock })
 	if err == nil || !strings.Contains(err.Error(), "in the future") {
 		t.Errorf("%v", err)
 	}
@@ -1089,7 +1090,7 @@ func TestUnverifiedInScan(t *testing.T) {
 	w.rec.Acks = []acknowledgment{w.span(bad, bad)}
 	r = w.run()
 	w.open(r, classUnverified)
-	if !contains(r.Warnings, w.ch.Acknowledged+" names a range of tree 1001 in which no entry is unserved") {
+	if !contains(r.Warnings, w.ch.Acknowledged+" names a range of tree 1001 that stands for no entry") {
 		t.Errorf("%q", r.Warnings)
 	}
 }
@@ -1115,7 +1116,7 @@ func TestStartIsOfThisLog(t *testing.T) {
 		w.log.addShard(1002)
 		w.log.fill(20, t0.Add(100*time.Hour))
 		w.clock = t0.Add(101 * time.Hour)
-		k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, w.rec.Logs, w.keyID(), t0.Add(90*time.Hour), "a test", func() time.Time { return w.clock })
+		k, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, w.rec.Logs, nil, w.keyID(), t0.Add(90*time.Hour), "a test", func() time.Time { return w.clock })
 		if err != nil {
 			t.Fatal(err)
 		}

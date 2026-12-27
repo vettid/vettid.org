@@ -76,10 +76,16 @@ func (c *channelRun) scan(ctx context.Context) {
 	for i := len(c.view.shards) - 1; i >= 0 && !trouble; i-- {
 		sh := c.view.shards[i]
 		p := c.s.Scan[sh.cp.TreeID]
-		n, start := c.unread(&sh)
+		n, start := c.unread(&sh, c.keys)
 		if sh.closed {
-			if n > c.s.Unread[sh.cp.TreeID] {
-				c.unchecked("the scan of tree %s: its log key left the roots, and %d of its entries were never read", sh.cp.TreeID, n)
+			if more, _ := c.unaccepted(&sh); more > 0 {
+				why := ""
+				for _, k := range c.keys {
+					if a := c.s.Unread[sh.cp.TreeID]; (a == nil || !slices.Contains(a.Keys, k.ID)) && c.rec.Start.saysEnded(k.ID, sh.cp.TreeID) {
+						why += fmt.Sprintf(". The start of key %s says that the tree had ended before that key was made, which can't be proven without the log key", k.ID)
+					}
+				}
+				c.unchecked("the scan of tree %s: its log key left the roots, and %d of its entries were never read%s", sh.cp.TreeID, n, why)
 			} else if n > 0 {
 				c.warn("%d entries of tree %s were never read: its log key left the roots, and you accepted that", n, sh.cp.TreeID)
 			}
@@ -138,7 +144,7 @@ func (c *channelRun) scan(ctx context.Context) {
 func (c *channelRun) behind() {
 	c.r.Behind = 0
 	for _, sh := range c.view.shards {
-		if n, _ := c.unread(&sh); !sh.closed {
+		if n, _ := c.unread(&sh, c.keys); !sh.closed {
 			c.r.Behind += n
 		}
 	}
@@ -236,17 +242,38 @@ func (c *channelRun) starts(ctx context.Context) (map[string]map[string]uint64, 
 	return from, len(from) > 0
 }
 
-// unread is how many entries of a tree the scan has not come to, and from
-// where that is counted. A start that is not proven counts for nothing: then it
+// unaccepted is unread, but 0 if the owner accepted that: those entries, for
+// each of the keys.
+func (c *channelRun) unaccepted(sh *shard) (uint64, string) {
+	if a := c.s.Unread[sh.cp.TreeID]; a != nil {
+		var known, others []manifestKey
+		for _, k := range c.keys {
+			if slices.Contains(a.Keys, k.ID) {
+				known = append(known, k)
+			} else {
+				others = append(others, k)
+			}
+		}
+		n, _ := c.unread(sh, known)
+		m, _ := c.unread(sh, others)
+		if n <= a.Count && m == 0 {
+			return 0, ""
+		}
+	}
+	return c.unread(sh, c.keys)
+}
+
+// unread is how many entries of a tree the scan has not come to for these
+// keys, and from where that is counted. A start that is not proven counts for nothing: then it
 // is the place that a proven one led to, or the tree's beginning.
-func (c *channelRun) unread(sh *shard) (uint64, string) {
+func (c *channelRun) unread(sh *shard, keys []manifestKey) (uint64, string) {
 	if !c.ch.Scan {
 		return 0, ""
 	}
 	tree, lowest, from := sh.cp.TreeID, sh.cp.Size, ""
 	p := c.s.Scan[tree]
 	again := p == nil
-	for _, k := range c.keys {
+	for _, k := range keys {
 		var ks *keyStart
 		if c.rec.Start != nil {
 			ks = c.rec.Start.of(k.ID)
@@ -298,7 +325,7 @@ func (c *channelRun) evidence(ctx context.Context, keyID string, ks *keyStart) {
 		}
 		if s.unproven != "" {
 			ok, c.r.silent = false, true
-			c.find(classNoStart, sevAlarm, "evidence "+keyID, keyID+" "+s.TreeID, "%s: the evidence of key %s's start in tree %s is under the log key %s, which the roots don't list, so it can't be verified: the tree is not read any further. The key has to come back, or find-start has to make a new start", c.ch.Start, keyID, s.TreeID, s.unproven)
+			c.find(classNoStart, sevAlarm, "evidence "+keyID, keyID+" "+s.TreeID, "%s: the evidence of key %s's start in tree %s is under the log key %s, which the roots don't list, so it can't be verified: the tree is not read any further. The key has to come back, or find-start has to make a new start (with -accept-log-key, if the log still lists an ended tree under a dropped key)", c.ch.Start, keyID, s.TreeID, s.unproven)
 			continue
 		}
 		for _, cp := range s.cps {

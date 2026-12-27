@@ -503,6 +503,7 @@ func (n *memNotifier) Send(_ context.Context, m *message) error {
 
 type memHeart struct{ beats []string }
 
+func (h *memHeart) Name() string { return "heart" }
 func (h *memHeart) Beat(_ context.Context, name, _ string) error {
 	h.beats = append(h.beats, name)
 	return nil
@@ -543,7 +544,7 @@ func newWorld(t *testing.T, name string) *world {
 	w.rec = &channelRecord{Keys: []manifestKey{k}, Logs: w.log.logs(), Start: &startFile{Keys: []keyStart{{KeyID: k.ID}}}}
 	rec := &record{Commit: strings.Repeat("c", 40), Channels: map[string]*channelRecord{w.ch.Name: w.rec}, Served: map[sigForm]string{}}
 	w.src = &fakeSource{rec: rec}
-	w.mon = &monitor{Source: w.src, Store: w.store, Notifiers: []notifier{w.mail, w.phone}, Heart: w.heart, HTTP: w.log.srv.Client(),
+	w.mon = &monitor{Source: w.src, Store: w.store, Notifiers: []notifier{w.mail, w.phone}, Hearts: []heartbeat{w.heart}, HTTP: w.log.srv.Client(),
 		Now:   func() time.Time { return w.clock },
 		Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
 		Base:  func(string) string { return w.log.srv.URL }}

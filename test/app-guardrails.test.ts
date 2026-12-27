@@ -27,6 +27,8 @@ function synthAll(): cdk.Stack[] {
       context: {
         headscaleLoginServer: 'https://headscale.example.net',
         relayImage: 'ghcr.io/vettid/vettid-relay@sha256:' + 'a'.repeat(64),
+        releaseMonitorImage: 'ghcr.io/vettid/release-log-monitor@sha256:' + 'a'.repeat(64),
+        releaseMonitorPingsSecretArn: 'arn:aws:secretsmanager:us-east-1:449757308783:secret:vettid/release-monitor/pings-AbCdEf',
       },
     });
     buildApp(app);
@@ -60,6 +62,7 @@ describe('app guardrails', () => {
         'VettidOrgAuditStack',
         'VettidOrgRelayStack',
         'VettidOrgRelayDataStack',
+        'VettidOrgReleaseMonitorStack',
         'VettidOrgVaultStack',
         'VettidOrgVaultHostStack',
         'VettidOrgVaultAlertForwardStack',
@@ -97,6 +100,7 @@ describe('app guardrails', () => {
         'VettidOrgDnsStack',
         'VettidOrgPlaybooksStack',
         'VettidOrgRelayDataStack',
+        'VettidOrgReleaseMonitorStack',
         'VettidOrgSignupStack',
         'VettidOrgVaultStack',
       ],
