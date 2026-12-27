@@ -15854,11 +15854,12 @@ followed at once, at the position of the message that carries it
   the door, as those of any message not followed. **The cases left:** with
   content full, a contact whose reconnect or rekey carries two or more
   links (six or more with the link term free) is paused, as before, when
-  its answer ends with those links not followed in one of four ways: the
-  contact stays away past the handshake's time; its answer finds no
-  room at all; its `hs.init` crosses the vault's own rekey and loses, so
-  it gets no answer; or the vault's own identity rotation ends the
-  waiting answer.
+  its answer ends, or is never made, with those links not followed: for
+  example when the contact stays away past the handshake's time or the
+  connection goes `stale`; when its answer finds no room; when its
+  `hs.init` crosses the vault's own rekey and loses; when the vault's own
+  identity rotation ends the waiting answer; or when the relay refuses
+  the answer.
 - **The pause ends by the contact's removal.** The member removes the
   contact; the removal's notice reaches the contact's vault, which
   removes the connection too, and then either side connects again with
