@@ -35,8 +35,12 @@ changelog:
     quarter (§7.5, §8.3), and `confirmed_through` and the told time in
     the connection's part (§8.3 "Byte cost") are built in the vault: the
     "not yet built" marks of 0.101.4 go. §7.5: the outcome bytes a
-    message gains after it was admitted are counted at the next write,
-    bounded per message and per connection. At a batch's end the seen
+    message gains are counted when it is admitted (112 a message), a
+    connection's outcome times stored to the millisecond (112 a
+    connection). §8.3: refused only for what the handler would take,
+    receipts from memory only after the write that stores their message
+    and checked again at the deposit. §10.9: History gains
+    `message.refused` and `drop.refused_ended`. At a batch's end the seen
     door comes before the outcomes (§8.3), so that a pause's end is
     decided before the computed case tells anything. **For vaults.**
   - 0.101.4: draft, 2026-12-25, renumbered 2026-12-26 (card GC #33615; was 0.101.3). §8.3 "Each message's
@@ -16166,8 +16170,8 @@ unlock's own write fits; this is audited `state_marks_dropped`.
 
 **Residuals.**
 - Past the limit, a dropped message's sender is told by §8.3's
-  `refused` receipt ("A message refused for room"), at most 32 a batch
-  and connection; one past that, or lost, shows as sent until its
+  `refused` receipt ("A message refused for room"); one lost on its way
+  shows as sent until its
   deadline, then, for a text message once `confirmed_through` has
   passed that deadline, "Not confirmed" (§8.3 "Each message's
   outcome").
@@ -17163,13 +17167,14 @@ stored outcome, whose connection has no record, shows `not_confirmed`.
   `not_confirmed`, stored or computed.
 - **Byte cost**, as stored: an outcome adds 20 to 26 bytes to the
   message (`,"outcome":"refused"` to `,"outcome":"not_confirmed"`), the
-  fact 13 (`,"tried":true`), a stored deadline 40, the told mark 30;
-  `confirmed_through`
-  about 40 a connection. They count in that connection's part (§7.5),
-  `confirmed_through` and the told time too, and go when the connection
-  is removed. An admitted message gains them after its admission: they
-  are counted at the next write, at most 109 bytes a message and 80 a
-  connection, so they cannot push a connection far past its quarter.
+  fact 13 (`,"tried":true`), a stored deadline and the told mark about
+  40 each: at most 112 bytes a message (`OutcomeMessageBytes`). They are
+  counted when the member's message is admitted (§7.5), so that the
+  limit holds however many messages gain them later. A connection's
+  `confirmed_through` and told time, stored to the millisecond, take at
+  most 112 bytes with its id; they count in its part and go when the
+  connection is removed, bounded by the connections (about 117 KB at
+  1,043), inside the room the object keeps to spare.
 - **The receiving member** is told nothing of messages it never got.
   Sending again stays the member's choice, as a new message.
 
@@ -17194,9 +17199,18 @@ answers it with **`message.receipt{message_id, receipt: "refused",
 at}`**: not for a message held back (it comes again), a repeat (an inner
 `id` already marked, or a `message_id` already stored), a malformed one,
 one from a blocked peer or a type not allowed, or service traffic, so
-that a contact does not learn of a block. It goes from memory, at most
-32 a batch and connection (a batch holds at most 32). A receipt is never
-answered, so two full vaults cannot keep each other busy.
+that a contact does not learn of a block; nor for an answer (`re` set),
+or one the credential check (§3.5.7) refuses first. It is sent only for
+what the handler would take, by the handler's own checks. It goes from
+memory, after the write that stores the drop's record (as a `delivered`
+receipt from memory goes only after the write that stores its message,
+never during a refused write's backoff), and is checked again at its
+deposit (not to a suspended contact; behind a pending reconnect). At
+most one a message of the batch: a batch holds at most 32. A receipt is
+never answered, so two full vaults cannot keep each other busy. A copy
+of a message the receiver has deleted is a repeat while its marks last
+(16 days) and new after; a refused receipt for such a copy is not taken
+by a sender that holds the message's `delivered` receipt.
 - **The sender** takes it only for its own outgoing message on that
   connection without a receipt, and only while the message is still
   open (a copy waits or is kept, or its deadline is not more than 14 days
@@ -21577,11 +21591,16 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `drop.undelivered_removed`, `drop.undelivered_mailbox_unknown` and
   `drop.undelivered_stale`, `drop.undelivered_suspended`,
   `drop.undelivered_refused`, (0.97.1) `drop.undelivered_key_gone`,
-  (0.100.4) `drop.undelivered_unopened`
+  (0.100.4) `drop.undelivered_unopened`, (0.101.5) `drop.refused_ended`
+  (a refused message's copies the vault ended, §8.3 "A message refused
+  for room"; `ref` = its `message_id`)
   (`connection_id`, `ref` = the message's inner `id`; one per waiting message the vault did not
   deliver, §8.3 "Not delivered"; with `drop.held_expired` and
   `drop.held_unsealable`, §3.4.1; (0.88.7) `drop.stale_or_future` and
-  `drop.held_expired` also have `ref` = the message's inner `id`) or (0.85.0) `drop.peer_key` (§3.4.1; `ref` = its reason;
+  `drop.held_expired` also have `ref` = the message's inner `id`),
+  (0.101.5) `message.refused` (not a drop: the contact's vault refused the
+  member's message for room, `connection_id`, `ref` = its `message_id`,
+  §8.3 "A message refused for room"), or (0.85.0) `drop.peer_key` (§3.4.1; `ref` = its reason;
   owner decision O7a, 2026-11-05: History shows a line, "A message from
   <name> used a key that is no longer valid and was dropped." (NEW, for
   wording approval with the app PRs), only for the reasons
