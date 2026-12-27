@@ -15848,11 +15848,12 @@ followed at once, at the position of the message that carries it
   its links with it: the reservation's reconnect answer holds one link
   (9,968 bytes measured with its `hs.resp` queued; the record alone is
   4,710 bytes with one link, 6,679 with two, 24,400 with eleven), past
-  which an answer takes the spare term, one contact at a
-  time, or is not taken (the contact tries again); that is never a
-  pause. **The one case left:** a contact that starts a reconnect or a
-  rekey in a full vault with two or more links and then stays away past
-  the handshake's time is paused, as before.
+  which an answer takes the spare term, one contact at a time, or is not
+  taken (the contact tries again): its links are then kept as seen, at
+  the door, as those of any message not followed. **The cases left:** a
+  contact that starts a reconnect or a rekey in a full vault with two or
+  more links and then stays away past the handshake's time, or whose
+  answer finds no room at all, is paused, as before.
 - **The pause ends by the contact's removal.** The member removes the
   contact; the removal's notice reaches the contact's vault, which
   removes the connection too, and then either side connects again with
