@@ -55,14 +55,17 @@ changelog:
       ones are kept compact (about 130 bytes), 10 of them in its
       reservation, then content, with content full in a link term of
       their own (4 a contact), past which the connection is paused for
-      storage; the pause ends only by a new invitation or the contact's
-      removal, and fork evidence keeps its precedence over it;
+      storage; links that arrive together are followed without a place
+      as seen each, a handshake's wait in its answer, the pause ends by
+      the contact's removal, and fork evidence keeps its precedence over
+      it;
     - the vault's own work that does not fit is owed, not stored, and
       served as room comes; a withdrawal owes no body, only a mark on the
       record that is there anyway; a revocation the queue does not take
       is owed and queued again; `connection.removed` is tried as any
       outbox entry; a send whose answer is dropped is listed with its
-      reason;
+      reason; a decided `critical-secret.result` is owed, owed results
+      counting among the connection's 8 pending requests;
     - a contact's rekey answers are kept per line, at most 4, and those
       that are fork evidence have a term of their own, so that a full
       vault still notices a copy; epoch records and token records are
@@ -15468,12 +15471,13 @@ and each is within its bound.
 content, counted in full from the moment it is added, used or not:
 - its **upkeep**, at least a flat 23 KiB: its record (all of it but what
   the contact supplies or what has a door of its own: its name and
-  profile, a service's epoch history, its identity links but the newest,
-  its seen links but the newest), its retired epochs (at most 24,
-  §6.3.1), its epoch records (at most 32, below), its token records (at
-  most 4 of each kind, §7.2), its newest identity link and its newest
-  seen link. Measured at all the caps with its times set: 22,002 bytes;
-  the rest is for its bookkeeping marks;
+  profile, a service's epoch history, its identity links but the newest
+  and the 10 compact ones before it, its seen links but the newest), its
+  retired epochs (at most 24, §6.3.1), its epoch records (at most 32,
+  below), its token records (at most 4 of each kind, §7.2), its newest
+  identity link, the 10 compact ones before it and its newest seen link.
+  Measured at all the caps with its times set: 23,385 bytes; the rest is
+  for its bookkeeping marks;
 - its **open answers**, with their replay marks: room for one rekey
   answer (4,608 bytes; 4,324 measured, its record and its `hs.resp`
   queued beside it while the relay has not taken it), one reconnect
@@ -15806,7 +15810,8 @@ followed at once, at the position of the message that carries it
 - Its **newest** link and the **10 compact ones** before it, and its
   newest seen link, are in its reservation (within its flat upkeep:
   23,385 bytes measured with them): an honest contact is followed at any
-  fill for 11 rotations.
+  fill for 11 rotations, however many of its links arrive in one
+  message.
 - Each compact link a newer one pushes out of that place, and each seen
   link but the newest, is **content in the contact's quarter**, taken at
   a door.
@@ -15821,13 +15826,48 @@ followed at once, at the position of the message that carries it
   fork evidence. A link's door measures the state before this no, so a
   pause never rests on the estimate alone. The member is told
   (`connection.suspended_storage`, below).
-- **The pause ends only by a new invitation**, which replaces the
-  connection as for any suspended one, or by the contact's removal. A
-  paused contact is answered nothing.
+- **The links of one message.** Rule C checks every link a message
+  carries before any is followed: against the links kept (followed,
+  compact or whole, seen, rejected, and those a pending answer holds) and
+  against each other, so that a bad or conflicting link anywhere leaves
+  none followed. A link kept as seen takes its place at the state's
+  write, so one the same message then follows needs none. The links are
+  then followed one at a time; the first that finds no room is kept as
+  seen, those after it are not, and the connection is paused on the last
+  key followed, all in one write. A partly followed handshake
+  establishes nothing (no epoch; its tokens denied). The same message
+  again, or links already followed, change nothing.
+- **A handshake's links wait in its answer.** The links a rekey's or a
+  reconnect's `hs.init` carries are held by its answer and followed at
+  its `hs.fin`, where rule C runs on them again first. When an answer
+  ends without its `hs.fin`, however it ends (its time, replaced in its
+  line, pushed out by a cap or a term, or dropped at an unlock), its
+  links not followed by then are kept as seen, at the door; a later
+  answer that holds the same links takes them over, so a contact that
+  retries comes no nearer a pause. An answer is in the accounts whole,
+  its links with it: the reservation's reconnect answer holds one link
+  (9,968 bytes measured with its `hs.resp` queued; the record alone is
+  4,710 bytes with one link, 6,679 with two, 24,400 with eleven), past
+  which an answer takes the spare term, one contact at a
+  time, or is not taken (the contact tries again); that is never a
+  pause. **The one case left:** a contact that starts a reconnect or a
+  rekey in a full vault with two or more links and then stays away past
+  the handshake's time is paused, as before.
+- **The pause ends by the contact's removal.** The member removes the
+  contact; the removal's notice reaches the contact's vault, which
+  removes the connection too, and then either side connects again with
+  a new invitation. An invitation alone does not end it: the contact's
+  vault still holds the connection as active, so the member's
+  invitation ends there in `exists` (§6.4 "Already connected") and the
+  contact's goes unanswered. Should the contact's vault never get the
+  notice (it is tried as any outbox entry for up to 14 days, §7.4), the
+  connection stays with it until its member removes it too; then either
+  side connects. A paused contact is answered nothing.
 - **Fork evidence keeps its precedence.** Evidence replaces the reason
   `storage`, never the other way round, whatever order they come in.
   While paused, rule C runs on the links the contact's messages carry
-  (an `identity.rotate` under its current epoch, an `hs.init`, after its
+  (an `identity.rotate` under any epoch the record holds, an `hs.init`,
+  after its
   sender checks) before they are dropped: a valid (signed) other
   successor of a link kept for the contact, followed or seen, is fork
   evidence, told as ever; an unsigned one is nothing.
@@ -15856,8 +15896,13 @@ again from the record. The same holds for an answer the member decided
 that the queue does not take: a denied or expired `data.decided`, an
 `intro.closed`, a rule grant's `data.shared`, a held neutral answer and
 a `critical-secret.result` (the request ends at once all the same, so
-the secret is never used twice) are kept and sent again; a revoked
-grant is not pruned before it is told. A `data.value` the queue does not
+the secret is never used twice; owed results count among the
+connection's 8 pending requests, §10.13, so an approval never uses the
+secret for a result that could not be kept) are kept and sent again; a
+revoked grant is not pruned before it is told. A denied
+`connection.authenticate.response` the queue does not take is not kept:
+nothing was used, the contact's request times out, and when it asks
+again the member is asked again. A `data.value` the queue does not
 take counts no use. `connection.approved` is in the requests'
 term: with no room there the approval is refused (`limit`) and nothing
 of it is kept. A removal's notice is sealed before the keys go, into the
@@ -15934,8 +15979,8 @@ of them silent and 10 hours 30 minutes with all answering.
 - **When a connection is paused for want of room** for its identity
   link (above): `connection.suspended_storage` (`ref` = `storage`,
   `connection_id`, priority high), "The connection with <name> is
-  paused: your vault had no room to store their new key. Make room, then
-  invite <name> again." (placeholder, for the owner).
+  paused: your vault had no room to store their new key. Make room,
+  remove <name>, then connect again." (placeholder, for the owner).
 - **When a new connection could not be added** for want of room (its
   `hs.init` came after the room went): `storage.connection_refused`
   (`ref` = `vault`), "A new connection could not be added because your
@@ -25819,7 +25864,8 @@ B app            B vault                   A vault                      A app
   `payload_sha256`, and MUST NOT offer the approval otherwise; the
   `payload_sha256` it seals in the approval is the one it computed from
   the payload it showed. A vault keeps at most 8 pending
-  requests per connection (more are answered `unavailable`) and answers
+  requests per connection, the results it owes that connection (§7.5)
+  counted with them (more are answered `unavailable`), and answers
   `expired` after 24 h; a repeated `request_id` is ignored. The asking
   vault keeps at most 64 outstanding outgoing requests (`limit`,
   `critical_use_requests`; the reference's bound, first stated in
