@@ -438,7 +438,7 @@ changelog:
   - 0.1.43: 2026-12-25 (card GC #34225). §8.7: a new metric,
     `VaultStateUnsaved`, the count of vaults' `alarm.state_unsaved`
     reports, each the first refused write of a vault's state since its
-    last stored one (VAULT-MESSAGING 0.101.2 §7.5, VAULT-HOST-PROTOCOL
+    last stored one (VAULT-MESSAGING 0.101.3 §7.5, VAULT-HOST-PROTOCOL
     0.1.17), and its alarm `vault-state-unsaved` (lib/stacks
     vault-host-stack.ts), on one report.
   - 0.1.44: erratum, 2026-12-25 (W12 part 1, vettid.org#834). §7.1, what
