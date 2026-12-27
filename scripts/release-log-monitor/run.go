@@ -81,7 +81,8 @@ type report struct {
 	// silent: no heartbeat, since something other than the budget kept the
 	// search or the scan from its end.
 	silent bool
-	// blind: not one search of the log had an answer.
+	// blind: not one search of the log had an answer, or no key is pinned to
+	// search it for.
 	blind bool
 }
 

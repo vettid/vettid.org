@@ -60,7 +60,7 @@ func TestRangeAhead(t *testing.T) {
 	}
 	w.log.onRetrieve, w.log.down, w.mon.ScanRequests = nil, map[string]int{}, 0
 	w.open(w.run(), classUnserved)
-	if a := w.state().Acked["1001"]; a.Count != 2 || !strings.Contains(all(w.mail.got), "in tree 1001 stand for at least 2 entries") {
+	if a := w.state().Acked["1001"]; a.Count != 2 || !strings.Contains(all(w.mail.got), "in tree 1001 stand for at least 2 entries") || strings.Count(all(w.mail.got), "1 of them are new: the log served them when it was read before") != 1 {
 		t.Errorf("%+v", a)
 	}
 	// The list can't lose it unseen.
@@ -92,7 +92,7 @@ func TestRefusedStaysRefused(t *testing.T) {
 	// date, is no fresh acknowledgment.
 	w.rec.Acks = nil
 	w.open(w.run(), classUnserved)
-	for _, day := range []string{"2027-03-01", "2027-02-28"} {
+	for _, day := range []string{"2027-03-01", "2027-02-28", "2027-03-01"} {
 		ahead.AcknowledgedAt = day
 		w.rec.Acks = []acknowledgment{ahead}
 		w.open(w.run(), classAck, classUnserved)
@@ -175,8 +175,8 @@ func TestExact(t *testing.T) {
 		if c.at != nil {
 			s.Scan["1"] = c.at
 		}
-		p := &passedOver{Tree: "1", Count: 5, Met: 3, Low: 2, High: 60}
-		if s.exact(p, 0) != c.exact || (p.Count == 3) != c.exact {
+		p := &passedOver{Tree: "1", Count: 5, Told: 5, Met: 3, Low: 2, High: 60}
+		if s.exact(p, 0) != c.exact || (p.Count == 3) != c.exact || p.Told != p.Count {
 			t.Errorf("%s: %+v", name, p)
 		}
 	}
@@ -494,11 +494,12 @@ func TestRoomAgain(t *testing.T) {
 			acks = append(acks, acknowledgment{UUID: w.log.id(at), LogIndex: at, PayloadSHA256: sha(p), Finding: classUnknown})
 		}
 		w.open(w.run(), classUnknown, classUnknown, classUnknown, classFlood)
-		w.rec.Acks = acks[:3]
-		for range 3 {
-			w.run()
+		if r := w.run(); w.ch.Scan && r.Scanned != 3 {
+			t.Errorf("%d entries read while there is no room", r.Scanned)
 		}
-		w.open(w.run(), classUnknown, classUnknown)
+		w.rec.Acks = acks[:3]
+		w.run()
+		w.open(w.run(), classUnknown, classUnknown) // in the first run with room
 		for _, a := range acks {
 			if !strings.Contains(all(w.phone.got), a.UUID) {
 				t.Errorf("no alarm for %s", a.UUID)
@@ -589,7 +590,7 @@ func TestLastKeyRetired(t *testing.T) {
 		at := w.unknown(pemOf(w.key))
 		r := w.run()
 		w.open(r)
-		if s := all(w.mail.got); !strings.Contains(s, "key "+id+", whose removal you accepted, was used") || !strings.Contains(s, w.log.id(at)) || r.Heartbeat || !contains(r.Unchecked, "the log "+w.ch.Host+": lib/config.ts pins no manifest key") {
+		if s := all(w.mail.got); !strings.Contains(s, "key "+id+", whose removal you accepted, was used") || !strings.Contains(s, w.log.id(at)) || r.Heartbeat || exitCode([]*report{r}) != 3 || !contains(r.Unchecked, "the log "+w.ch.Host+": lib/config.ts pins no manifest key") {
 			t.Errorf("%+v: %s", r, s)
 		}
 		// A search that can't be completed: told once each time it begins.
@@ -703,4 +704,14 @@ func TestManifestSearchFlooded(t *testing.T) {
 	w.log.hugeFor = ""
 	w.clock = w.clock.Add(time.Hour)
 	w.open(w.run())
+	// Neither the requests nor the time are used up if the row is still open.
+	s = w.approve(42)
+	w.log.hugeFor = "sha256:" + sha(s.payload)
+	if r = w.run(); r.Heartbeat {
+		t.Errorf("%+v", r)
+	}
+	w.open(r, classFlood)
+	if w.state().Open[classFlood+" "+sha(s.payload)] == nil {
+		t.Errorf("%q", r.Open)
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,6 +108,9 @@ func (sh *shardStart) check(ch channel, logs rekor.Logs, t time.Time) error {
 		sh.unproven = hint + "..."
 		return nil
 	}
+	if sh.Start == 0 && len(sh.Probes) == 0 {
+		return nil // read from its beginning, which needs no evidence (findStart)
+	}
 	times := map[uint64]time.Time{}
 	var last time.Time
 	var size uint64
@@ -170,6 +174,18 @@ func strangeHint(note string, logs rekor.Logs) string {
 	return hint
 }
 
+// isUnder: a tree's checkpoint is signed by one of these log keys, which the
+// logs do not have.
+func isUnder(s rekor.Shard, keys []string, logs rekor.Logs) bool {
+	hint := strangeHint(s.SignedTreeHead, logs)
+	return hint != "" && slices.ContainsFunc(keys, func(k string) bool { return strings.HasPrefix(k, hint) })
+}
+
+// final names a tree's checkpoint as savedShard does.
+func final(s rekor.Shard) string {
+	return fmt.Sprintf("%d:%s", s.TreeSize, strings.ToLower(s.RootHash))
+}
+
 // logHolds: the entry passed the log's checks, whatever its body is.
 func logHolds(err error) bool {
 	return err == nil || errors.Is(err, rekor.ErrWrongKind) || errors.Is(err, rekor.ErrNotAnchor) || errors.Is(err, rekor.ErrUnparsed)
@@ -204,8 +220,9 @@ type logReader interface {
 }
 
 // readLog asks for the log's checkpoints and verifies each.
-// saved gives the recorded final checkpoint of a tree whose key the owner let go.
-func readLog(ctx context.Context, c logReader, ch channel, logs rekor.Logs, saved func(tree string) string, now func() time.Time) (*logView, error) {
+// gone says whether an ended tree that does not verify is to be taken as it is
+// listed, since the owner let its log key go.
+func readLog(ctx context.Context, c logReader, ch channel, logs rekor.Logs, gone func(rekor.Shard) bool, now func() time.Time) (*logView, error) {
 	li, err := c.LogInfo(ctx)
 	if err != nil {
 		return nil, err
@@ -225,8 +242,7 @@ func readLog(ctx context.Context, c logReader, ch channel, logs rekor.Logs, save
 		}
 		closed := false
 		if err != nil && !active {
-			if final := saved(s.TreeID); final != "" && final == fmt.Sprintf("%d:%s", s.TreeSize, strings.ToLower(s.RootHash)) {
-				root, _ := hex.DecodeString(s.RootHash)
+			if root, bad := hex.DecodeString(s.RootHash); bad == nil && len(root) == 32 && s.TreeSize > 0 && gone != nil && gone(s) {
 				cp, err, closed = &rekor.Checkpoint{Origin: ch.Host + " - " + s.TreeID, TreeID: s.TreeID, Size: uint64(s.TreeSize), Root: root}, nil, true
 			}
 		}
@@ -316,18 +332,24 @@ func (v *logView) link(ctx context.Context, a, b *rekor.Checkpoint) error {
 // search over verified entries. Times are in index order only roughly, so an
 // entry at or after T can stand some minutes' worth of entries before the
 // index found. That none from after the key's creation can is an assumption:
-// T is 24 hours before it, and the disorder has to stay below that.
-func findStart(ctx context.Context, c *rekor.Client, ch channel, logs rekor.Logs, keyID string, created time.Time, source string, now func() time.Time) (*keyStart, error) {
+// T is 24 hours before it, and the disorder has to stay below that. Of an ended
+// tree under one of the dropped log keys nothing can be verified: its start is
+// its beginning, which claims nothing.
+func findStart(ctx context.Context, c *rekor.Client, ch channel, logs rekor.Logs, dropped []string, keyID string, created time.Time, source string, now func() time.Time) (*keyStart, error) {
 	if created.After(now()) {
 		return nil, fmt.Errorf("the key's creation, %s, is in the future", created.UTC().Format(time.RFC3339))
 	}
-	v, err := readLog(ctx, c, ch, logs, func(string) string { return "" }, now)
+	v, err := readLog(ctx, c, ch, logs, func(s rekor.Shard) bool { return isUnder(s, dropped, logs) }, now)
 	if err != nil {
 		return nil, err
 	}
 	k := &keyStart{KeyID: keyID, Created: created.UTC(), Source: source, T: created.UTC().Add(-startMargin)}
 	for _, sh := range v.shards {
 		s := shardStart{TreeID: sh.cp.TreeID, Offset: sh.offset, Checkpoint: sh.note, Probes: []probe{}}
+		if sh.closed {
+			k.Shards = append(k.Shards, s)
+			continue
+		}
 		seen := map[uint64]probe{}
 		before := func(i uint64) (bool, error) { // is entry i older than T?
 			global := int64(sh.offset + i)

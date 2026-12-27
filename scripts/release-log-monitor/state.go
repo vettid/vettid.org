@@ -211,6 +211,7 @@ func (s *state) exact(p *passedOver, most int) bool {
 		return false
 	}
 	p.Count = p.Met
+	p.Told = min(p.Told, p.Count) // or it would have to double from more than there are
 	return true
 }
 
@@ -493,13 +494,22 @@ func (s *state) post(now time.Time, severity, title, body string, to []string, l
 	}
 }
 
+const reminder = "still open"
+
+// idle are the channels on which nothing waits.
+func (s *state) idle(to []string) []string {
+	return slices.DeleteFunc(slices.Clone(to), func(name string) bool {
+		return slices.ContainsFunc(s.Outbox, func(m *message) bool { return slices.Contains(m.To, name) })
+	})
+}
+
 // merge takes a run's findings into the state and the outbox. An alarm that
 // is no longer found ends only if the part of the run that would have found
 // it was complete, and a sticky one only by an acknowledgment. acked says
 // which findings the owner acknowledged.
 func (s *state) merge(now time.Time, found []finding, complete map[string]bool, acked func(finding) bool, to []string, l limits) {
-	// With so much waiting already, what was said once is not said again.
-	remindNow := s.waiting() < l.MaxOutbox
+	idle := s.idle(to) // where something waits, what was said once is not said again
+	remindNow := len(idle) > 0
 	is := map[string]bool{}
 	groups := map[string][]string{}
 	var order []string
@@ -524,7 +534,7 @@ func (s *state) merge(now time.Time, found []finding, complete map[string]bool, 
 				say(f.Severity, f.Class, "", f.Detail)
 			case remindNow && now.Sub(o.Sent) >= remind:
 				o.finding, o.Sent = f, now
-				say(f.Severity, f.Class, "still open", f.Detail)
+				say(f.Severity, f.Class, reminder, f.Detail)
 			default:
 				o.finding = f
 			}
@@ -555,12 +565,16 @@ func (s *state) merge(now time.Time, found []finding, complete map[string]bool, 
 			say(sevNotice, o.Class, "over", o.Detail)
 		case remindNow && now.Sub(o.Sent) >= remind:
 			o.Sent = now
-			say(o.Severity, o.Class, "still open", o.Detail)
+			say(o.Severity, o.Class, reminder, o.Detail)
 		}
 	}
 	for _, k := range order {
 		p := strings.SplitN(k, "\x00", 3)
 		severity, class, how, details := p[0], p[1], p[2], groups[k]
+		to := to
+		if how == reminder {
+			to = idle
+		}
 		title := fmt.Sprintf("VettID release log, %s: %s", s.Name, class)
 		if severity == sevAlarm {
 			title = "ALARM " + title
