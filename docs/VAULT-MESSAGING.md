@@ -16058,7 +16058,8 @@ bounded:
   reserve;
 - (0.101.4) a contact's receipt for the member's own message, which
   takes effect before the time window, the bucket, the dedupe check and
-  the gate (§8.3 "Each message's outcome"), at most once a message, and
+  the gate (§8.3 "Each message's outcome"), only when it advances the
+  message's stored status, and
   then goes through them as usual;
 - the notices of the limit itself: feed items (the feed's term), audit
   rows (the audit log's term) and the flags of §7.5 (own work);
@@ -16120,9 +16121,9 @@ of them silent and 10 hours 30 minutes with all answering.
   `through`, the last message the member saw in the vault's order (as
   `message.list` gives it), its stored attachments too (§10.5.1). It
   keeps the conversation's dedupe marks, so that a copy of a deleted
-  message does not come back. A contact that sends a new message under
-  the `message_id` of one the member deleted has it taken as a copy while
-  that id's marks last (16 days), and as new after. It also takes the
+  message does not come back. A contact's message with the same inner
+  `id` as one the member deleted is taken as a copy while that id's
+  marks last (16 days), and as new after. It also takes the
   `connection_id` of a connection already removed. Not for an agent,
   which gets `bad_request`.
 - Removing a connection, a device or an agent also deletes its dedupe
@@ -16160,7 +16161,8 @@ unlock's own write fits; this is audited `state_marks_dropped`.
 - Past the limit, a dropped message's sender is told by §8.3's
   `refused` receipt ("A message refused for room"), which is not yet
   built (card GC #33615). Until then its app shows the message as sent
-  until its deadline, then "Not confirmed" (§8.3 "Each message's
+  until its deadline, then, for a text message once `confirmed_through`
+  has passed that deadline, "Not confirmed" (§8.3 "Each message's
   outcome").
 - Past the reserve, a peer's upkeep is lost too. A lost address change
   leaves the connection unreachable from this vault until a later one
@@ -16945,7 +16947,8 @@ decision #8099 a).
   from a connection that finds its bucket empty is acked and dropped,
   audited `rate_limited`. The sender's member is not told: it sees the
   message as sent (on a connection that is not `stale`) until its
-  deadline, then "Not confirmed" (0.101.4, §8.3 "Each message's
+  deadline, then, for a text message once `confirmed_through` has passed
+  that deadline, "Not confirmed" (0.101.4, §8.3 "Each message's
   outcome"). A receipt for the member's own message is not lost here: it
   takes effect before the bucket (§8.3). The receiving member is not told either; its
   History (§10.9) shows `drop.rate_limited` up to 60 an hour for each
@@ -17153,7 +17156,9 @@ stored outcome, whose connection has no record, shows `not_confirmed`.
   message (`,"outcome":"refused"` to `,"outcome":"not_confirmed"`), the
   fact 13 (`,"tried":true`), a stored deadline 40, the told mark 30;
   `confirmed_through`
-  about 40 a connection. They count in that connection's part (§7.5).
+  about 40 a connection. They count in that connection's part (§7.5);
+  for `confirmed_through` and the told mark that is not yet built (card
+  GC #33615).
 - **The receiving member** is told nothing of messages it never got.
   Sending again stays the member's choice, as a new message.
 
