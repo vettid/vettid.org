@@ -307,3 +307,43 @@ func TestReminders(t *testing.T) {
 		t.Errorf("%d reminders after the outage", n)
 	}
 }
+
+// What the owner accepted as never read holds for the keys that were watched
+// then: each key that is added later is accepted by itself, and none on the
+// word of the one before it.
+func TestUnreadAcceptedKeyByKey(t *testing.T) {
+	w := newWorld(t, "staging")
+	id := dropped(t, w)
+	w.mon.Admin.AcceptLogKey = id
+	w.run()
+	w.mon.Admin = admin{}
+	w.open(w.run())
+	size := uint64(len(w.log.shards[0].entries))
+	never := fmt.Sprintf("the scan of tree 1001: its log key left the roots, and %d of its entries were never read", size)
+	for i := range 3 {
+		k := newKey(t)
+		ks, err := findStart(context.Background(), w.mon.client(w.ch.Host, 1000).rekor, w.ch, w.rec.Logs, []string{id}, mustKey(k).ID, w.clock, "a test", func() time.Time { return w.clock })
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.rec.Keys = append(slices.Clone(w.rec.Keys), mustKey(k))
+		w.rec.Start.Keys = append(w.rec.Start.Keys, *ks)
+		for range 2 { // not only in the first run
+			r := w.run()
+			w.open(r)
+			if !contains(r.Unchecked, never) {
+				t.Errorf("key %d: nobody accepted it, and unchecked is %q, warnings %q", i, r.Unchecked, r.Warnings)
+			}
+		}
+		w.mon.Admin = admin{AcceptLogKey: id, Unread: size}
+		if r := w.run(); r.Error != "" {
+			t.Fatalf("key %d: %s", i, r.Error)
+		}
+		w.mon.Admin = admin{}
+		r := w.run()
+		w.open(r)
+		if len(r.Unchecked) != 0 {
+			t.Errorf("key %d: accepted, and unchecked is %q", i, r.Unchecked)
+		}
+	}
+}
