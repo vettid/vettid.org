@@ -73,13 +73,22 @@ type state struct {
 	// whose removal the owner accepted.
 	LogKeys []string `json:"log_keys,omitempty"`
 	Dropped []string `json:"dropped,omitempty"`
-	// Unread is, by tree, how many entries of it the owner accepted as never
-	// read, with its log key.
-	Unread map[string]uint64 `json:"unread,omitempty"`
+	// Unread is, by tree, what the owner accepted as never read, with its log
+	// key. It ends when the tree can be verified again.
+	Unread map[string]*neverRead `json:"unread,omitempty"`
 	// Open are the alarms that are open, by finding key.
 	Open map[string]*openAlarm `json:"open,omitempty"`
 	// Outbox is what is still to be sent.
 	Outbox []*message `json:"outbox,omitempty"`
+	// Kept are the messages that no channel took whole, and that no channel
+	// waits for any more (deliver).
+	Kept []*message `json:"kept,omitempty"`
+	// GaveWay is when a text last gave way to a short one, by channel and text.
+	GaveWay map[string]time.Time `json:"gave_way,omitempty"`
+	// Went are the messages that a channel took since it was last seen to reach
+	// the owner: if it turns out not to, they are sent again (reached).
+	Went []*message `json:"went,omitempty"`
+	lost bool       // there is no state, and this one is not written
 	// Keys are the SPKIs (base64) of the keys that the log was last read
 	// for, and that are watched until the owner accepts that one is gone.
 	Keys []string `json:"keys,omitempty"`
@@ -100,8 +109,12 @@ type state struct {
 	// everything there was to check.
 	Commit    string    `json:"commit,omitempty"`
 	LastWhole time.Time `json:"last_whole,omitzero"`
+	// Saved is when this state was written.
+	Saved time.Time `json:"saved,omitzero"`
 	// Rules is the accepted snapshot of the repository's rules.
 	Rules *rules `json:"rules,omitempty"`
+	// Tested is the month of the last test message, and the ways it went.
+	Tested string `json:"tested,omitempty"`
 }
 
 // scanned: the shard's entries From (included) to To (not included) were
@@ -115,6 +128,13 @@ type scanned struct {
 	// order only roughly.
 	Newest time.Time `json:"newest,omitzero"`
 	Late   int64     `json:"late,omitempty"`
+}
+
+// neverRead: so many entries of a tree were never read for these keys
+// (key_ids), those that the tree was to be read for.
+type neverRead struct {
+	Count uint64   `json:"count"`
+	Keys  []string `json:"keys"`
 }
 
 // hole is an entry that the log did not serve, or not so that it verifies.
@@ -246,12 +266,95 @@ type message struct {
 	Title    string    `json:"title"` // short: an SMS is this alone
 	Body     string    `json:"body"`
 	To       []string  `json:"to"`
-	Joined   bool      `json:"joined,omitempty"` // of several (post)
+	// Took are the channels that it arrived on: whole, or (false) only its beginning.
+	Took map[string]bool `json:"took,omitempty"`
+	// Parts are how many of its parts arrived, by channel and its limit (phone).
+	Parts  map[string]int `json:"parts,omitempty"`
+	Joined bool           `json:"joined,omitempty"` // of several (post)
+	Short  bool           `json:"short,omitempty"`  // stands for one that a channel did not take
+}
+
+// on names its text on a channel.
+func (m *message) on(channel string) string { return channel + " " + version([]byte(m.Body))[:32] }
+
+// again is the message for one channel, as if that had not had it.
+func (m *message) again(channel string) *message {
+	c := &message{ID: m.ID, At: m.At, Severity: m.Severity, Title: m.Title, Body: m.Body, Joined: m.Joined, Short: m.Short, To: []string{channel}, Took: maps.Clone(m.Took)}
+	delete(c.Took, channel)
+	return c
+}
+
+// went notes what a channel took. Of more than most bytes the oldest go.
+func (s *state) went(msgs []*message, most int) {
+	s.Went = append(s.Went, msgs...)
+	n := 0
+	for i := len(s.Went) - 1; i >= 0; i-- {
+		if n += s.Went[i].size(); n > most {
+			s.Went = s.Went[i+1:]
+			return
+		}
+	}
+}
+
+// size is about how many bytes it has in the state.
+func (m *message) size() int { return len(m.Title) + len(m.Body) + 200 }
+
+// whole are the channels that have all of it.
+func (m *message) whole() (names []string) {
+	for name, whole := range m.Took {
+		if whole {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// short is what a channel gets, and then the others, for a message that it
+// does not take.
+func (m *message) short(s *state, channel string, err error) *message {
+	name := s.Name
+	title := fmt.Sprintf("VettID release log, %s: %s did not take a message", name, channel)
+	if m.Severity == sevAlarm {
+		title = "ALARM " + title
+	}
+	what, where := fmt.Sprintf("%.200q", m.Title), ""
+	if has := m.whole(); m.Short {
+		what = "itself a short one" // nothing of it is said again
+	} else if has != nil {
+		where = " Read it in " + strings.Join(has, ", ") + "."
+	} else if s.lost {
+		where = " No channel has taken it whole yet. There is no state to keep it in: the next run finds it again."
+	} else {
+		where = fmt.Sprintf(" No channel has taken it whole yet. The monitor keeps it in its state (%s.json) and sends it again with every run until one does.", name)
+	}
+	return &message{ID: version([]byte(m.ID + channel))[:16], At: m.At, Severity: m.Severity, Short: true, Title: title,
+		Body: fmt.Sprintf("%s did not take message %s of %s: %s (%.200s).%s", channel, m.ID, m.At.UTC().Format(time.RFC3339), what, err, where)}
+}
+
+// keptAlready: a reminder says again what is kept.
+func (s *state) keptAlready(m *message) bool {
+	return strings.Contains(m.Title, "("+reminder+")") && slices.ContainsFunc(s.Kept, func(k *message) bool { return k.Body == m.Body })
+}
+
+// canKeep says whether there is room for it in most bytes.
+func (s *state) canKeep(m *message, most int) bool {
+	n := m.size()
+	for _, k := range s.Kept {
+		n += k.size()
+	}
+	return n <= most || s.keptAlready(m)
+}
+
+func (s *state) keep(m *message) {
+	if !s.keptAlready(m) {
+		s.Kept = append(s.Kept, m)
+	}
 }
 
 // stateV is the state's format. It changes with every change of its members:
 // there is no conversion.
-const stateV = 4
+const stateV = 6
 
 func newState(name string) *state {
 	s := &state{V: stateV, Name: name}
@@ -284,8 +387,11 @@ func (s *state) fill() {
 	if s.PassedBy == nil {
 		s.PassedBy = map[string]*passedOver{}
 	}
+	if s.GaveWay == nil {
+		s.GaveWay = map[string]time.Time{}
+	}
 	if s.Unread == nil {
-		s.Unread = map[string]uint64{}
+		s.Unread = map[string]*neverRead{}
 	}
 }
 
@@ -334,14 +440,19 @@ func parseState(raw []byte, name string) (*state, error) {
 			return nil, fmt.Errorf("the acknowledged ranges of tree %.80q are malformed", tree)
 		}
 	}
+	for tree, n := range s.Unread {
+		if n == nil {
+			return nil, fmt.Errorf("the unread entries of tree %.80q are malformed", tree)
+		}
+	}
 	for k, o := range s.Open {
 		if o == nil {
 			return nil, fmt.Errorf("the open alarm %.80q is malformed", k)
 		}
 	}
-	for _, m := range s.Outbox {
+	for _, m := range append(slices.Clone(s.Outbox), s.Kept...) {
 		if m == nil {
-			return nil, errors.New("a message in the outbox is malformed")
+			return nil, errors.New("a message that waits is malformed")
 		}
 	}
 	for _, k := range append(append([]string(nil), s.Keys...), s.Retired...) {
@@ -443,7 +554,7 @@ func (s *state) pass(h *hole, most int) bool {
 // waiting is about how many bytes the outbox has.
 func (s *state) waiting() (n int) {
 	for _, m := range s.Outbox {
-		n += len(m.Title) + len(m.Body) + 200
+		n += m.size()
 	}
 	return n
 }
@@ -458,12 +569,23 @@ func (s *state) settle(ids map[string]bool, most int) {
 	}
 }
 
-// post puts a message in the outbox. Alarms go out on every channel, the
-// rest on the first alone. None is ever dropped; but once l.MaxOutbox waits,
+// test posts the month's test message: a way to the owner that is dead shows
+// only when something has to go out on it.
+func (s *state) test(now time.Time, to []string, l limits) {
+	month, by := now.UTC().Format("January 2006"), strings.Join(to, ", ")
+	if s.Tested == month+", "+by {
+		return
+	}
+	s.Tested = month + ", " + by // a new way is tested at once
+	s.post(now, sevTest, "VettID release log: test message, "+month, fmt.Sprintf("Sent on %s by: %s. Nothing is wrong. It comes on each of these ways with the first run of a month; if one is missing, that way is broken.", now.UTC().Format("2006-01-02"), by), to, l)
+}
+
+// post puts a message in the outbox. Alarms and the test go out on every
+// channel, the rest on the first alone. None is ever dropped; but once l.MaxOutbox waits,
 // what comes is joined, by severity and channel, into messages of
 // l.MaxMessage, each of which still names every entry.
 func (s *state) post(now time.Time, severity, title, body string, to []string, l limits) {
-	if severity != sevAlarm && severity != sevLow && len(to) > 1 {
+	if severity != sevAlarm && severity != sevLow && severity != sevTest && len(to) > 1 {
 		to = to[:1]
 	}
 	id := func(m *message) {
@@ -489,6 +611,7 @@ func (s *state) post(now time.Time, severity, title, body string, to []string, l
 			s.Outbox = append(s.Outbox, &message{At: now.UTC(), Severity: severity, Title: t, To: []string{name}, Joined: true})
 		}
 		m := s.Outbox[i]
+		m.Parts = nil
 		m.Body = strings.TrimPrefix(m.Body+"\n"+title+"\n"+body, "\n")
 		id(m)
 	}
@@ -627,10 +750,21 @@ type stateStore interface {
 	Save(ctx context.Context, name string, raw []byte, version string) (now string, err error)
 }
 
+// errRefused: a channel will never take this message, however often it is sent.
+var errRefused = errors.New("refused for good")
+
+// errCut: only the message's beginning fits the channel, and that arrived.
+var errCut = errors.New("only its beginning was sent")
+
+// errNobody: what is sent on this channel reaches nobody.
+var errNobody = errors.New("the topic has no confirmed mailbox, so what is sent to it reaches nobody")
+
 var errConflict = errors.New("another run has changed the state meanwhile")
 
 // notifier is one way to the owner. An error means that the message may not
-// have arrived; it is sent again by the next run.
+// have arrived; it is sent again by the next run. One that wraps errRefused
+// means that sending it again is no use. One that can tell whether it reaches
+// the owner at all has a method Reaches (run).
 type notifier interface {
 	Name() string
 	Send(ctx context.Context, m *message) error
@@ -640,6 +774,7 @@ type notifier interface {
 // it alarms when none comes: that is not the monitor's to do, since it is
 // the monitor's own silence that it shows.
 type heartbeat interface {
+	Name() string // who takes it
 	Beat(ctx context.Context, name, checked string) error
 }
 
@@ -710,6 +845,7 @@ type fileHeartbeat struct {
 	Now func() time.Time
 }
 
+func (fileHeartbeat) Name() string { return "the folder" }
 func (f fileHeartbeat) Beat(_ context.Context, name, checked string) error {
 	b, _ := json.Marshal(map[string]string{"name": name, "at": f.Now().UTC().Format(time.RFC3339), "checked": checked})
 	return rekor.WriteFileAtomic(filepath.Join(f.Dir, "heartbeat-"+name+".json"), append(b, '\n'))

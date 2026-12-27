@@ -841,6 +841,7 @@ type deadlines struct {
 	at map[string]time.Time
 }
 
+func (d *deadlines) Name() string                          { return d.notifier.Name() }
 func (d *deadlines) mark(ctx context.Context, what string) { d.at[what], _ = ctx.Deadline() }
 func (d *deadlines) Save(ctx context.Context, name string, b []byte, was string) (string, error) {
 	d.mark(ctx, "save")
@@ -859,14 +860,14 @@ func (d *deadlines) Beat(ctx context.Context, name, what string) error {
 func TestTimeAfterTheCheck(t *testing.T) {
 	w := newWorld(t, "prod")
 	d := &deadlines{w.store, w.phone, w.heart, map[string]time.Time{}}
-	w.mon.Store, w.mon.Notifiers, w.mon.Heart = d, []notifier{d}, d
+	w.mon.Store, w.mon.Notifiers, w.mon.Hearts = d, []notifier{d}, []heartbeat{d}
 	w.unknown(pemOf(w.key))
 	var checked time.Time
 	w.src.loads = 0
 	w.src.on = func(int, *fakeSource) { time.Sleep(10 * time.Millisecond); checked = time.Now() }
 	w.run()
-	for _, what := range []string{"save", "send", "beat"} {
-		if d.at[what].Before(checked.Add(time.Minute)) {
+	for what, least := range map[string]time.Duration{"save": time.Minute, "send": defaults.SendTime, "beat": time.Minute} {
+		if d.at[what].Before(checked.Add(least)) {
 			t.Errorf("%s has until %v; the check ended at %v", what, d.at[what], checked)
 		}
 	}
@@ -970,7 +971,7 @@ func TestMalformed(t *testing.T) {
 	w := newWorld(t, "staging")
 	good := string(w.store.docs["staging"])
 	for _, bad := range []string{
-		`"items":{"x":null}`, `"scan":{"1001":null}`, `"open":{"x":null}`, `"holes":{"x":null}`, `"outbox":[null]`, `"keys":["AAAA"]`, `"others":"AAAA"`,
+		`"items":{"x":null}`, `"scan":{"1001":null}`, `"open":{"x":null}`, `"unread":{"1001":null}`, `"holes":{"x":null}`, `"outbox":[null]`, `"kept":[null]`, `"keys":["AAAA"]`, `"others":"AAAA"`,
 	} {
 		var st map[string]json.RawMessage
 		_ = json.Unmarshal([]byte(good), &st)

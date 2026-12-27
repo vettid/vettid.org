@@ -474,7 +474,7 @@ func TestUnreadFromTheLowestStart(t *testing.T) {
 	b := mustKey(newKey(t))
 	c := &channelRun{ch: w.ch, s: newState("staging"), keys: []manifestKey{w.rec.Keys[0], b}, rec: &channelRecord{Start: &startFile{Keys: []keyStart{
 		{KeyID: w.keyID(), Shards: []shardStart{{TreeID: "1", Start: 70}}}, {KeyID: b.ID, Shards: []shardStart{{TreeID: "1", Start: 40}}}}}}}
-	if n, from := c.unread(&shard{cp: &rekor.Checkpoint{TreeID: "1", Size: 100}}); n != 60 || from != "the scan's start" {
+	if n, from := c.unread(&shard{cp: &rekor.Checkpoint{TreeID: "1", Size: 100}}, c.keys); n != 60 || from != "the scan's start" {
 		t.Errorf("%d from %s", n, from)
 	}
 }
@@ -497,9 +497,23 @@ func TestRoomAgain(t *testing.T) {
 		if r := w.run(); w.ch.Scan && r.Scanned != 3 {
 			t.Errorf("%d entries read while there is no room", r.Scanned)
 		}
+		// An acknowledgment that covers nothing makes no room, and has nothing read again.
+		bad := acks[0]
+		bad.LogIndex++
+		w.rec.Acks = []acknowledgment{bad}
+		if r := w.run(); w.ch.Scan && r.Scanned != 3 || !w.state().Cut {
+			t.Errorf("%d entries read again for nothing", r.Scanned)
+		}
 		w.rec.Acks = acks[:3]
-		w.run()
-		w.open(w.run(), classUnknown, classUnknown) // in the first run with room
+		w.run() // the same run that takes the acknowledgments
+		var told []string
+		for _, o := range w.state().Open {
+			told = append(told, o.ID)
+		}
+		if !sameSet(told, []string{acks[3].UUID, acks[4].UUID}) {
+			t.Errorf("open: %q", told)
+		}
+		w.open(w.run(), classUnknown, classUnknown)
 		for _, a := range acks {
 			if !strings.Contains(all(w.phone.got), a.UUID) {
 				t.Errorf("no alarm for %s", a.UUID)

@@ -1108,7 +1108,7 @@ func TestRules(t *testing.T) {
 	}))
 	defer srv.Close()
 	phone, heart, clock := &memNotifier{name: "phone"}, &memHeart{}, t0
-	mon := &monitor{Store: &memStore{docs: map[string][]byte{}}, Notifiers: []notifier{&memNotifier{name: "mail"}, phone}, Heart: heart, Now: func() time.Time { return clock },
+	mon := &monitor{Store: &memStore{docs: map[string][]byte{}}, Notifiers: []notifier{&memNotifier{name: "mail"}, phone}, Hearts: []heartbeat{heart}, Now: func() time.Time { return clock },
 		Rules: &rulesClient{Base: srv.URL, Repo: "o/r", HTTP: srv.Client()}}
 	run := func(classes ...string) *report {
 		t.Helper()
