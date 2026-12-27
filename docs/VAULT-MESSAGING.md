@@ -15444,7 +15444,7 @@ terms (17,503,616 bytes in all):
 | **Requests**: strangers' pending connection requests (128 at most 8.5 KiB each: at worst 8,281 bytes measured while one waits for `hs.fin`, with what it adds: its queued `hs.resp`, its tokens' records, a feed item, the most features of the longest names; 7,909 as a request). 128 requests' worth for both ways together: the caps allow 128 each way, and a request (made, accepted or answered) or an approval that finds no room in the term is refused below them (`limit`, `storage`), keeping nothing of it | 1,114,112 |
 | **Own work** U (3 MiB): the vault's own handshakes, re-mints and tellings in flight, and its own bookkeeping (its keys, its identity chain, its counters and flags) | 3,145,728 |
 | **Withdrawals** M (3 MiB): the member's withdrawals and removals on their way | 3,145,728 |
-| **The feed**: 1,000 items of at most 1 KiB as stored | 1,024,000 |
+| **The feed**: its whole part as stored (items, guide versions, open batches; below) | 1,024,000 |
 | **Evidence**: answers that are fork evidence, for all contacts (below) | 262,144 |
 | **Spare**: one contact's reconnect answer past its reservation (below) | 65,536 |
 | **The audit log**: bounded in bytes, its own oldest entries first | 262,144 |
@@ -21614,7 +21614,17 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   items from `kind` and the references; only `guide` items carry `title`
   and `body`.
 - Items older than `feed.retention_days` are dropped, and the feed keeps at
-  most 1,000 items.
+  most 1,000 items. (0.101.3, §7.5) The feed's whole part, as stored
+  (its items, the guide versions seen and the open batches), stays within
+  its term of 1,024,000 bytes: past it (a guide's title and message,
+  escaped, make one item of about 26 KB), items are dropped until it is
+  128 KiB below, the least needed first (deleted, then read or archived,
+  then guides, then other active items, and `high` or `urgent` active
+  ones last), the oldest first within each; the newest item is never
+  dropped for size. An open batch goes with its item. At most 256 guide
+  versions are kept; past that, those of guides no longer in the feed go
+  first, and a guide forgotten so is shown again if a device syncs it
+  again.
 - **Guides.** The app owns its catalog of welcome and tutorial guides.
   `guide.sync` creates a `guide` feed item for each `guide_id` the vault
   has not seen, and a new item for a higher `version` (so that read state
