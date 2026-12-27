@@ -31,8 +31,7 @@ related:
   - STAGING-TIME-SCALE.md (0.1.10, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
   - 0.101.3: erratum, 2026-12-25 (was 0.101.2, renumbered 2026-12-26), for the owner's approval (owner-
-    approved card GC #34225; follows 0.101.2, vettid/vettid.org#831,
-    not merged yet). New §7.5 "The state's limit", a stopgap until
+    approved card GC #34225; follows 0.101.1). New §7.5 "The state's limit", a stopgap until
     conversations move out of the state (card GC #34239). The vault's one
     state object had no bound below the parent's limit: a busy or
     hostile connection could make every write fail, and a state too
@@ -53,15 +52,17 @@ changelog:
     - completing a handshake is never refused: `hs.fin` takes the room
       of the record it replaces;
     - a contact's identity link is always followed at once; its earlier
-      ones are content, with content full in a link term of their own (4
-      a contact), past which the connection is paused for storage; the
-      pause ends by itself when the contact's links come again and there
-      is room, checked as ever;
+      ones are kept compact (about 130 bytes), 10 of them in its
+      reservation, then content, with content full in a link term of
+      their own (4 a contact), past which the connection is paused for
+      storage; the pause ends only by a new invitation or the contact's
+      removal, and fork evidence keeps its precedence over it;
     - the vault's own work that does not fit is owed, not stored, and
       served as room comes; a withdrawal owes no body, only a mark on the
       record that is there anyway; a revocation the queue does not take
       is owed and queued again; `connection.removed` is tried as any
-      outbox entry; no answer of a door is ignored;
+      outbox entry; a send whose answer is dropped is listed with its
+      reason;
     - a contact's rekey answers are kept per line, at most 4, and those
       that are fork evidence have a term of their own, so that a full
       vault still notices a copy; epoch records and token records are
@@ -15763,8 +15764,10 @@ fill, as a whole (the answer's record, its queued `hs.resp` and the
   replaces, in the same write and account, so it goes with own work (or
   the requests' term) full; the epoch is made pending only with it
   queued. The responder's `hs.confirm` is in the contact's reservation
-  (above); its time is set only when it is queued, and one that finds no
-  room is queued again at housekeeping.
+  (above); its time is set only when it is queued, so one that finds no
+  room is queued again when the contact's next message comes under the
+  epoch before it, or at housekeeping once 12 days have passed since the
+  last one (§6.3.1).
 - **Replay marks** stay their 16 days and 5 minutes (§6.6 "Replay"). A
   contact's are in its reservation (its two answers' and 17 more, above);
   past that they are content, at content's door, and a rekey whose mark
@@ -15791,53 +15794,43 @@ names an epoch with no record is refused.
 **Identity links.** A contact's identity link that verifies is always
 followed at once, at the position of the message that carries it
 (§3.4.1, strict F1): storage never leaves a contact on its old key.
-- Its **newest** link, and its newest seen link (§3.4.1 rule C), are in
-  its reservation: an honest contact that rotates once is followed at
-  any fill.
-- Each link a newer one pushes out of that place is **content in the
-  contact's quarter**, taken at a door.
-- **With content full** it goes into the link term (512 KiB, about 250
-  links), at most 4 a contact. Once there is room again, housekeeping
-  moves them back to content and frees the term.
-- **Past that** (a contact's fifth link past the limit, or the term
-  full), the connection is **paused** instead of followed, by the
-  suspension §3.4.1 already has (nothing sent or accepted, its
-  handshakes abandoned and their tokens denied, its waiting messages
-  told), with its own reason, `storage`, which is not fork evidence. A
-  link's door measures the state before this no, so a pause never rests
-  on the estimate alone. The member is told
+- **Earlier followed links are kept compact.** Of a contact's followed
+  links, all but the newest are kept as their `old_ik`, `new_ik` and the
+  SHA-256 of `m` (about 130 bytes): that is all a followed link is still
+  read for (the same link again in a chain, by `old_ik`, `new_ik` and
+  `new_kem`; the ancestors; rule C; the transitive rejection of a
+  resolve). The newest stays whole, and so do the seen links (§3.4.1
+  rule C): a resolve can make one the contact's key. A state from before
+  converts at its first load; an open handshake keeps the links it
+  knows in either form.
+- Its **newest** link and the **10 compact ones** before it, and its
+  newest seen link, are in its reservation (within its flat upkeep:
+  23,385 bytes measured with them): an honest contact is followed at any
+  fill for 11 rotations.
+- Each compact link a newer one pushes out of that place, and each seen
+  link but the newest, is **content in the contact's quarter**, taken at
+  a door.
+- **With content full** it goes into the link term (512 KiB), at most 4
+  a contact. Once there is room again, housekeeping moves them back to
+  content and frees the term.
+- **Past that** (in a vault full all along, a contact's sixteenth
+  rotation, or the term full), the connection is **paused** instead of
+  followed, by the suspension §3.4.1 already has (nothing sent or
+  accepted, its handshakes abandoned and their tokens denied, its
+  waiting messages told), with its own reason, `storage`, which is not
+  fork evidence. A link's door measures the state before this no, so a
+  pause never rests on the estimate alone. The member is told
   (`connection.suspended_storage`, below).
-- **The pause names the links it refused**: each one's old and new `ik`,
-  and whether it was to be followed or kept as seen, at most 8, in the
-  contact's record (within its flat upkeep: 23,090 bytes measured with 8
-  named), so neither the contact nor anyone else can push them out.
-- **It ends by itself** when the contact's links come again and there is
-  room, and only then:
-  - only a pause for `storage` of an active connection with no conflict
-    recorded ends so; evidence replaces the reason `storage`, never the
-    other way round, whatever order they come in, and a suspension on
-    evidence, a block, a removal or a revocation stays as it is;
-  - the links come in an `identity.rotate` under the contact's current
-    epoch, or in a reconnect `hs.init` from the new `ik` of the last
-    refused link: it is answered while paused, and at its `hs.fin`, once
-    `sig_I` proves that key, the pause is lifted for the ordinary path
-    with all its checks (§6.6 F1 on the epoch it named, §3.4.2 rule U,
-    the refused and rejected keys); the carrier brings no rights of its
-    own;
-  - every refused link comes again, exactly and in order; a valid (signed)
-    other successor of a refused link's old `ik` is fork evidence, in an
-    `hs.init` too, after its sender checks; an unsigned one is nothing; if
-    one is missing or differs, nothing changes;
-  - the links pass the same checks as ever, and are stored (a link to
-    follow in the chain; a link to keep as seen as seen, or in the chain
-    once followed), and the pause ends, in one write, all or nothing; if
-    the room is short again or a check refuses, the pause and the
-    contact's links stay exactly as they were;
-  - the member is told (`connection.resumed_storage`), in the place of
-    the pause's item: turns of both are one item;
-  - the way back lasts while the contact holds a valid standing token
-    from the vault (a paused contact gets no re-mint, §7.2); after that
-    only a new invitation helps, as for any suspended connection.
+- **The pause ends only by a new invitation**, which replaces the
+  connection as for any suspended one, or by the contact's removal. A
+  paused contact is answered nothing.
+- **Fork evidence keeps its precedence.** Evidence replaces the reason
+  `storage`, never the other way round, whatever order they come in.
+  While paused, rule C runs on the links the contact's messages carry
+  (an `identity.rotate` under its current epoch, an `hs.init`, after its
+  sender checks) before they are dropped: a valid (signed) other
+  successor of a link kept for the contact, followed or seen, is fork
+  evidence, told as ever; an unsigned one is nothing.
 
 **A service's epoch history** (§6.6) is content in the contact's
 quarter at its own door: with content full, a new entry takes its room
@@ -15860,10 +15853,12 @@ told" mark** on the record that is there anyway (a grant's
 `revoke_untold`, a share's stop mark, the token record's revocation
 mark, a mark per recipient for a deletion), and housekeeping sends it
 again from the record. The same holds for an answer the member decided
-that finds no room: a denied or expired `data.decided`, an
-`intro.closed`, a rule grant's `data.shared` and a held neutral answer
-keep a "not told" mark and are sent again; a revoked grant is not
-pruned before it is told. `connection.approved` is in the requests'
+that the queue does not take: a denied or expired `data.decided`, an
+`intro.closed`, a rule grant's `data.shared`, a held neutral answer and
+a `critical-secret.result` (the request ends at once all the same, so
+the secret is never used twice) are kept and sent again; a revoked
+grant is not pruned before it is told. A `data.value` the queue does not
+take counts no use. `connection.approved` is in the requests'
 term: with no room there the approval is refused (`limit`) and nothing
 of it is kept. A removal's notice is sealed before the keys go, into the
 removed contact's reservation, whose open answers go first so that it
@@ -15871,8 +15866,8 @@ always finds room; it is tried as any outbox entry for up to 14 days
 (§7.4), and the tokens' revocations are queued with it, owed if the queue
 does not take them. Every accepted withdrawal reaches its end through
 content full, a relay's outage and a crash (TestStateWithdrawalsArrive).
-No answer of a door is ignored: what was not taken is refused, owed or
-told, and a test fails on any call whose answer is dropped.
+A send whose answer is dropped is listed, each with its reason, and a
+test fails on any other.
 
 **While it waits:** an owed rekey leaves the current epoch in use, so
 messages go on both ways; an owed reconnect leaves the member's messages
@@ -15939,13 +15934,8 @@ of them silent and 10 hours 30 minutes with all answering.
 - **When a connection is paused for want of room** for its identity
   link (above): `connection.suspended_storage` (`ref` = `storage`,
   `connection_id`, priority high), "The connection with <name> is
-  paused: your vault had no room to store their new key. Once there is
-  room, it can resume by itself. If it doesn't, invite <name> again."
-  (placeholder, for the owner).
-- **When it resumes** (above): `connection.resumed_storage` (`ref` =
-  `storage`, `connection_id`), in the place of the pause's item, "The
-  connection with <name> works again. Their new key is stored now."
-  (placeholder, for the owner).
+  paused: your vault had no room to store their new key. Make room, then
+  invite <name> again." (placeholder, for the owner).
 - **When a new connection could not be added** for want of room (its
   `hs.init` came after the room went): `storage.connection_refused`
   (`ref` = `vault`), "A new connection could not be added because your
@@ -21489,9 +21479,7 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
   `storage.connection_refused` (`ref` = `vault`, a first contact's
   `hs.init` not answered for want of room) and
   `connection.suspended_storage` (`ref` = `storage`, priority `high`: a
-  connection paused because its identity link found no room) and
-  `connection.resumed_storage` (`ref` = `storage`: the pause ended, in
-  the pause item's place) (§7.5),
+  connection paused because its identity link found no room) (§7.5),
   `device.paired`, `device.unlinked`, (0.87.0) `device.update_needed`
   (`device_id`, priority `high`: a device whose `features` lack
   `hs_confirm`, §6.3.1 "An app from before release 29"),
