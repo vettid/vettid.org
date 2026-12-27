@@ -3,12 +3,12 @@ module github.com/vettid/vettid.org/scripts/release-log-monitor
 go 1.26.12
 
 require (
-	github.com/aws/aws-sdk-go-v2 v1.49.1
+	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
 	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.78.1
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
 	github.com/aws/aws-sdk-go-v2/service/sns v1.49.1
-	github.com/aws/smithy-go v1.29.0
+	github.com/aws/smithy-go v1.32.0
 	github.com/sigstore/rekor v1.5.3
 	github.com/sigstore/sigstore v1.10.8
 	github.com/sigstore/sigstore-go v1.3.0
