@@ -1,6 +1,6 @@
 # VettID Relay Protocol
 
-**Version:** 0.14.2 (draft)
+**Version:** 0.14.3 (draft)
 **Status:** Pre-implementation draft for review
 
 ## 1. Purpose & design principles
@@ -438,6 +438,35 @@ GET /v1/mailbox?wait=25&max=32       (owner-signed)
   (cap 25), returning early if a deposit arrives; on timeout returns
   `{ "messages": [] }`. If the mailbox is deleted meanwhile (§6.10), the
   parked request ends at once with `404 mailbox_unknown`.
+- **A short batch (0.14.3).** An answer with fewer than `max` messages, an
+  empty one included, says that when the relay looked, it knew of no other
+  unexpired message of the mailbox that was not leased. Owners use it to
+  judge a mailbox drained, so:
+  - **A relay never leaves out a message it found.** One it can't lease
+    because another collector leased it first is leased, and counts as
+    such; the relay goes on to the messages after it. If the lease fails
+    for another reason, the relay tries again, or fails the collect:
+    `internal`, or `rate_limited` when other collectors keep winning.
+    Before that it SHOULD give back the leases this collect took, since
+    the owner's next collect would be short without those messages.
+  - **When it looked.** With `wait=0` the relay always looks during the
+    request. An empty answer to a waiting collect MAY rest on an earlier
+    look (vettid-relay: by default at most 5 minutes; a deposit since then
+    normally voids it, but that signal can be lost). An owner that needs to
+    know asks with `wait=0`.
+  - **What it doesn't say:** anything about leased messages. One whose
+    answer was lost, or whose lease could not be given back, is hidden
+    until its lease ends (which can be before
+    `visibility_timeout_seconds`, when it is given back). A relay that
+    doesn't notice a broken connection can even lease messages for it as
+    late as the end of its `wait`. So after a collect attempt that failed
+    or was not answered, a repeat inside its client included, an owner MUST
+    NOT take a short batch for a drained mailbox unless that batch's
+    collect started at least `visibility_timeout_seconds`, plus the
+    attempt's `wait`, plus 5 s, after the attempt ended. An owner that
+    doesn't know its earlier attempts, for example after a restart, counts
+    from its start, with the longest `wait` it uses. It is no snapshot
+    either: a message can be deposited while the relay looks.
 - **Delivery is at-least-once.** A message not acked within its lease reappears
   in later collects. Receivers MUST deduplicate by `msg_id`.
 
@@ -2074,6 +2103,15 @@ Properties:
 The push gateway API is specified separately.
 
 ## 10. Changelog
+
+- **0.14.3** — 2026-12-27 (erratum, card GC #35671, from the reviews of
+  vettid/vettid-vault#443; as vettid/vettid-relay builds it): §6.3 says
+  what a batch of fewer than `max` messages means and what it doesn't
+  (leased messages, the time of the look), and that a relay which can't
+  lease a message it found fails the collect instead of leaving the
+  message out. Before this, vettid-relay could answer with some of the
+  waiting messages when a lease write failed, and the vault took the
+  mailbox for drained. No wire change.
 
 - **0.14.2** — 2026-12-04 (erratum, owner choice a in GC #23094,
   from the blind pair on vettid/vettid-vault#355): a
