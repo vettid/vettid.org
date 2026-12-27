@@ -21943,15 +21943,18 @@ item: { "item_id": "<ULID>", "seq": 41, "kind": "connection.request", "at": "<ts
 - Items older than `feed.retention_days` are dropped, and the feed keeps at
   most 1,000 items. (0.101.3, §7.5) The feed's whole part, as stored
   (its items, the guide versions seen and the open batches), stays within
-  its term of 1,024,000 bytes: past it (a guide's title and message,
-  escaped, make one item of about 26 KB), items are dropped until it is
-  128 KiB below, the least needed first (deleted, then read or archived,
-  then guides, then other active items, and `high` or `urgent` active
-  ones last), the oldest first within each; the newest item is never
-  dropped for size. An open batch goes with its item. At most 256 guide
-  versions are kept; past that, those of guides no longer in the feed go
-  first, and a guide forgotten so is shown again if a device syncs it
-  again.
+  its term of 1,024,000 bytes. The guide versions and open batches are
+  bounded first, at every write. Once the part passes 1 KiB below the
+  term (a guide's title and message, escaped, make one item of about
+  26 KB), items are dropped until it is 129 KiB below the term, the
+  least needed first (deleted, then read or archived, then guides, then
+  other active items, and `high` or `urgent` active ones last), the
+  oldest first within each; the newest item is never dropped for size.
+  An open batch goes with its item, so the next item of its kind starts
+  a new one (§10.4.1). At most 256 guide versions are kept; past that,
+  those of guides no longer in the feed go first, and a guide forgotten
+  so is shown again if a device syncs it again: a catalog of more than
+  256 guides is shown again in part.
 - **Guides.** The app owns its catalog of welcome and tutorial guides.
   `guide.sync` creates a `guide` feed item for each `guide_id` the vault
   has not seen, and a new item for a higher `version` (so that read state
