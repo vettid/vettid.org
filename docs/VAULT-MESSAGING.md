@@ -93,7 +93,8 @@ changelog:
       on, a lock goes at once, and the host is alarmed
       (`alarm.state_unsaved`, §11.5, §13.7).
     The numbers (47 MiB, the reservation, a quarter, 80% and 70%, the
-    reserves, 16 devices) and the texts are proposed, for the owner.
+    reserves, 16 devices) and the texts are the owner's (approved
+    2026-12-27, GC #35623).
     **For vaults, apps and the parent.** Sections: §6.6 (epoch history,
     replay marks in the evidence and spare terms), §7.2 (token records), §7.4
     (`connection.removed`), §7.5 (new), §8.3, §10.1 (`storage`,
@@ -15428,7 +15429,7 @@ escapes, the capped parts alone hold several hundred MiB.
 **One limit, and accounts for everything else.** The member's content
 may fill the state, as stored (the bytes the vault's JSON encoder
 writes, escapes included), up to `state_limit` (L), 47 MiB (49,283,072
-bytes; proposed to the owner, 1 MiB below the earlier 48 so that the
+bytes; the owner's, 2026-12-27, 1 MiB below the earlier 48 so that the
 audit log has a term of its own and the object keeps room to spare).
 Every byte of the state is in one **account**, each with its own bound;
 L is content's. Above it the object holds the other accounts' fixed
@@ -15612,8 +15613,8 @@ The entries:
 - **reserve**: admitted past the sender's quarter and the limit within
   a reserve: 256 KiB past its quarter for one sender; past the limit,
   2 MiB shared by all senders, and 256 KiB more for the member's own app
-  alone, so that no other sender can use up what the member needs
-  (proposed), inside the headroom. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
+  alone, so that no other sender can use up what the member needs,
+  inside the headroom. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
   identity rotations and the rest of its upkeep (relay token messages,
   an address change, `connection.approved`, presence); an answer to one
   of the vault's own requests (one whose `re` names a request the vault
@@ -15679,7 +15680,7 @@ batches, until it is in or refused, or its lease and a margin have
 passed (90 s; kept in memory). Keep requests and reads go at once, and so
 do ephemeral messages; a withdrawal that names nothing waits too.
 
-**At most 16 apps and desktops** (proposed), counting the open pairing
+**At most 16 apps and desktops**, counting the open pairing
 invitations. Each gets a copy of every message (sealed, in base64: about
 330 KB for one of the largest), so that one admitted message's copies
 stay within the headroom. A pairing for a 17th is refused `limit`
@@ -15748,8 +15749,9 @@ fill, as a whole (the answer's record, its queued `hs.resp` and the
   oldest of the other lines goes. The current line's answer is in the
   reservation; another line's is fork evidence (§3.4.1) and goes in the
   evidence term.
-- **Reconnects**: up to 4 (§6.6 H5). With content full, the newest goes
-  in the reservation and the oldest is dropped. One that names a forked
+- **Reconnects**: up to 4 (§6.6 H5) while there is room; with content
+  full only the newest is certain (the owner's change to H5,
+  2026-12-27): it goes in the reservation and the oldest is dropped. One that names a forked
   epoch is evidence. If the newest does not fit even so (a chain longer
   than the reservation holds), it may take the **spare** term, one
   contact at a time; a newer one of the same contact replaces it there,
@@ -15976,18 +15978,23 @@ or all of them answering (about 13 minutes). A contact that answers waited as lo
 relay's outage lasted, and after it at most 4 hours 30 minutes with half
 of them silent and 10 hours 30 minutes with all answering.
 
-**The member is told** (feed items, the texts proposed):
+**The member is told** (feed items; the texts approved by the owner,
+2026-12-27):
 - **At 80%** of `state_limit`: `storage.warning` (`ref` = `vault`), "Your
-  vault is almost full. Delete old conversations to make room." Once
+  vault is almost full. To make room, delete old conversations or remove
+  connections you no longer use." (The space set aside for each
+  connection counts, so from about 835 connections it comes with no
+  message stored.) Once
   each time it passes 80%: again only after it has fallen below 70%.
 - **When it is full**, at most once a day: `storage.full` (`ref` =
   `vault`), "Your vault is full. New messages can't be received until
-  you delete old conversations."
+  you delete old conversations or remove connections you no longer
+  use."
 - **When a connection is paused for want of room** for its identity
   link (above): `connection.suspended_storage` (`ref` = `storage`,
   `connection_id`, priority high), "The connection with <name> is
   paused: your vault had no room to store their new key. Make room,
-  remove <name>, then connect again." (placeholder, for the owner).
+  remove <name>, then connect again."
 - **When a new connection could not be added** for want of room (its
   `hs.init` came after the room went): `storage.connection_refused`
   (`ref` = `vault`), "A new connection could not be added because your
