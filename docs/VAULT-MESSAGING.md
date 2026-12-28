@@ -31,11 +31,12 @@ related:
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
   - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
-    GC #36176, #36179). §3.4.2 RK14 step 2: the dedupe kept past §8.2's
+    GC #36176, #36179, #36219). §3.4.2 RK14 step 2: the dedupe kept past §8.2's
     16 days has no cap of its own; it counts in the connection's part,
     which the quarter bounds (§7.5), so past it the connection's
-    messages are refused, never run twice. A `message.receipt`'s `id`
-    is not kept past §8.2's 16 days: a copy of it changes nothing. Step
+    messages are refused, never run twice; an `id` counts at its
+    largest from its first write. A `message.receipt`'s `id` is not
+    kept past §8.2's 16 days: a copy of it changes nothing. Step
     1 gains "A mailbox held open": counted while P runs, a mailbox open
     16 days without settling leaves nothing more open, whoever sends
     it; History gains `drop.held_open` (§10.9, §12.2). §7.5: the
@@ -9601,8 +9602,17 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      peers that take turns holding it open share one 16 days. Without
      it, a peer that keeps leaving a message open would keep the
      mailbox from ever settling, and every other connection's `id`s
-     past §8.2's window with it (step 2). See the residual "A mailbox
-     held open".
+     past §8.2's window with it (step 2). Only what would be left open
+     goes: a message P can process at once is processed as always. A
+     message held back for room (§7.5) is not one it drops: that one
+     waits only for P's next write, and is then stored or refused,
+     its sender told (§8.3 "A message refused for room"). A
+     rekey or a reconnect leaves nothing open at its responder, since
+     its initiator sends in the current epoch until it is confirmed
+     (§6.3.1), so only a first contact or a pairing (§6.4, §6.7) that
+     sends under its new epoch before its `hs.fin` arrives, or before
+     its `connection.approved`, loses those. See the residual "A
+     mailbox held open".
    - (0.100.32) `last_msg_id` errs low only by what is open: no message
      at or below it is open. Except that P may hold it lower, for
      example when it tracks only so many ids, as long as it keeps every
@@ -9723,10 +9733,18 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
        a copy of a receipt changes nothing (§10.4: a receipt acts only
        on a change, and a `refused` receipt is not taken for a message
        that has its `delivered` or `read` receipt, §8.3), so none is
-       kept past them.
+       kept past them. A repeated `refused` receipt changes nothing
+       either: the message took `refused` at the first and its copies
+       ended then, so a repeat stores no outcome, ends nothing and
+       tells the member nothing again (§8.3 "A message refused for
+       room").
      (0.101.8) The record has no cap of its own: what it holds counts in
      the connection's part (§7.5), which its quarter bounds, so past the
      quarter the connection's messages are refused, never run twice.
+     An `id` is counted at its largest from its first write: with a
+     copy's time and a `msg_id` (a ULID) from each of P's mailboxes, as
+     if stored, also in the connection's reservation, so `id`s that
+     grow once stored cannot take the connection past its quarter.
    - **How many there are.** The first kind is what §8.2 holds anyway,
      kept on past its 16 days only until the next settled collect, or,
      after a stop, until the telling's 76 days end. The
