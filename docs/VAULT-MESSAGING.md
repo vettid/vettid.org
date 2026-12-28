@@ -15779,8 +15779,9 @@ again; one held back on the estimate keeps it, since it comes again.
 (0.101.5) The quarter is asked as reached or not: the contact's part as
 stored at the last write, with what the contact sent since; the member's
 own sends of one batch are not in it. So the sends of the batch that
-reaches the quarter are taken, ordinary or approved (at most 32 of them,
-about 1.3 MB past the quarter), and every later one is refused `limit`.
+reaches the quarter are taken, ordinary or approved (at most 32 of them:
+about 1.3 MB past the quarter for plain text, up to about 7 MB for text
+that escapes in its encoding), and every later one is refused `limit`.
 The door also asks the contact's share of content, which does not hold
 the conversation, with the message's own size, as a second bound; a
 member's send it refuses for room is answered the same `limit`
