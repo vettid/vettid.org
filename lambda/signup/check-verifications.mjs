@@ -199,6 +199,9 @@ const releaseIdentities = async () => {
 
 // ---- pending rows ---------------------------------------------------------------
 
+// Whether SES refused every lookup of the last confirmPending (set there).
+let lookupsRefused = false;
+
 const confirmPending = async () => {
   const pending = await ddb.send(new QueryCommand({
     TableName: TABLE,
@@ -211,6 +214,7 @@ const confirmPending = async () => {
 
   const counts = { confirmed: 0, stillPending: 0, reclaimed: 0, keptForMember: 0, keptNotOurs: 0 };
 
+  let refused = 0;
   for (const item of pending.Items ?? []) {
     let verified = false;
     try {
@@ -219,6 +223,7 @@ const confirmPending = async () => {
     } catch (err) {
       if (err?.name !== 'NotFoundException') {
         console.log(JSON.stringify({ outcome: 'ses_error', code: err?.name }));
+        refused += 1;
       }
       continue;
     }
@@ -283,12 +288,15 @@ const confirmPending = async () => {
     await notifyAdmin(ses, 'SES verification email accepted');
     counts.confirmed += 1;
   }
+  // SES answered for none of them: nothing could be confirmed.
+  lookupsRefused = refused > 0 && refused === pending.Items.length;
   return counts;
 };
 
 // ---- entry ----------------------------------------------------------------------
 
 export const handler = async () => {
+  lookupsRefused = false;
   let failure;
   let releases = {};
   let pending = {};
@@ -309,6 +317,8 @@ export const handler = async () => {
   const result = { ...pending, ...releases };
   console.log(JSON.stringify({ outcome: 'sweep', ...result }));
   if (failure) throw failure; // counted by the function's Errors metric (alarmed)
-  jobDone(JOBS.mailingListSweep); // both halves ran (job-silent-mailing-list-sweep alarms when none does)
+  // Both halves did their work (job-silent-mailing-list-sweep alarms when no
+  // sweep has for an hour).
+  if (!lookupsRefused) jobDone(JOBS.mailingListSweep);
   return result;
 };

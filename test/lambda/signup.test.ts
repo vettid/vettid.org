@@ -594,6 +594,16 @@ describe('check-verifications: finishing an unsubscribe (release markers)', () =
       }
       await check.handler();
       expect(done()).toEqual(['mailing-list-sweep']);
+      // SES refuses every lookup: nothing was confirmed. One that it answers, or an identity that is gone, is enough.
+      const two = [{ email: 'a@example.com', status: 'pending' }, { email: 'b@example.com', status: 'pending' }];
+      ddb.on(QueryCommand, { TableName: 'list', ExpressionAttributeValues: { ':pending': 'pending' } }).resolves({ Items: two });
+      const denied = Object.assign(new Error('x'), { name: 'AccessDeniedException' });
+      ses.on(GetEmailIdentityCommand).rejects(denied);
+      await check.handler();
+      expect(done()).toEqual([]);
+      ses.on(GetEmailIdentityCommand, { EmailIdentity: 'b@example.com' }).rejects(Object.assign(new Error('x'), { name: 'NotFoundException' }));
+      await check.handler();
+      expect(done()).toEqual(['mailing-list-sweep']);
     } finally {
       log.mockRestore();
     }

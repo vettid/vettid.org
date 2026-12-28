@@ -628,7 +628,7 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
     const silent = [
       silentJobAlarm(this, 'ScalerSilent', {
         config, rule: scalerRule, job: JOBS.vaultScaler, period: cdk.Duration.minutes(1), periods: 10,
-        means: 'no vault host is started or stopped, and the alarms on hosts that are down (vault-active-release-down, vault-start-…) say nothing',
+        means: 'vault hosts may not be started or stopped, and the alarms on hosts that are down (vault-active-release-down, vault-start-…) may say nothing',
       }),
       silentJobAlarm(this, 'ManifestSyncSilent', {
         config, rule: manifestSyncRule, job: JOBS.vaultManifestSync, period: cdk.Duration.minutes(5), periods: 4,

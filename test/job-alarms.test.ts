@@ -4,6 +4,10 @@
  * table stream, one on its errors and one on the records it gave up on. A
  * job added without them fails here.
  */
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as cdk from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import * as route53 from 'aws-cdk-lib/aws-route53';
@@ -232,51 +236,85 @@ describe('the mail-jobs queue (docs/MAIL-JOBS-QUEUE.md)', () => {
 });
 
 /**
- * Every stack of the app, in both stages: a schedule that starts something
- * of ours has an alarm on its silence. Named here, with the alarm to find in
- * the same stage's templates, are the schedules watched another way.
+ * Every stack of the app, in both stages, built with the settings a deploy
+ * uses (cdk.json's context; the release log monitor's image, which is not
+ * there yet, and the calling service's zip files, which a deploy downloads,
+ * stand in): a schedule that starts something of ours has an alarm on its
+ * silence. A schedule watched another way is named, with its one alarm.
  */
-describe.each(['prod', 'staging'] as const)('every stack, %s', (stage) => {
-  const image = (n: string) => `ghcr.io/vettid/${n}@sha256:${'a'.repeat(64)}`;
+const zip = (key: string) => {
+  const p = join(mkdtempSync(join(tmpdir(), 'job-alarms-')), `${key}.zip`);
+  writeFileSync(p, key);
+  return { [key]: `https://github.com/vettid/vettid-calls/releases/download/t/${key}.zip@sha256:${createHash('sha256').update(key).digest('hex')}`, [`${key}File`]: p };
+};
+const wholeApp = (stage: 'prod' | 'staging') => {
   const whole = new cdk.App({
     context: {
+      ...JSON.parse(readFileSync(join(__dirname, '..', 'cdk.json'), 'utf8')).context,
       'aws:cdk:bundling-stacks': [],
-      ...(stage === 'prod'
-        ? { relayImage: image('vettid-relay'), releaseMonitorImage: image('release-log-monitor'), releaseMonitorPingsSecretArn: 'arn:aws:secretsmanager:us-east-1:449757308783:secret:vettid/release-monitor/pings-AbCdEf' }
-        : { stage }),
       headscaleLoginServer: 'https://headscale.example.net',
+      ...(stage === 'prod'
+        ? { releaseMonitorImage: `ghcr.io/vettid/release-log-monitor@sha256:${'a'.repeat(64)}`, releaseMonitorPingsSecretArn: 'arn:aws:secretsmanager:us-east-1:449757308783:secret:vettid/release-monitor/pings-AbCdEf' }
+        : { stage, ...zip('stagingCallsIssuer'), ...zip('stagingCallsRenewer') }),
     },
   });
   buildApp(whole);
-  const stacks = whole.node.children.filter((c): c is cdk.Stack => c instanceof cdk.Stack).map((s) => ({ name: s.stackName, t: Template.fromStack(s) }));
+  return whole.node.children.filter((c): c is cdk.Stack => c instanceof cdk.Stack).map((s) => ({ name: s.stackName, kind: s.constructor.name, t: Template.fromStack(s) }));
+};
+const APPS = { prod: wholeApp('prod'), staging: wholeApp('staging') };
+
+test('the two apps build every kind of stack there is, so that no schedule is left out below', () => {
+  const dir = join(__dirname, '..', 'lib', 'stacks');
+  const kinds = readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'))
+    .flatMap((f) => [...readFileSync(join(dir, f), 'utf8').matchAll(/export class (\w+) extends (?:cdk\.)?Stack\b/g)].map((m) => m[1]));
+  const built = new Set([...APPS.prod, ...APPS.staging].map((s) => s.kind));
+  // Built only by hand, for one test of the enclave (RUNBOOK); nothing in it may run on a schedule.
+  const BY_HAND = 'VettidOrgVaultSmokeStack';
+  expect(readFileSync(join(dir, 'vault-smoke-stack.ts'), 'utf8')).not.toMatch(/Schedule/i);
+  built.add(BY_HAND);
+  expect(kinds.filter((k) => !built.has(k))).toEqual([]);
+  expect(kinds.length).toBeGreaterThan(30);
+});
+
+describe.each(['prod', 'staging'] as const)('every stack, %s', (stage) => {
+  const stacks = APPS[stage];
   const all = stacks.flatMap((s) => alarms(s.t).map((a) => a.Properties));
-  const OTHERWISE: Record<string, RegExp> = {
-    // The hourly heartbeat to the management account: the audit stack alarms when it stops (production's templates only).
-    'VettidOrgVaultAlertForwardStack/Heartbeat': /^vettid-org-security-alert-heartbeat-/,
-    'VettidOrgProteusAlertForwardStack/Heartbeat': /^vettid-org-security-alert-heartbeat-/,
-    // The certificate renewer: no renew metric for 2 days.
-    'VettidOrgCallsStack/Renewer': /-tls-certificate-runs$/,
-  };
+  /** By stack and the rule's id without its hash. */
+  const OTHERWISE: Record<string, string> = stage === 'prod'
+    ? { // The hourly heartbeats to the management account: the audit stack alarms when one stops.
+      'VettidOrgVaultAlertForwardStack/Heartbeat': 'vettid-org-security-alert-heartbeat-vaultProd',
+      'VettidOrgProteusAlertForwardStack/Heartbeat': 'vettid-org-security-alert-heartbeat-proteus',
+    }
+    : { // The certificate renewer: no renew metric for 2 days.
+      'VettidOrgCallsStack/RenewerDaily': 'vettid-org-staging-calls-tls-certificate-runs',
+    };
+  // Staging's heartbeat: its alarm is in production's audit stack.
+  const ELSEWHERE: Record<string, string> = stage === 'prod' ? {} : { 'VettidOrgVaultAlertForwardStack/Heartbeat': 'vettid-org-security-alert-heartbeat-vaultStaging' };
   const found = stacks.flatMap(({ name, t }) => [
     ...Object.entries(of(t, 'AWS::Events::Rule')).filter(([, r]) => r.Properties.ScheduleExpression),
     ...Object.entries(of(t, 'AWS::Scheduler::Schedule')),
-  ].map(([id, r]) => ({ at: `${name}/${id}`, id, r, t })));
+  ].map(([id, r]) => ({ at: `${name}/${id.replace(/[0-9A-F]{8}$/, '')}`, id, r, t })));
 
   test('each schedule is on and has one alarm on missing data, or is named above', () => {
     const open: string[] = [];
     for (const { at, id, r, t } of found) {
-      const other = Object.entries(OTHERWISE).find(([k]) => at.startsWith(k));
-      if (other) {
-        if (!(stage === 'staging' && at.includes('AlertForward')) && !all.some((a) => other[1].test(a.AlarmName))) open.push(`${at}: no alarm ${other[1]}`);
-        continue;
-      }
+      if (at in OTHERWISE || at in ELSEWHERE) continue;
       const covering = alarms(t).filter((a) => a.Metadata?.[COVERS] === id);
       if (covering.length !== 1 || covering[0].Properties.TreatMissingData !== 'breaching') open.push(at);
       // A schedule that is off by design keeps its alarm on until it starts (the release log monitor).
       if (r.Properties.State !== 'ENABLED' && !at.startsWith('VettidOrgReleaseMonitorStack/')) open.push(`${at}: off`);
     }
     expect(open).toEqual([]);
-    expect(found.length).toBeGreaterThan(stage === 'prod' ? 12 : 10); // the search finds them at all
+  });
+
+  test('the schedules named above exist once each, and so do their alarms, on missing data', () => {
+    const prod = APPS.prod.flatMap((s) => alarms(s.t).map((a) => a.Properties));
+    for (const [named, where] of [[OTHERWISE, all], [ELSEWHERE, prod]] as const) {
+      for (const [at, alarm] of Object.entries(named)) {
+        expect({ at, n: found.filter((f) => f.at === at).length }).toEqual({ at, n: 1 });
+        expect(where.filter((a) => a.AlarmName === alarm).map((a) => a.TreatMissingData)).toEqual(['breaching']);
+      }
+    }
   });
 
   test('each Lambda fed by a table stream alarms on its errors', () => {
@@ -292,7 +330,7 @@ describe.each(['prod', 'staging'] as const)('every stack, %s', (stage) => {
     const here = Object.values(JOBS).filter((j) => stage === 'prod' || j !== JOBS.mailingListSweep); // the list is in production only
     expect(named.map((a) => a.Dimensions[0].Value).sort()).toEqual([...here].sort());
     for (const a of named) {
-      if (stage === 'staging' && !/vault-(scaler|manifest-sync)$/.test(a.AlarmName)) continue; // the main account's staging alarms have no recipient
+      if (stage === 'staging' && !/vault-(scaler|manifest-sync)$/.test(a.AlarmName)) continue; // staging's member API alarms have no recipient
       expect(a.AlarmActions).toHaveLength(1);
       expect(a.OKActions).toEqual(a.AlarmActions);
     }

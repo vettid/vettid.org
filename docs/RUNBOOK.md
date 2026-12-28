@@ -80,12 +80,12 @@ vault scaler, the release-list sync and the mailing list's sweep, and
 `test/job-alarms.test.ts` goes through every stack of both stages and fails
 for a schedule without such an alarm. Production's alarms email the
 security alerts (the vault account's: its own alerts topic), when they
-start and when they end; in staging only the vault account's have a
+start and when they end; in staging only the vault host stack's have a
 recipient.
 
 | Alarm `vettid-org-…` | Means |
 |---|---|
-| `job-silent-<job>` | No finished run of a scheduled task: an error, a timeout, throttling, a disabled schedule, or a run that could not do part of its work (a vault's queue refused a message, a release notice could not be emailed, the release log could not be read). The five-minute tasks (`vault-attempts`, `cleanup-start-over`) after 20 to 30 minutes (29 when one was stopped on staging to try it), the fifteen-minute ones (`verifications`, `cleanup-requests`, `vault-alarms-waiting`, `vault-names-waiting`) after an hour or a little more, the daily ones (`cleanup-daily`, `vault-notices`) after 26 hours. Outside the member API: the vault account's `vault-scaler` (every minute) after 10 minutes or a little more and `vault-manifest-sync` (every five) after 20 to 30; the mailing list's `mailing-list-sweep` (every fifteen, production only) after an hour or a little more. |
+| `job-silent-<job>` | No finished run of a scheduled task: an error, a timeout, throttling, a disabled schedule, or a run that could not do part of its work (a vault's queue refused a message, a release notice could not be emailed, the release log could not be read). The five-minute tasks (`vault-attempts`, `cleanup-start-over`) after 20 to 30 minutes (29 when one was stopped on staging to try it), the fifteen-minute ones (`verifications`, `cleanup-requests`, `vault-alarms-waiting`, `vault-names-waiting`) after an hour or a little more, the daily ones (`cleanup-daily`, `vault-notices`) after 26 hours. Outside the member API: the vault account's `vault-scaler` (every minute) after 10 minutes at the earliest, at most about 20 (not measured yet), and `vault-manifest-sync` (every five) after 20 to 30; the mailing list's `mailing-list-sweep` (every fifteen, production only) after an hour or a little more. |
 | `job-errors-<job>` | A stream job (`members-stream`, `vault-alarms`, `vault-names`) failed. The stream tries a record up to 4 times; for the two vault jobs the host's writes to a waiting row bring further records (for a name change, for the first 10 minutes). `job-errors-mail-jobs`: the mail-jobs worker failed or was throttled as a whole (its Errors plus Throttles); its messages come back after the visibility timeout (9 minutes). |
 | `job-iterator-age-vault-alarms`, `job-iterator-age-vault-names` | The stream job is more than an hour behind the vaults stream, which keeps a record for 24 hours. Look at the job's errors and at its event source (`list-event-source-mappings`, below). |
 | `mail-enqueue-failures` | A vault job could not queue a vault warning email (`mail not queued` in its log, with `type` and `vault_id`). The mark stays on the vault row (for a name change, on the member row): the stream tries again, then the 15-minute check. Look at the queue (`vettid-org-mail-jobs`) and the job's role. |
@@ -113,17 +113,21 @@ while its schedule is off ("Release log monitor"). The pause watcher has its own
 (`vault-service-watch-silent`). The scaler's and the sweep's errors have
 alarms of their own (`vault-scaler-errors`, "Mailing list").
 
-**`job-silent-vault-scaler`: act at once.** While the scaler is silent no
-vault host is started or stopped, so a member whose release has no host
-cannot unlock, and `vault-active-release-down` and the `vault-start-…`
-alarms say nothing, because the scaler writes what they read. Only the
-runs of its schedule count: a start request runs it too, and does not hide
-a schedule that stopped. Look at the schedule and the function in the vault
+**`job-silent-vault-scaler`: act at once.** If the scaler does not run at
+all, no vault host is started or stopped, so a member whose release has no
+host cannot unlock, and `vault-active-release-down` and the `vault-start-…`
+alarms say nothing, because the scaler writes what they read. If only its
+schedule stopped, a start request still runs it, but idle hosts are not
+stopped in between and those alarms go quiet. Only the runs of the schedule
+count, so that start requests do not hide this. Look at the schedule and the function in the vault
 account (`VettidOrgVaultHostStack`, `ScalerSchedule`: `aws events
 list-rule-names-by-target --target-arn <function arn>`, then
 `describe-rule`), then at its log. `job-silent-vault-manifest-sync`: a
 rejected manifest is a finished run (`vault-manifest-rejected` says so); a
-sync without a pinned key is not.
+sync without a pinned key is not. A sync started by hand counts too, so
+after one this alarm can be OK for up to half an hour while the schedule is
+stopped. `job-silent-mailing-list-sweep`: also when SES refused every
+lookup (`ses_error` in the sweep's log).
 
 **The order of a deploy** that changes `lib/vault/access.ts`:
 `VettidOrgVaultStack` first, then `VettidOrgMemberApiStack`. The other way
@@ -323,6 +327,9 @@ for x in default:mailing-list-sweep vault-prod:vault-scaler vault-prod:vault-man
 done
 aws lambda list-event-source-mappings --query 'EventSourceMappings[].[FunctionArn,State,LastProcessingResult]' --output table
 aws cloudwatch describe-alarms --alarm-name-prefix vettid-org- --state-value ALARM --query 'MetricAlarms[].AlarmName'
+# The same two for the vault account.
+aws --profile vault-prod lambda list-event-source-mappings --query 'EventSourceMappings[].[FunctionArn,State,LastProcessingResult]' --output table
+aws --profile vault-prod cloudwatch describe-alarms --alarm-name-prefix vettid-org- --state-value ALARM --query 'MetricAlarms[].AlarmName'
 ```
 
 **When one alarms:** read the function's log (`VettidOrgMemberApiStack`,
