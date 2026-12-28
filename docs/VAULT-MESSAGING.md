@@ -37,8 +37,10 @@ changelog:
     "not yet built" marks of 0.101.4 go. §7.5: the outcome bytes a
     message and a connection can still gain (112 each) are counted
     before they are stored: at admission, and in every write's measure,
-    in the contact's part and the limit; a send that finds the quarter
-    not yet reached may pass it by its own size (§7.5). §8.3: refused only for what the
+    in the contact's part and the limit; the sends of the batch that
+    reaches a contact's quarter are taken, the door's refusal of a
+    member's send for room is `limit`, and the whole limit holds (§7.5).
+    §8.3: refused only for what the
     handler would take, receipts from memory only after the write that
     stores their message (kept through its backoff, at most 256) and
     checked again at the deposit; a deleted message's copy with its old
@@ -15774,11 +15776,17 @@ refused `limit` before anything is queued, and leaves no mark and no kept
 answer. A refused send with an attachment deletes its blob, as every
 final refusal does, at the gate too (§10.5.1), and a retry uploads it
 again; one held back on the estimate keeps it, since it comes again.
-(0.101.5) A send is asked whether the quarter has been reached, not
-whether its own size fits: an ordinary or an approved send that finds
-the quarter not yet reached is taken and may pass it by its own size,
-and every send after it is refused. The whole limit is asked with the
-size, and holds.
+(0.101.5) The quarter is asked as reached or not: the contact's part as
+stored at the last write, with what the contact sent since; the member's
+own sends of one batch are not in it. So the sends of the batch that
+reaches the quarter are taken, ordinary or approved (at most 32 of them,
+about 1.3 MB past the quarter), and every later one is refused `limit`.
+The door also asks the contact's share of content, which does not hold
+the conversation, with the message's own size, as a second bound; a
+member's send it refuses for room is answered the same `limit`
+(`{limit: "storage", max}`), with nothing stored or queued. The whole
+limit is asked with each send's size and counts what the batch has
+taken so far: it holds throughout.
 
 **Held approvals.** A request to be held for an approval is admitted on
 the sender's reserve at its held size, whatever its type's class. With
