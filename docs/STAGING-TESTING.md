@@ -1,8 +1,8 @@
 ---
 title: STAGING-TESTING
 status: approved by the owner 2026-10-18
-version: 0.1.0
-date: 2026-10-18
+version: 0.1.1
+date: 2026-12-28
 owner: Al Liebl (Mesmer)
 related:
   - STAGING-DEVELOPMENT-PLAN.md (0.1.3) §2.5 test members, §2.1 rule 6
@@ -17,6 +17,9 @@ changelog:
     be in sync with android in terms of how we test and how the testing
     is done"). One way of testing on staging for both apps: test
     members, enrollment codes, canary releases, results and secrets
+  - 0.1.1: erratum, 2026-12-28 (GC #17618). §5: test vaults stay
+    unlocked after a session. The owner said on 2026-10-27 not to lock
+    them between tests, since most members will keep theirs running
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -120,9 +123,10 @@ privately (through the owner), not on GitHub.
 - **Never on GitHub**: registration codes, enrollment codes and QR
   secrets, sign-in and verification links, PINs, passwords, recovery
   codes, and the signed canary file before it is published.
-- **At the end of a session**, lock the test vaults: a vault left
-  unlocked keeps its release's host running (STAGING-DEVELOPMENT-PLAN
-  §2.5 item 3).
+- **At the end of a session**, leave the test vaults unlocked, as most
+  members will. Lock one only where a step asks for it, and unlock it
+  again afterwards. An unlocked vault keeps its release's host running
+  (STAGING-DEVELOPMENT-PLAN §2.5 item 3).
 
 ## 6. Waits
 

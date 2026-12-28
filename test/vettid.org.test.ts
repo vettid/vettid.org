@@ -512,6 +512,7 @@ describe('VettidOrgSignupStack', () => {
     const alarms = Object.values<any>(template.findResources('AWS::CloudWatch::Alarm')).map((a) => a.Properties);
     const byName = Object.fromEntries(alarms.map((a) => [a.AlarmName, a]));
     expect(Object.keys(byName).sort()).toEqual([
+      'vettid-org-job-silent-mailing-list-sweep', // details: test/job-alarms.test.ts
       'vettid-org-mailing-list-release-abandoned',
       'vettid-org-mailing-list-release-retry',
       'vettid-org-mailing-list-sweep-errors',

@@ -18,7 +18,8 @@ export function coversSchedule(alarm: cloudwatch.Alarm, rule: events.Rule): void
 }
 
 export interface SilentJobAlarmProps {
-  readonly config: AppConfig;
+  /** Its stage names the alarm. */
+  readonly config: Pick<AppConfig, 'stage'>;
   /** The schedule that runs the task. */
   readonly rule: events.Rule;
   /** The task, as its handler names it in jobDone(). */

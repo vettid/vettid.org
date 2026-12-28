@@ -15,6 +15,7 @@
 import { AutoScalingClient, DescribeAutoScalingGroupsCommand, SetDesiredCapacityCommand, type AutoScalingGroup } from '@aws-sdk/client-auto-scaling';
 import { QueryCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb, env } from '../shared/aws';
+import { JOBS, jobDone } from '../shared/job-done';
 import { Group, LIVE_HEARTBEAT_S, LiveInstance, PCR0_RE, Plan, ReleaseRow, plan } from './scaler-logic';
 
 const asg = new AutoScalingClient({});
@@ -133,6 +134,9 @@ export async function reconcile(now = Date.now()): Promise<Plan> {
   return p;
 }
 
-export async function handler(): Promise<void> {
+export async function handler(event?: { source?: string }): Promise<void> {
   await reconcile();
+  // Only the schedule's own runs: start requests (the stream) must not hide
+  // that the schedule stopped, which the idle stops and the metrics need.
+  if (event?.source === 'aws.events') jobDone(JOBS.vaultScaler);
 }
