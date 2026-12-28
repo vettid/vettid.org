@@ -17177,7 +17177,8 @@ stored outcome, whose connection has no record, shows `not_confirmed`.
   (`OutcomeConnectionBytes`). What they can still take is counted before
   it is stored (§7.5): a `message.send` is charged its 112 at admission,
   and every write's measure counts, in the contact's part and in the
-  limit, each sent text's 112 less what its outcome holds already, and
+  limit, each sent text's 112 less what its outcome holds already (a
+  text delivered or read gains no outcome and counts nothing), and
   for a connection with a sent text, its 112 less what its two times
   hold; so however a text was sent, and across writes and a restart, no
   outcome takes room the measure did not count. They go when the
