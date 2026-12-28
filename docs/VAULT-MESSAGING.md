@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.7
+version: 0.101.8
 date: 2026-12-28
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,17 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
+    GC #36176, #36179). §3.4.2 RK14 step 2: the dedupe kept past §8.2's
+    16 days has no cap of its own; it counts in the connection's part,
+    which the quarter bounds (§7.5), so past it the connection's
+    messages are refused, never run twice. A `message.receipt`'s `id`
+    is not kept past §8.2's 16 days: a copy of it changes nothing. Step
+    1 gains "A mailbox held open": counted while P runs, a mailbox open
+    16 days without settling leaves nothing more open, whoever sends
+    it; History gains `drop.held_open` (§10.9, §12.2). §7.3 loses
+    `dedupe_kept`, §10.9 `dedupe_cap_dropped`, and the residual "Past
+    the dedupe cap" goes. **For vaults.**
   - 0.101.7: draft, 2026-12-28 (card GC #28273). New §13.10 "Why the
     attested key is enough": the argument that ties the ETK's attestation
     to the sealed requests and the vault's sessions, in one place.
@@ -8450,12 +8461,15 @@ each recipient Q).
     not know it was given. If P then processes later messages, and
     locks within that message's lease across the stop, `last_msg_id`
     passes it and the telling does not cover it: it is lost untold.
-  - (0.100.32) **Past the dedupe cap.** A connection with more than
-    `dedupe_kept` (§7.3) `id`s kept past §8.2's 16 days has the
-    earliest of them dropped (§3.4.2 RK14 step 2), first those a copy
-    of which costs little. If Q still keeps the entry of one dropped
-    and deposits it again after a telling, P runs it a second time.
-    Each such drop is audited `dedupe_cap_dropped`.
+  - (0.101.8) **A mailbox held open.** Past §3.4.2 RK14 step 1's 16
+    days of a mailbox held open, a message under a new epoch that
+    arrives before its `hs.fin`, or a pending request's message, is
+    acked and dropped instead of left for redelivery, from any sender,
+    until the mailbox settles once. An honest sender's `hs.fin` follows
+    within its retries, so only a mailbox some peer holds open that
+    long loses one; a dropped member message gets no receipt and ends
+    at its sender as "Not confirmed" (§8.3), and the handshake still
+    finishes when its `hs.fin` comes.
   - **Rapid rotations.** "Rapid rotations exhaust the reconnect token"
     applies with relay-key rotation too. RK6 and RK8 restart reconnects
     on fresh tokens. The residual's rate is to be measured again with
@@ -9571,6 +9585,23 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      expired there unseen included, since each is older than one it
      still gave (but see the residual "Arrival order after a relay
      restart").
+   - (0.101.8) **A mailbox held open.** P counts, for each of its
+     mailboxes, how long it has had something open since its last
+     settled collect, only while P runs and collects: a gap between
+     P's housekeeping rounds longer than four of its long-poll waits
+     counts nothing, so a lock, a restart or a clock that jumped ahead
+     adds nothing, and nor does a clock that went back. P keeps the
+     count in its state and zeroes it at a settled collect. Once it
+     reaches 16 days and 5 minutes (§8.2's window), P leaves nothing
+     more of that mailbox open for redelivery (§12.2: a message before
+     its `hs.fin`, a pending request's message): one that would be left
+     is acked, dropped and audited `drop.held_open`, whoever sent it,
+     until the mailbox settles once. The clock is the mailbox's, so
+     peers that take turns holding it open share one 16 days. Without
+     it, a peer that keeps leaving a message open would keep the
+     mailbox from ever settling, and every other connection's `id`s
+     past §8.2's window with it (step 2). See the residual "A mailbox
+     held open".
    - (0.100.32) `last_msg_id` errs low only by what is open: no message
      at or below it is open. Except that P may hold it lower, for
      example when it tracks only so many ids, as long as it keeps every
@@ -9651,8 +9682,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      `msg_id`, and the class of its type (step 3 does not keep it; a
      `message.receipt`, `message.attachment.status` or
      `message.deliver`; or another); the connection's id is the
-     record's own. An `id` held for two mailboxes counts once toward
-     the cap; the drops below are judged for each mailbox on its own,
+     record's own. An `id` held for two mailboxes is kept once; the
+     drops below are judged for each mailbox on its own,
      and the `id` goes only when no mailbox keeps it. A device's
      messages are not recorded. P drops one only:
      - **when a settled collect begins after its 16 days (and 5
@@ -9687,19 +9718,14 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
        reaches P. A `stale` connection keeps them, with their deadlines
        and the cap running: `stale` is not final (§3.4.1), and Q's keep
        and its pins (step 3) outlast it;
-     - **past the cap:** at most 4,000 per connection over all of P's
-       mailboxes (§7.3 `dedupe_kept`), counting only those kept past
-       §8.2's own 16 days. Past it P drops first those whose type step
-       3 does not keep (only a held deposit re-addressed after
-       `mailbox_unknown` can bring a copy of one), then those of
-       `message.receipt`, `message.attachment.status` and
-       `message.deliver` (a second copy costs little: a receipt or a
-       status applied again, a message shown again if the member
-       deleted it, another upload for a `missing` status; §10.4,
-       §10.5), then the rest; within each, the earliest processed
-       first, and the lower `msg_id` first at an equal time. Each drop
-       is audited `dedupe_cap_dropped` with the `id`. See the residual
-       "Past the dedupe cap".
+     - (0.101.8) **for a `message.receipt`, past §8.2's own 16 days:**
+       a copy of a receipt changes nothing (§10.4: a receipt acts only
+       on a change, and a `refused` receipt is not taken for a message
+       that has its `delivered` or `read` receipt, §8.3), so none is
+       kept past them.
+     (0.101.8) The record has no cap of its own: what it holds counts in
+     the connection's part (§7.5), which its quarter bounds, so past the
+     quarter the connection's messages are refused, never run twice.
    - **How many there are.** The first kind is what §8.2 holds anyway,
      kept on past its 16 days only until the next settled collect, or,
      after a stop, until the telling's 76 days end. The
@@ -9711,7 +9737,10 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      a request awaiting activation; §12.2, up to the relay's message
      retention), a relay that gives no visibility timeout, or a lock or
      outage that stops the drains. Normally it is at most what the
-     connection sent in 16 days; the cap bounds a busy one.
+     connection sent in 16 days. (0.101.8) "A mailbox held open" (step
+     1) bounds how long a peer can keep a mailbox from settling: about
+     16 days more than §8.2's own, so a contact sending 500 messages a
+     day holds about 0.5 to 1.5 MB past §8.2's own marks.
    - **Q's cutoff makes that enough.** Q deposits an entry again only
      while it is within 60 days of the `deposited_at` of the first
      telling that covered it (step 5), however many rotations follow.
@@ -12910,7 +12939,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | (0.90.6) relay.address.update refused until rule U | §3.4.1 rule U, A5; §10.2 | relayupdate_refused_test.go: TestRelayAddressUpdateRefusedFromEveryPeer, TestRelayAddressUpdateResendAuditedOnce, TestRelayAddressUpdateFromOldCopyRedirectsNothing (tests with vettid-vault #246, #247) |
 | (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged from the unlock's drain on ((0.100.6) §12.2); at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
 | (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
-| (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s held at the last settled collect and since, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, `mailbox_unknown` after a lost answer, and a retry dropped unseen before an empty collect each run a re-deposit once; a tried entry keeps its `ts` through `mailbox_unknown` and its re-address; more than 256 tracked `id`s; the drops and `dedupe_kept` | §3.4.2 RK14 steps 1 and 2; §8.2; §7.3 | gap |
+| (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s held at the last settled collect and since, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, `mailbox_unknown` after a lost answer, and a retry dropped unseen before an empty collect each run a re-deposit once; a tried entry keeps its `ts` through `mailbox_unknown` and its re-address; more than 256 tracked `id`s; the drops; (0.101.8) a receipt's `id` past 16 days, a mailbox held open (one peer, peers in turns, a long lock, a restart) | §3.4.2 RK14 steps 1 and 2; §8.2; §12.2 | gap |
 
 ### 6.4 Connections and invitations
 
@@ -15470,10 +15499,6 @@ something):
   are dropped first, then the oldest of the rest, and a small record of the
   dropped entries tells them if they were needed (§3.4.2 RK14 step 3).
   Not scaled on staging.
-- (0.100.32) as a recipient, 4,000 inner `id`s kept for dedupe past
-  §8.2's 16 days (`dedupe_kept`, §3.4.2 RK14 step 2). Past it the
-  ones a copy of which costs little are dropped first, then the
-  oldest, each audited `dedupe_cap_dropped`. Not scaled on staging.
 
 Excess messages are acked, dropped and audited: (0.101.2) for a
 connection's durable message past its bucket, `rate_limited` with its
@@ -16649,8 +16674,7 @@ a new `seq`, and is judged there as tried (§3.4.2 RK14 "Deposits sent
 again"). P's dedupe by
 inner `id` (§8.2), kept per connection as §3.4.2 RK14 step 2
 says, drops a copy of anything P did process, an earlier attempt of a
-re-addressed entry included (within `dedupe_kept`, §7.3; see the
-residual "Past the dedupe cap").
+re-addressed entry included (within the connection's quarter, §7.5).
 Every other entry deposited again keeps its `ts`. (0.90.2) When a kept
 or pinned entry ends unconfirmed, the member's notice below applies with
 §3.4.2 RK14 step 3's "Told or audited": a `message.receipt`, a
@@ -35555,7 +35579,10 @@ check. A held vault may still be locked by any trigger of §12.3.
     changed, so the entries come at counts 1, 2, 4, 8, ... of the peer's
     drops in the unlock, each carrying the count, filed under the
     connection (or the device) the peer is. This is the
-    exception §6.3 and §6.4 name. This specification does not fix how
+    exception §6.3 and §6.4 name. (0.101.8) A second exception: past
+    §3.4.2 RK14 step 1's "A mailbox held open", nothing more of that
+    mailbox is left unacked; each such message is acked, dropped and
+    audited `drop.held_open` (the peer), until the mailbox settles. This specification does not fix how
     many open answers or pending requests one peer can hold, so it does
     not fix the bound per peer. The cost of an overflow is a silent loss
     of legitimate messages, which the sender shows as sent.
