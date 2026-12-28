@@ -1286,7 +1286,7 @@ Diff and destroy are as for the issuer. Destroying the service stack removes the
 
 **AMI replacement.** The instance's image is the latest Amazon Linux 2023 arm64 (an SSM parameter, resolved at each deploy). A new AMI release therefore replaces the instance (calls drop; the addresses stay) on whichever deploy of `VettidOrgCallsStack` happens next. Read `cdk diff` before deploying.
 
-Alarms (to `vettid-org-calls-alerts`): `no-turn-heartbeat` (also on recovery; **it fires during a daily stop**, with no instance there is no heartbeat), `relay-volume-day` (5 GB out in a day), `relay-stopped` (30 GB: the group is set to zero), `relay-capacity`, `turn-agent-errors` (turn-agent's own errors; its log is dropped), `turn-auth-failures` (placeholder baseline of 1,000 an hour until the first week's numbers).
+Alarms (to `vettid-org-calls-alerts`): `no-turn-heartbeat` (also on recovery; **it fires during a daily stop**, with no instance there is no heartbeat), `relay-volume-day` (5 GB out in a day), `relay-stopped` (30 GB: the group is set to zero), `relay-capacity`, `turn-agent-errors` (turn-agent's own errors; its log is dropped), `turn-auth-failures` (placeholder baseline of 1,000 an hour until the first week's numbers); with TLS switched on, also `turn-no-tls`, `turn-tls-served`, `turn-tls-status` and `turns-not-listed` (below).
 
 **First deployment, step 4** (on the owner's go; `--exclusively` as above):
 
@@ -1335,9 +1335,9 @@ The switch is **off unless given**. Off, every template is the one without the s
 
 The data stack and every other stack are untouched.
 
-**Before it**, all of these hold. The synth refuses the switch without the first three.
+**Before it**, all of these hold. The synth refuses the switch without the first two; the third and fourth are the operator's checks.
 1. A TURN image, the real issuer, and the renewer with its account (`stagingCallsAcmeAccount`).
-2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed today. Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
+2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed today, and a pin whose URL does not name exactly one release (`…/releases/download/issuer-<12 hex>/<file>`). Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
 3. Steps 1 to 6 are done:
    - the first `renew` issued;
    - a scheduled 04:17 UTC run succeeded with outcome `kept`;
@@ -1357,14 +1357,35 @@ The diff shows the pieces above and nothing else.
 
 **Checks, within about 10 minutes of the new instance's start:**
 - **The server:** `no-turn-heartbeat` is OK, and the metric `tls` (namespace `vettid-org/staging/calls`) is 1.
-- **The status:** `aws ssm get-parameter --name /vettid-org/staging/calls/turns-status --profile vault-staging` shows a `verified_at` from the last 10 minutes and a `not_after` equal to the certificate's end. It is not a secret.
-- **From the image** (a one-off container, so with its roots):
-  - a handshake to `turn.staging.vettid.org:443` shows the chain the renewer stored, and the root it ends at;
-  - TLS 1.0, TLS 1.1 and a CBC suite are refused;
-  - an allocation over `turns:` (port 443, TLS) with a `callsctl credential` credential succeeds.
+- **The status:** `aws ssm get-parameter --name /vettid-org/staging/calls/turns-status --profile vault-staging` shows a `verified_at` from the last 11 minutes (turn-agent puts it after each read, at most 10 minutes apart, and the put itself takes a moment) and a `not_after` equal to the certificate's end. It is not a secret.
+- **From the image** (a one-off container, so with its roots; the image's entrypoint is turn-agent, so each command names its own; `openssl` and `turnutils_uclient` are in the image, amd64 and arm64):
 
-  Whether the image carries `openssl` has not been checked. coturn's `turnutils_uclient` is in it, and makes the allocation over TLS with `-S -p 443`.
+  ```bash
+  IMAGE=<the committed stagingCallsTurnImage>
+  H=turn.staging.vettid.org
+  # the chain the renewer stored, and the root it ends at
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -showcerts </dev/null
+  # each refused by the server (SECLEVEL=0, so that the client itself would offer them)
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1   -cipher 'DEFAULT@SECLEVEL=0' </dev/null
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1_1 -cipher 'DEFAULT@SECLEVEL=0' </dev/null
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1_2 -cipher 'AES128-SHA:@SECLEVEL=0' </dev/null
+  # an allocation over turns: (TCP, TLS, 443) with a callsctl credential credential; -t is TCP: without it, -S is DTLS over UDP, which 443 does not serve
+  docker run --rm --entrypoint turnutils_uclient "$IMAGE" -t -S -p 443 -u "<username>" -w "<password>" $H
+  ```
 - **The issuer:** at the next vault fetch, `turns_listed` is 1. On staging a fetch is rare, so the exit call shows it: a call from a network that allows only TCP 443.
+- **The baseline of `turn-auth-failures`:** HTTPS scanners on 443 raise it. Set it again from the first week with TLS (CALLING-SERVICE §10).
+
+`turns-not-listed` breaches an hour in which the issuer answered and never listed `turns:` while `tls` was 1; it is raised by two such hours out of six (CALLING-SERVICE 0.3.7, §10). So a request soon after the new instance starts, which reads the initial or an old status, does not page; a status that never reaches the issuer pages at the second hour with a request.
+
+A change to the status parameter's own definition (its name, type or value in the stack) puts it back to `{"verified_at":0,"not_after":0}`: the issuer lists no `turns:` until turn-agent's next put, up to about 20 minutes.
+
+**A deploy that stops half way.** Look at the stack's events (`aws cloudformation describe-stack-events --stack-name VettidOrgCallsStack --profile vault-staging`). If CloudFormation is rolling back, wait for it to end; if the rollback failed (`UPDATE_ROLLBACK_FAILED`), recover it (`aws cloudformation continue-update-rollback`, skipping only resources you have checked by hand). Then check what is really there:
+- the issuer's configuration (whether `CALLS_TURNS_STATUS` is set);
+- the instance (whether it is the new one, and whether it has TLS);
+- 3478 (an allocation without TLS, as for C2);
+- the status parameter.
+
+Only then decide on a deploy with the switch off. In an ordinary rollback leave the certificate alone: `{}` would outlive the rollback, and the next 04:17 renew would issue a new one.
 
 **Switching it off.** There are two ways.
 - **For good: deploy without the switch.** Remove it from cdk.json (a pull request), or give `-c stagingCallsTurnTls=false`, then deploy as above. This:
@@ -1380,11 +1401,13 @@ The diff shows the pieces above and nothing else.
   aws secretsmanager put-secret-value --secret-id vettid-org/staging/calls/tls-cert --secret-string '{}' --profile vault-staging
   ```
 
-  At its next read (at most 10 minutes), turn-agent restarts coturn without TLS (calls drop) and puts the zero status. The issuer stops listing `turns:` within about 35 minutes. 443 stays open, with nothing listening. **This lasts only until the next 04:17 UTC renew,** which finds no valid certificate and issues a new one (one of Let's Encrypt's 5 a week for this name); TLS then comes back by itself. To keep it off, follow with the deploy without the switch. For a compromised key, use `rekey` (runbook 11), not `{}`.
+  At its next read (at most 10 minutes), turn-agent restarts coturn without TLS (calls drop) and puts the zero status. The issuer stops listing `turns:` within about 20 minutes. `turn-no-tls` mails about 30 minutes after `tls` goes to 0, so 30 to 40 minutes after the put: expected. 443 stays open, with nothing listening. **This lasts only until the next 04:17 UTC renew,** which finds no valid certificate and issues a new one (one of Let's Encrypt's 5 a week for this name); TLS then comes back by itself. To keep it off, follow with the deploy without the switch. For a compromised key, use `rekey` (runbook 11), not `{}`.
 
 ### Tear down
 
 `cdk destroy VettidOrgCallsStack` as above removes the front and the origin.
+
+Once `"stagingCallsTurnTls": true` is committed, the tear-down and the stub's commands above need `-c stagingCallsTurnTls=false` as well: with the stub as issuer the synth refuses the switch.
 
 ## Push gateway (push.vettid.org, push.staging.vettid.org)
 

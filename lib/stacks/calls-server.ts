@@ -50,6 +50,9 @@ export const CALLS_TURNS_STATUS_INITIAL = '{"verified_at":0,"not_after":0}';
 export const CALLS_TLS_ALARM_PERIODS = 6;
 /** (0.3.0, §10) `turn-tls-served`: the served certificate's life left under 20 %. */
 export const CALLS_TLS_SERVED_LIFE_ALARM = 20;
+/** (0.3.x, §10) `turns-not-listed`: 2 breaching hours of the last 6, so a start's one stale answer does not page. */
+export const CALLS_TURNS_NOT_LISTED_HOURS = 2;
+export const CALLS_TURNS_NOT_LISTED_WINDOW = 6;
 
 export interface CallsServerProps {
   readonly config: AppConfig;
@@ -465,8 +468,17 @@ export class CallsServer extends Construct {
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       });
       const hour = cdk.Duration.hours(1);
+      // An hour breaches when the issuer answered and never listed turns:
+      // while the server verified its TLS. Two such hours out of six raise
+      // it (chosen; CALLING-SERVICE §10):
+      // - a start: a request soon after it reads the initial or an old
+      //   status (turns_listed 0) before tls turns 1, and nobody asks again
+      //   that hour: one hour breaches, so it does not page;
+      // - no traffic: no turns_listed in the hour (FILL 0), no breach;
+      // - a real fault (the status not reaching the issuer): every hour with
+      //   a request breaches, so it pages at the second such hour.
       alarm('TurnsNotListed', 'turns-not-listed', {
-        alarmDescription: says('in the last hour the issuer answered without turns: every time while the server verified its TLS: the status is not reaching the issuer (a failed put, a right taken away)'),
+        alarmDescription: says(`in ${CALLS_TURNS_NOT_LISTED_HOURS} of the last ${CALLS_TURNS_NOT_LISTED_WINDOW} hours the issuer answered without turns: every time while the server verified its TLS: the status is not reaching the issuer (a failed put, a right taken away)`),
         metric: new cloudwatch.MathExpression({
           label: 'turns: never listed while tls was 1',
           expression: 'IF(FILL(listedN, 0) > 0 AND FILL(listedMax, 0) == 0 AND FILL(tlsMax, 0) >= 1, 1, 0)',
@@ -479,7 +491,8 @@ export class CallsServer extends Construct {
         }),
         threshold: 1,
         comparisonOperator: atLeast,
-        evaluationPeriods: 1,
+        evaluationPeriods: CALLS_TURNS_NOT_LISTED_WINDOW,
+        datapointsToAlarm: CALLS_TURNS_NOT_LISTED_HOURS,
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       });
     }

@@ -94,11 +94,30 @@ describe('context stagingCallsTurnTls', () => {
   });
   test('it refuses an issuer release that predates turns:', () => {
     expect(CALLS_ISSUER_RELEASES_WITHOUT_TURNS).toContain('issuer-2693249221b8'); // the issuer pinned on master today
+    // Every release before vettid-calls fe166f3, none taken off.
+    expect([...CALLS_ISSUER_RELEASES_WITHOUT_TURNS].sort()).toEqual([
+      'issuer-2693249221b8', 'issuer-7d3df8ced815', 'issuer-870bd3871d3c', 'issuer-b73678b3e0bf', 'issuer-ce2aa5287cbb', 'issuer-d9a17c43adf9',
+    ]);
     for (const release of CALLS_ISSUER_RELEASES_WITHOUT_TURNS) {
       expect(() => cfg({ ...READY, ...issuerFrom(release), stagingCallsTurnTls: true })).toThrow(new RegExp(`the pinned issuer \\(${release}\\) predates turns:`));
       expect(cfg({ ...READY, ...issuerFrom(release) }).calls?.turnTls).toBe(false); // off, the pin is fine
     }
     for (const release of ['issuer-fe166f3afe2f', 'issuer-d40a97211601']) expect(cfg({ ...READY, ...issuerFrom(release), stagingCallsTurnTls: true }).calls?.turnTls).toBe(true);
+  });
+  test('it refuses a pin whose URL does not name exactly one release (fails closed)', () => {
+    const at = (url: string) => ({ ...READY, stagingCallsIssuer: `${url}@sha256:${issuer.sha}`, stagingCallsIssuerFile: issuer.p, stagingCallsTurnTls: true });
+    const base = 'https://github.com/vettid/vettid-calls';
+    for (const url of [
+      `${base}/releases/latest/download/vettid-calls-issuer-linux-arm64.zip`,
+      `${base}/raw/main/vettid-calls-issuer-linux-arm64.zip`,
+      `${base}/releases/download/issuer%2D2693249221b8/vettid-calls-issuer-linux-arm64.zip`,
+      `${base}/releases/download/Issuer-2693249221B8/vettid-calls-issuer-linux-arm64.zip`,
+      `${base}/releases/download/issuer-d40a97211601/issuer-2693249221b8.zip`,
+      `${base}/releases/download/issuer-d40a97211601x/vettid-calls-issuer-linux-arm64.zip`,
+    ]) {
+      expect(() => cfg(at(url))).toThrow(/does not name exactly one release/);
+      expect(cfg({ ...at(url), stagingCallsTurnTls: false }).calls?.turnTls).toBe(false); // off, as before
+    }
   });
   test('a switch without callsStages naming the stage fails, as the other calls keys do', () => {
     expect(() => cfg({ stage: 'staging', stagingCallsTurnTls: true })).toThrow(/stagingCallsTurnTls is set but callsStages does not name "staging"/);
@@ -156,6 +175,10 @@ describe('on', () => {
       },
       { Sid: 'TurnsStatus', Effect: 'Allow', Action: 'ssm:PutParameter', Resource: STATUS_ARN },
     ]);
+    // Exactly these three are new: the whole of the server's rights, on, is
+    // the off rights and these.
+    const sorted = (xs: any[]) => xs.map((x) => JSON.stringify(x)).sort();
+    expect(sorted(statements(svc, roleOf(svc, 'ServerRole')))).toEqual(sorted([...statements(off.get('VettidOrgCallsStack'), roleOf(svc, 'ServerRole')), ...tls]));
     const all = JSON.stringify(statements(svc, roleOf(svc, 'ServerRole')));
     expect(all).not.toContain('ssm:GetParameter');
     expect(all).not.toContain('acme-account');
@@ -174,16 +197,29 @@ describe('on', () => {
     expect(of(svc, 'AWS::SSM::Parameter').map((p) => p.Properties)).toEqual([expect.objectContaining({
       Name: STATUS, Type: 'String', Tier: 'Standard', Value: '{"verified_at":0,"not_after":0}',
     })]);
+    // Deleted with the switch off (runbook), not retained.
+    for (const p of of(svc, 'AWS::SSM::Parameter')) {
+      expect(p.DeletionPolicy).toBeUndefined();
+      expect(p.UpdateReplacePolicy).toBeUndefined();
+    }
+  });
+  test('the instance\'s settings but the boot are as off (metadata: tokens, hop limit 1)', () => {
+    const data = (t: any) => { const d = { ...of(t, 'AWS::EC2::LaunchTemplate')[0].Properties.LaunchTemplateData }; delete d.UserData; return d; };
+    expect(data(svc)).toEqual(data(off.get('VettidOrgCallsStack')));
+    expect(data(svc).MetadataOptions).toEqual({ HttpTokens: 'required', HttpEndpoint: 'enabled', HttpPutResponseHopLimit: 1 });
   });
   test('user data: the unprivileged-port setting before the container, kept across a reboot; the two settings for turn-agent', () => {
     const ud = userData(svc);
     expect(ud).toContain("echo 'net.ipv4.ip_unprivileged_port_start = 443' > /etc/sysctl.d/90-vettid-calls-tls.conf");
     expect(ud).toContain('sysctl -w net.ipv4.ip_unprivileged_port_start=443');
     expect(ud.indexOf('ip_unprivileged_port_start')).toBeLessThan(ud.indexOf('docker run'));
+    expect(ud.indexOf('sysctl -w')).toBeLessThan(ud.indexOf('docker run'));
     expect(ud.indexOf('trap fail ERR')).toBeLessThan(ud.indexOf('sysctl -w'));
     expect(ud).toContain('-e CALLS_TLS_SECRET_ID=vettid-org/staging/calls/tls-cert \\');
     expect(ud).toContain(`-e CALLS_TURNS_STATUS=${STATUS} \\`);
     expect(ud.indexOf('CALLS_TURNS_STATUS')).toBeLessThan(ud.lastIndexOf(IMAGE));
+    expect(ud.indexOf('CALLS_TLS_SECRET_ID')).toBeLessThan(ud.lastIndexOf(IMAGE));
+    expect(ud.indexOf('docker run')).toBeLessThan(ud.indexOf('CALLS_TLS_SECRET_ID'));
     // Nothing else of the boot changes.
     const strip = (s: string) => s.split('\n').filter((l) => !/ip_unprivileged_port_start|CALLS_TLS_SECRET_ID|CALLS_TURNS_STATUS|^# \(0\.3\.0, 8\.2\) TURN over TLS|^# ports from 443/.test(l)).join('\n');
     expect(strip(ud)).toBe(userData(off.get('VettidOrgCallsStack')));
@@ -196,6 +232,7 @@ describe('on', () => {
       const a = alarms.get(n)!;
       expect(a.AlarmActions).toEqual([`arn:aws:sns:us-east-1:${STAGING}:vettid-org-calls-alerts`]);
       expect(a.TreatMissingData).toBe('notBreaching');
+      expect(a.ActionsEnabled).not.toBe(false);
     }
     const ns = 'vettid-org/staging/calls';
     expect(alarms.get(TLS_ALARMS[0])).toMatchObject({
@@ -209,7 +246,8 @@ describe('on', () => {
       Threshold: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', EvaluationPeriods: 6, DatapointsToAlarm: 6,
     });
     const notListed = alarms.get(TLS_ALARMS[3])!;
-    expect(notListed).toMatchObject({ Threshold: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', EvaluationPeriods: 1 });
+    // Two breaching hours out of six: a start's one stale answer does not page.
+    expect(notListed).toMatchObject({ Threshold: 1, ComparisonOperator: 'GreaterThanOrEqualToThreshold', EvaluationPeriods: 6, DatapointsToAlarm: 2 });
     const expr = notListed.Metrics.find((m: any) => m.Expression);
     expect(expr.Expression).toBe('IF(FILL(listedN, 0) > 0 AND FILL(listedMax, 0) == 0 AND FILL(tlsMax, 0) >= 1, 1, 0)');
     const stat = (id: string) => notListed.Metrics.find((m: any) => m.Id === id).MetricStat;
