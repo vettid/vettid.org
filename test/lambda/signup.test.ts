@@ -20,7 +20,7 @@ Object.assign(process.env, {
  * them through esbuild's ESM→CJS transform and evaluate them with this test's
  * own `require`: dependencies resolve through jest's module registry, so
  * aws-sdk-client-mock patches the same SDK classes the handlers use.
- * Relative imports (./list-mail.mjs) load the same way, once.
+ * Relative .mjs imports (./list-mail.mjs) load the same way, once.
  */
 const loaded = new Map<string, any>();
 function loadMjs(rel: string): any {
@@ -28,7 +28,7 @@ function loadMjs(rel: string): any {
   if (loaded.has(file)) return loaded.get(file);
   const { code } = transformSync(readFileSync(file, 'utf8'), { format: 'cjs', loader: 'js', target: 'node20', sourcefile: file });
   const mod = { exports: {} as any };
-  const req = (id: string) => (id.startsWith('.') ? loadMjs(resolve(dirname(file), id)) : require(id));
+  const req = (id: string) => (!id.startsWith('.') ? require(id) : id.endsWith('.mjs') ? loadMjs(resolve(dirname(file), id)) : require(resolve(dirname(file), id)));
   new Function('require', 'module', 'exports', code)(req, mod, mod.exports);
   loaded.set(file, mod.exports); // esbuild's CJS output replaces module.exports
   return mod.exports;
@@ -577,6 +577,36 @@ describe('check-verifications: finishing an unsubscribe (release markers)', () =
     expect(ses.commandCalls(DeleteEmailIdentityCommand)).toHaveLength(0);
     const get = ddb.commandCalls(GetCommand).find((c) => c.args[0].input.TableName === 'members')!.args[0].input;
     expect(get.ConsistentRead).toBe(true);
+  });
+
+  test('a finished sweep says so (job-done); not when either half failed', async () => {
+    const lines: string[] = [];
+    const log = jest.spyOn(console, 'log').mockImplementation((l) => void lines.push(l));
+    const done = () => lines.splice(0).map((l) => JSON.parse(l)).filter((j) => j.JobDone === 1).map((j) => j.Job);
+    try {
+      await check.handler();
+      expect(done()).toEqual(['mailing-list-sweep']);
+      for (const half of [{ ':pending': 'pending' }, { ':release': 'release' }]) {
+        ddb.on(QueryCommand, { TableName: 'list', ExpressionAttributeValues: half }).rejects(new Error('boom'));
+        await expect(check.handler()).rejects.toThrow('boom');
+        expect(done()).toEqual([]);
+        ddb.on(QueryCommand, { TableName: 'list', ExpressionAttributeValues: half }).resolves({ Items: [] });
+      }
+      await check.handler();
+      expect(done()).toEqual(['mailing-list-sweep']);
+      // SES refuses every lookup: nothing was confirmed. One that it answers, or an identity that is gone, is enough.
+      const two = [{ email: 'a@example.com', status: 'pending' }, { email: 'b@example.com', status: 'pending' }];
+      ddb.on(QueryCommand, { TableName: 'list', ExpressionAttributeValues: { ':pending': 'pending' } }).resolves({ Items: two });
+      const denied = Object.assign(new Error('x'), { name: 'AccessDeniedException' });
+      ses.on(GetEmailIdentityCommand).rejects(denied);
+      await check.handler();
+      expect(done()).toEqual([]);
+      ses.on(GetEmailIdentityCommand, { EmailIdentity: 'b@example.com' }).rejects(Object.assign(new Error('x'), { name: 'NotFoundException' }));
+      await check.handler();
+      expect(done()).toEqual(['mailing-list-sweep']);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   test('a failed marker read deletes nothing either', async () => {

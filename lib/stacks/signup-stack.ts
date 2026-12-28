@@ -12,7 +12,10 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ses from 'aws-cdk-lib/aws-ses';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import { ApiFunction } from '../constructs/api-function';
+import { silentJobAlarm } from '../constructs/job-alarms';
 import { websiteLogGroupRetention } from '../constructs/website-logs';
+import { PROD_STAGE } from '../config';
+import { JOBS } from '../../lambda/shared/job-done';
 
 /**
  * Secret CloudFront adds to the public site's /api/* origin requests
@@ -201,7 +204,7 @@ export class VettidOrgSignupStack extends cdk.Stack {
         this.formatArn({ service: 'ses', resource: 'identity', resourceName: d })),
     }));
 
-    new events.Rule(this, 'CheckSchedule', {
+    const checkRule = new events.Rule(this, 'CheckSchedule', {
       schedule: events.Schedule.rate(cdk.Duration.minutes(15)),
       targets: [new targets.LambdaFunction(checkFn)],
     });
@@ -293,6 +296,14 @@ export class VettidOrgSignupStack extends cdk.Stack {
     ];
     const alertsTopicArn = this.formatArn({ service: 'sns', resource: ALERTS_TOPIC_NAME, arnFormat: cdk.ArnFormat.NO_RESOURCE_NAME });
     for (const a of alarms) a.addAlarmAction({ bind: () => ({ alarmActionArn: alertsTopicArn }) });
+    // The alarms above read the sweep's own lines and errors, so a sweep
+    // that no longer runs silences them. (The list exists in production only.)
+    const silent = silentJobAlarm(this, 'SweepSilent', {
+      config: { stage: PROD_STAGE }, rule: checkRule, job: JOBS.mailingListSweep, period: cdk.Duration.minutes(15), periods: 4,
+      means: 'new mailing list sign-ups stay unconfirmed and unsubscribes are not finished',
+    });
+    silent.addAlarmAction({ bind: () => ({ alarmActionArn: alertsTopicArn }) });
+    silent.addOkAction({ bind: () => ({ alarmActionArn: alertsTopicArn }) });
 
     // e.g. abc123.execute-api.us-east-1.amazonaws.com
     this.apiDomain = cdk.Fn.select(2, cdk.Fn.split('/', httpApi.apiEndpoint));

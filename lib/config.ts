@@ -710,7 +710,7 @@ export function vaultRoleArn(vault: VaultConfig, role: keyof typeof VAULT_ROLE_N
   return `arn:aws:iam::${vault.account}:role/${VAULT_ROLE_NAMES[role]}`;
 }
 
-const PROD_STAGE = 'prod';
+export const PROD_STAGE = 'prod';
 
 /**
  * A stage's vault data bucket (VettidOrgVaultStack; VAULT-RELEASES §8.2):
@@ -879,7 +879,7 @@ export function timeScaleEnv(config: Pick<AppConfig, 'stage' | 'timeScale' | 'ti
  * `vettid-org-<stage>-<thing>` elsewhere. Use for tables, buckets, pools,
  * functions — anything with a name that must stay stable across deploys.
  */
-export function resourceName(config: AppConfig, thing: string): string {
+export function resourceName(config: Pick<AppConfig, 'stage'>, thing: string): string {
   return config.stage === PROD_STAGE ? `vettid-org-${thing}` : `vettid-org-${config.stage}-${thing}`;
 }
 
