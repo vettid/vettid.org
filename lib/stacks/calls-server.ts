@@ -4,10 +4,13 @@ import * as autoscaling from 'aws-cdk-lib/aws-autoscaling';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 import { AppConfig } from '../config';
 import { readRef } from '../constructs/ssm-refs';
-import { callsMetricsNamespace, callsName, callsSecretName, callsServerRoleName } from './calls-data-stack';
+import {
+  callsMetricsNamespace, callsName, callsSecretName, callsServerRoleName, callsTlsCertSecretName, callsTurnsStatusParamName,
+} from './calls-data-stack';
 
 /** Dual-stack network of the server (CALLING-SERVICE §8.2): one public subnet, no NAT. */
 export const CALLS_VPC_CIDR = '10.44.0.0/24';
@@ -37,6 +40,19 @@ export const CALLS_ALLOCATIONS_ALARM = Math.floor(CALLS_ALLOCATIONS_MAX * 0.8);
  * constantly; the baseline is set from the first week's numbers.
  */
 export const CALLS_AUTH_FAILURES_PER_HOUR = 1000;
+/**
+ * (0.3.0, §8.5) The status parameter's value as the stack makes it: "not
+ * verified". turn-agent overwrites it; the issuer lists `turns:` only for a
+ * fresh `verified_at` and a future `not_after`.
+ */
+export const CALLS_TURNS_STATUS_INITIAL = '{"verified_at":0,"not_after":0}';
+/** (0.3.0, §10) `turn-no-tls`, `turn-tls-served`, `turn-tls-status`: 30 minutes, as six 5-minute periods. */
+export const CALLS_TLS_ALARM_PERIODS = 6;
+/** (0.3.0, §10) `turn-tls-served`: the served certificate's life left under 20 %. */
+export const CALLS_TLS_SERVED_LIFE_ALARM = 20;
+/** (0.3.x, §10) `turns-not-listed`: 2 breaching hours of the last 6, so a start's one stale answer does not page. */
+export const CALLS_TURNS_NOT_LISTED_HOURS = 2;
+export const CALLS_TURNS_NOT_LISTED_WINDOW = 6;
 
 export interface CallsServerProps {
   readonly config: AppConfig;
@@ -110,6 +126,8 @@ export class CallsServer extends Construct {
         rule('udp', 3478, 3478, d, 'STUN/TURN UDP'),
         rule('tcp', 3478, 3478, d, 'STUN/TURN TCP'),
         rule('udp', 49152, 65535, d, 'TURN relay ports'),
+        // (0.3.0, §8.2, §8.5) only while TLS is switched on.
+        ...(calls.turnTls ? [rule('tcp', 443, 443, d, 'TURN over TLS')] : []),
       ]),
       // UDP to anywhere is the relay; TCP 443 is the image registry, Secrets
       // Manager, CloudWatch and Systems Manager.
@@ -156,6 +174,38 @@ export class CallsServer extends Construct {
       resources: ['*'], // PutMetricData has no resource-level permissions
       conditions: { StringEquals: { 'cloudwatch:namespace': namespace } },
     }));
+    // (0.3.0, §8.5) While TLS is switched on: the certificate secret, read
+    // only, through the TLS key; the status parameter, put only. The TLS
+    // key's own policy (VettidOrgCallsDataStack) already lets this role
+    // decrypt for that one secret.
+    const certArn = `arn:${stack.partition}:secretsmanager:${stack.region}:${stack.account}:secret:${callsTlsCertSecretName(config)}-??????`;
+    const statusName = callsTurnsStatusParamName(config);
+    if (calls.turnTls) {
+      role.addToPrincipalPolicy(new iam.PolicyStatement({ sid: 'TlsCert', actions: ['secretsmanager:GetSecretValue'], resources: [certArn] }));
+      role.addToPrincipalPolicy(new iam.PolicyStatement({
+        sid: 'TlsCertKey',
+        actions: ['kms:Decrypt'],
+        resources: [readRef(this, config, 'calls/tls-key-arn')],
+        conditions: {
+          StringEquals: { 'kms:ViaService': `secretsmanager.${stack.region}.amazonaws.com` },
+          StringLike: { 'kms:EncryptionContext:SecretARN': certArn },
+        },
+      }));
+      role.addToPrincipalPolicy(new iam.PolicyStatement({
+        sid: 'TurnsStatus',
+        actions: ['ssm:PutParameter'],
+        resources: [`arn:${stack.partition}:ssm:${stack.region}:${stack.account}:parameter${statusName}`],
+      }));
+      // Made here, "not verified"; a later deploy leaves turn-agent's value
+      // alone unless this resource itself changes.
+      new ssm.CfnParameter(this, 'TurnsStatus', {
+        name: statusName,
+        type: 'String',
+        tier: 'Standard',
+        value: CALLS_TURNS_STATUS_INITIAL,
+        description: 'VettID calling service: the TURN server\'s TLS status for the issuer (CALLING-SERVICE 8.5); turn-agent puts it',
+      });
+    }
     const ec2Arn = (type: string, id: string) => `arn:${stack.partition}:ec2:${stack.region}:${stack.account}:${type}/${id}`;
     // associate-address: the one Elastic IP, and an instance that carries the
     // service's tag (a condition on the instance resource only: the address
@@ -220,6 +270,12 @@ export class CallsServer extends Construct {
       '# An old interface may still hold the IPv6 address during a replacement: about 5 minutes.',
       `retry 10 aws ec2 assign-ipv6-addresses --network-interface-id "$ENI" --ipv6-addresses ${ipv6}`,
       `for i in $(seq 1 60); do ip -6 addr show scope global | grep -iF "${ipv6}/" >/dev/null && break; [ "$i" -lt 60 ] || false; sleep 5; done`,
+      ...(calls.turnTls ? [
+        '# (0.3.0, 8.2) TURN over TLS on 443: coturn runs as nobody in the host network, so',
+        '# ports from 443 up may be bound without privilege; kept across a reboot.',
+        "echo 'net.ipv4.ip_unprivileged_port_start = 443' > /etc/sysctl.d/90-vettid-calls-tls.conf",
+        'sysctl -w net.ipv4.ip_unprivileged_port_start=443',
+      ] : []),
       'retry 10 dnf install -y docker',
       'systemctl enable --now docker',
       `retry 8 docker pull ${image}`,
@@ -236,6 +292,10 @@ export class CallsServer extends Construct {
       `  -e AWS_REGION=${stack.region} \\`,
       `  -e CALLS_METRICS_NAMESPACE=${namespace} \\`,
       `  -e CALLS_MAX_KBPS=${CALLS_MAX_KBPS} \\`,
+      ...(calls.turnTls ? [
+        `  -e CALLS_TLS_SECRET_ID=${callsTlsCertSecretName(config)} \\`,
+        `  -e CALLS_TURNS_STATUS=${statusName} \\`,
+      ] : []),
       `  ${image}`,
       '',
     ].join('\n');
@@ -377,6 +437,69 @@ export class CallsServer extends Construct {
       evaluationPeriods: 1,
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
+
+    // (0.3.0, §10) Only while TLS is switched on.
+    if (calls.turnTls) {
+      const thirty = { evaluationPeriods: CALLS_TLS_ALARM_PERIODS, datapointsToAlarm: CALLS_TLS_ALARM_PERIODS };
+      // Maximum under 1 in each of six 5-minute periods: every minute's check
+      // failed for 30 minutes (chosen; §10 says "under 1 for 30 minutes").
+      alarm('NoTls', 'turn-no-tls', {
+        alarmDescription: says('tls under 1 for 30 minutes: the server does not serve the certificate on 443 (tls_invalid, tls_probe or no certificate; turns: leaves the issuer\'s answers within about 35 minutes)'),
+        metric: own('tls', 'Maximum', five),
+        threshold: 1,
+        comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
+        ...thirty,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      });
+      alarm('TlsServed', 'turn-tls-served', {
+        alarmDescription: says(`the certificate served on 443 has under ${CALLS_TLS_SERVED_LIFE_ALARM} % of its life left, for 30 minutes: coturn serves an old certificate (a reload that did not take)`),
+        metric: own('tls_served_life_left', 'Maximum', five),
+        threshold: CALLS_TLS_SERVED_LIFE_ALARM,
+        comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
+        ...thirty,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      });
+      alarm('TlsStatus', 'turn-tls-status', {
+        alarmDescription: says('turn-agent could not put its TLS status (agent_errors tls_status) in every 5 minutes for 30 minutes: the issuer stops listing turns: once the status ages out'),
+        metric: own('agent_errors', 'Sum', five, { kind: 'tls_status' }),
+        threshold: 1,
+        comparisonOperator: atLeast,
+        ...thirty,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      });
+      const hour = cdk.Duration.hours(1);
+      // An hour breaches when the issuer answered and never listed turns:
+      // while the server verified its TLS. Two such hours out of six raise
+      // it (chosen; CALLING-SERVICE §10):
+      // - a start: a request soon after it reads the initial or an old
+      //   status (turns_listed 0) before tls turns 1, and nobody asks again
+      //   that hour: one hour breaches, so it does not page;
+      // - no traffic: no turns_listed in the hour (FILL 0), no breach;
+      // - a real fault (the status not reaching the issuer): every hour with
+      //   a request breaches, so it pages at the second such hour.
+      // Its limits: it pages only if two such hours fall within six, so with
+      // requests further apart it never does (turn-tls-status covers a
+      // failed put without any request); two requests just after a start,
+      // on both sides of a full hour, can still page once.
+      alarm('TurnsNotListed', 'turns-not-listed', {
+        alarmDescription: says(`in ${CALLS_TURNS_NOT_LISTED_HOURS} of the last ${CALLS_TURNS_NOT_LISTED_WINDOW} hours the issuer answered without turns: every time while the server verified its TLS: the status is not reaching the issuer (a failed put, a right taken away)`),
+        metric: new cloudwatch.MathExpression({
+          label: 'turns: never listed while tls was 1',
+          expression: 'IF(FILL(listedN, 0) > 0 AND FILL(listedMax, 0) == 0 AND FILL(tlsMax, 0) >= 1, 1, 0)',
+          usingMetrics: {
+            listedN: own('turns_listed', 'SampleCount', hour),
+            listedMax: own('turns_listed', 'Maximum', hour),
+            tlsMax: own('tls', 'Maximum', hour),
+          },
+          period: hour,
+        }),
+        threshold: 1,
+        comparisonOperator: atLeast,
+        evaluationPeriods: CALLS_TURNS_NOT_LISTED_WINDOW,
+        datapointsToAlarm: CALLS_TURNS_NOT_LISTED_HOURS,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      });
+    }
 
     new cdk.CfnOutput(this, 'ServerGroup', { value: asg.ref, description: 'After the daily stop the group stays at 0 until the operator sets its desired capacity to 1 (holds only once relay-stopped is OK; an early restart needs disable-alarm-actions first)' });
     new cdk.CfnOutput(this, 'ServerIpv6', { value: ipv6 });
