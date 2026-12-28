@@ -38,7 +38,8 @@ changelog:
     is not kept past §8.2's 16 days: a copy of it changes nothing. Step
     1 gains "A mailbox held open": counted while P runs, a mailbox open
     16 days without settling leaves nothing more open, whoever sends
-    it; History gains `drop.held_open` (§10.9, §12.2). §7.3 loses
+    it; History gains `drop.held_open` (§10.9, §12.2). §7.5: the
+    batch's overshoot while its copies wait in the outbox. §7.3 loses
     `dedupe_kept`, §10.9 `dedupe_cap_dropped`, and the residual "Past
     the dedupe cap" goes. **For vaults.**
   - 0.101.7: draft, 2026-12-28 (card GC #28273). New §13.10 "Why the
@@ -15809,8 +15810,10 @@ again; one held back on the estimate keeps it, since it comes again.
 stored at the last write, with what the contact sent since; the member's
 own sends of one batch are not in it. So the sends of the batch that
 reaches the quarter are taken, ordinary or approved (at most 32 of them:
-about 1.3 MB past the quarter for plain text, up to about 7 MB for text
-that escapes in its encoding), and every later one is refused `limit`.
+while their copies wait in the outbox, about 2 MB past the quarter for
+plain text and up to about 8 MB for text that escapes in its encoding;
+about 1.3 MB and 7 MB once they are deposited), and every later one is
+refused `limit`.
 The door also asks the contact's share of content, which does not hold
 the conversation, with the message's own size, as a second bound; a
 member's send it refuses for room is answered the same `limit`
