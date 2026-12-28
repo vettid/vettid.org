@@ -1093,6 +1093,7 @@ will extend it.
 | `stagingCallsTurnImage` | The TURN server's image by digest (a tag fails the synth). **Committed in cdk.json.** Never override it with an empty value on a deploy: the Elastic IP would drop out of the data stack and be orphaned (it is retained, so billed, and phones lose the address). |
 | `callsIssuerStub` | `true`: the origin is the **stub**, for the handshake test only. With the real issuer committed, the stub needs the committed issuer emptied on its command (`-c stagingCallsIssuer=`, as in the commands below), or the synth refuses the two together. The renewer and its account stay as committed, so a stub deploy also builds the renewer, its schedule and the CAA record, and needs `npm run calls:fetch` first like any staging command. |
 | `stagingCallsIssuer`, `stagingCallsIssuerFile` | The real issuer: `<release URL>@sha256:<hex>`, **committed in cdk.json**, as is `stagingCallsRenewer`, the renewer's, the same way. Without `…File` the synth reads the archive that **`npm run calls:fetch`** downloaded, checked against the pin and kept in `.calls-archives/` (not committed), and says to run it when the archive is missing: run it once after a clone and after every pin change. `…File` names another copy. Either way the synth fails unless the file has the pin's SHA-256. Never with the stub. **Every staging synth needs the archives**, whatever stack it is for (the whole app is synthesized), so on a fresh clone a staging command of any kind fails, saying so, until `npm run calls:fetch` has run (it reaches github.com). |
+| `stagingCallsTurnTls` | `true`: TURN over TLS on 443 (CALLING-SERVICE §8.5, runbook 10 step 7; see "TURN over TLS on 443" below). Off unless given; not committed until step 7's checks pass. Needs the TURN image, the real issuer from a release with `turns:` (vettid-calls fe166f3 or later), and the renewer with its account, or the synth refuses. |
 
 **The stub** answers `GET /v1/health` with `200 {}` and everything else with
 `403 attestation_invalid`, with header `x-vettid-calls-stub: 1`. It reads
@@ -1322,6 +1323,64 @@ aws cloudwatch enable-alarm-actions --alarm-names vettid-org-staging-calls-relay
 ```
 
 A CloudFormation deploy of the service stack does not change the desired capacity unless the template's value changes. While the group is at zero, nothing is running and costs about $3.7 a month (the address).
+
+### TURN over TLS on 443 (context `stagingCallsTurnTls`): CALLING-SERVICE runbook 10 step 7
+
+The switch is **off unless given**. Off, every template is the one without the switch (a test compares them). On, it adds, in `VettidOrgCallsStack` only:
+- TCP 443 inbound, IPv4 and IPv6;
+- for the server's role: read of `vettid-org/staging/calls/tls-cert` through the TLS key, and put of the parameter `/vettid-org/staging/calls/turns-status`, which the stack makes as `{"verified_at":0,"not_after":0}`;
+- the boot's `net.ipv4.ip_unprivileged_port_start=443` (also in `/etc/sysctl.d/`, so it survives a reboot), and `CALLS_TLS_SECRET_ID` and `CALLS_TURNS_STATUS` for turn-agent;
+- for the issuer: `CALLS_TURNS_STATUS`, and read of that one parameter;
+- the alarms `turn-no-tls`, `turn-tls-served`, `turn-tls-status` and `turns-not-listed` (CALLING-SERVICE §10).
+
+The data stack and every other stack are untouched.
+
+**Before it**, all of these hold. The synth refuses the switch without the first three.
+1. A TURN image, the real issuer, and the renewer with its account (`stagingCallsAcmeAccount`).
+2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed today. Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
+3. Steps 1 to 6 are done:
+   - the first `renew` issued;
+   - a scheduled 04:17 UTC run succeeded with outcome `kept`;
+   - `renewer-run-failed` and `renewer-schedule-failed` are quiet.
+4. The TURN image's turn-agent has TLS (vettid-calls c32d066 or later; the committed image, f2089a9, has it). The synth cannot check this: a digest names no commit.
+
+**The deploy** is the owner's go, `--exclusively` as above. It **replaces the instance**, since the boot changes, so the calls being relayed drop:
+
+```bash
+npx cdk diff   VettidOrgCallsStack --exclusively -c stage=staging -c stagingCallsTurnTls=true --profile vault-staging
+npx cdk deploy VettidOrgCallsStack --exclusively -c stage=staging -c stagingCallsTurnTls=true --profile vault-staging
+```
+
+The diff shows the pieces above and nothing else.
+
+**Commit `"stagingCallsTurnTls": true` to cdk.json** in a pull request of its own once the checks below pass. Until it is committed, every later staging deploy needs `-c stagingCallsTurnTls=true`: without it, that deploy switches TLS off (below).
+
+**Checks, within about 10 minutes of the new instance's start:**
+- **The server:** `no-turn-heartbeat` is OK, and the metric `tls` (namespace `vettid-org/staging/calls`) is 1.
+- **The status:** `aws ssm get-parameter --name /vettid-org/staging/calls/turns-status --profile vault-staging` shows a `verified_at` from the last 10 minutes and a `not_after` equal to the certificate's end. It is not a secret.
+- **From the image** (a one-off container, so with its roots):
+  - a handshake to `turn.staging.vettid.org:443` shows the chain the renewer stored, and the root it ends at;
+  - TLS 1.0, TLS 1.1 and a CBC suite are refused;
+  - an allocation over `turns:` (port 443, TLS) with a `callsctl credential` credential succeeds.
+
+  Whether the image carries `openssl` has not been checked. coturn's `turnutils_uclient` is in it, and makes the allocation over TLS with `-S -p 443`.
+- **The issuer:** at the next vault fetch, `turns_listed` is 1. On staging a fetch is rare, so the exit call shows it: a call from a network that allows only TCP 443.
+
+**Switching it off.** There are two ways.
+- **For good: deploy without the switch.** Remove it from cdk.json (a pull request), or give `-c stagingCallsTurnTls=false`, then deploy as above. This:
+  - replaces the instance, without TLS (calls drop);
+  - closes 443;
+  - gives the issuer a configuration without the status, so it stops listing `turns:` as soon as the update is deployed, and deletes the status parameter;
+  - removes the four alarms.
+
+  A vault keeps the `turns:` URL of its last answer for up to about 4 hours (CALLING-SERVICE §8.5). The renewer, its schedule and the certificate stay, so switching on again is the same deploy.
+- **At once, without a deploy: put `{}` in the certificate secret**, with the CLI or the API, never in the console (CALLING-SERVICE runbook 11):
+
+  ```bash
+  aws secretsmanager put-secret-value --secret-id vettid-org/staging/calls/tls-cert --secret-string '{}' --profile vault-staging
+  ```
+
+  At its next read (at most 10 minutes), turn-agent restarts coturn without TLS (calls drop) and puts the zero status. The issuer stops listing `turns:` within about 35 minutes. 443 stays open, with nothing listening. **This lasts only until the next 04:17 UTC renew,** which finds no valid certificate and issues a new one (one of Let's Encrypt's 5 a week for this name); TLS then comes back by itself. To keep it off, follow with the deploy without the switch. For a compromised key, use `rekey` (runbook 11), not `{}`.
 
 ### Tear down
 
