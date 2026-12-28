@@ -35,12 +35,15 @@ changelog:
     quarter (§7.5, §8.3), and `confirmed_through` and the told time in
     the connection's part (§8.3 "Byte cost") are built in the vault: the
     "not yet built" marks of 0.101.4 go. §7.5: the outcome bytes a
-    message gains are counted when it is admitted (112 a message), a
-    connection's outcome times stored to the millisecond (112 a
-    connection). §8.3: refused only for what the handler would take,
-    receipts from memory only after the write that stores their message
-    and checked again at the deposit. §10.9: History gains
-    `message.refused` and `drop.refused_ended`. At a batch's end the seen
+    message and a connection can still gain (112 each) are counted
+    before they are stored: at admission, and in every write's measure,
+    in the contact's part and the limit. §8.3: refused only for what the
+    handler would take, receipts from memory only after the write that
+    stores their message (kept through its backoff, at most 256) and
+    checked again at the deposit; a deleted message's copy with its old
+    `ts` is refused as stale; a photo refused twice; what History
+    records. §10.9: History gains `message.refused` and
+    `drop.refused_ended` (one per copy ended, `ref` its inner `id`). At a batch's end the seen
     door comes before the outcomes (§8.3), so that a pause's end is
     decided before the computed case tells anything. **For vaults.**
   - 0.101.4: draft, 2026-12-25, renumbered 2026-12-26 (card GC #33615; was 0.101.3). §8.3 "Each message's
@@ -17168,13 +17171,17 @@ stored outcome, whose connection has no record, shows `not_confirmed`.
 - **Byte cost**, as stored: an outcome adds 20 to 26 bytes to the
   message (`,"outcome":"refused"` to `,"outcome":"not_confirmed"`), the
   fact 13 (`,"tried":true`), a stored deadline and the told mark about
-  40 each: at most 112 bytes a message (`OutcomeMessageBytes`). They are
-  counted when the member's message is admitted (§7.5), so that the
-  limit holds however many messages gain them later. A connection's
-  `confirmed_through` and told time, stored to the millisecond, take at
-  most 112 bytes with its id; they count in its part and go when the
-  connection is removed, bounded by the connections (about 117 KB at
-  1,043), inside the room the object keeps to spare.
+  40 each: at most 112 bytes a message (`OutcomeMessageBytes`). A
+  connection's `confirmed_through` and told time, stored to the
+  millisecond, take at most 112 bytes with its id
+  (`OutcomeConnectionBytes`). What they can still take is counted before
+  it is stored (§7.5): a `message.send` is charged its 112 at admission,
+  and every write's measure counts, in the contact's part and in the
+  limit, each sent text's 112 less what its outcome holds already, and
+  for a connection with a sent text, its 112 less what its two times
+  hold; so however a text was sent, and across writes and a restart, no
+  outcome takes room the measure did not count. They go when the
+  connection is removed.
 - **The receiving member** is told nothing of messages it never got.
   Sending again stays the member's choice, as a new message.
 
@@ -17205,12 +17212,24 @@ what the handler would take, by the handler's own checks. It goes from
 memory, after the write that stores the drop's record (as a `delivered`
 receipt from memory goes only after the write that stores its message,
 never during a refused write's backoff), and is checked again at its
-deposit (not to a suspended contact; behind a pending reconnect). At
-most one a message of the batch: a batch holds at most 32. A receipt is
-never answered, so two full vaults cannot keep each other busy. A copy
-of a message the receiver has deleted is a repeat while its marks last
-(16 days) and new after; a refused receipt for such a copy is not taken
-by a sender that holds the message's `delivered` receipt.
+deposit (not to a suspended contact; behind a pending reconnect). Such
+receipts waiting for their write are kept, at most 256, however long the
+write's backoff runs; their minute in memory runs from the write that
+releases them. At most one a message of the batch: a batch holds at most
+32. A receipt is never answered, so two full vaults cannot keep each
+other busy. A copy of a message the receiver has deleted is a repeat
+while its marks last (16 days); after them, a copy with its old inner
+`ts` is refused as stale (§8.2), and only a new delivery of the same
+`message_id` (a resend: a new inner `id` and `ts`) is taken as new. A
+refused receipt for such a delivery is not taken by a sender that holds
+the message's `delivered` receipt. History records `message.refused`
+when the sender acts on a refused receipt (stores the outcome, ends a
+photo or ends a copy); one for a message already delivered with no copy
+left changes nothing and is not recorded. A photo refused, then asked
+for again with `missing` (the contact deleted the message in between,
+since a contact that has it never answers `refused`), and refused again
+stays "sending": the second refusal is a repeat; it ends as delivered,
+or as "Not confirmed" when its window ends.
 - **The sender** takes it only for its own outgoing message on that
   connection without a receipt, and only while the message is still
   open (a copy waits or is kept, or its deadline is not more than 14 days
@@ -21592,8 +21611,9 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `drop.undelivered_stale`, `drop.undelivered_suspended`,
   `drop.undelivered_refused`, (0.97.1) `drop.undelivered_key_gone`,
   (0.100.4) `drop.undelivered_unopened`, (0.101.5) `drop.refused_ended`
-  (a refused message's copies the vault ended, §8.3 "A message refused
-  for room"; `ref` = its `message_id`)
+  (one for each re-deposit or resend of a refused message, still
+  waiting, that the vault ended, §8.3 "A message refused for room";
+  `ref` = that copy's inner `id`)
   (`connection_id`, `ref` = the message's inner `id`; one per waiting message the vault did not
   deliver, §8.3 "Not delivered"; with `drop.held_expired` and
   `drop.held_unsealable`, §3.4.1; (0.88.7) `drop.stale_or_future` and
