@@ -36530,69 +36530,126 @@ cannot stay a private variant.
 ### 13.10 Why the attested key is enough (0.101.7)
 
 This section changes no rule. It puts together why an app may seal a PIN
-to an ETK, and trust the vault that answers, on the checks of §11.2 and
-§11.3.
+to an ETK, and trust the vault bundle and the sessions that follow, on
+the checks of §11.2 and §11.3. Where it is shorter than those sections,
+they count.
 
-**The key is bound to the image.** The attestation's `user_data` is a
-hash over the exact descriptor bytes: the ETK, `release`, `not_after`,
-`instance_id` and `capabilities`. The app computes it from the bytes it
-was served, so none of them can be changed or exchanged without a new
-attestation. Only the enclave's supervisor (§12.4) asks for attestations
-with `user_data`, and it computes the value itself. A descriptor, a vault
-bundle, the enclave's self-test and the requests of §14.1 and §10.10
-each hash under a label or form of their own, so that none passes for
-another. A vault's process can't have a descriptor attested.
+**The key is bound to the image.** The attestation's `user_data` is the
+hash of the ETK's label and the exact descriptor bytes, and the app
+computes it from the bytes it was served. So nothing in the descriptor,
+the ETK and `not_after` among it, can be changed or exchanged without a
+new attestation. Bound does not mean true: `instance_id` is a name the
+parent gives, for routing.
+
+Only the enclave's supervisor (§12.4) asks for attestations with
+`user_data`, and it computes the hash itself. A descriptor, a vault
+bundle and the enclave's self-test each have a label of their own; the
+requests of §14.1 and §10.10 hash the signed request's string, which
+begins with the HTTP method, not with a label, and differ from each
+other by their path. A
+vault's process, were it taken over, could get no descriptor attested:
+only a bundle and nonce of its choice while its own enrollment is open,
+and requests of §14.1 and §10.10. To pass a bundle off on another
+member's app it would need that app's nonce.
 
 **Why no nonce from the app.** The descriptor's attestation is made when
-the ETK is, and is the same for every app; no app's challenge is in it.
-A nonce would prove that an enclave with this image runs now. That is not
-what the app relies on. It relies on the ETK's private key existing only
-in the memory of an enclave with this image, and an old attestation
-proves that as well as a new one: the key never leaves the enclave, and
-is gone when it stops or the ETK expires. Whoever serves an old
-descriptor again gets a request that nobody can open, a denial of service
-they can cause anyway. `not_after` and the 26 h limit bound what the
-argument can't cover: an enclave of this image that was broken into, whose
-ETK is then of use for at most a day (§13.5).
+the ETK is, and is the same for every app. A nonce would prove that an
+enclave with this image runs now. The app doesn't rely on that. It relies
+on the ETK's private key existing only in the memory of the enclave
+that made it, and an attestation proves that no less an hour later. A
+descriptor served again therefore gains nothing:
+- while its ETK lives (after a rotation up to 1 h more, never past
+  `not_after`), only that enclave can open the request, once (§11.6);
+- when that enclave has stopped or destroyed the ETK, nobody can;
+- from `not_after` on, by the app's own clock, the app refuses the
+  descriptor and sends nothing. `not_after` is at most 24 h + 5 min after
+  the attestation, so the 26 h limit on its age is a second check of the
+  same bound.
+
+**What the time limits don't cover.** They bound one case the argument
+can't: an ETK's private key that got out of a broken enclave once. Apps
+seal new requests to it only until its `not_after`. Requests sealed to
+it before, if someone kept them, stay readable (§13.5). They don't bound
+an attacker who runs code in the supervisor: it can have new
+descriptors attested until the enclave stops. A nonce would not help
+against that either.
 
 **Where a nonce is used.** `vault.enrolled` has to answer this app's
-request, so its attestation carries the app's nonce. The nonce is 32
-random bytes, sent only inside the sealed `vault.enroll`: only an enclave
-that holds the ETK learns it. The app also requires the PCRs of the
-enclave it sealed to. So the vault bundle comes from the image that
-opened this request, not from an earlier enrollment or another member's.
+request. The app sends 32 random bytes only inside the sealed
+`vault.enroll`, so only the enclave that opened it learns them. In
+`vault.enrolled`, which is sealed to the app, the app checks before it
+pins the bundle: the attestation's nonce, its `user_data` over the
+exact bundle bytes under the bundle's label, that PCR0 to PCR2 are
+those of the enclave it sealed to, and the attestation's age. So the
+bundle comes from the image that opened this request, not from an
+earlier enrollment or another member's.
 
-**From the image to the session.** The bundle holds the vault's `ik`,
+**A recovery has no such attestation.** The new phone takes the bundle
+from the result of its recovery open, or of its first unlock (§11.14.6). That
+result is sealed to the `kem` the phone sent only inside its sealed
+`vault.recovery.register`: only an enclave that opened that request, or
+the sealed header that keeps the key, knows where to seal it, and it must
+name the phone's own `request_id`.
+
+**From the bundle to the session.** The bundle holds the vault's `ik`,
 which the app pins. In the handshake that follows, both sides sign the
 transcript hash `th` (§6.3): the app takes the session only if `sig_R`
 verifies under the pinned `ik`, the vault only if `sig_I` verifies under
-the `ik` from the sealed request. `th` covers the whole `hs.init` and the
-header of the `hs.resp`, with both KEM ciphertexts, so nobody in between
-can hold one session with each side. Later sessions rest on the pinned `ik` and its rotations
-(§3.4), not on a new attestation; each unlock checks the instance again
-(§11.2).
+the `ik` bound at enrollment, with the other conditions of §11.3 "The
+first app's handshake". `th` covers the whole `hs.init` and the header
+of the `hs.resp`, with both KEM ciphertexts, so nobody in between can
+hold one session with each side. Later sessions rest on the pinned `ik`
+and its rotations (§3.4), not on a new attestation; the app checks the
+instance's descriptor again before each unlock (§11.2).
 
-**Why PCR0 to PCR2 are enough.** They name the image, not who runs it.
-Releases are public, so anyone can run a genuine one in an AWS account
-of their own and get a valid attestation for its ETK. An app doesn't
-notice, and need not: that enclave runs VettID's code, so its operator is
-a host like VettID's own, which this design doesn't trust (§13.3). The
-operator sees no PIN and no secret. They can't do more, because the
-sealing keys admit only principals of the pinned account (§11.10.7, check
-8), and AWS KMS, not the enclave's host, enforces it:
-- **an enrollment** there fails with `release_key` before a vault is
-  made, since the enclave can't read the key's policy there;
-- **an unlock** there fails, since KMS refuses to decrypt the header's
-  data key.
+**PCR0 to PCR2 name the image, not who runs it.** The app doesn't check
+PCR3 (the instance's role), PCR4 (the instance), PCR8 (a signing
+certificate) or `module_id`. Releases are public, so anyone can run a
+genuine one in an AWS account of their own and get a valid attestation
+for its ETK. Its operator is then what VettID's own host is in this
+design: not trusted (§13.3). An enclave in debug mode, whose memory and
+console its host could read, attests PCRs of zero, and the app refuses
+it.
 
-To be reached at all, such an enclave's descriptor must come to the app
-in place of VettID's, which takes the member API or its TLS. The result is
-a denial of service.
+With no more than their own account's credentials, that operator gets no
+vault to work, because the sealing keys admit only principals of the
+pinned account (§11.10.7, check 8), and AWS KMS enforces it, not the
+enclave's host:
+- **an enrollment** fails before a vault is made, at the latest with
+  `release_key`, since KMS refuses to show the enclave the key;
+- **an unlock** fails, since KMS refuses to decrypt the header's data
+  key, if the operator has a copy of the header at all;
+- **a recovery's register and open** fail like an unlock, before an
+  attempt is counted.
 
-**What it rests on:** the AWS Nitro root and hardware, AWS KMS, VettID's
-manifest keys (which image is genuine) and the image's own code. A
-manifest that lists a bad image defeats all of it; the release log is
-there to make that visible (§11.10.1, VAULT-RELEASES §7.1).
+With stolen credentials of the pinned account's host role, the enclave
+works, and its operator is a host like VettID's, no more.
+
+To reach an app, such a descriptor must be served in place of
+VettID's, which takes the member API, its TLS, or the instance registry
+that the parent writes. The result is a denial of service. The operator
+sees what any host sees: that a request came and when, its fields in
+the clear (§11.5), and how far it got.
+
+**The price of that.** The account limit protects the sealed header. It
+does not protect what a request carries: the PIN, the unlock secret,
+and in a recovery the password. In an enclave run elsewhere, these rest on
+the image's code alone. So a flaw in a release that lets its host take
+over the supervisor could be used outside VettID's hosts, by someone who can
+also serve the descriptor. This holds for every release the manifest
+lists, since an unlock and a recovery accept any listed entry, not only
+an `active` one. Against it stand the image's code, taking the release
+off the manifest, and the app's refusal of a release older than the one
+it last unlocked into (§11.10.6), which a new phone in a recovery can't
+apply.
+
+**What it rests on:** the AWS Nitro root and hardware, AWS KMS, the
+image's code, the app and its clock, and VettID's manifest keys, which
+say what image is genuine; each channel has its own keys and account,
+and a canary manifest is under the same keys (§13.9). A manifest that lists a
+bad image defeats all of it. The release log makes such a manifest
+visible to those who watch it, for apps that require the log; it does
+not prevent it (§11.10.1, §13.5, VAULT-RELEASES §7.1).
 
 ## 14. Push (0.24.0)
 
