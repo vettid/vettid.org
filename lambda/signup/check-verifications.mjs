@@ -12,6 +12,7 @@
 import { SESv2Client, GetEmailIdentityCommand, DeleteEmailIdentityCommand } from '@aws-sdk/client-sesv2';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand, DeleteCommand } from '@aws-sdk/lib-dynamodb';
+import { JOBS, jobDone } from '../shared/job-done';
 import { listMessage, newUnsubscribeToken, notifyAdmin } from './list-mail.mjs';
 
 const ses = new SESv2Client({});
@@ -308,5 +309,6 @@ export const handler = async () => {
   const result = { ...pending, ...releases };
   console.log(JSON.stringify({ outcome: 'sweep', ...result }));
   if (failure) throw failure; // counted by the function's Errors metric (alarmed)
+  jobDone(JOBS.mailingListSweep); // both halves ran (job-silent-mailing-list-sweep alarms when none does)
   return result;
 };

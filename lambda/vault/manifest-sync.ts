@@ -29,6 +29,7 @@ import { HeadObjectCommand } from '@aws-sdk/client-s3';
 import { GetParametersByPathCommand, SSMClient } from '@aws-sdk/client-ssm';
 import { DeleteCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb, env, s3 } from '../shared/aws';
+import { JOBS, jobDone } from '../shared/job-done';
 import { Manifest, ManifestError, MAX_SERVED, verifyServed } from '../shared/manifest';
 
 const ssm = new SSMClient({});
@@ -145,7 +146,7 @@ async function inBucket(sha: string): Promise<boolean> {
   }
 }
 
-export async function handler(): Promise<{ status: string; serial?: number }> {
+async function sync(): Promise<{ status: string; serial?: number }> {
   const keys = JSON.parse(env('PINNED_KEYS')) as string[];
   if (!Array.isArray(keys) || keys.length === 0) {
     console.log(JSON.stringify({ msg: 'manifest sync skipped: no pinned manifest key configured' }));
@@ -226,4 +227,15 @@ export async function handler(): Promise<{ status: string; serial?: number }> {
   metrics({ ManifestSynced: 1, ManifestRejected: 0, ManifestMissingInBucket: present ? 0 : 1, ManifestSerial: m.serial, ManifestReleases: m.releases.length });
   console.log(JSON.stringify({ msg: 'manifest synced', serial: m.serial, sha256: m.sha256, upserts: p.upserts.length, deletes: p.deletes.length }));
   return { status: 'synced', serial: m.serial };
+}
+
+/**
+ * A finished run is one that read what is served and acted on it: synced,
+ * nothing published yet, or rejected (which has its own alarm,
+ * ManifestRejected). Not one without a pinned key, which does nothing.
+ */
+export async function handler(): Promise<{ status: string; serial?: number }> {
+  const r = await sync();
+  if (r.status !== 'skipped') jobDone(JOBS.vaultManifestSync);
+  return r;
 }

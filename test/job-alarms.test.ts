@@ -7,6 +7,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import * as route53 from 'aws-cdk-lib/aws-route53';
+import { buildApp } from '../lib/app';
 import { loadConfig, ORG } from '../lib/config';
 import { COVERS } from '../lib/constructs/job-alarms';
 import { VettidOrgMemberApiStack } from '../lib/stacks/member-api-stack';
@@ -68,11 +69,6 @@ describe('member API jobs', () => {
     const rule = of(member, 'AWS::Events::Rule')[a.Metadata![COVERS] as string].Properties;
     expect(rule.ScheduleExpression).toBe(schedule);
     expect(rule.Targets[0].Input).toBe(task ? JSON.stringify({ task }) : undefined);
-  });
-
-  test('every JOBS name has its alarm', () => {
-    const named = alarms(member).filter((a) => a.Properties.MetricName === JOB_DONE).map((a) => a.Properties.Dimensions[0].Value);
-    expect(named.sort()).toEqual(Object.values(JOBS).sort());
   });
 
   test('every stream source reports the records it gives up on, and its function alarms on errors', () => {
@@ -232,6 +228,87 @@ describe('the mail-jobs queue (docs/MAIL-JOBS-QUEUE.md)', () => {
       expect(a).toMatchObject({ Namespace: 'AWS/Lambda', MetricName: 'IteratorAge', Statistic: 'Maximum', Threshold: 3_600_000 });
       expect(a.Dimensions[0].Value.Ref).toMatch(new RegExp(`^${fn}`));
     }
+  });
+});
+
+/**
+ * Every stack of the app, in both stages: a schedule that starts something
+ * of ours has an alarm on its silence. Named here, with the alarm to find in
+ * the same stage's templates, are the schedules watched another way.
+ */
+describe.each(['prod', 'staging'] as const)('every stack, %s', (stage) => {
+  const image = (n: string) => `ghcr.io/vettid/${n}@sha256:${'a'.repeat(64)}`;
+  const whole = new cdk.App({
+    context: {
+      'aws:cdk:bundling-stacks': [],
+      ...(stage === 'prod'
+        ? { relayImage: image('vettid-relay'), releaseMonitorImage: image('release-log-monitor'), releaseMonitorPingsSecretArn: 'arn:aws:secretsmanager:us-east-1:449757308783:secret:vettid/release-monitor/pings-AbCdEf' }
+        : { stage }),
+      headscaleLoginServer: 'https://headscale.example.net',
+    },
+  });
+  buildApp(whole);
+  const stacks = whole.node.children.filter((c): c is cdk.Stack => c instanceof cdk.Stack).map((s) => ({ name: s.stackName, t: Template.fromStack(s) }));
+  const all = stacks.flatMap((s) => alarms(s.t).map((a) => a.Properties));
+  const OTHERWISE: Record<string, RegExp> = {
+    // The hourly heartbeat to the management account: the audit stack alarms when it stops (production's templates only).
+    'VettidOrgVaultAlertForwardStack/Heartbeat': /^vettid-org-security-alert-heartbeat-/,
+    'VettidOrgProteusAlertForwardStack/Heartbeat': /^vettid-org-security-alert-heartbeat-/,
+    // The certificate renewer: no renew metric for 2 days.
+    'VettidOrgCallsStack/Renewer': /-tls-certificate-runs$/,
+  };
+  const found = stacks.flatMap(({ name, t }) => [
+    ...Object.entries(of(t, 'AWS::Events::Rule')).filter(([, r]) => r.Properties.ScheduleExpression),
+    ...Object.entries(of(t, 'AWS::Scheduler::Schedule')),
+  ].map(([id, r]) => ({ at: `${name}/${id}`, id, r, t })));
+
+  test('each schedule is on and has one alarm on missing data, or is named above', () => {
+    const open: string[] = [];
+    for (const { at, id, r, t } of found) {
+      const other = Object.entries(OTHERWISE).find(([k]) => at.startsWith(k));
+      if (other) {
+        if (!(stage === 'staging' && at.includes('AlertForward')) && !all.some((a) => other[1].test(a.AlarmName))) open.push(`${at}: no alarm ${other[1]}`);
+        continue;
+      }
+      const covering = alarms(t).filter((a) => a.Metadata?.[COVERS] === id);
+      if (covering.length !== 1 || covering[0].Properties.TreatMissingData !== 'breaching') open.push(at);
+      // A schedule that is off by design keeps its alarm on until it starts (the release log monitor).
+      if (r.Properties.State !== 'ENABLED' && !at.startsWith('VettidOrgReleaseMonitorStack/')) open.push(`${at}: off`);
+    }
+    expect(open).toEqual([]);
+    expect(found.length).toBeGreaterThan(stage === 'prod' ? 12 : 10); // the search finds them at all
+  });
+
+  test('each Lambda fed by a table stream alarms on its errors', () => {
+    const open = stacks.flatMap(({ name, t }) => Object.entries(of(t, 'AWS::Lambda::EventSourceMapping'))
+      .filter(([, m]) => m.Properties.StartingPosition)
+      .filter(([, m]) => !errorsAlarm(t, m.Properties.FunctionName.Ref))
+      .map(([id]) => `${name}/${id}`));
+    expect(open).toEqual([]);
+  });
+
+  test('every JOBS name has one alarm, and each emails when it starts and when it ends', () => {
+    const named = all.filter((a) => a.MetricName === JOB_DONE);
+    const here = Object.values(JOBS).filter((j) => stage === 'prod' || j !== JOBS.mailingListSweep); // the list is in production only
+    expect(named.map((a) => a.Dimensions[0].Value).sort()).toEqual([...here].sort());
+    for (const a of named) {
+      if (stage === 'staging' && !/vault-(scaler|manifest-sync)$/.test(a.AlarmName)) continue; // the main account's staging alarms have no recipient
+      expect(a.AlarmActions).toHaveLength(1);
+      expect(a.OKActions).toEqual(a.AlarmActions);
+    }
+  });
+
+  test.each<[string, string, number, number]>([
+    [JOBS.vaultScaler, 'rate(1 minute)', 60, 10],
+    [JOBS.vaultManifestSync, 'rate(5 minutes)', 300, 4],
+    ...(stage === 'prod' ? [[JOBS.mailingListSweep, 'rate(15 minutes)', 900, 4] as [string, string, number, number]] : []),
+  ])('%s: its own schedule, and longer than one run apart', (job, schedule, period, periods) => {
+    const { t, a } = stacks.flatMap((s) => alarms(s.t).map((x) => ({ t: s.t, a: x }))).find((x) => x.a.Properties.Dimensions?.[0]?.Value === job)!;
+    expect(a.Properties).toMatchObject({
+      AlarmName: `vettid-org-${stage === 'prod' ? '' : 'staging-'}job-silent-${job}`, Namespace: JOBS_NAMESPACE, MetricName: JOB_DONE, Statistic: 'SampleCount', Threshold: 1,
+      ComparisonOperator: 'LessThanThreshold', Period: period, EvaluationPeriods: periods, DatapointsToAlarm: periods, TreatMissingData: 'breaching',
+    });
+    expect(of(t, 'AWS::Events::Rule')[a.Metadata![COVERS] as string].Properties.ScheduleExpression).toBe(schedule);
   });
 });
 

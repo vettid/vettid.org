@@ -176,6 +176,35 @@ describe('sync handler', () => {
     await expect(sync.handler()).rejects.toThrow(/HTTP 503/);
   });
 
+  test('a finished run says so: synced, absent or rejected; not a failed run, nor one without a pinned key', async () => {
+    const lines: string[] = [];
+    jest.spyOn(console, 'log').mockImplementation((l) => void lines.push(l));
+    const done = () => lines.splice(0).map((l) => JSON.parse(l)).filter((j) => j.JobDone === 1).map((j) => j.Job);
+    ddb.on(ScanCommand).resolves({ Items: [] });
+    ddb.on(UpdateCommand).resolves({});
+    ssm.on(GetParametersByPathCommand).resolves({ Parameters: [] });
+    s3.on(HeadObjectCommand).resolves({});
+    expect((await sync.handler()).status).toBe('synced');
+    expect(done()).toEqual(['vault-manifest-sync']);
+    fetchSpy.mockResolvedValue(new Response(JSON.stringify({ ...JSON.parse(V.served), sig: Buffer.alloc(64).toString('base64') }), { status: 200 }));
+    expect((await sync.handler()).status).toBe('rejected');
+    expect(done()).toEqual(['vault-manifest-sync']);
+    fetchSpy.mockResolvedValue(new Response('', { status: 404 }));
+    expect((await sync.handler()).status).toBe('absent');
+    expect(done()).toEqual(['vault-manifest-sync']);
+    fetchSpy.mockResolvedValue(new Response('', { status: 503 }));
+    await expect(sync.handler()).rejects.toThrow();
+    expect(done()).toEqual([]);
+    const prev = process.env.PINNED_KEYS;
+    process.env.PINNED_KEYS = '[]';
+    try {
+      expect((await sync.handler()).status).toBe('skipped');
+      expect(done()).toEqual([]);
+    } finally {
+      process.env.PINNED_KEYS = prev;
+    }
+  });
+
   test('no pinned key: skipped', async () => {
     const prev = process.env.PINNED_KEYS;
     process.env.PINNED_KEYS = '[]';

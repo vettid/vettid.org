@@ -16,7 +16,9 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
 import { AppConfig, VAULT_ROLE_NAMES, resourceName, vaultRoleArn } from '../config';
 import { ApiFunction } from '../constructs/api-function';
+import { silentJobAlarm } from '../constructs/job-alarms';
 import { SsmRefKey, publishRef, readRef, ssmParamName } from '../constructs/ssm-refs';
+import { JOBS } from '../../lambda/shared/job-done';
 import { STREAM_READ_ACTIONS, vaultControlQueuePrefix, vaultDlqName, vaultTableArn, vaultTableName } from '../vault/access';
 import { vaultHostDnsAllowlist } from '../vault/egress';
 import { SCALER_TAGS, VAULT_SCALER_LIMITS, VaultReleaseSpec, releaseGroupThing } from '../vault/releases';
@@ -496,7 +498,7 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
         }),
       ],
     });
-    new events.Rule(this, 'ScalerSchedule', {
+    const scalerRule = new events.Rule(this, 'ScalerSchedule', {
       description: 'vault scaler: reconcile every minute (start requests, idle stops, alarms)',
       schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
       targets: [new targets.LambdaFunction(this.scaler, { retryAttempts: 0 })],
@@ -529,7 +531,7 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
     ms(['s3:GetObject'], [`arn:aws:s3:::${dataBucket}/manifests/*`]);
     ms(['s3:ListBucket'], [`arn:aws:s3:::${dataBucket}`], { StringLike: { 's3:prefix': ['manifests/*'] } });
     ms(['ssm:GetParametersByPath'], [`arn:aws:ssm:${region}:${account}:parameter${stagePath}/vault/releases`, `arn:aws:ssm:${region}:${account}:parameter${stagePath}/vault/releases/*`]);
-    new events.Rule(this, 'ManifestSyncSchedule', {
+    const manifestSyncRule = new events.Rule(this, 'ManifestSyncSchedule', {
       description: 'vault manifest sync every 5 minutes',
       schedule: events.Schedule.rate(cdk.Duration.minutes(5)),
       targets: [new targets.LambdaFunction(this.manifestSync, { retryAttempts: 0 })],
@@ -619,6 +621,23 @@ export class VettidOrgVaultHostStack extends cdk.Stack {
         evaluationPeriods: 3,
         datapointsToAlarm: 3,
       });
+    }
+    // The errors alarms above see a run that fails, not a schedule that no
+    // longer runs. ActiveReleaseDown reads the scaler's own metrics, so it
+    // goes quiet with the scaler: this is the alarm for that.
+    const silent = [
+      silentJobAlarm(this, 'ScalerSilent', {
+        config, rule: scalerRule, job: JOBS.vaultScaler, period: cdk.Duration.minutes(1), periods: 10,
+        means: 'no vault host is started or stopped, and the alarms on hosts that are down (vault-active-release-down, vault-start-…) say nothing',
+      }),
+      silentJobAlarm(this, 'ManifestSyncSilent', {
+        config, rule: manifestSyncRule, job: JOBS.vaultManifestSync, period: cdk.Duration.minutes(5), periods: 4,
+        means: 'a new vault release, or the end of an old one, is not picked up',
+      }),
+    ];
+    for (const a of silent) {
+      a.addAlarmAction(alarmAction);
+      a.addOkAction(alarmAction);
     }
     alarm('ManifestRejected', {
       alarmName: resourceName(config, 'vault-manifest-rejected'),
