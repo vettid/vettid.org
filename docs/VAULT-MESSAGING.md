@@ -9599,10 +9599,11 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      how long it has had a message of that kind from it left open
      since its last settled collect (one whose relay retention has run
      out counts no more), only while P runs and collects: only while
-     the relay gives such a message again, within four of P's
-     long-poll waits of the round (so a relay that refuses the collects
-     adds nothing), and a gap between P's housekeeping rounds longer
-     than that counts nothing, so a lock, a restart or a clock that
+     the relay gives such a message again, within its visibility
+     timeout and one long-poll wait, or four long-poll waits if that is
+     longer, of the round (so a relay that refuses the collects adds
+     nothing), and a gap between P's housekeeping rounds longer than
+     four of its long-poll waits counts nothing, so a lock, a restart or a clock that
      jumped ahead adds nothing, and nor does a clock that went back. What else
      holds the mailbox open counts nothing. P keeps the count in its
      state and zeroes it at a settled collect. Once it reaches 16 days
