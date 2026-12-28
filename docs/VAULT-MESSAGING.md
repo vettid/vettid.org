@@ -31,15 +31,16 @@ related:
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
   - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
-    GC #36176, #36179, #36219). §3.4.2 RK14 step 2: the dedupe kept past §8.2's
+    GC #36176, #36179, #36219, #36329). §3.4.2 RK14 step 2: the dedupe kept past §8.2's
     16 days has no cap of its own; it counts in the connection's part,
     which the quarter bounds (§7.5), so past it the connection's
     messages are refused, never run twice; an `id` counts at its
     largest from its first write. A `message.receipt`'s `id` is not
     kept past §8.2's 16 days: a copy of it changes nothing. Step
-    1 gains "A mailbox held open": counted while P runs, a mailbox open
-    16 days without settling leaves nothing more open, whoever sends
-    it; History gains `drop.held_open` (§10.9, §12.2). §7.5: the
+    1 gains "A mailbox held open": counted while P runs and only while
+    an existing connection's message under a new epoch before its
+    `hs.fin` is left open, 16 days of that without settling leave no
+    more of them open, whichever connection sends them; History gains `drop.held_open` (§10.9, §12.2). §7.5: the
     batch's overshoot while its copies wait in the outbox. §7.3 loses
     `dedupe_kept`, §10.9 `dedupe_cap_dropped`, and the residual "Past
     the dedupe cap" goes. **For vaults.**
@@ -8464,14 +8465,18 @@ each recipient Q).
     locks within that message's lease across the stop, `last_msg_id`
     passes it and the telling does not cover it: it is lost untold.
   - (0.101.8) **A mailbox held open.** Past §3.4.2 RK14 step 1's 16
-    days of a mailbox held open, a message under a new epoch that
-    arrives before its `hs.fin`, or a pending request's message, is
-    acked and dropped instead of left for redelivery, from any sender,
-    until the mailbox settles once. An honest sender's `hs.fin` follows
-    within its retries, so only a mailbox some peer holds open that
-    long loses one; a dropped member message gets no receipt and ends
-    at its sender as "Not confirmed" (§8.3), and the handshake still
-    finishes when its `hs.fin` comes.
+    days of a mailbox's messages of one kind left open (an existing
+    connection's under a new epoch, before its `hs.fin`), another of
+    that kind is acked and dropped instead of left for redelivery,
+    until the mailbox settles once. An honest connection sends none
+    (§6.3.1: it sends in the current epoch until confirmed), so only a
+    connection that sends under its new epoch early, and holds it open
+    that long, loses one; a dropped member message gets no receipt and
+    ends at its sender as "Not confirmed" (§8.3), and the handshake
+    still finishes when its `hs.fin` comes. First contacts and
+    approved requests are not affected. Not shown: that deposits a
+    connection makes to two of P's mailboxes during a relay-key
+    rotation keep this order across them.
   - **Rapid rotations.** "Rapid rotations exhaust the reconnect token"
     applies with relay-key rotation too. RK6 and RK8 restart reconnects
     on fresh tokens. The residual's rate is to be measured again with
@@ -9587,32 +9592,44 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      expired there unseen included, since each is older than one it
      still gave (but see the residual "Arrival order after a relay
      restart").
-   - (0.101.8) **A mailbox held open.** P counts, for each of its
-     mailboxes, how long it has had something open since its last
-     settled collect, only while P runs and collects: a gap between
-     P's housekeeping rounds longer than four of its long-poll waits
-     counts nothing, so a lock, a restart or a clock that jumped ahead
-     adds nothing, and nor does a clock that went back. P keeps the
-     count in its state and zeroes it at a settled collect. Once it
-     reaches 16 days and 5 minutes (§8.2's window), P leaves nothing
-     more of that mailbox open for redelivery (§12.2: a message before
-     its `hs.fin`, a pending request's message): one that would be left
-     is acked, dropped and audited `drop.held_open`, whoever sent it,
-     until the mailbox settles once. The clock is the mailbox's, so
-     peers that take turns holding it open share one 16 days. Without
-     it, a peer that keeps leaving a message open would keep the
-     mailbox from ever settling, and every other connection's `id`s
-     past §8.2's window with it (step 2). Only what would be left open
-     goes: a message P can process at once is processed as always. A
-     message held back for room (§7.5) is not one it drops: that one
-     waits only for P's next write, and is then stored or refused,
-     its sender told (§8.3 "A message refused for room"). A
-     rekey or a reconnect leaves nothing open at its responder, since
-     its initiator sends in the current epoch until it is confirmed
-     (§6.3.1), so only a first contact or a pairing (§6.4, §6.7) that
-     sends under its new epoch before its `hs.fin` arrives, or before
-     its `connection.approved`, loses those. See the residual "A
-     mailbox held open".
+   - (0.101.8) **A mailbox held open.** It bounds one kind of message
+     left open for redelivery (§12.2): an existing connection's message
+     under a new epoch of its rekey or reconnect that arrives before
+     that handshake's `hs.fin`. P counts, for each of its mailboxes,
+     how long it has had a message of that kind from it left open
+     since its last settled collect (one whose relay retention has run
+     out counts no more), only while P runs and collects: only while
+     the relay gives such a message again, within four of P's
+     long-poll waits of the round (so a relay that refuses the collects
+     adds nothing), and a gap between P's housekeeping rounds longer
+     than that counts nothing, so a lock, a restart or a clock that
+     jumped ahead adds nothing, and nor does a clock that went back. What else
+     holds the mailbox open counts nothing. P keeps the count in its
+     state and zeroes it at a settled collect. Once it reaches 16 days
+     and 5 minutes (§8.2's window), P leaves no more of that kind from
+     that mailbox open: one that would be left is acked, dropped and
+     audited `drop.held_open`, whichever connection sent it, until the
+     mailbox settles once. The clock is the mailbox's, so connections
+     that take turns holding it open share one 16 days. Without it, a
+     connection that keeps starting a rekey and never sends its
+     `hs.fin` would keep the mailbox from ever settling, and every
+     other connection's `id`s past §8.2's window with it (step 2).
+     Only what would be left open goes: a message P can process at
+     once is processed as always. An honest connection never loses
+     one: a rekey's or a reconnect's initiator sends in the current
+     epoch until the new one is confirmed (§6.3.1), and its deposits
+     to a mailbox stay in order, so its `hs.fin` comes first. A message
+     held back for room (§7.5) is not of this kind: it waits only for
+     P's next write, and is then stored or refused, its sender told
+     (§8.3 "A message refused for room"). A first contact's messages
+     before its `hs.fin`, and an approved request's before the peer's
+     `connection.approved` (§6.4), are left open as before: each is
+     bounded on its own, by its handshake's or the request's 16 days
+     (an approved request's retention), by the member's approval of
+     each request (so approved requests one after another are only as
+     many as the member approves), by §12.2's cap of 32 per answer or
+     request, and by the contact's quarter for what step 2 keeps. See
+     the residual "A mailbox held open".
    - (0.100.32) `last_msg_id` errs low only by what is open: no message
      at or below it is open. Except that P may hold it lower, for
      example when it tracks only so many ids, as long as it keeps every
@@ -35601,9 +35618,12 @@ check. A held vault may still be locked by any trigger of §12.3.
     drops in the unlock, each carrying the count, filed under the
     connection (or the device) the peer is. This is the
     exception §6.3 and §6.4 name. (0.101.8) A second exception: past
-    §3.4.2 RK14 step 1's "A mailbox held open", nothing more of that
-    mailbox is left unacked; each such message is acked, dropped and
-    audited `drop.held_open` (the peer), until the mailbox settles. This specification does not fix how
+    §3.4.2 RK14 step 1's "A mailbox held open", no more of an existing
+    connection's messages under a new epoch before its `hs.fin` from
+    that mailbox are left unacked; each such message is acked, dropped
+    and audited `drop.held_open` (the peer), until the mailbox
+    settles. A first contact's and a pending request's are left as
+    before. This specification does not fix how
     many open answers or pending requests one peer can hold, so it does
     not fix the bound per peer. The cost of an overflow is a silent loss
     of legitimate messages, which the sender shows as sent.
