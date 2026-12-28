@@ -37,13 +37,16 @@ changelog:
     "not yet built" marks of 0.101.4 go. §7.5: the outcome bytes a
     message and a connection can still gain (112 each) are counted
     before they are stored: at admission, and in every write's measure,
-    in the contact's part and the limit. §8.3: refused only for what the
+    in the contact's part and the limit; a send that finds the quarter
+    not yet reached may pass it by its own size (§7.5). §8.3: refused only for what the
     handler would take, receipts from memory only after the write that
     stores their message (kept through its backoff, at most 256) and
     checked again at the deposit; a deleted message's copy with its old
     `ts` is refused as stale; a photo refused twice; what History
     records. §10.9: History gains `message.refused` and
-    `drop.refused_ended` (one per copy ended, `ref` its inner `id`). At a batch's end the seen
+    `drop.refused_ended` (one for each re-deposit or resend of a refused
+    message, still waiting, that the vault ended; `ref` that copy's inner
+    `id`). At a batch's end the seen
     door comes before the outcomes (§8.3), so that a pause's end is
     decided before the computed case tells anything. **For vaults.**
   - 0.101.4: draft, 2026-12-25, renumbered 2026-12-26 (card GC #33615; was 0.101.3). §8.3 "Each message's
@@ -15771,6 +15774,11 @@ refused `limit` before anything is queued, and leaves no mark and no kept
 answer. A refused send with an attachment deletes its blob, as every
 final refusal does, at the gate too (§10.5.1), and a retry uploads it
 again; one held back on the estimate keeps it, since it comes again.
+(0.101.5) A send is asked whether the quarter has been reached, not
+whether its own size fits: an ordinary or an approved send that finds
+the quarter not yet reached is taken and may pass it by its own size,
+and every send after it is refused. The whole limit is asked with the
+size, and holds.
 
 **Held approvals.** A request to be held for an approval is admitted on
 the sender's reserve at its held size, whatever its type's class. With
@@ -17227,8 +17235,9 @@ the message's `delivered` receipt. History records `message.refused`
 when the sender acts on a refused receipt (stores the outcome, ends a
 photo or ends a copy); one for a message already delivered with no copy
 left changes nothing and is not recorded. A photo refused, then asked
-for again with `missing` (the contact deleted the message in between,
-since a contact that has it never answers `refused`), and refused again
+for again with `missing`, and refused again (the contact deleted the
+message after its `missing` and before the new delivery came, since a
+contact that has the message never answers `refused`)
 stays "sending": the second refusal is a repeat; it ends as delivered,
 or as "Not confirmed" when its window ends.
 - **The sender** takes it only for its own outgoing message on that
