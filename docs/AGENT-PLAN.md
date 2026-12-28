@@ -1,9 +1,15 @@
 ---
 title: AGENT-PLAN
 status: draft
-version: 0.1.54
+version: 0.1.55
 date: 2026-12-28
 changelog:
+  - 0.1.55: erratum, 2026-12-28 (card GC #29550; as
+    vettid/vettid-agent#124 and #211 build it, and their blind reviews).
+    §4.9 "Redaction": a value that is not UTF-8, or that holds U+FFFD:
+    which forms are looked for, how a run's output is read, and what is
+    not found. Built on Windows; the same goes for Linux when its runs
+    return their output.
   - 0.1.54: erratum, 2026-12-28 (card GC #28892; as
     vettid/vettid-agent#209 builds it, and its blind reviews). A5.5,
     uninstall: the run accounts' SIDs are looked up once and used
@@ -3086,6 +3092,26 @@ truncation. It does not find other encodings: compressed or encrypted
 output, base64 of a longer text that contains the value at another
 offset, or part of the value. A value shorter than 8 bytes is still
 redacted, and may also replace unrelated text.
+
+(0.1.55) Many programs write U+FFFD, the replacement character, where
+bytes are not UTF-8. Two rules are common: one for each invalid byte
+(Go's), and one for each maximal ill-formed subpart (Unicode §3.9; .NET,
+Python, Rust, browsers).
+- **The value.** A value that is not UTF-8 is also looked for as each of
+  the two rules writes it, and in the JSON escaping of each. In a JSON
+  form a U+FFFD matches as the character and as `\uFFFD`.
+- **A run's standard output and standard error** are searched as they
+  were captured, and also as text by each of the two rules, since the
+  answer returns invalid bytes as U+FFFD and so could complete a value
+  that holds one. Every byte of an occurrence found in any of the three
+  is replaced, and occurrences that overlap are one replacement.
+- **Where the capture may not be all the program wrote** (past 1 MiB, or
+  a run that was stopped or did not end cleanly), an end that could begin
+  an occurrence in any of the three is not returned, nor is a character
+  that the capture cuts.
+- **Not found:** an occurrence that is complete only when parts of it are
+  read by different rules, or by a third rule.
+- A proxy and a run's output files search the bytes as they are.
 
 (0.1.43) A proxy redacts these forms of four texts as one set: the
 value, the whole field it adds (`<prefix><value>`), and each of the two
