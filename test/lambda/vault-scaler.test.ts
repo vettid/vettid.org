@@ -215,6 +215,21 @@ describe('scaler handler (AWS calls)', () => {
     expect(ddb.commandCalls(QueryCommand)[0].args[0].input).toMatchObject({ IndexName: 'release-index', ExpressionAttributeValues: { ':r': P1, ':cut': hb(90) } });
   });
 
+  test('a finished scheduled run says so; a start request\'s run and a failed run do not', async () => {
+    const lines: string[] = [];
+    jest.spyOn(console, 'log').mockImplementation((l) => void lines.push(l));
+    const done = () => lines.map((l) => JSON.parse(l)).filter((j) => j.JobDone === 1).map((j) => j.Job);
+    ddb.on(ScanCommand).resolves({ Items: [] });
+    asg.on(DescribeAutoScalingGroupsCommand).resolves({ AutoScalingGroups: [] });
+    await scaler.handler({ Records: [] });
+    expect(done()).toEqual([]);
+    await scaler.handler({ source: 'aws.events' });
+    expect(done()).toEqual(['vault-scaler']);
+    asg.on(DescribeAutoScalingGroupsCommand).rejects(new Error('x'));
+    await expect(scaler.handler({ source: 'aws.events' })).rejects.toThrow('x');
+    expect(done()).toEqual(['vault-scaler']);
+  });
+
   test('untagged or unmanaged groups are never touched', () => {
     expect(scaler.toGroup({ AutoScalingGroupName: 'other', Tags: [] })).toBeNull();
     expect(scaler.toGroup({ AutoScalingGroupName: 'x', Tags: [{ Key: 'vettid:vault-scaler', Value: 'managed' }] })).toBeNull();

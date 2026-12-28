@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.4
+version: 0.101.5
 date: 2026-12-27
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,27 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.5: draft, 2026-12-27 (card GC #33615). §8.3 "A message refused
+    for room", the `delivered` receipt from memory past a connection's
+    quarter (§7.5, §8.3), and `confirmed_through` and the told time in
+    the connection's part (§8.3 "Byte cost") are built in the vault: the
+    "not yet built" marks of 0.101.4 go. §7.5: the outcome bytes a
+    message and a connection can still gain (112 each) are counted
+    before they are stored: at admission, and in every write's measure,
+    in the contact's part and the limit; the sends of the batch that
+    reaches a contact's quarter are taken, the door's refusal of a
+    member's send for room is `limit`, and the whole limit holds (§7.5).
+    §8.3: refused only for what the
+    handler would take, receipts from memory only after the write that
+    stores their message (kept through its backoff, at most 256) and
+    checked again at the deposit; a deleted message's copy with its old
+    `ts` is refused as stale; a photo refused twice; what History
+    records. §10.9: History gains `message.refused` and
+    `drop.refused_ended` (one for each re-deposit or resend of a refused
+    message, still waiting, that the vault ended; `ref` that copy's inner
+    `id`). At a batch's end the seen
+    door comes before the outcomes (§8.3), so that a pause's end is
+    decided before the computed case tells anything. **For vaults.**
   - 0.101.4: draft, 2026-12-25, renumbered 2026-12-26 (card GC #33615; was 0.101.3). §8.3 "Each message's
     outcome": per sent text message one fact, "a copy may have reached
     the relay" (set once, never cleared), and a stored outcome, final
@@ -47,9 +68,7 @@ changelog:
     photo; §10.9: `message.not_delivered` and
     `message.delivery_unconfirmed` for a text message by its fact, the
     computed case's `ref` a `message_id`, and `message.attachment_failed`
-    gains `undelivered`. The `refused` receipt and the `delivered`
-    receipt from memory are not yet built in the vault (card GC #33615,
-    before a vault release). Why: in 10,000 random runs with relay rotation off (card GC
+    gains `undelivered`. Why: in 10,000 random runs with relay rotation off (card GC
     #33935), 1,591 messages expired at the relay behind a receiver's lock
     over 14 days, and the sender's app showed "Sent" for good; with this
     change each of them shows "Not confirmed" once its deadline and a
@@ -15752,11 +15771,23 @@ answers kept for it go, oldest first.
 
 **A connection at its quarter.** No receipts are queued to it (a read
 receipt not sent is not sent later); (0.101.4) its `delivered` receipt
-goes from memory instead (§8.3, not yet built). The member's `message.send` to it is
+goes from memory instead (§8.3). The member's `message.send` to it is
 refused `limit` before anything is queued, and leaves no mark and no kept
 answer. A refused send with an attachment deletes its blob, as every
 final refusal does, at the gate too (§10.5.1), and a retry uploads it
 again; one held back on the estimate keeps it, since it comes again.
+(0.101.5) The quarter is asked as reached or not: the contact's part as
+stored at the last write, with what the contact sent since; the member's
+own sends of one batch are not in it. So the sends of the batch that
+reaches the quarter are taken, ordinary or approved (at most 32 of them:
+about 1.3 MB past the quarter for plain text, up to about 7 MB for text
+that escapes in its encoding), and every later one is refused `limit`.
+The door also asks the contact's share of content, which does not hold
+the conversation, with the message's own size, as a second bound; a
+member's send it refuses for room is answered the same `limit`
+(`{limit: "storage", max}`), with nothing stored or queued. The whole
+limit is asked with each send's size and counts what the batch has
+taken so far: it holds throughout.
 
 **Held approvals.** A request to be held for an approval is admitted on
 the sender's reserve at its held size, whatever its type's class. With
@@ -16159,10 +16190,10 @@ unlock's own write fits; this is audited `state_marks_dropped`.
 
 **Residuals.**
 - Past the limit, a dropped message's sender is told by §8.3's
-  `refused` receipt ("A message refused for room"), which is not yet
-  built (card GC #33615). Until then its app shows the message as sent
-  until its deadline, then, for a text message once `confirmed_through`
-  has passed that deadline, "Not confirmed" (§8.3 "Each message's
+  `refused` receipt ("A message refused for room"); one lost on its way
+  shows as sent until its
+  deadline, then, for a text message once `confirmed_through` has
+  passed that deadline, "Not confirmed" (§8.3 "Each message's
   outcome").
 - Past the reserve, a peer's upkeep is lost too. A lost address change
   leaves the connection unreachable from this vault until a later one
@@ -17071,7 +17102,9 @@ the newer state had sent.)
   own start. A batch's receipts are taken before anything is judged by
   it, the 14-day end included, and the definite ends its messages
   brought are decided first, so that the computed case skips a message
-  one of them decides. (Residual: an end that comes later in the same
+  one of them decides; (0.101.5) before them, the seen door (§7.5) is
+  asked as at the write, so that a pause for storage ends its contact's
+  waiting messages first. (Residual: an end that comes later in the same
   batch, at its own deposits, after the computed case told the message:
   its outcome is stored, and it is not told again, by the rule of once
   per deadline.) If none completes, the deadline plus 14 days moves it
@@ -17110,7 +17143,7 @@ it acts at most once, so none of them needs to hold it back. It then
 goes through those checks as usual, which do not undo its effect (§3.4.2
 RK13 needs that). An unknown `message_id` takes the normal path. The
 receiving side, past a connection's quarter (§7.5), sends its
-`delivered` receipt from memory instead of not at all. (Not yet built in the vault: that must be in before a vault release, card GC #33615.)
+`delivered` receipt from memory instead of not at all.
 
 **What is shown**, in this order: `read`, `delivered`, a stored outcome,
 a computed `not_confirmed` or what the connection's state gives
@@ -17154,11 +17187,19 @@ stored outcome, whose connection has no record, shows `not_confirmed`.
   `not_confirmed`, stored or computed.
 - **Byte cost**, as stored: an outcome adds 20 to 26 bytes to the
   message (`,"outcome":"refused"` to `,"outcome":"not_confirmed"`), the
-  fact 13 (`,"tried":true`), a stored deadline 40, the told mark 30;
-  `confirmed_through`
-  about 40 a connection. They count in that connection's part (§7.5);
-  for `confirmed_through` and the told mark that is not yet built (card
-  GC #33615).
+  fact 13 (`,"tried":true`), a stored deadline and the told mark about
+  40 each: at most 112 bytes a message (`OutcomeMessageBytes`). A
+  connection's `confirmed_through` and told time, stored to the
+  millisecond, take at most 112 bytes with its id
+  (`OutcomeConnectionBytes`). What they can still take is counted before
+  it is stored (§7.5): a `message.send` is charged its 112 at admission,
+  and every write's measure counts, in the contact's part and in the
+  limit, each sent text's 112 less what its outcome holds already (a
+  text delivered or read gains no outcome and counts nothing), and
+  for a connection with a sent text, its 112 less what its two times
+  hold; so however a text was sent, and across writes and a restart, no
+  outcome takes room the measure did not count. They go when the
+  connection is removed.
 - **The receiving member** is told nothing of messages it never got.
   Sending again stays the member's choice, as a new message.
 
@@ -17175,7 +17216,7 @@ failed, or it was dropped at the contact's keep cap) leaves its message
 at `refused` or `not_confirmed`, which is still true: no receipt came. A
 refusal is the contact's own claim.
 
-(0.101.4) **A message refused for room.** (Not yet built in the vault: it must be in before a vault release, card GC #33615.) A vault that drops a
+(0.101.4) **A message refused for room.** A vault that drops a
 connection's `message.deliver` or `message.attachment.deliver` for room
 (past its state's limit or that connection's quarter, §7.5), after the
 final decision not to store an otherwise valid and allowed message,
@@ -17183,9 +17224,31 @@ answers it with **`message.receipt{message_id, receipt: "refused",
 at}`**: not for a message held back (it comes again), a repeat (an inner
 `id` already marked, or a `message_id` already stored), a malformed one,
 one from a blocked peer or a type not allowed, or service traffic, so
-that a contact does not learn of a block. It goes from memory, at most
-32 a batch and connection (a batch holds at most 32). A receipt is never
-answered, so two full vaults cannot keep each other busy.
+that a contact does not learn of a block; nor for an answer (`re` set),
+or one the credential check (§3.5.7) refuses first. It is sent only for
+what the handler would take, by the handler's own checks. It goes from
+memory, after the write that stores the drop's record (as a `delivered`
+receipt from memory goes only after the write that stores its message,
+never during a refused write's backoff), and is checked again at its
+deposit (not to a suspended contact; behind a pending reconnect). Such
+receipts waiting for their write are kept, at most 256, however long the
+write's backoff runs; their minute in memory runs from the write that
+releases them. At most one a message of the batch: a batch holds at most
+32. A receipt is never answered, so two full vaults cannot keep each
+other busy. A copy of a message the receiver has deleted is a repeat
+while its marks last (16 days); after them, a copy with its old inner
+`ts` is refused as stale (§8.2), and only a new delivery of the same
+`message_id` (a resend: a new inner `id` and `ts`) is taken as new. A
+refused receipt for such a delivery is not taken by a sender that holds
+the message's `delivered` receipt. History records `message.refused`
+when the sender acts on a refused receipt (stores the outcome, ends a
+photo or ends a copy); one for a message already delivered with no copy
+left changes nothing and is not recorded. A photo refused, then asked
+for again with `missing`, and refused again (the contact deleted the
+message after its `missing` and before the new delivery came, since a
+contact that has the message never answers `refused`)
+stays "sending": the second refusal is a repeat; it ends as delivered,
+or as "Not confirmed" when its window ends.
 - **The sender** takes it only for its own outgoing message on that
   connection without a receipt, and only while the message is still
   open (a copy waits or is kept, or its deadline is not more than 14 days
@@ -19440,7 +19503,7 @@ which are not asks). Five kinds arrived only as events and were lost;
 |---|---|---|
 | `message.send` | `{connection_id, text}`; `text` 1 byte to 16 KiB (larger content uses the blob flow, §5.5). (0.32.0, release A) `{connection_id, text?, attachment?}`: with `attachment` (§10.5.1) `text` is optional, 0 bytes to 16 KiB (a caption) | `{message_id, sent_at}`; (0.32.0, release A) with an attachment also `att_id`, answered once the request's checks passed; the attachment's progress follows as `sync.event{message.attachment}` (§10.5.1 "Sending") |
 | `message.deliver` (V↔V) | — | `{message_id (ULID), text, sent_at}`; idempotent by `message_id`. (0.32.0) A message with an attachment travels as `message.attachment.deliver` instead (§10.5.1) |
-| `message.receipt` (V↔V) | — | `{message_id, receipt: "delivered" \| "read", at}`; (0.101.4) also `"refused"` (not yet built in the vault, card GC #33615): the receiving vault dropped the message for room (§8.3 "A message refused for room"); never answered |
+| `message.receipt` (V↔V) | — | `{message_id, receipt: "delivered" \| "read", at}`; (0.101.4) also `"refused"`: the receiving vault dropped the message for room (§8.3 "A message refused for room"); never answered |
 | `message.new` | — | `{connection_id, message_id, direction: "in" \| "out", text, sent_at, delivered, read}`; (0.101.4) also `outcome?` (`"not_delivered"`, `"not_confirmed"` or `"refused"`, an outgoing text message only, stored or computed, §8.3 "Each message's outcome"); (0.32.0, release A) also `attachment?`, the device view of §10.5.1 with `thumb` (to a desktop without `thumb` and `name`; never to agents); `text` is `""` for an attachment without a caption |
 | `message.list` | `{connection_id, limit?}` (1–500, default 100); (0.32.0) also `before?` (§10.5.2) | `{messages: [<message.new body>, ...]}`, oldest first; (0.32.0) at most 131,072 bytes, with `next_before?` (§10.5.2); attachments without `thumb`; volatile (§8.2) |
 | `message.get` | `{connection_id, message_id}` | `<message.new body>`; (0.32.0) an attachment without `thumb`; volatile (§8.2) |
@@ -21566,11 +21629,17 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `drop.undelivered_removed`, `drop.undelivered_mailbox_unknown` and
   `drop.undelivered_stale`, `drop.undelivered_suspended`,
   `drop.undelivered_refused`, (0.97.1) `drop.undelivered_key_gone`,
-  (0.100.4) `drop.undelivered_unopened`
+  (0.100.4) `drop.undelivered_unopened`, (0.101.5) `drop.refused_ended`
+  (one for each re-deposit or resend of a refused message, still
+  waiting, that the vault ended, §8.3 "A message refused for room";
+  `ref` = that copy's inner `id`)
   (`connection_id`, `ref` = the message's inner `id`; one per waiting message the vault did not
   deliver, §8.3 "Not delivered"; with `drop.held_expired` and
   `drop.held_unsealable`, §3.4.1; (0.88.7) `drop.stale_or_future` and
-  `drop.held_expired` also have `ref` = the message's inner `id`) or (0.85.0) `drop.peer_key` (§3.4.1; `ref` = its reason;
+  `drop.held_expired` also have `ref` = the message's inner `id`),
+  (0.101.5) `message.refused` (not a drop: the contact's vault refused the
+  member's message for room, `connection_id`, `ref` = its `message_id`,
+  §8.3 "A message refused for room"), or (0.85.0) `drop.peer_key` (§3.4.1; `ref` = its reason;
   owner decision O7a, 2026-11-05: History shows a line, "A message from
   <name> used a key that is no longer valid and was dropped." (NEW, for
   wording approval with the app PRs), only for the reasons
