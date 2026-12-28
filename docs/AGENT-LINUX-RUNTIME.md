@@ -2523,8 +2523,7 @@ transaction lock, pacman's lock file `db.lck`, whose presence is the
 lock; one that stays for minutes, as a crashed pacman leaves it, keeps
 the result "not checked", and its text names the file) is free and the database is quiet, then checks, and
 records a result only when two checks a few seconds apart agree; until
-then it records "not checked". So it never judges a file in the middle
-of the update that wrote it. Each answer holds for the package records
+then it records "not checked". Each answer holds for the package records
 as they were when they were read: an update that finishes while the
 files are being hashed can leave it based on the earlier records, as
 "changed" or as "unchanged", and the next check corrects it. It rewrites only the policy part of each
@@ -2561,8 +2560,10 @@ final regular file must be owned and unchanged. rpm and pacman record
 a link's target, which is compared, so a link passes by its target
 even with no digest recorded for it; dpkg doesn't, so each link's target
 string is recorded in `admin.json` with the digests, and a changed one
-counts as a changed file. A `%ghost` link with a recorded target (rpm
-4.19.1.1 records one, 6.0.2 none) has it compared. "Could not check" too:
+counts as a changed file. A `%ghost` link with a recorded target has it
+compared; whether one is recorded depends on the package, not on rpm's
+version (on AlmaLinux 10.3 FirewallD's path is an ordinary link, not a
+`%ghost`). "Could not check" too:
 a regular file with no recorded digest (dpkg with no `md5sums` entry
 for it, rpm's `%ghost` or `%verify(not filedigest)`, an `mtree` entry
 with no `sha256digest`, or no `mtree`), and a file more than one package
@@ -2582,10 +2583,12 @@ fields are separated by the control bytes 0x1f (after each element) and
 makes (`:arraysize`) comes before the arrays. The bytes of a name can only
 add separators to what rpm prints, never take one away, so the answer is
 read only when it has exactly its sections, all eight counts are equal,
-and each array holds exactly that many elements before it is split; and
-every name and target must be valid UTF-8, not empty, and free of control
-characters (0x00 to 0x1f, 0x7f). Sizes come from `LONGFILESIZES`, so a
-file over 4 GB is read too (measured on 4.19.1.1 and 6.1.0). "Could not
+and each array holds exactly that many elements before it is split;
+every name must be non-empty, and every name and link target valid UTF-8
+and free of control characters (0x00 to 0x1f, 0x7f; a regular file's
+target is empty). Sizes come from `LONGFILESIZES`, so the record of a
+file over 4 GB is read too (measured on 4.19.1.1 and 6.1.0); the file
+itself is over the 1 GiB that is hashed, and stays "could not check". "Could not
 check" too: anything on rpm's standard
 error or a failed run, an answer that doesn't read as above, a digest
 algorithm other than MD5 and SHA-256 (none
@@ -2594,8 +2597,9 @@ recorded is MD5, as rpm's own default; chosen), a file whose
 package's digest doesn't cover what is on disk), a path the package
 lists twice, and a path that a package only `Provides`, which `rpm -qf`
 also answers with (refused either way). A file rpm left uninstalled (a
-`--excludedocs` install) is not owned by `rpm -qf`'s answer (measured on
-4.19.1.1 and 6.0.2), so it counts as not owned. The digest and size are
+`--excludedocs` install) or that another package replaced is not in
+`rpm -qf`'s answer for that package (measured for the uninstalled one on
+4.19.1.1 and 6.0.2), so with no other owner it counts as not owned. The digest and size are
 compared, the size not when
 `%verify(not size)` says so; mode and time never; a `%config` file whose
 digest differs counts as changed. A link's target is compared with
@@ -2605,19 +2609,29 @@ folder is a link whose target is exactly `usr/<name>` (chosen, measured:
 Fedora lists its kernel modules under `/lib/modules`). The check
 waits for rpm's transaction lock (`%_rpmlock_path`, probed with
 `F_GETLK` for a read lock, which sees only the write lock a transaction
-takes: the lock file is readable by every user, who could otherwise hold
-a read lock and keep every check "not checked"; dpkg's lock files are
-root's alone, 0640, on Debian 12 and 13 and Ubuntu 24.04). `rpm -q` doesn't
+takes: the lock file is readable by every user, whose own read lock
+must not count as a transaction; dpkg's lock files are root's alone,
+0640, on Debian 12 and 13 and Ubuntu 24.04). A user can still hold the
+check up another way: a read lock on the database's shared-memory file
+(`rpmdb.sqlite-shm`) makes even root's `rpm -q` fail, so the check is
+"could not check" while it is held. That is rpm's own limit, and it
+fails closed. `rpm -q` doesn't
 take the lock, but as root it does write: it creates the database's
-`-shm` and `-wal` files (and on 6.0.2 `.rpm.lock`) when they are missing,
+`-shm` and `-wal` files (and `.rpm.lock` on 6.0.2, `.keyring.lock` on
+6.1) when they are missing,
 and with them missing on a read-only database folder it fails with an
 error, so the check is "not checked" there (measured on 4.19.1.1 and
 6.0.2). The database files compared before and after the read are the
 main file (`rpmdb.sqlite`, `Packages.db`, `Packages` or `data.mdb`) and
 `rpmdb.sqlite-wal` (chosen); they and their folders must be root's and
 not writable by group or others, else "not checked". The limits are
-chosen: 256 MiB for one answer of rpm, 2,097,152 files for one package,
-64 packages for one path, 60 s for one run of rpm. For
+chosen: 256 MiB for each output of one rpm run (not for a whole pass),
+2,097,152 files for one package, 64 packages for one path, and 60 s for
+one run of rpm, killed 2 s after that. A pass has no overall deadline;
+it is bounded by its parts: about 3 + P + K runs of rpm, where P is the
+paths checked (each input and up to 40 links on its way) and K the
+packages that own them, a wait for the lock of at most 5 minutes, which
+a pass can make twice, and 1 GiB read from each file it hashes. For
 pacman: run with `LC_ALL=C`, the owner from `pacman -Qqo <path>`, the
 database path from `pacman-conf DBPath`, and the package's `mtree`
 (gzip), found through the local database entry whose `desc` names that
