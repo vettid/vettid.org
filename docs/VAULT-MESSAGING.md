@@ -1,12 +1,12 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.8
+version: 0.101.9
 date: 2026-12-28
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
-  - RELAY-PROTOCOL.md (0.14.1)
+  - RELAY-PROTOCOL.md (0.14.3)
   - VAULT-SERVICE-CONTRACT.md (1.0.0), VAULT-SERVICE-INDEPENDENCE.md (0.2.1)
   - RELAY-PLAN.md
   - PQC-MIGRATION.md
@@ -30,6 +30,16 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.9: draft, 2026-12-28 (card GC #35741; RELAY-PROTOCOL 0.14.3
+    §6.3). §12.2 gains "A short batch that proves a mailbox drained": a
+    collect that returns fewer than `max` shows its mailbox drained only
+    if it started at least the visibility timeout, the attempt's `wait`
+    and 5 s after the latest collect attempt of that mailbox that failed
+    or was not answered (retries inside the relay client included;
+    after a restart, from the vault's start), and it returned a message
+    or was asked with `wait=0`. The drain point (§12.2), §3.4.2 RK14 step
+    1's drain that shows a message gone and its settled collect, and
+    S9's short collects (§3.4.1) take only such a batch. **For vaults.**
   - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
     GC #36176, #36179, #36219, #36329, #36499, #36851, #36863, #37069;
     the reviews' lists of vettid-vault#443). Second list: no kept `id` is in
@@ -9624,7 +9634,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
    - (0.100.32) **What is open.** A message the relay gave P from that
      mailbox is **open** until P has processed and flushed it, or until
      a drain shows it gone: a collect of that mailbox that returns fewer
-     than its limit and starts more than the **lease bound** after the
+     than its limit, (0.101.9) a batch that proves the mailbox drained
+     (§12.2), and starts more than the **lease bound** after the
      message was last given, two of the relay's visibility timeouts
      (each at least 60 s) and a long-poll. A relay that gives no
      visibility timeout shows nothing gone, and a message left unacked
@@ -9632,7 +9643,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      lease ended, so either stays open.
    - (0.100.32) **A settled collect** of that mailbox is one in which
      the relay gave at least one message and returned fewer than its
-     limit, and after which P has processed and flushed that batch with
+     limit, (0.101.9) a batch that proves the mailbox drained (§12.2),
+     and after which P has processed and flushed that batch with
      nothing from the mailbox left open, **and `last_msg_id` is the
      highest `msg_id` P has processed there**. An empty or failed
      collect, or one answered `mailbox_unknown`, is not. (0.101.8) A
@@ -13092,6 +13104,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged from the unlock's drain on ((0.100.6) §12.2); at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
 | (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
 | (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s held at the last settled collect and since, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, `mailbox_unknown` after a lost answer, and a retry dropped unseen before an empty collect each run a re-deposit once; a tried entry keeps its `ts` through `mailbox_unknown` and its re-address; more than 256 tracked `id`s; the drops; (0.101.8) a receipt's `id` past 16 days, a mailbox held open (one peer, peers in turns, a long lock, a restart) | §3.4.2 RK14 steps 1 and 2; §8.2; §12.2 | gap |
+| (0.101.9) A short batch that proves a mailbox drained: after a collect attempt that failed, was retried inside the relay client, or was cut off, and after a restart, none within the visibility timeout, the attempt's `wait` and 5 s; an empty long poll asked again with `wait=0`; an old mailbox's and a lone collector's drain after a lost answer | §12.2; §3.4.2 RK14 step 1 | gap |
 
 ### 6.4 Connections and invitations
 
@@ -35755,9 +35768,33 @@ check. A held vault may still be locked by any trigger of §12.3.
     no mailbox left, the drain needs only the messages already
     collected to be handled (below); S9 (§3.4.1) does not start its wait
     while the set is empty, since nothing can arrive.
+  - (0.101.9) **A short batch that proves a mailbox drained.** A collect
+    of a mailbox that returns fewer than `max` messages shows that
+    mailbox drained only if (RELAY-PROTOCOL 0.14.3 §6.3 "A short batch"):
+    - it started at least the relay's visibility timeout (at least
+      60 s), plus that attempt's `wait`, plus 5 s, after the end of the
+      latest collect attempt of that mailbox that failed or whose answer
+      the vault did not read, the retries inside its relay client
+      included. Such an attempt may have leased messages, as late as the
+      end of its `wait`, that the short batch is short without. After a
+      restart the vault does not know its earlier attempts: it counts
+      from its start, with the longest `wait` it uses (25 s); and
+    - it returned a message, or was asked with `wait=0`. An empty answer
+      to a waiting collect may rest on an earlier look. After one, the
+      vault asks once with `wait=0` at its next collect while the
+      unlock's drain waits for that mailbox's drain point (from 180 s
+      after `u`), and otherwise at most every 10 minutes.
+
+    The drain point below, §3.4.2 RK14 step 1's drain that shows a
+    message gone and its settled collect, and S9's short collects
+    (§3.4.1) take only such a batch. Without the first condition each
+    could take a mailbox for drained while messages the vault never
+    received were still leased; were the mailbox then to end (a key
+    rotation), those messages would be lost without a word.
   - **A mailbox's drain point** is its first long-poll collect started
-    at least 180 s after `u` that returns fewer than `max` messages. A
-    failed collect is not one. Its collected-to time (§3.4.1 "Order of
+    at least 180 s after `u` that returns fewer than `max` messages and
+    (0.101.9) proves the mailbox drained (above). A failed collect is
+    not one. Its collected-to time (§3.4.1 "Order of
     processing") is then at least `t`, so that rule holds back nothing
     deposited by `t` once every mailbox in the set has one. With the
     relay's visibility timeout of 60 s (RELAY-PROTOCOL §6.3, vettid-relay)
