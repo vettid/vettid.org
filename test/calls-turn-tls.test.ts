@@ -114,10 +114,23 @@ describe('context stagingCallsTurnTls', () => {
       `${base}/releases/download/Issuer-2693249221B8/vettid-calls-issuer-linux-arm64.zip`,
       `${base}/releases/download/issuer-d40a97211601/issuer-2693249221b8.zip`,
       `${base}/releases/download/issuer-d40a97211601x/vettid-calls-issuer-linux-arm64.zip`,
+      // the renewer's archive of a release with turns: (the committed renewer pin's file)
+      `${base}/releases/download/issuer-f2089a95f3ac/vettid-calls-renewer-linux-arm64.zip`,
+      `${base}/releases/download/issuer-d40a97211601/vettid-calls-renewer-linux-arm64.zip`,
+      // another repository, or another file name
+      `https://github.com/someone/vettid-calls/releases/download/issuer-d40a97211601/vettid-calls-issuer-linux-arm64.zip`,
+      `${base}/releases/download/issuer-d40a97211601/vettid-calls-issuer-linux-amd64.zip`,
     ]) {
-      expect(() => cfg(at(url))).toThrow(/does not name exactly one release/);
+      expect(() => cfg(at(url))).toThrow(/is not the issuer's archive of exactly one release/);
       expect(cfg({ ...at(url), stagingCallsTurnTls: false }).calls?.turnTls).toBe(false); // off, as before
     }
+  });
+  test('the committed renewer pin, given as the issuer, is refused with the switch on', () => {
+    const committed = require('../cdk.json').context.stagingCallsRenewer as string;
+    expect(committed).toMatch(/vettid-calls-renewer-linux-arm64\.zip@sha256:/);
+    const sha = committed.split('@sha256:')[1];
+    const pinned = file(`${sha}.zip`, 'x'); // any file: the URL is refused before the archive is read
+    expect(() => cfg({ ...READY, stagingCallsIssuer: committed, stagingCallsIssuerFile: pinned.p, stagingCallsTurnTls: true })).toThrow(/is not the issuer's archive/);
   });
   test('a switch without callsStages naming the stage fails, as the other calls keys do', () => {
     expect(() => cfg({ stage: 'staging', stagingCallsTurnTls: true })).toThrow(/stagingCallsTurnTls is set but callsStages does not name "staging"/);

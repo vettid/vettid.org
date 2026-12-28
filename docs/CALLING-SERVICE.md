@@ -152,7 +152,10 @@ changelog:
     after a start reads the initial or an old status before `tls` turns
     1, and with nobody asking again that hour a single hour breaches
     while all is well. A real fault breaches every hour with a request,
-    and pages at the second. §8.2 records that the pinned image's
+    and pages at the second, if two such hours fall within six; with
+    requests further apart it never pages, and `turn-tls-status` covers
+    a failed put without any request. Two requests just after a start,
+    on both sides of a full hour, can still page once. §8.2 records that the pinned image's
     `turnserver` already carries `cap_net_bind_service`; the boot's port
     setting is kept, so binding 443 does not depend on how the image is
     built
@@ -1127,7 +1130,7 @@ address, a username or a single request is kept anywhere.
 | (0.3.3) `renewer-schedule-failed` | any `FailedInvocations` of the daily rule (`AWS/Events`) within 5 minutes: the rule could not start the state machine (§8.5) |
 | (0.3.0) `turn-no-tls` | only while TLS is switched on: `tls` under 1 for 30 minutes. Missing data does not breach: a server that is not running is `no-turn-heartbeat`'s, and the daily stop's |
 | (0.3.0) `turn-tls-served` | only while TLS is switched on: `tls_served_life_left` under 20 for 30 minutes (coturn serves an old certificate: a reload that did not take) |
-| (0.3.0) `turns-not-listed` | only while TLS is switched on: an hour breaches when at least one `turns_listed` sample exists, every one is 0, and `tls` was 1 (the status is not reaching the issuer: a failed put, a right taken away); (0.3.7) two such hours out of the last six raise it, so that a request soon after a start, which reads the initial or an old status, does not page. `turns_listed` exists only when a vault fetches, which is rare on staging, so missing data does not breach; the check that needs no request is the next alarm |
+| (0.3.0) `turns-not-listed` | only while TLS is switched on: an hour breaches when at least one `turns_listed` sample exists, every one is 0, and `tls` was 1 (the status is not reaching the issuer: a failed put, a right taken away); (0.3.7) two such hours out of the last six raise it, so that a request soon after a start, which reads the initial or an old status, does not page. With requests more than six hours apart it never pages (`turn-tls-status` covers a failed put without any request), and two requests just after a start, on both sides of a full hour, can still page once. `turns_listed` exists only when a vault fetches, which is rare on staging, so missing data does not breach; the check that needs no request is the next alarm |
 | (0.3.0) `turn-tls-status` | only while TLS is switched on: `agent_errors{kind="tls_status"}` in every 5 minutes for 30 minutes (the server cannot put its status) |
 | the cost budget | this service's tagged cost forecast above $30 for the month |
 

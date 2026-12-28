@@ -561,14 +561,13 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
     if (!turnImage) throw new Error('context stagingCallsTurnTls: needs the TURN server (stagingCallsTurnImage)');
     if (issuer.kind !== 'archive') throw new Error('context stagingCallsTurnTls: needs the real issuer (stagingCallsIssuer), not the stub');
     if (!renewer || !acmeAccount) throw new Error('context stagingCallsTurnTls: needs the renewer and its account (stagingCallsRenewer, stagingCallsAcmeAccount)');
-    // Exactly one release name of the form the issuer's releases take, read
-    // from the URL as written: one that names none, or more than one (a
-    // latest/download link, a raw file, an encoded tag, other capitals),
-    // can't be told to have turns:, so it is refused (fails closed).
-    const releases = issuer.url.match(/issuer-[0-9a-f]{12}(?![0-9a-zA-Z])/g) ?? [];
-    const release = /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/(issuer-[0-9a-f]{12})\/[^/]+$/.exec(issuer.url)?.[1];
-    if (releases.length !== 1 || !release) {
-      throw new Error(`context stagingCallsTurnTls: the pinned issuer's URL (${issuer.url}) does not name exactly one release (…/releases/download/issuer-<12 hex>/<file>), so whether it has turns: (vettid-calls fe166f3) can't be told; pin it by its release`);
+    // Only the issuer's own archive of vettid/vettid-calls, by its release,
+    // tells whether it has turns:. Any other URL (latest/download, a raw
+    // file, an encoded tag, other capitals, another repository, the
+    // renewer's archive of the same release) is refused: fails closed.
+    const release = /^https:\/\/github\.com\/vettid\/vettid-calls\/releases\/download\/(issuer-[0-9a-f]{12})\/vettid-calls-issuer-linux-arm64\.zip$/.exec(issuer.url)?.[1];
+    if (!release) {
+      throw new Error(`context stagingCallsTurnTls: the pinned issuer's URL (${issuer.url}) is not the issuer's archive of exactly one release (https://github.com/vettid/vettid-calls/releases/download/issuer-<12 hex>/vettid-calls-issuer-linux-arm64.zip), so whether it has turns: (vettid-calls fe166f3) can't be told; pin the issuer by its release`);
     }
     if (CALLS_ISSUER_RELEASES_WITHOUT_TURNS.includes(release)) {
       throw new Error(`context stagingCallsTurnTls: the pinned issuer (${release}) predates turns: (vettid-calls fe166f3); pin a later issuer release first`);

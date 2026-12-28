@@ -477,6 +477,10 @@ export class CallsServer extends Construct {
       // - no traffic: no turns_listed in the hour (FILL 0), no breach;
       // - a real fault (the status not reaching the issuer): every hour with
       //   a request breaches, so it pages at the second such hour.
+      // Its limits: it pages only if two such hours fall within six, so with
+      // requests further apart it never does (turn-tls-status covers a
+      // failed put without any request); two requests just after a start,
+      // on both sides of a full hour, can still page once.
       alarm('TurnsNotListed', 'turns-not-listed', {
         alarmDescription: says(`in ${CALLS_TURNS_NOT_LISTED_HOURS} of the last ${CALLS_TURNS_NOT_LISTED_WINDOW} hours the issuer answered without turns: every time while the server verified its TLS: the status is not reaching the issuer (a failed put, a right taken away)`),
         metric: new cloudwatch.MathExpression({

@@ -1337,7 +1337,7 @@ The data stack and every other stack are untouched.
 
 **Before it**, all of these hold. The synth refuses the switch without the first two; the third and fourth are the operator's checks.
 1. A TURN image, the real issuer, and the renewer with its account (`stagingCallsAcmeAccount`).
-2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed today, and a pin whose URL does not name exactly one release (`…/releases/download/issuer-<12 hex>/<file>`). Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
+2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed today, and any pin that is not the issuer's archive of one release (`https://github.com/vettid/vettid-calls/releases/download/issuer-<12 hex>/vettid-calls-issuer-linux-arm64.zip`). Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
 3. Steps 1 to 6 are done:
    - the first `renew` issued;
    - a scheduled 04:17 UTC run succeeded with outcome `kept`;
@@ -1363,23 +1363,40 @@ The diff shows the pieces above and nothing else.
   ```bash
   IMAGE=<the committed stagingCallsTurnImage>
   H=turn.staging.vettid.org
-  # the chain the renewer stored, and the root it ends at
-  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -showcerts </dev/null
-  # each refused by the server (SECLEVEL=0, so that the client itself would offer them)
+  # the chain the renewer stored, and the root it ends at; exits 0 only if the
+  # chain verifies to the image's roots for this name ("Verify return code: 0 (ok)")
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -showcerts -verify_hostname "$H" -verify_return_error </dev/null
+  # each refused by the server, exit 1 (SECLEVEL=0, so that the client itself offers them)
   docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1   -cipher 'DEFAULT@SECLEVEL=0' </dev/null
   docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1_1 -cipher 'DEFAULT@SECLEVEL=0' </dev/null
-  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1_2 -cipher 'AES128-SHA:@SECLEVEL=0' </dev/null
-  # an allocation over turns: (TCP, TLS, 443) with a callsctl credential credential; -t is TCP: without it, -S is DTLS over UDP, which 443 does not serve
-  docker run --rm --entrypoint turnutils_uclient "$IMAGE" -t -S -p 443 -u "<username>" -w "<password>" $H
+  # TLS 1.2: first a control that must succeed (exit 0), then a CBC suite for the
+  # certificate's key type, ECDSA, that must be refused (exit 1); an RSA suite such
+  # as AES128-SHA is refused by any server with an ECDSA certificate, so proves nothing
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1_2 -cipher 'ECDHE-ECDSA-AES128-GCM-SHA256' </dev/null
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1_2 -cipher 'ECDHE-ECDSA-AES128-SHA:@SECLEVEL=0' </dev/null
+  # an allocation over turns: (TCP, TLS, 443) with a callsctl credential credential, exit 0;
+  # -t is TCP (without it, -S is DTLS over UDP, which 443 does not serve); -y relays
+  # client to client, so that no peer address is needed; -c leaves out RTCP.
+  # With a wrong password it ends "Cannot complete Allocation", exit 255.
+  docker run --rm --entrypoint turnutils_uclient "$IMAGE" -t -S -p 443 -y -c -u "<username>" -w "<password>" $H
   ```
+
+  These commands were run against the pinned image serving a throwaway test certificate (ECDSA, the image's coturn with the template's TLS settings, the test CA given with `-CAfile`): each gave the exit named, and a server that allowed `ECDHE-ECDSA-AES128-SHA` made the CBC check succeed. `turnutils_uclient` does not verify the certificate: the chain check above does.
 - **The issuer:** at the next vault fetch, `turns_listed` is 1. On staging a fetch is rare, so the exit call shows it: a call from a network that allows only TCP 443.
 - **The baseline of `turn-auth-failures`:** HTTPS scanners on 443 raise it. Set it again from the first week with TLS (CALLING-SERVICE §10).
 
-`turns-not-listed` breaches an hour in which the issuer answered and never listed `turns:` while `tls` was 1; it is raised by two such hours out of six (CALLING-SERVICE 0.3.7, §10). So a request soon after the new instance starts, which reads the initial or an old status, does not page; a status that never reaches the issuer pages at the second hour with a request.
+`turns-not-listed` breaches an hour in which the issuer answered and never listed `turns:` while `tls` was 1; it is raised by two such hours out of six (CALLING-SERVICE 0.3.7, §10). So a request soon after the new instance starts, which reads the initial or an old status, does not page; a status that never reaches the issuer pages at the second hour with a request. **Its limits:** it pages only if two such hours fall within six hours, so with requests further apart than that it never does; `turn-tls-status` covers a failed put without any request. Two requests just after a start, on both sides of a full hour, can still page once.
 
 A change to the status parameter's own definition (its name, type or value in the stack) puts it back to `{"verified_at":0,"not_after":0}`: the issuer lists no `turns:` until turn-agent's next put, up to about 20 minutes.
 
-**A deploy that stops half way.** Look at the stack's events (`aws cloudformation describe-stack-events --stack-name VettidOrgCallsStack --profile vault-staging`). If CloudFormation is rolling back, wait for it to end; if the rollback failed (`UPDATE_ROLLBACK_FAILED`), recover it (`aws cloudformation continue-update-rollback`, skipping only resources you have checked by hand). Then check what is really there:
+**A deploy that stops half way.** Look at the stack's events (`aws cloudformation describe-stack-events --stack-name VettidOrgCallsStack --profile vault-staging`). If CloudFormation is rolling back, wait for it to end. If the rollback failed (`UPDATE_ROLLBACK_FAILED`), recover it:
+
+```bash
+aws cloudformation continue-update-rollback --stack-name VettidOrgCallsStack --profile vault-staging
+# only for a resource checked by hand: --resources-to-skip <logical id>
+```
+
+Skip only resources you have checked by hand, and bring each one skipped in line with the template before the next deploy. Wait for `UPDATE_ROLLBACK_COMPLETE` (`aws cloudformation describe-stacks --stack-name VettidOrgCallsStack --profile vault-staging --query 'Stacks[0].StackStatus'`). Then check what is really there:
 - the issuer's configuration (whether `CALLS_TURNS_STATUS` is set);
 - the instance (whether it is the new one, and whether it has TLS);
 - 3478 (an allocation without TLS, as for C2);
