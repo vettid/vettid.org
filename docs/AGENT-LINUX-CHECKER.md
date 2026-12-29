@@ -23,7 +23,11 @@ changelog:
     timer, so that nothing waits for it; the policy-check unit does not
     always exit 0 (systemd's kill at 720 seconds); what
     `external:policycheck` and `policycheck:manager_unbuilt` are; tests
-    in §9.
+    in §9. A further round: `passwd:` and nscd in the group sources;
+    the pass's record, which makes a pass that dies before its first
+    write count as a marker; which records `install` and `status` lift;
+    the ten minutes; `detail` for `groups_db`; `install` starts one
+    pass.
   - 0.1.5: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.13: §3.2
     step 3, its codes and `detail`: `checker:rule_reaches_process`, from
     the rules scan's own result, for every process subject.
@@ -145,8 +149,8 @@ name can make one (`vettid-agent-x-checker` is pairing `x-checker`'s):
 | A result | `/run/vettid-checker/<n>/res/<id>` | root, 0600 |
 | The checker's own records | `/run/vettid-checker/<n>/state/` (§5) | root, 0600 |
 | Policy-check requests (shared by the pairings) | `/etc/tmpfiles.d/vettid-policycheck.conf` (`/run/vettid-policycheck/{tmp,req,quarantine}`, and (0.1.6) a `d` line for `/var/lib/vettid-policycheck`, root, 0700), and `vettid-policycheck-req.path` (`DirectoryNotEmpty=` on `req`, `Unit=vettid-policycheck.service`) | root, 0700 folders, 0600 files; the first `install` adds them, the last uninstall removes them |
-| The pending marker (0.1.6; chosen; one file per pairing) | `/var/lib/vettid-policycheck/pending-<n>`: set by the policy-check pass before it writes the pairing's `admin.json`, removed after the write succeeded (runtime note §11.4, "What an old clear stands for"). It is outside the pairing's lock, and on disk so that a reboot keeps it | root, 0600, in `/var/lib/vettid-policycheck/` (root, 0700, made by a `d` line of `vettid-policycheck.conf`, and in the pass's `ReadWritePaths=`); read with §3.3's chain walk and checks; removed with the pairing |
-| The time of the last pass (0.1.6; chosen) | `/var/lib/vettid-policycheck/last-pass`: written by the pass when it ends; only its modification time counts. The helper reads it for the ten minutes; missing or unreadable counts as long ago | root, 0600, in the folder above; removed with the last pairing |
+| The pending marker (0.1.6; chosen; one file per pairing) | `/var/lib/vettid-policycheck/pending-<n>`: set by the policy-check pass as soon as the pairing's result is known and before the wait for its lock, and again after the lock is taken, removed after the write succeeded (also by `install` and the elevated `status` after theirs); only "doesn't exist" means no marker (runtime note §11.4, "What an old clear stands for"). It is outside the pairing's lock, and on disk so that a reboot keeps it | root, 0600, in `/var/lib/vettid-policycheck/` (root, 0700, made by a `d` line of `vettid-policycheck.conf`, and in the pass's `ReadWritePaths=`); read with §3.3's chain walk and checks; removed with the pairing |
+| The record of the pass (0.1.6; chosen) | `/var/lib/vettid-policycheck/last-pass`: the boot ID, and the start and the end in `CLOCK_BOOTTIME`; written at the start (no end) and at the end, through a temporary file, `fsync` and `rename`, with the folder synced. The helper reads a record with no end that is from another boot or older than 720 seconds as a pending marker for every pairing; another boot or a future end counts as long ago for the ten minutes | root, 0600, in the folder above; removed with the last pairing |
 
 **Creation after a boot.** `/run` is a fresh tmpfs at each boot, and
 `systemd-tmpfiles-setup.service` makes the folders from those `d` lines
@@ -271,7 +275,10 @@ file's text; (0.1.5) for `rule_reaches_process`, `<path>:<line>` of
 the first failing rules file in polkit's order, in letters, digits,
 space and `._()-:/`, any other byte `?`, at most 96 bytes with the
 line, the path cut from the left first, and `<path>` alone for a
-file-level reason) and an optional pair `"manager_pid"`, `"manager_start"`
+file-level reason; (0.1.6) for `groups_db` because of a group source,
+`<source>` or `<source>:<path>` in the same alphabet and length, as in
+the runtime note's §11.4 "Group sources") and an optional pair
+`"manager_pid"`, `"manager_start"`
 (C6b, #159: only on a clear result, and only when the checker read both;
 the parser refuses one without the other, and either on another result;
 a clear without them is valid, and the helper then refuses any
@@ -435,7 +442,13 @@ minutes; after the first few minutes the text says to run the elevated
   whose digests all match and with no pending marker;
 - requests that arrive during a pass are answered by one more pass, not
   one each;
-- the ten minutes count from the end of the last pass.
+- the ten minutes count from the end of the last pass, read from the
+  pass's record (§2); a record from another boot, or with an end in the
+  future, counts as long ago, and the helper also counts ten minutes
+  from its own last request, so a missing or unfinished record doesn't
+  make every check ask. The first check after a cause appears does
+  ask. A pending marker always asks, also when every code in the old
+  part is one that never asks.
 
 All three use the same request, with no result waited for:
 - the helper writes `/run/vettid-policycheck/tmp/req-<id>` and renames it
@@ -457,11 +470,13 @@ All three use the same request, with no result waited for:
   wanted by `multi-user.target` keeps the boot "starting" for as long as
   it runs, up to 12 minutes with a stale package lock. A timer keeps the
   unit and its `TimeoutStartSec=720` as they are, and nothing waits for
-  the pass.
+  the pass. A timer enabled long after boot fires at once, so `install`
+  starts one pass itself.
 
 **The rate** is at most one request a minute per pairing for the first
 five minutes after the first request, and then at most one in ten
-minutes counted from the end of the last pass, for all three cases. The
+minutes counted from the end of the last pass (§2), for all three
+cases. The
 helper keeps the time of its last request, and the time of
 the first request, for the five minutes and the "few minutes", in
 `/run/vettid-checker/<n>/state/policycheck.json` (root, 0600) as
@@ -1262,15 +1277,21 @@ in the helper, which as root can also reach `/run/systemd/private`.
     `user@<uid>.service` isn't active; a digest mismatch always asks;
   - a request is made at a check and never by a timer.
 - **Group sources (0.1.6):** the cases of the runtime note's §13 for
-  the checker's scan: each passing form, each word, record, service and
-  path that refuses, an unreadable file, a change between the two reads,
-  and the digest change at a run start.
-- **The pending marker (0.1.6):** it is set before the write and gone
-  after a good one; a failed write leaves it; with it there the helper
-  reads "not checked" and asks; it is root's, 0600, in
-  `/var/lib/vettid-policycheck/` (a reboot keeps it), and outside the
-  pairing's lock; a missing or unreadable `last-pass` makes the helper
-  ask.
+  the checker's scan: each passing form (the two services added
+  included), each word, record, service and path that refuses, a
+  `passwd:` line that doesn't begin with `files` or has a continuing
+  action, nscd's sockets, an unreadable file, a change between the two
+  reads, and the digest change at a run start.
+- **The pending marker and the pass's record (0.1.6):** the marker is
+  set before the wait for the lock and again after it, and gone after a
+  good write; a failed write leaves it; a pass killed before its first
+  write leaves a record with no end, a marker for every pairing once it
+  is from another boot or older than 720 seconds; an error reading the
+  folder counts as a marker; `install` and `status` lift only their own
+  pairing's; a pass removes the markers of pairings that are gone; with
+  a marker there the helper reads "not checked" and asks; it is root's,
+  0600, in `/var/lib/vettid-policycheck/` (a reboot keeps it), and
+  outside the pairing's lock.
 - **The policy-check unit (0.1.6):** its units are named
   `vettid-policycheck.*`; killed at 720 seconds it ends failed and the
   next request starts it; at boot, with a stale package lock, the system
