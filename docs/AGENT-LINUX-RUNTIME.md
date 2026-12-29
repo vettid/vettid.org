@@ -2589,7 +2589,10 @@ the elevated `status`:
   DynamicUser serves only live dynamic uids, Machine only container
   uids and Home only homed users (and `install` refuses a member who
   isn't in `/etc/passwd`), and the Multiplexer and NameServiceSwitch
-  bridge back to these and to glibc.
+  bridge back to these and to glibc. (0.1.15, chosen) A homed record,
+  any `*.identity` file in `/var/lib/systemd/home/`, refuses too when
+  a line names `systemd`, since a homed user's record carries its own
+  memberships; the folder joins the digest and the path unit's list.
   A drop-in `.group` record that names the member was measured to
   appear in `getent group` with `nsswitch.conf` unchanged, which is why
   the folders are checked and any record refuses. With every record
