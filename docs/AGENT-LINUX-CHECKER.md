@@ -1201,8 +1201,11 @@ since a restart re-applies the same list.
   resolved's `systemd-resolved-varlink.socket` keeps its inode across a
   restart (Ubuntu 26.04, Fedora 45), a socket resolved makes itself
   would be dead. A kept socket that is there and is not a socket
-  (`lstat`; a link counts as not one) refuses the run start with
-  `kept_socket`.
+  (`lstat`; a link counts as not one), or whose `lstat` fails with
+  anything but "no such file" or "not a directory" (a doubt, not an
+  absence, as in the hidden check), refuses the run start with
+  `kept_socket` (RUNTIME §6 has the member's text; the helper's
+  journal line names the path).
 - **A running run** gets `error hidden_path`, then `exited` with the
   signal `KILL`, then `ended`. A run that fails after it was counted
   among those that something showing through ends gets `hidden_path`
@@ -1391,7 +1394,8 @@ in the helper, which as root can also reach `/run/systemd/private`.
   one that reads again; a missing file gives no copy and the run goes
   on; the copy also runs at the helper's start and before each
   administrator check; a kept resolver socket that is there and is not
-  a socket (a link counts as not one) refuses the start with
+  a socket (a link counts as not one), or an `lstat` that fails other
+  than by "no such file" or "not a directory", refuses the start with
   `kept_socket`; an unsafe file (another link, a file others can
   write, over 64 KiB,
   another owner) is not copied, the old copy is removed and it is

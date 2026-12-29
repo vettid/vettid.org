@@ -1162,8 +1162,13 @@ else.
     copy folder, root's; the renames of the copies leave them alone.
     Before a run start (and when the helper starts) each kept resolver
     socket that is there must be a socket, by `lstat` (a link counts as
-    not one); if it is there and is not, the run start is refused with
-    the code `kept_socket` (chosen; its text is not fixed yet).
+    not one); if it is there and is not, or if `lstat` fails with
+    anything but "no such file" or "not a directory" (a doubt, not an
+    absence, as in the hidden check), the run start is refused with
+    the code `kept_socket` (chosen). The member's text, word for word
+    (approved): "something this computer's runs use to find internet
+    addresses isn't set up safely, so no run is made; tell your
+    administrator". The helper's journal line names the path.
     Measured: a `DNSStubListener=no`
     change reached a new run and a running one with no restart, and a
     run
