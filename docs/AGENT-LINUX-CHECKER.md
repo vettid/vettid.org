@@ -10,8 +10,10 @@ related:
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
   - 0.1.6: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.14: §3.6
-    a third case for a new run, `policycheck:deadline` and
-    `pkg_locked`.
+    every "not checked" policy part asks for a new run (except
+    `policycheck:manager_unbuilt`), one schedule for all three cases
+    (once a minute for five minutes, then once in ten), and when the
+    first request's time starts again.
   - 0.1.5: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.13: §3.2
     step 3, its codes and `detail`: `checker:rule_reaches_process`, from
     the rules scan's own result, for every process subject.
@@ -386,19 +388,21 @@ now.
 The runtime note asks the helper to request a new run of the shared
 policy-check oneshot (§11.4) in three cases:
 - **a digest mismatch that persists** at a run start, compared with
-  `admin.json`: "at most once a minute", and after a few minutes the
-  text says to run the elevated `status`;
+  `admin.json`;
 - **the subject in the member's service manager reads "not checked"**
-  while `user@<uid>.service` is active: the five-minute stop;
-- (0.1.6) **the policy part reads "not checked" with
-  `policycheck:deadline`, or because the package manager's lock stayed
-  held (`pkg_locked`)** (runtime note §11.4, "How the package records
-  are read"): the digests then match, so nothing else would start the
-  oneshot again before the next change or boot. Like a digest
-  mismatch: at most once a minute, and after a few minutes the text
-  says to run the elevated `status`.
+  while `user@<uid>.service` is active (not while it reads
+  `policycheck:manager_unbuilt`);
+- (0.1.6) **the policy part reads "not checked", whatever the code**
+  (runtime note §11.4, "How the package records are read": a reason
+  that ends by itself changes no digest, so nothing else would start
+  the oneshot again before the next change or boot), except
+  `policycheck:manager_unbuilt`, which no run can change.
 
-Both use the same request, with no result waited for:
+All three follow one schedule (0.1.6): at most once a minute for the
+first five minutes, then at most once in ten minutes; after the first
+few minutes the text says to run the elevated `status`.
+
+All three use the same request, with no result waited for:
 - the helper writes `/run/vettid-policycheck/tmp/req-<id>` and renames it
   into `req/`, as in §3.1;
 - `vettid-policycheck-req.path` starts `vettid-agent-polkitcheck.service`;
@@ -413,14 +417,16 @@ Both use the same request, with no result waited for:
 
 **The rate** is at most one request a minute per pairing, for either
 case. The helper keeps the time of its last request, and the time of
-the first request for the five-minute stop and the "few minutes", in
+the first request, for the five minutes and the "few minutes", in
 `/run/vettid-checker/<n>/state/policycheck.json` (root, 0600) as
 `CLOCK_BOOTTIME` values with the boot id. So the limits hold across
 connections: a new helper starts no sooner than one a minute either.
 It reads the file with §3.3's chain walk and checks, and writes it
 through a `tmp/` file and `rename`. A record that is unreadable, or from
 another boot, counts as no request yet: safe, since a request is cheap
-and still rate-limited from then on. This matters because a
+and still rate-limited from then on. (0.1.6) The time of the first
+request starts again at the first "clear" or "admin" policy part the
+helper reads after it. This matters because a
 policy-check pass reads the package manager's records (AGENT-LINUX-RUNTIME
 §11.4 "How the package records are read").
 
