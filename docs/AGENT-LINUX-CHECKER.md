@@ -1,14 +1,17 @@
 ---
 title: AGENT-LINUX-CHECKER
 status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet.
-version: 0.1.5
+version: 0.1.6
 date: 2026-12-29
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.13) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.14) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.6: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.14: §3.6
+    a third case for a new run, `policycheck:deadline` and
+    `pkg_locked`.
   - 0.1.5: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.13: §3.2
     step 3, its codes and `detail`: `checker:rule_reaches_process`, from
     the rules scan's own result, for every process subject.
@@ -381,12 +384,19 @@ now.
 ### 3.6 The policy-check oneshot's requests
 
 The runtime note asks the helper to request a new run of the shared
-policy-check oneshot (§11.4) in two cases:
+policy-check oneshot (§11.4) in three cases:
 - **a digest mismatch that persists** at a run start, compared with
   `admin.json`: "at most once a minute", and after a few minutes the
   text says to run the elevated `status`;
 - **the subject in the member's service manager reads "not checked"**
-  while `user@<uid>.service` is active: the five-minute stop.
+  while `user@<uid>.service` is active: the five-minute stop;
+- (0.1.6) **the policy part reads "not checked" with
+  `policycheck:deadline`, or because the package manager's lock stayed
+  held (`pkg_locked`)** (runtime note §11.4, "How the package records
+  are read"): the digests then match, so nothing else would start the
+  oneshot again before the next change or boot. Like a digest
+  mismatch: at most once a minute, and after a few minutes the text
+  says to run the elevated `status`.
 
 Both use the same request, with no result waited for:
 - the helper writes `/run/vettid-policycheck/tmp/req-<id>` and renames it

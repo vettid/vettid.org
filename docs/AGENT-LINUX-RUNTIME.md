@@ -1,16 +1,22 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4)
-version: 0.1.13
+version: 0.1.14
 date: 2026-12-29
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.5), the checker oneshot's design note (§11.4)
+  - AGENT-LINUX-CHECKER.md (0.1.6), the checker oneshot's design note (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.14: 2026-12-29, erratum (the lead's call, GC #36813): §11.4
+    "How the package records are read": a policy-check pass has an
+    overall deadline of 10 minutes, reaching every part; running out
+    writes "not checked" (`policycheck:deadline`) with 60 seconds of its
+    own; what stands if that write fails; the helper requests a new run
+    for `policycheck:deadline` and `pkg_locked`.
   - 0.1.13: 2026-12-29 (the lead's calls, GC #36695, #36698 and
     #36719): §11.4 "Rules that reach the process": every process
     subject's clear answer is "not checked" unless every rules file is
@@ -2767,13 +2773,32 @@ not writable by group or others, else "not checked". The limits are
 chosen: 256 MiB for each output of one rpm run (not for a whole pass),
 2,097,152 files for one package, 64 packages for one path, and 60 s for
 one run of rpm, which is then killed at once (2 s more are only the
-wait for its exit and its open outputs). A pass has no overall deadline;
-it is bounded by its parts: in the usual case, one owner for each path
-and nothing asked twice, about 3 + P + K runs of rpm, where P is the
-paths checked (each input and up to 40 links on its way) and K the
+wait for its exit and its open outputs). (0.1.14) A pass has an
+overall deadline of 10 minutes (chosen; the lead's call, GC #36813),
+and within it is bounded by its parts: in the usual case, one owner
+for each path and nothing asked twice, about 3 + P + K runs of rpm,
+where P is the paths checked (each input and up to 40 links on its way) and K the
 packages that own them (choosing the package manager can repeat its own
 questions); a wait for the lock of at most 5 minutes, which a pass can
-make twice; and up to 1 GiB hashed for each file. For
+make twice; and up to 1 GiB hashed for each file. The deadline reaches
+every part through the caller's context: a running rpm or pacman is
+killed at once, and every loop over files stops. Running out of it makes
+the policy part "not checked" (`policycheck:deadline`), written with 60
+seconds of its own, never with the time that ran out; the unit's
+`TimeoutStartSec=720` is a little above both. **If that write fails
+too** (the pairing's lock not free within the 60 seconds, the unit
+killed), `admin.json` stays as it was: its writes go through a temporary
+file and `rename`, so it is the old file or the new one, never part of
+either. An old clear policy part can't then stand for what wasn't
+checked: it holds only for the digests it recorded, and the helper
+compares them at each run start and proxy's opening, so any change since
+makes it "not checked". It still holds for the same files, since the two
+checks that wrote it agreed on them. **Who tries again:** the helper
+also requests a new run when the policy part reads
+`policycheck:deadline`, or not checked because the package manager's
+lock stayed held (`pkg_locked`), at the same rate as for a digest
+mismatch (AGENT-LINUX-CHECKER §3.6), since the digests then match and
+nothing else would start the oneshot before the next change or boot. For
 pacman: run with `LC_ALL=C`, the owner from `pacman -Qqo <path>`, the
 database path from `pacman-conf DBPath`, and the package's `mtree`
 (gzip), found through the local database entry whose `desc` names that
