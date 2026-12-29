@@ -3372,9 +3372,12 @@ never lost behind an old clear.
 
 **What the pass does with errors** (0.1.16; chosen; as built).
 - Only "doesn't exist" (ENOENT) for `/etc/vettid-agent` means there are
-  no pairings. Any other error opening or listing it removes no marker,
-  writes no end to the record, keeps an earlier unfinished trace, and
-  is logged.
+  no pairings. Any other error opening or listing it removes no marker
+  and writes no result, and is logged. The record gets no end: a record
+  that ended, or none, gets this pass's start with no end (removed if
+  that can't be written), so an old clear is not taken for checked after
+  it; a record with no end already, or one that can't be read, stays as
+  it is, so the older start still counts.
 - A pairing is gone only when its path is ENOENT or ENOTDIR, or names
   another device and inode than the one listed. Any other error, and a
   `lock` that is missing or replaced, keeps the marker, counts the
@@ -3393,11 +3396,17 @@ never lost behind an old clear.
 - Measured: a change that the path unit sees while a pass is running
   starts no second pass after it (the oneshot is active, so the trigger
   is not queued), and the pass sees only what it reads after the
-  change.
+  change. What catches it is the helper's comparison at each run start
+  of the digests D and M, the subgid scan, `nsswitch.conf` and the group
+  sources with the ones the part was written for (C7h), which then asks
+  for a pass; so no clear counts before C7h is in. What that comparison
+  doesn't cover stays uncaught until the next trigger: the package
+  records, which the part holds only as the pass last saw them.
 - A stuck lock keeps its pairing at the front.
 - An install during a pass may wait for the next trigger.
 - Deferred to a later change: `pkg_locked` naming the lock file in
   `detail` (the text of `pkg_locked`, below, says what it will show).
+
 **Who tries again.** The helper requests a new run when it finds the
 policy part "not checked", whatever the code, or a pending marker. It
 makes the request when it checks (a run start, a proxy's opening or a
