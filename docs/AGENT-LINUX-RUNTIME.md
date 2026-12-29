@@ -2557,8 +2557,13 @@ the elevated `status`:
   passes). And only systemd's own services listen in
   `/run/systemd/userdb/`: `io.systemd.DynamicUser`,
   `io.systemd.Machine`, `io.systemd.Home`, `io.systemd.Multiplexer`,
-  `io.systemd.NamespaceResource` (systemd-nsresourced, 256 and later;
-  TODO-USERDB-WHY), `org.gnome.DisplayManager` (GDM; TODO-USERDB-WHY),
+  `io.systemd.NamespaceResource` (systemd-nsresourced, 256 and later:
+  it serves only the ranges it hands to user namespaces, and its
+  `GetMemberships` always answers "no record", in `nsresourcework.c`),
+  `org.gnome.DisplayManager` (GDM 50 and later: it serves only its
+  dynamic greeter users, uids 60578 to 60705; its `GetGroupRecord`
+  always answers "no record", and its memberships are only a greeter
+  user's own group, in `gdm-dynamic-user-store.c`),
   and `io.systemd.DropIn` and `io.systemd.NameServiceSwitch`, which on
   systemd are links to the Multiplexer; any other entry refuses. Why
   the first four and the links can't give the member a group:
@@ -2613,7 +2618,13 @@ Debian 12 `files`; Debian 13 and Ubuntu 24.04 server `files systemd`;
 Ubuntu 24.04 and 26.04 desktop `files systemd sss` with no sssd
 configuration; Fedora 44 `files [SUCCESS=merge] systemd` (authselect
 `local`); Fedora 45 and AlmaLinux 10 `files systemd`.
-TODO-USERDB-MEASURED
+In `/run/systemd/userdb/`, with GDM started: Ubuntu 26.04
+(systemd 259, GDM 50) and Fedora 44 (systemd 259, GDM 50) add
+`org.gnome.DisplayManager` to the stock entries; Ubuntu 24.04 desktop
+(GDM 46) adds nothing; Fedora 45 without GDM has only the stock
+entries; `io.systemd.NamespaceResource` appears only when
+`systemd-nsresourced.socket` is enabled, which it was on none. Arch
+isn't measured.
 
 **(0.1.10) Fewer groups when no rule grants on an absence** (C7c, as
 vettid/vettid-agent#160 built it; the owner's decision, GC #30863). A
