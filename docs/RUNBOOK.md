@@ -893,7 +893,8 @@ npx cdk deploy VettidOrgRelayStack       # service; reads the refs at deploy tim
 
 ### Alarms on the rate limits line
 
-Eighteen alarms, `vettid-org-relay-<name>` (seven on the line plus
+Eighteen alarms (nineteen when `relayPairCodeKeyArn` is set, with
+`pair-code-key-unreadable`: "The pair-code key" below), `vettid-org-relay-<name>` (seven on the line plus
 `tasks-below-min` on capacity, four on the table: "Alarms on the table" below, six on Valkey, log volume and WAF:
 "Alarms on Valkey, log volume and WAF"), to the topic
 `vettid-org-security-alerts` → admin@vettid.org (the management
@@ -944,7 +945,7 @@ a second; the alarms at 75 %).
 | `valkey-ecpu` | 4,500,000 or more ECPUs in a minute, in 3 of 5 minutes (75 % of 100,000 a second) | At the limit Valkey throttles, the replay check fails and every signed request is answered `429`. With `address-busy` on: a flood; otherwise real growth, raise `RELAY_VALKEY_LIMITS.ecpuPerSecond` (about $0.0023 per million ECPU). |
 | `valkey-evictions` | any eviction in a minute | Valkey is full: replay protection is weakened while it lasts. As `valkey-storage`. |
 | `valkey-errors` | any throttled command, throttled IAM authentication (failed connections), or command, key or channel authorization failure in a minute | Throttling: as `valkey-ecpu`. Authorization failures: the relay used a key or channel outside `relay:*` (a relay bug; its log, warn level). IAM throttling: too many new connections at once (tasks restarting in a loop: ECS service events). |
-| `pair-code-key-unreadable` | a failed read of the pair-code key secret logged in two 5-minute periods in a row (either warning: `pair codes are off: key unreadable` or `pair-code key not read again: the key in use stays`) | Code claims are off on a task that holds no key; one that holds a key keeps it until it restarts. Everything else is unaffected. See "The pair-code key" → "If the key can't be read". |
+| `pair-code-key-unreadable` | at least 2 failed reads of the pair-code key secret logged in one 15-minute period, counted over all tasks (either warning: `pair codes are off: key unreadable` or `pair-code key not read again: the key in use stays`) | Code claims are off on a task that holds no key; one that holds a key keeps it until it restarts. Everything else is unaffected. See "The pair-code key" → "If the key can't be read". |
 | `log-volume` | the service log and the VPC flow log ingested 500 MB or more in a day (normal: 1 to 2 MB) | `aws logs tail /vettid-org/prod/relay-service --since 1h` for what repeats; `/vettid-org/prod/relay-vpc-flow` for rejected traffic. Ingestion is $0.50 a GB. |
 | `waf-rate-limit` | WAF's rate rule counted (count mode) or blocked (block mode) any request in 5 minutes (`AWS/WAFV2`, rule metric `vettid-org-relay-rate-limit`) | One address is above 60,000 requests in 5 minutes, twice the flood guard. WAF console → web ACL `vettid-org-relay` → Sampled requests shows which. A known vault host: raise `RELAY_WAF_RATE_LIMIT.requests` with the flood guard before the rule blocks. Otherwise a flood: in block mode WAF is doing its work. |
 
@@ -1004,17 +1005,31 @@ bytes. It was created by hand on 2026-11-25 (owner decision #18312) and
   can't be read` or `the AWS configuration can't be loaded`. A read that
   failed sets up its AWS access again for the next one, so a failure at start
   heals by itself. Once it holds a key, a failed read keeps it (`pair-code key
-  not read again: the key in use stays`). Either line, in two 5-minute
-  periods in a row, raises `pair-code-key-unreadable`. This relay serves production and staging.
+  not read again: the key in use stays`). At least 2 of either line in one
+  15-minute period, counted over all tasks, raise `pair-code-key-unreadable`
+  (one failed read on each of two tasks is enough). A task's first read can
+  be refused while a new right is still spreading (just after a deploy):
+  codes are off on it for up to 5 minutes, without an alarm, so look again
+  after 5 minutes. This relay serves production and staging.
 - **Deploy order: the relay image first, then the stack.** An image from
   before vettid-relay#46 knows only the injected `RELAY_PAIR_CODE_KEY`, which
   this stack no longer sets: under this stack it starts with code claims off
-  and logs neither warning, so `pair-code-key-unreadable` stays OK. After any
-  relay deploy, and after rolling the image back, check that every task
-  logged `pair codes are on` with the expected `key_id` (`aws logs tail
-  /vettid-org/prod/relay-service --since 15m --filter-pattern '"pair codes are on"'`).
-  To roll back an image to one before #46, deploy the stack before this
-  change first (it injects the key again).
+  and logs neither warning, so `pair-code-key-unreadable` stays OK: the alarm
+  can't see an image that doesn't know the variable. So after deploying the
+  stack or an image, and after rolling the image back, check each task that
+  serves now, not the log group: list them (`aws ecs list-tasks --cluster
+  vettid-org-relay --service-name vettid-org-relay --desired-status RUNNING
+  --query 'taskArns[]' --output text`), and for each task id the stream
+  `relay/Relay/<task id>` must hold `pair codes are on` with the expected
+  `key_id` (`aws logs filter-log-events --log-group-name
+  /vettid-org/prod/relay-service --log-stream-names relay/Relay/<task id>
+  --filter-pattern '"pair codes are on"'`). To roll back an image to one
+  before #46, deploy the stack before this change first (it injects the key
+  again).
+- **While this stack's change deploys:** once the execution role has lost its
+  read of the secret, a task of the old task definition can't start (ECS can
+  no longer inject the key). Tasks already running go on, and CloudFormation's
+  rollback, if the deploy fails, gives the right back.
 - **Never delete, overwrite, rotate, re-encrypt (another KMS key) or
   replicate it without a PR first.** That includes routine account
   cleanup. A resource policy (`PairCodeKeyGuard` in `VettidOrgRelayStack`)
@@ -1032,16 +1047,22 @@ bytes. It was created by hand on 2026-11-25 (owner decision #18312) and
   2. Put a new key without it touching the screen or a command line:
      `openssl rand -base64 32 | aws secretsmanager put-secret-value --secret-id vettid/relay/pair-code-key --secret-string file:///dev/stdin`
      (the relay trims the newline).
-  3. Wait: each task reads the new key within 5 minutes and logs
-     `pair-code key changed` with the old and the new key id. Until all have,
-     old-key and new-key tasks serve side by side, so a code made on one may
-     fail on the other. Every live code stops working (codes last at most
-     10 minutes), and members get new ones. A task whose reads fail keeps
-     the old key, the one that may be exposed, for as long as they fail:
-     check that every running task logged the line with the new key id
-     (`aws logs tail /vettid-org/prod/relay-service --since 15m
-     --filter-pattern '"pair-code key changed"'`), and if one didn't,
-     `aws ecs update-service --cluster vettid-org-relay --service vettid-org-relay --force-new-deployment`.
+  3. Wait: each task reads the new key within 5 minutes. A task that was
+     running logs `pair-code key changed` with the old and the new key id; a
+     task started after the new value logs only `pair codes are on` with the
+     new one. Until all have it, old-key and new-key tasks serve side by side,
+     so a code made on one may fail on the other. Every live code stops
+     working (codes last at most 10 minutes), and members get new ones. A
+     task whose reads fail keeps the old key, the one that may be exposed,
+     for as long as they fail. The new `key_id` is the one in the lines after
+     the change: the same on every task, and different from the last one
+     before it. Check each task that serves now (list them and read each
+     stream `relay/Relay/<task id>`, as under "Deploy order" above) for either
+     line with the new `key_id`. If one has neither, `aws ecs update-service
+     --cluster vettid-org-relay --service vettid-org-relay
+     --force-new-deployment`, and check again once the old tasks are gone.
+     If the key may have been exposed through the relay itself, force a new
+     deployment in any case, and check the same way.
   4. A PR restores the guard; deploy.
 
   Never turn on automatic rotation for this secret: every change ends every
@@ -1055,17 +1076,26 @@ bytes. It was created by hand on 2026-11-25 (owner decision #18312) and
   --filter-pattern '?"pair-code key" ?"key unreadable"'`). Nothing
   but code claims is affected, and they come back by themselves within 5
   minutes of the secret reading again.
-  1. `the secret is missing`: if it was deleted, it is recoverable during
-     its recovery window:
-     `aws secretsmanager restore-secret --secret-id vettid/relay/pair-code-key`.
+  1. `the secret is missing`: the secret was purged, or the ARN is wrong. A
+     new secret has a new complete ARN: put it in `relayPairCodeKeyArn` in
+     `cdk.json` and deploy `VettidOrgRelayStack` (`PairCodeKeyGuard` follows
+     the ARN). (A secret only scheduled for deletion logs `the secret can't be
+     read`; see 4.)
   2. `access denied`: the task role's grant `RelayPairCodeKey` (on this
      secret's complete ARN) or a changed resource policy.
   3. `not a base64 key of 32 bytes`: the value was changed; see "Checking it"
      below.
-  4. `timed out`, `the secret can't be read` or `the AWS configuration
-     can't be loaded`: Secrets Manager, the tasks' credentials (the task
-     role), or the tasks' way to them. It clears by itself when they recover; if it lasts,
-     check the AWS Health Dashboard for Secrets Manager in us-east-1.
+  4. `the secret can't be read`: first check whether the secret is scheduled
+     for deletion, since that clears only by hand, before its recovery window
+     ends: `aws secretsmanager describe-secret --secret-id
+     vettid/relay/pair-code-key --query DeletedDate`. If it prints a date,
+     `aws secretsmanager restore-secret --secret-id vettid/relay/pair-code-key`.
+     Otherwise, as for the next two.
+  5. `timed out`, `the secret can't be read` (not scheduled for deletion) or
+     `the AWS configuration can't be loaded`: Secrets Manager, the tasks'
+     credentials (the task role), or the tasks' way to them. It clears by
+     itself when they recover; if it lasts, check the AWS Health Dashboard
+     for Secrets Manager in us-east-1.
 - Checking it without seeing it: `aws secretsmanager get-secret-value
   --secret-id vettid/relay/pair-code-key --query SecretString --output text |
   tr -d '\n' | base64 -d | wc -c` must print `32`.

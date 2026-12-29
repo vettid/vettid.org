@@ -709,24 +709,27 @@ export class VettidOrgRelayStack extends cdk.Stack {
     // The pair-code key can't be read (vettid-relay#46): each task logs one
     // warning per failed read, at start and every 5 minutes. "pair codes are
     // off" means the task offers no code claims; "the key in use stays"
-    // means it still holds the key it read before, until it restarts. A
-    // failed read in two 5-minute periods in a row, so that one slow read
-    // is not an alarm. The relay's own gauge (relay_pair_code_key_unreadable) is not
-    // scraped here: the log line is what the stack can read.
+    // means it still holds the key it read before, until it restarts. At
+    // least 2 failed reads in one 15-minute period, counted over all tasks:
+    // one slow read is not an alarm, and a failure that lasts gives at least
+    // 2 in any full period (reads come every 5 minutes), where two 5-minute
+    // periods in a row could miss a read at their boundary. The relay's own
+    // gauge (relay_pair_code_key_unreadable) is not scraped here: the log
+    // line is what the stack can read.
     if (config.relay.pairCodeKeyArn) {
       const unreadable = logs.FilterPattern.any(
         logs.FilterPattern.stringValue('$.msg', '=', 'pair codes are off: key unreadable'),
         logs.FilterPattern.stringValue('$.msg', '=', 'pair-code key not read again: the key in use stays'),
       );
       alarm('PairCodeKeyUnreadable', 'pair-code-key-unreadable', {
-        alarmDescription: says('a failed read of the pair-code key secret was logged in two 5-minute periods in a row: code claims are off on a task that holds no key, and a task that holds one loses it at its next restart'),
+        alarmDescription: says('at least 2 failed reads of the pair-code key secret in 15 minutes, over all tasks: code claims are off on a task that holds no key, and a task that holds one loses it at its next restart'),
         metric: new logs.MetricFilter(this, 'PairCodeKeyUnreadableMetric', {
           logGroup, filterPattern: unreadable, metricNamespace: RELAY_METRICS_NAMESPACE, metricName: 'PairCodeKeyUnreadable', metricValue: '1',
-        }).metric({ statistic: 'Sum', period: cdk.Duration.minutes(5) }),
-        threshold: 0,
-        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-        evaluationPeriods: 2,
-        datapointsToAlarm: 2,
+        }).metric({ statistic: 'Sum', period: cdk.Duration.minutes(15) }),
+        threshold: 2,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        evaluationPeriods: 1,
+        datapointsToAlarm: 1,
       });
     }
 

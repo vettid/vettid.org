@@ -594,25 +594,51 @@ describe('pair-code key (RELAY-PROTOCOL §6.9.1)', () => {
     expect(grants).toEqual([expect.objectContaining({ Sid: 'RelayPairCodeKey', Action: 'secretsmanager:GetSecretValue', Effect: 'Allow', Resource: ARN })]);
     const holders = policies.filter((p) => JSON.stringify(p.Properties.PolicyDocument).includes('secretsmanager:'));
     expect(holders).toHaveLength(1);
-    expect(JSON.stringify(holders[0].Properties.Roles)).toContain(td.TaskRoleArn['Fn::GetAtt'][0]);
-    expect(JSON.stringify(holders[0].Properties.Roles)).not.toContain(td.ExecutionRoleArn['Fn::GetAtt'][0]);
-    // The alarm on the relay's warnings, both of them, in 2 of 2 five-minute periods.
+    expect(holders[0].Properties.Roles).toEqual([{ Ref: td.TaskRoleArn['Fn::GetAtt'][0] }]);
+    expect(td.ExecutionRoleArn['Fn::GetAtt'][0]).not.toBe(td.TaskRoleArn['Fn::GetAtt'][0]);
+    // The alarm on the relay's warnings: either of them, on the service's log
+    // group, at least 2 in one 15-minute period over all tasks.
     const filters = Object.values<any>(k.findResources('AWS::Logs::MetricFilter'))
       .filter((f) => f.Properties.MetricTransformations[0].MetricName === 'PairCodeKeyUnreadable');
     expect(filters).toHaveLength(1);
-    expect(filters[0].Properties.FilterPattern).toContain('pair codes are off: key unreadable');
-    expect(filters[0].Properties.FilterPattern).toContain('pair-code key not read again: the key in use stays');
-    k.hasResourceProperties('AWS::CloudWatch::Alarm', {
+    expect(filters[0].Properties.FilterPattern).toBe(
+      '{ ($.msg = "pair codes are off: key unreadable") || ($.msg = "pair-code key not read again: the key in use stays") }',
+    );
+    expect(filters[0].Properties.MetricTransformations).toEqual([
+      { MetricName: 'PairCodeKeyUnreadable', MetricNamespace: 'VettID/Relay', MetricValue: '1' },
+    ]);
+    const serviceLog = Object.values<any>(k.findResources('AWS::Logs::MetricFilter'))
+      .find((f) => f.Properties.FilterPattern === '{ $.msg = "rate limits" }')!.Properties.LogGroupName;
+    expect(filters[0].Properties.LogGroupName).toEqual(serviceLog);
+    expect(JSON.stringify(td.ContainerDefinitions[0].LogConfiguration.Options['awslogs-group'])).toBe(JSON.stringify(serviceLog));
+    const keyAlarm = (x: Template) => Object.values<any>(x.findResources('AWS::CloudWatch::Alarm'))
+      .map((a) => a.Properties).filter((a) => a.AlarmName === 'vettid-org-relay-pair-code-key-unreadable');
+    const [a] = keyAlarm(k);
+    expect(keyAlarm(k)).toHaveLength(1);
+    expect({ ...a, AlarmDescription: undefined }).toEqual({
       AlarmName: 'vettid-org-relay-pair-code-key-unreadable',
+      AlarmDescription: undefined,
       MetricName: 'PairCodeKeyUnreadable',
+      Namespace: 'VettID/Relay',
       Statistic: 'Sum',
-      Period: 300,
-      Threshold: 0,
-      ComparisonOperator: 'GreaterThanThreshold',
-      EvaluationPeriods: 2,
-      DatapointsToAlarm: 2,
+      Period: 900,
+      Threshold: 2,
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+      EvaluationPeriods: 1,
+      DatapointsToAlarm: 1,
       TreatMissingData: 'notBreaching',
     });
+    // In production it notifies the security-alerts topic, as every relay alarm does.
+    const prodKeyApp = new cdk.App({ context: { relayPairCodeKeyArn: ARN } });
+    const pk = Template.fromStack(new VettidOrgRelayStack(prodKeyApp, 'RelayProdKey', {
+      config: loadConfig(prodKeyApp.node),
+      relayImage: 'ghcr.io/vettid/vettid-relay@sha256:' + 'a'.repeat(64),
+      env: { account: '449757308783', region: 'us-east-1' },
+    }));
+    const [pa] = keyAlarm(pk);
+    expect(pa.AlarmActions).toHaveLength(1);
+    expect(JSON.stringify(pa.AlarmActions).replace(/["{}\[\],]|Fn::Join|Ref|AWS::Partition/g, ''))
+      .toMatch(/arn:.*:sns:us-east-1:449757308783:vettid-org-security-alerts/);
   });
 
   test('unset: no key alarm', () => {
