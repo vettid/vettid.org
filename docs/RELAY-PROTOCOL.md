@@ -1,6 +1,6 @@
 # VettID Relay Protocol
 
-**Version:** 0.14.3 (draft)
+**Version:** 0.14.4 (draft)
 **Status:** Pre-implementation draft for review
 
 ## 1. Purpose & design principles
@@ -957,10 +957,38 @@ limit 11 (§7.2).
 
 **`k_pc`** is a secret of the relay, shared by all its server
 instances, held in its secret store and never in the claim store.
-Rotating it makes every live code claim unredeemable, since their
-`code_mac`s no longer match. A relay rotates it only when it may be
-exposed, and deletes all live code claims when it does; their members
-see their codes fail and get new ones.
+A relay rotates it only when it may be exposed. (0.14.4) Rotating it
+makes every live code claim made under the old key unredeemable at each
+server instance from the moment that instance uses the new key, since
+the `code_mac`s no longer match; their members see their codes fail and
+get new ones. The relay need not delete these claims then: each goes
+with its mailbox's next code claim, with its creator's `DELETE`, or at
+its `expires_at`.
+
+(0.14.4) **Server instances that differ for a while.** An instance may
+start without `k_pc` (it can't read its secret store), and during a
+rotation some instances still use the old key:
+
+- **An instance without the key** offers no code claims: its `limits`
+  has no `pair_codes`, and it answers all four routes of this section
+  with `404 not_found`. So `pair_codes` can differ from one answer to
+  the next, and a create or a redeem that reaches such an instance fails
+  as on a relay that offers no code claims. An instance MUST NOT fail
+  to start, or refuse its other routes, because it has no `k_pc`.
+- **A `DELETE`** answered `404 not_found` has deleted nothing: the claim
+  stays until another `DELETE` succeeds, its mailbox's next code claim,
+  or its `expires_at`. The creator does not take that answer for the
+  `204`. It repeats the `DELETE` like any failed one, and never relies
+  on it alone: it also denylists the pairing's open token (VAULT-MESSAGING
+  §6.7.2).
+- **Instances with different keys:** a code created at one fails at the
+  other, as `code_unknown`, and the collision check (creating step 4)
+  sees only claims made under its instance's own key. One request uses
+  one key throughout.
+- **An instance that can no longer read the secret** keeps the key it
+  holds. After a rotation because of an exposure the operator therefore
+  makes sure that every instance uses the new key; until then the old
+  one still redeems.
 
 **Redeeming.**
 
@@ -2103,6 +2131,15 @@ Properties:
 The push gateway API is specified separately.
 
 ## 10. Changelog
+
+- **0.14.4** — 2026-12-29 (erratum, card GC #18331, as
+  vettid/vettid-relay#46 builds it): §6.9.1, `k_pc`: a rotation makes
+  the old key's live code claims unredeemable but need not delete them
+  (it said the relay deletes them all, which vettid-relay never did);
+  new "Server instances that differ for a while": an instance without
+  the key offers no code claims and still serves everything else, a
+  `DELETE` answered `404 not_found` has deleted nothing, and instances
+  with different keys don't find each other's claims. No wire change.
 
 - **0.14.3** — 2026-12-27 (erratum, card GC #35671, from the reviews of
   vettid/vettid-vault#443; as vettid/vettid-relay builds it): §6.3 says
