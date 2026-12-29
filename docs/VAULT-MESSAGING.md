@@ -41,8 +41,13 @@ changelog:
     after a restart, from the vault's start), and it returned a message
     or was asked with `wait=0`. The drain point (§12.2), §3.4.2 RK14 step
     1's drain that shows a message gone and its settled collect, S9's
-    short collects (§3.4.1) and §10.5.1's first drain take only such a
-    batch. **For vaults.**
+    short collects (§3.4.1), §10.5.1's first drain, (the lead's decision
+    GC #37068) a mailbox's collected-to time (§3.4.1 "Order of
+    processing") and §8.3's `confirmed_through` take only such a batch.
+    The vault asks with `wait=0` a minute after its latest such ask while
+    something waits for that proof (a message held for order,
+    `confirmed_through` with messages processed since, an S9 boundary),
+    otherwise every 10 minutes. **For vaults.**
   - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
     GC #36176, #36179, #36219, #36329, #36499, #36851, #36863, #37069;
     the reviews' lists of vettid-vault#443). Second list: no kept `id` is in
@@ -6899,8 +6904,9 @@ these rules hold against anyone but the relay and its host (§13.5).
   processes nothing deposited after the earliest **collected-to** time of
   its mailboxes until every mailbox is collected past it. A mailbox's
   collected-to time is the start, by Q's clock, of its last collect that
-  returned fewer than `max` messages, less the 90-second freshness
-  window of RELAY-PROTOCOL §4.1; a mailbox answered `mailbox_unknown`
+  returned fewer than `max` messages (0.101.9: and proved it drained,
+  §12.2 "A short batch that proves a mailbox drained"), less the
+  90-second freshness window of RELAY-PROTOCOL §4.1; a mailbox answered `mailbox_unknown`
   leaves the set, and so does (0.90.2) a vault's own old mailbox whose
   collects §3.4.2 RK14 step 1 has ended.
 - **What a hold does to `exp`, to silence and to gaps** (0.100.19: as built in
@@ -16592,7 +16598,7 @@ reference implementation does.
 | `behind_held` | a later message of the same sender, waiting behind one held for room, in order (a withdrawal too) | 90 s for each mailbox, or until the held one is decided; past the limit too, behind one held before it | that sender | with `held_for_room` |
 | `hold_room` | a device's or an agent's request to be held for the member (§7.5), with no room for the hold in this write | the next write | the member's own devices and agents | "A mailbox held open" |
 | `rule_t` | a `relay.token.issued` for a mailbox not yet known (§3.4.1 rule T) | two of the relay's visibility timeouts (each at least 60 s) | that connection | "A mailbox held open" (its 8 are the deferrals kept at one time, not one after another) |
-| (held for order) | a message a collector of several mailboxes holds for their order (§3.4.1) | the other mailboxes' collected-to times, S9, a `retry_after` of at most an hour, RK14's stop | the relay | the relay's doing |
+| (held for order) | a message a collector of several mailboxes holds for their order (§3.4.1) | the other mailboxes' collected-to times, each moved by a batch that proves its mailbox drained, asked for at most a minute after it is wanted (§12.2), S9, a `retry_after` of at most an hour, RK14's stop | the relay | the relay's doing |
 | (a cut batch) | a batch cut off by a lock, a crash or a failed write | the lock or the fault | the member, the host | no clock runs while locked |
 | (a lost ack) | a message whose ack the relay did not get | the next lease, then dropped as a copy of its `msg_id` when the `msg_id` mark remains (§8.2 layer 1) | the relay | the relay's doing |
 
@@ -17385,7 +17391,9 @@ the newer state had sent.)
   the latest complete collect that began after some message's deadline.
   It only moves forward. A collect is complete when, for every mailbox a
   receipt from that contact could come through, a collect begun after
-  the deadline has returned short, and what those collects returned has
+  the deadline has returned short (0.101.9: and proved its mailbox
+  drained, §12.2 "A short batch that proves a mailbox drained"), and what
+  those collects returned has
   been handled (nothing of that contact held back, §7.5: a message held
   for one contact holds back that contact's judgment only; the
   mailboxes stay the vault's; a message collected and not yet handled
@@ -35795,13 +35803,22 @@ check. A held vault may still be locked by any trigger of §12.3.
     - it returned a message, or was asked with `wait=0`. An empty answer
       to a waiting collect may rest on an earlier look. After one, the
       vault asks once with `wait=0` at its next collect, once the first
-      condition can hold, while it has had no such batch of that mailbox
-      since 180 s after `u`, and otherwise at most every 10 minutes.
+      condition can hold, at most a minute after its latest such ask
+      (one that failed or proved nothing counts) while something waits
+      for the proof: it has had no such batch of that mailbox since 180 s
+      after `u`; a message of another mailbox is held for order behind
+      this one's collected-to time (§3.4.1 "Order of processing");
+      messages were processed since its latest proof, so that §8.3's
+      `confirmed_through` could move; or an S9 boundary waits to start
+      (§3.4.1). Otherwise it asks at most every 10 minutes. With traffic
+      the usual batches, each with a message, prove it, so a sender
+      cannot make the vault ask more often.
 
     The drain point below, §3.4.2 RK14 step 1's drain that shows a
     message gone and its settled collect, S9's short collects (§3.4.1),
-    and the first drain after the unlock that §10.5.1's purge of orphan
-    blobs waits for take only such a batch. Without the first condition each
+    the first drain after the unlock that §10.5.1's purge of orphan
+    blobs waits for, a mailbox's collected-to time (§3.4.1 "Order of
+    processing") and §8.3's `confirmed_through` take only such a batch. Without the first condition each
     could take a mailbox for drained while messages the vault never
     received were still leased; were the mailbox then to end (a key
     rotation), those messages would be lost without a word.
