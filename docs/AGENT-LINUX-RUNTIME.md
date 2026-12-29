@@ -2320,7 +2320,8 @@ only while no rule can tell those processes, or two moments, apart.
 load (the scan's four
 folders, below) must be this tool's own rules file exactly, a stock file
 listed by its digest **for this property** (below), or a file the scan's
-strict grammar parses **to its end** without a failure. Any other file
+strict grammar parses **to its end** without a failure, and in each
+case one whose name doesn't begin with `.` or `#`. Any other file
 refuses, whatever the reason: one outside the grammar, and the
 file-level reasons too (unreadable, a link where it isn't allowed, too
 large, not valid UTF-8, untrusted owner or mode). **Narrower than the
@@ -2380,12 +2381,12 @@ during the questions; they don't prove that polkitd runs what was
 scanned. A rules file whose name begins with `.` or `#` refuses
 (`rule_reaches_process`): polkitd loads it at a start or reload but
 doesn't watch it. The rest is a limit (§11.6): a linked rules file's
-target edited in place, a `rules.d` folder replaced by another, a reload
-slower than CHECKER §5.2's 2 seconds, and globals that a removed or
-edited file left in polkitd's engine aren't seen until polkitd restarts.
-All need root's own edit. A `touch`, `polkitd.conf` and a folder made
-after polkitd's start don't matter here: the rules loaded are then the
-same as, or fewer than, those scanned.
+target edited in place, a `rules.d` folder replaced by another or made
+after polkitd's start, a reload slower than CHECKER §5.2's 2 seconds,
+and globals that a removed or edited file left in polkitd's engine
+aren't seen until polkitd reloads or restarts (the globals: until it
+restarts). All need root's own edit. A `touch` and `polkitd.conf` don't
+matter here: the rules loaded are then the same as those scanned.
 
 **What a listing vouches for.** Each entry of the stock-file table says
 for which property it was read, with its argument: reaching the process
@@ -3319,10 +3320,11 @@ terminal where no agent runs.
   cache; an inactive session's polkit result changing when the member
   switches to it; a rule that reaches the process is refused (§11.4,
   "Rules that reach the process"), but four things are not seen until
-  polkitd restarts: a linked rules file's target edited in place, a
-  `rules.d` folder
-  replaced by another, a reload slower than the 2-second fallback, and
-  globals that a removed or edited file left in its engine; and a
+  polkitd reloads or restarts (the globals: until it restarts): a
+  linked rules file's target edited in place, a `rules.d` folder
+  replaced by another or made after polkitd's start, a reload slower
+  than the 2-second fallback, and globals that a removed or edited file
+  left in its engine; and a
   `polkit.spawn` that fails or is slow reads as no grant (polkit's own
   handling).
 - **Routes no check covers:** root's `authorized_keys` holding a key the
