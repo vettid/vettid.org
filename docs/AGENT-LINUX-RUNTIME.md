@@ -15,10 +15,11 @@ changelog:
     #36719): §11.4 "Rules that reach the process": every process
     subject's clear answer is "not checked" unless every rules file is
     our own, listed for that property, or parsed to its end by the
-    scan's strict grammar (the group reasons alone don't refuse); a
+    scan's strict grammar (five group reasons alone don't refuse); a
     result of its own per file; who scans; the file and line in
-    `detail`; loaded rules against files; what a listing vouches for,
-    and five stock texts listed. The service-manager subject's hop is
+    `detail`; names with `.` or `#` refused, the rest a limit; what a
+    listing vouches for, the seven listed texts read for both, and five
+    stock texts listed. The service-manager subject's hop is
     measured, and its program and drop-in checks are dropped (the
     subject's fields can't differ, by polkit's source and runs);
     SELinux's context is needed on Fedora 44, not 45; §11.6's limits;
@@ -2271,13 +2272,14 @@ calls, GC #16589 and #16598):
   process), session, seat, `local`, `active`, `system_unit` and
   `no_new_privileges` are the same for any process there that passes
   these checks, whatever its program, unit, drop-ins or environment,
-  and the answers were the same (GC #36697). Beside a rule that
-  reaches the process itself, which "Rules that reach the process"
-  below refuses, only a kept authorization differs between them (one the
-  member typed a password for, held for that process; below, "A kept
-  authorization"). (0.1.13, the lead's call, GC #36695 and
-  #36698) The program's identity and the drop-ins are not checked: they
-  would need `CAP_SYS_PTRACE` and `CAP_DAC_OVERRIDE` in a root process
+  and the answers were the same (GC #36697). Beside a rule that reaches
+  the process itself, which "Rules that reach the process" below
+  refuses, only a kept authorization differs between them, in the
+  stable fields polkit resolved (one the member typed a password for,
+  held for that process; below, "A kept authorization"); the readings
+  before and after don't certify every moment in between. (0.1.13, the
+  lead's call, GC #36695 and #36698) The program's identity and the
+  drop-ins are not checked: they would need `CAP_SYS_PTRACE` and `CAP_DAC_OVERRIDE` in a root process
   that talks to a manager the member controls (measured: another uid's
   `/proc/<pid>/exe`, and the manager's private socket), more risk than
   they take away. When a policy change is seen while this subject
@@ -2321,17 +2323,21 @@ strict grammar parses **to its end** without a failure. Any other file
 refuses, whatever the reason: one outside the grammar, and the
 file-level reasons too (unreadable, a link where it isn't allowed, too
 large, not valid UTF-8, untrusted owner or mode). **Narrower than the
-scan's `Undecided`** in one way only: the reasons that are about groups
-alone don't refuse here (`neg_group`, `nonyes_group`, `admin_group`,
-`absence_grant`, `early_return`, `group_name`): the parse goes on past
-them to the file's end, and only a file so read passes. A group test
-reads a field that can't differ between the member's processes. The
-grammar reads only `subject.user`, `system_unit`, `local`, `active`,
+scan's `Undecided`** in one way only: the five
+reasons that are about groups alone don't refuse here (`neg_group`,
+`nonyes_group`, `admin_group`, `absence_grant`, `early_return`): the
+parse goes on past them to the file's end, and only a file so read
+passes. For a process subject a group test reads a field that can't
+differ between the member's processes. `group_name` refuses: it means
+that something other than a string literal stands where the grammar
+needs one, in a group test or anywhere else. The grammar reads only
+`subject.user`, `system_unit`, `local`, `active`,
 `no_new_privileges`, `isInGroup` and `isInNetGroup`; `subject.uid`
 (polkit 127 and later), `seat` and `session` are fixed fields too, which
 it may come to read. Forms that tell two processes apart, and that the
 grammar refuses:
-`subject.pid`; `polkit.spawn` with anything of the process; `subject`
+`subject.pid`; `polkit.spawn` with anything that differs between the
+member's processes; `subject`
 passed on whole, printed, looped over, stored or read with a computed
 key; `arguments[1]`; a named function given to `addRule` or
 `addAdminRule`; `eval` of a built string; a replaced
@@ -2351,52 +2357,61 @@ becomes not checked, with `checker:rule_reaches_process` from the
 checker oneshot and `policycheck:rule_reaches_process` in `admin.json`
 (both chosen); **an admin answer stays admin**, since a grant that was
 found is a grant. **Who does it:** each asker scans between its two
-readings of the policy digest, in the order digest, scan, questions,
-digest: the checker oneshot for the session and no-session subjects
+readings of the policy digest: digest, then the questions and the scan
+in either order (the code asks first and scans only a clear answer),
+then digest: the checker oneshot for the session and no-session subjects
 in each pass (CHECKER §3.2), and the policy-check oneshot, `install`
 and the elevated `status` for the service manager's subject. A change
-between the two readings discards the answers, so a rule added between
-the scan and the questions is caught. **The file's name and line**
-travel in the result's `detail` as `<path>:<line>` in printable ASCII,
-the path cut from the left to fit its 96 bytes; a file-level reason
-has no line and gives `<path>` alone, and a path that isn't printable
-ASCII gives its folder. The text names that file and line, says a
+between the two readings discards the answers, so a rule
+added between the scan and the questions is caught. **The file's name
+and line** travel in the result's `detail`, and in the
+same field of `admin.json`'s policy part, as `<path>:<line>` for the
+first failing file in polkit's order: letters, digits, space and
+`._()-:/`, any other byte written `?`, at most 96 bytes with the line,
+the path cut from the left first; a file-level reason has no line and
+gives `<path>` alone. The text names that file and line, says a
 polkit rule there keeps the check from being done and that it isn't
 the member's doing, and, for a stock file, that reporting it lets it be
 listed.
 
-**Loaded rules against files.** The bracket of two digest readings
-catches a change during the questions; it doesn't prove that polkitd
-runs what was scanned. Where the change since polkitd started is one
-it doesn't reload by itself (CHECKER §5.1: a linked rules file's target
-edited; a `touch`), the scan is accepted only if polkitd started after
-the last change (CHECKER §5.2 (a)). Otherwise the answer stands on
-§5.2's 2-second fallback. **The rest is a limit** (§11.6): a reload
-slower than that, and globals a removed file left in polkitd's engine,
-aren't seen. All of them need root's own edit.
+**Loaded rules against files.** The two digest readings catch a change
+during the questions; they don't prove that polkitd runs what was
+scanned. A rules file whose name begins with `.` or `#` refuses
+(`rule_reaches_process`): polkitd loads it at a start or reload but
+doesn't watch it. The rest is a limit (§11.6): a linked rules file's
+target edited in place, a `rules.d` folder replaced by another, a reload
+slower than CHECKER §5.2's 2 seconds, and globals that a removed or
+edited file left in polkitd's engine aren't seen until polkitd restarts.
+All need root's own edit. A `touch`, `polkitd.conf` and a folder made
+after polkitd's start don't matter here: the rules loaded are then the
+same as, or fewer than, those scanned.
 
 **What a listing vouches for.** Each entry of the stock-file table says
-for which property it was read, with its argument: reaching the
-process (no form above), or group absence (no grant on a group's
-absence), or both. An entry read for the first doesn't switch off the
-second: the group scan reads that file as it would unlisted. Measured
-cost (GC #36699, again with the strict grammar, GC #36719): of the rules
-files that six desktops ship (Ubuntu 24.04 and 26.04, Debian 12 and 13,
-Fedora 44 and 45) with libvirt, NetworkManager, flatpak, PackageKit,
-gnome-control-center, cockpit, gnome-software, udisks2 and fwupd
-installed, and of the 19 files in `/usr/share/polkit-1/rules.d` of a
-Fedora 45 KDE desktop, five stock texts fall outside the grammar, and
-none reaches the process:
-GNOME's `20-gdm.rules` (Ubuntu 26.04, Fedora 44 and 45; and Debian 13's
-text) and `20-gnome-initial-setup.rules` (Ubuntu 26.04, Fedora 44,
-Fedora 45). All five are listed after reading, for reaching the
-process; Ubuntu's and Fedora's GDM text (`134e91ed`) also for group
-absence (it grants nothing without the `gdm` group); Debian 13's GDM
-text, and the initial-setup files, which return `auth_admin` under the
-group, for the first property only unless an argument of their own is
-written. Without them the mode stays off on GNOME desktops there. No
-new grammar. **What a listing costs:** if an update changes one
-character of such a file, those desktops read
+for which property it was read, with its argument: reaching the process
+(no form above), or group absence (fewer groups can't gain anything: no
+grant on a group's absence), or both. An entry read for the first only
+doesn't switch off the second: the group scan reads that file as it
+would unlisted. The seven texts listed before 0.1.13 are outside the
+grammar too and pass only through the table; each was read again for
+both properties (the pkla helper is given only the user's name, `local`,
+`active` and the action). Measured cost (GC #36699, again with the
+strict grammar, GC #36719): of the rules files that six desktops ship
+(Ubuntu 24.04 and 26.04, Debian 12 and 13, Fedora 44 and 45) with
+libvirt, NetworkManager, flatpak, PackageKit, gnome-control-center,
+cockpit, gnome-software, udisks2 and fwupd installed, and of the 19
+files in `/usr/share/polkit-1/rules.d` of a Fedora 45 KDE desktop, five
+stock texts are outside both the grammar and today's table, and none
+reaches the process: GNOME's `20-gdm.rules` (`134e91ed` on Ubuntu 26.04,
+Fedora 44 and 45; `4b5c4ab8` on Debian 13) and
+`20-gnome-initial-setup.rules` (`23c73650` on Ubuntu 26.04, `6241e147`
+on Fedora 44, `97fe618c` on Fedora 45). All five are listed after
+reading. `134e91ed` for both properties: it gives nothing without the
+`gdm` group, and only YES or nothing under it. `4b5c4ab8` for both: it
+has no group test. The three initial-setup texts, which return
+`auth_admin` under the group, for the first property only. Without them
+the mode stays off on GNOME desktops there. No new grammar. **What a
+listing costs:** if an update changes one character of such a file,
+those desktops read
 "could not check polkit" until a new list ships; the text names the
 file and says it isn't the member's doing. A scheduled check of the
 listed digests against the distributions' current packages tells in
@@ -2452,7 +2467,8 @@ erratum in AGENT-LINUX-CHECKER owed) reads polkit's JavaScript rules
 against a closed whitelist grammar and answers one of three: `None` (no
 rule grants on a group's absence, proved: every rule is inside the
 grammar, or is one of a short table of stock files accepted by the
-SHA-256 of their whole content, or is this tool's own rules file exactly;
+SHA-256 of their whole content and listed for group absence (0.1.13),
+or is this tool's own rules file exactly;
 a name not ending in `.rules`, which polkit doesn't load, is passed
 over), `Found` (a rule clearly does: an allow
 under a negated group test, or a non-allow return under a group test
@@ -3300,10 +3316,13 @@ terminal where no agent runs.
   address); sssd answering `sudo` from a stale
   cache; an inactive session's polkit result changing when the member
   switches to it; a rule that reaches the process is refused (§11.4,
-  "Rules that reach the process"), but a polkitd reload slower than the
-  2-second fallback, or globals a removed rules file left in its engine,
-  are not seen, and a `polkit.spawn` that fails or is slow reads as no
-  grant (polkit's own handling).
+  "Rules that reach the process"), but four things are not seen until
+  polkitd restarts: a linked rules file's target edited in place, a
+  `rules.d` folder
+  replaced by another, a reload slower than the 2-second fallback, and
+  globals that a removed or edited file left in its engine; and a
+  `polkit.spawn` that fails or is slow reads as no grant (polkit's own
+  handling).
 - **Routes no check covers:** root's `authorized_keys` holding a key the
   member has (`ssh root@localhost`); setuid programs and programs with
   file capabilities; files run by root that the member can write
