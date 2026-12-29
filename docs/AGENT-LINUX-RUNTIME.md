@@ -3622,7 +3622,10 @@ terminal where no agent runs.
 - **A read-only disk** (0.1.14): when nothing can be written the pass
   removes `last-pass` or an `admin.json` it can't replace (§11.4), but
   if the disk is read-only, so that even removing fails, an old clear
-  can stand until a run start compares a digest that changed.
+  can stand for what the run-start comparison doesn't cover (the
+  package records, the manager subject's answer, netgroups) for as long
+  as the disk stays read-only. What it covers still refuses at the
+  next run start.
 - **Processes running as the member's subordinate uids** (a rootless
   container's other users) aren't the member's by uid, so the scan
   doesn't see them. Measured with `pkcheck --process` on one action, for
