@@ -19,7 +19,13 @@ changelog:
     folder or a pairing's path can't be read, a full disk with a lock
     held to the end, and the lock allowance; the limits of the pass,
     one of them measured; `pkg_locked` naming the lock file in
-    `detail` is deferred.
+    `detail` is deferred. The record's rule (a missing `last-pass`
+    counts as a marker for every pairing, whatever the boot, and only a
+    pass lifts it; the order at a pass's start; a failed listing removes
+    the record) replaces the earlier text on a record that ended or none;
+    what the run-start comparison doesn't cover; "none starves" says
+    what it still means; a live pairing with no `lock` stays "not
+    checked".
   - 0.1.15: 2026-12-29, erratum: §11.4 "Group sources": every refusal
     of the group sources has its own code, `groups_source` (the
     subgid scan's is `subgid_groups_source`), with the source and path
@@ -3166,7 +3172,9 @@ renaming it to a name that isn't a valid pairing name
 begins with a letter or digit), and removes it after; a rerun finishes
 any `.removed-<n>-*` it finds. The pass never
 creates `lock`: it opens the one that is there, and a folder that has
-gone gives no new one. The pass keeps each pairing's folder open from
+gone gives no new one. A live pairing with no `lock` stays "not
+checked", so `install` must make it (0.1.16). The pass keeps each
+pairing's folder open from
 the listing
 to the write, since a file system can reuse an inode. After taking the
 lock it checks that the
@@ -3317,7 +3325,13 @@ the late writes together: the pairings whose lock is free are written
 first, then the pass goes round again for the others. The pairing whose
 last policy part that wasn't `policycheck:deadline` is oldest goes
 first, in every pass (a deadline doesn't move a pairing's place, or the
-same pairings would run out of time every pass), so that none starves.
+same pairings would run out of time every pass). So no pairing waits
+behind others for ever: its turn comes, pass by pass, as the ones
+before it are written. This is about the order, not about time: with
+very many pairings or very slow checks every first check can come
+before the first write, and a pass can still end with
+`policycheck:deadline` for every pairing (§11.4, "Limits of the
+pass").
 The unit's `TimeoutStartSec=720` is 600 + 60 + 60 seconds: the pass,
 the late writes, and 60 of margin, so that systemd's kill never comes
 before the pass's own end. **If that
@@ -3359,8 +3373,9 @@ that died:** a pass that finds a record without an end sets
 own start, except for a pairing whose policy part already lifts that
 record (above). **When nothing can be written** (a full disk, say): if
 the record's start can't be written, the pass removes `last-pass`, and
-a missing record counts as a marker for every pairing whose part wasn't
-written in the current boot; if a pairing has a result that isn't clear
+a missing record counts as a marker for every pairing, whatever the
+boot, which no part lifts, only a pass (0.1.16); if a pairing has a
+result that isn't clear
 and neither its marker nor its `admin.json` can be written, the pass
 removes that `admin.json`, which already reads as "not checked". It
 logs both. The record and the marker are on disk, not in `/run`, so
@@ -3373,11 +3388,21 @@ never lost behind an old clear.
 **What the pass does with errors** (0.1.16; chosen; as built).
 - Only "doesn't exist" (ENOENT) for `/etc/vettid-agent` means there are
   no pairings. Any other error opening or listing it removes no marker
-  and writes no result, and is logged. The record gets no end: a record
-  that ended, or none, gets this pass's start with no end (removed if
-  that can't be written), so an old clear is not taken for checked after
-  it; a record with no end already, or one that can't be read, stays as
-  it is, so the older start still counts.
+  and writes no result, and is logged. A failed listing removes the
+  record, whatever it was.
+- **The record's rule** (chosen). A missing `last-pass` counts as a
+  marker for every pairing, whatever the boot, and no part lifts it;
+  only a pass does. Removing it is therefore the strictest state, and it
+  works on a full disk. At the start of a pass, before the listing or
+  any lookup:
+  - a record with an end: this pass's start, without an end, is written
+    at once; if that can't be written, the record is removed;
+  - a record that can't be read: it is removed;
+  - a record without an end, or none: it is left; the pass lists, sets
+    the marker for every pairing the record stands for (for a missing
+    one: all of them), and then writes its own start. A marker for a
+    dead or missing record that can't be set means the start is not
+    written over it: the record is removed.
 - A pairing is gone only when its path is ENOENT or ENOTDIR, or names
   another device and inode than the one listed. Any other error, and a
   `lock` that is missing or replaced, keeps the marker, counts the
@@ -3394,14 +3419,16 @@ never lost behind an old clear.
   before the first write, so a pass can end with `policycheck:deadline`
   for every pairing.
 - Measured: a change that the path unit sees while a pass is running
-  starts no second pass after it (the oneshot is active, so the trigger
-  is not queued), and the pass sees only what it reads after the
+  starts no second pass after it (the oneshot is "activating" while it
+  runs, so the trigger is not queued), and the pass sees only what it
+  reads after the
   change. What catches it is the helper's comparison at each run start
   of the digests D and M, the subgid scan, `nsswitch.conf` and the group
   sources with the ones the part was written for (C7h), which then asks
   for a pass; so no clear counts before C7h is in. What that comparison
   doesn't cover stays uncaught until the next trigger: the package
-  records, which the part holds only as the pass last saw them.
+  records, netgroups, and the live state behind the manager subject's
+  answer, which the part holds only as the pass last saw them.
 - A stuck lock keeps its pairing at the front.
 - An install during a pass may wait for the next trigger.
 - Deferred to a later change: `pkg_locked` naming the lock file in
