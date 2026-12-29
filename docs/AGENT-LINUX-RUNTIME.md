@@ -1,16 +1,40 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds
-version: 0.1.14
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
+version: 0.1.15
 date: 2026-12-29
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.6), the checker oneshot's design note (§11.4)
+  - AGENT-LINUX-CHECKER.md (0.1.7), the checker oneshot's design note
+  (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.15: 2026-12-29, erratum: §11.4 "Group sources": every refusal
+    of the group sources has its own code, `groups_source` (the
+    subgid scan's is `subgid_groups_source`), with the source and path
+    in `detail`; `groups_db` keeps only its old meaning, the account's
+    or root's groups that couldn't be read. How `nsswitch.conf` is
+    parsed, as glibc does it where it matters and otherwise by
+    refusing; what a listed service in `/run/systemd/userdb/` must be;
+    a differential test against glibc; §13. Not wired yet: the
+    run-start comparison of the group sources' digest comes with C7h,
+    and `install`'s and the elevated `status`'s use of it with C7g1's
+    second PR. The three `nsswitch.conf` lines are read by a closed
+    list of forms, which replaces the separate rules for `files`,
+    actions and `passwd:`. The units' `/run/systemd` is an empty
+    read-only tmpfs with only what is needed bound back (§2, §6),
+    since
+    hiding a socket node there fails the unit's start under SELinux
+    enforcing; the group sources read the userdb folder through a view
+    for the run helper (§11.4); a release line for SELinux (§11.3). A
+    view that is given is judged first; the refusal comes before any
+    digest; the helper copies the resolver's two files into a folder of
+    its own before each run start, so no restart is needed (§6);
+    `notify` is
+    no longer bound.
   - 0.1.14: 2026-12-29, erratum: §11.4
     "How the package records are read": a policy-check pass has an
     overall deadline of 10 minutes, reaching every part; running out
@@ -422,14 +446,39 @@ group.
 | The last administrator check (§11.3) | `/etc/vettid-agent/<n>/admin.json` | root:`vettid-c-<h>`, 0640 |
 | The elevated commands' lock (chosen) | `/etc/vettid-agent/<n>/lock` | root, 0600 |
 | State | `/var/lib/vettid-agent/<n>/` | `vettid-c-<h>`, 0700, in `/var/lib/vettid-agent/` (root, 0755) |
+| The helper's userdb view (0.1.15; chosen) | `/run/vettid-runhelper-<n>-view/`, a `RuntimeDirectory=` of the helper's unit (mode 0700, one for each pairing, since systemd removes it when the unit stops), holding `userdb`, a read-only bind of `/run/systemd/userdb` (§11.4 "Group sources") | root, 0700; made by the unit |
+| The helper's resolver copy (0.1.15; chosen) | `/run/vettid-runhelper-<n>-copy/`, a second `RuntimeDirectory=` of the helper's unit (one for each pairing), bound read-only at `/run/systemd/resolve`; the helper copies `stub-resolv.conf` and `resolv.conf` into it before each run start (§6) | root, 0700 until the helper sets 0755 at its start; the copies 0644; made by the unit |
 | Run root (chosen) | `/var/lib/vettid-agent-run/<n>/`: a tmpfs mounted in the helper's namespace only (§6), never on disk | root, 0711, on an empty mount point `/var/lib/vettid-agent-run/<n>/` (root, 0711) that `install` makes |
 | The channel | `/run/vettid-agent/<n>.sock` | `vettid-c-<h>`:`vettid-m-<h>`, 0660, in `/run/vettid-agent/` (root, 0755) |
 | The helper's socket (chosen) | `/run/vettid-runhelper/<n>.sock` | root:`vettid-c-<h>`, 0660, in `/run/vettid-runhelper/` (root, 0755) |
 | Units | `vettid-agent-<n>.socket`, `vettid-agent-<n>.service`, `vettid-runhelper-<n>.socket`, `vettid-runhelper-<n>.service` | in `/etc/systemd/system/` |
 | The rules file (chosen; shared by the pairings, written only on request) | `/etc/polkit-1/rules.d/40-vettid-agent.rules`, written by the elevated `vettid-agent rules-file --write` (§11.4): one list of VettID members, one entry per pairing, and the rule, which applies to the listed members only (the owner's a, GC #16962) | root, 0644; `forget` removes its pairing's entry, and the file once no entry is left |
-| The policy check (chosen; shared by every pairing) | `vettid-policycheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on the resolved targets of linked `.policy` files, and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4, and (0.1.14) on the five userdb folders, `/run/systemd/userdb`, `/run/nscd`, `/var/run/nscd`, `/etc/sssd`, `/etc/sssd/conf.d`, `/var/lib/sss/mc` and `/var/lib/sss/pipes` for the group sources, §11.4; systemd watches the nearest existing parent of a folder that is absent) and `vettid-policycheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and (0.1.14) `/var/lib/vettid-policycheck` (root, 0700, made by the tmpfiles file below) writable for the pending marker and the record of the pass, `CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN` (`CAP_DAC_READ_SEARCH` to read polkit's folders where a distribution makes them polkitd's; `CAP_CHOWN` (chosen) because its write of `admin.json` sets the file's group, and nothing narrower does), `ReadWritePaths=-/var/lib/rpm -/usr/lib/sysimage/rpm` only because rpm itself writes its `-shm` and `-wal` files and its `.rpm.lock` and `.keyring.lock` there (the pass opens nothing there for writing; a test shows the main database file unchanged after a pass; the pass first requires the main file to exist there, since a root `rpm -q` in an empty writable folder creates a database and answers "not installed"; a database folder that `rpm -E %{_dbpath}` names other than these two gives `pkg_database` at once, before any `rpm -q`, since rpm's own write would fail there; chosen), `RestrictAddressFamilies=AF_UNIX` for nss-systemd's sockets (a module that needs the network is never reached, since its word in `nsswitch.conf` is refused first, §11.4 "Group sources"; the restriction does not fail closed by itself), and `TimeoutStartSec=720` for the pass's deadline. It has no `[Install]` section (0.1.14, chosen): `vettid-policycheck.timer` (`OnBootSec=2min`, `WantedBy=timers.target`, no repeat) starts it once at boot, so that nothing waits for it; a timer enabled long after boot fires at once, so `install` starts one pass itself. A oneshot wanted by `multi-user.target` keeps the boot "starting" for as long as it runs, up to 12 minutes when a lock is stale; the timer is the simplest form that keeps the unit and its time limit as they are. The unit writes every installed pairing's `admin.json`. AGENT-LINUX-CHECKER §2 and §3.6 add (0.1.7): `ReadWritePaths=/run/vettid-policycheck` and `After=systemd-tmpfiles-setup.service` on the service, which exits 0 whenever it ends by itself (0.1.14: systemd's kill at 720 seconds ends it as failed, and `StartLimitIntervalSec=0` lets its next start come) and has `StartLimitIntervalSec=0`; `vettid-policycheck-req.path` for the helper's requests; and `/etc/tmpfiles.d/vettid-policycheck.conf` and `/etc/tmpfiles.d/vettid-checker.conf` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
+| The policy check (chosen; shared by every pairing) | `vettid-policycheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on the resolved targets of linked `.policy` files, and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4, and (0.1.14) on the five userdb folders, `/run/systemd/userdb`, `/var/lib/systemd/home`, `/run/nscd`, `/var/run/nscd`, `/etc/sssd`, `/etc/sssd/conf.d`, `/var/lib/sss/mc` and `/var/lib/sss/pipes` for the group sources, §11.4; systemd watches the nearest existing parent of a folder that is absent) and `vettid-policycheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and (0.1.14) `/var/lib/vettid-policycheck` (root, 0700, made by the tmpfiles file below) writable for the pending marker and the record of the pass, `CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN` (`CAP_DAC_READ_SEARCH` to read polkit's folders where a distribution makes them polkitd's; `CAP_CHOWN` (chosen) because its write of `admin.json` sets the file's group, and nothing narrower does), `ReadWritePaths=-/var/lib/rpm -/usr/lib/sysimage/rpm` only because rpm itself writes its `-shm` and `-wal` files and its `.rpm.lock` and `.keyring.lock` there (the pass opens nothing there for writing; a test shows the main database file unchanged after a pass; the pass first requires the main file to exist there, since a root `rpm -q` in an empty writable folder creates a database and answers "not installed"; a database folder that `rpm -E %{_dbpath}` names other than these two gives `pkg_database` at once, before any `rpm -q`, since rpm's own write would fail there; chosen), `RestrictAddressFamilies=none` (0.1.15: no address family at all, since a group source that would need a socket or the network is refused first, §11.4 "Group sources"), and `TimeoutStartSec=720` for the pass's deadline, and (0.1.15) `InaccessiblePaths=-/run/dbus`, `TemporaryFileSystem=/run/systemd:ro` and `BindReadOnlyPaths=-/run/systemd/userdb` (below; it logs to its standard error, so it binds no journal socket). It has no `[Install]` section (0.1.14, chosen): `vettid-policycheck.timer` (`OnBootSec=2min`, `WantedBy=timers.target`, no repeat) starts it once at boot, so that nothing waits for it; a timer enabled long after boot fires at once, so `install` starts one pass itself. A oneshot wanted by `multi-user.target` keeps the boot "starting" for as long as it runs, up to 12 minutes when a lock is stale; the timer is the simplest form that keeps the unit and its time limit as they are. The unit writes every installed pairing's `admin.json`. AGENT-LINUX-CHECKER §2 and §3.6 add (0.1.7): `ReadWritePaths=/run/vettid-policycheck` and `After=systemd-tmpfiles-setup.service` on the service, which exits 0 whenever it ends by itself (0.1.14: systemd's kill at 720 seconds ends it as failed, and `StartLimitIntervalSec=0` lets its next start come) and has `StartLimitIntervalSec=0`; `vettid-policycheck-req.path` for the helper's requests; and `/etc/tmpfiles.d/vettid-policycheck.conf` and `/etc/tmpfiles.d/vettid-checker.conf` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
 | The checker oneshot (chosen principles; 0.1.6, GC #29458) | a `Type=oneshot` unit apart from the policy check above, with the system bus, which asks polkitd and logind the live questions and writes a root-only result for the helper to read (§11.4, "Who asks"). Its unit names, files, request mechanism, folder and the wait's bound are specified in the checker's own design note, AGENT-LINUX-CHECKER (0.1.3), reviewed before its code (AGENT-PLAN §9 rule 6); its unit names keep this section's separate prefixes below | its result is root-only; its units and files are removed by that pairing's uninstall |
 
+- **The units' `/run/systemd`** (0.1.15; chosen, not in the spec). Under
+  SELinux enforcing (Fedora 44 and 45, AlmaLinux 10), a start with
+  `InaccessiblePaths=` over a socket node under `/run/systemd` fails
+  with
+  status 226 (an AVC on `mounton`). So every unit that hid
+  `/run/systemd/private` this way now has `InaccessiblePaths=-/run/dbus`
+  and `TemporaryFileSystem=/run/systemd:ro`, an empty read-only tmpfs
+  over the folder (no `-`: a unit that can't build it doesn't run), and
+  binds back, one entry at a time, only what it needs. The policy-check
+  unit binds `/run/systemd/userdb` read-only, for the group sources it
+  reads. The run helper's unit is in §6.
+  `InaccessiblePaths=/run/systemd`
+  as a whole folder was measured too; it fails with 226 on systemd 257
+  (AlmaLinux 10, Debian 13), for a reason not found, so it isn't used.
+  **A stated limit:** the policy-check unit binds the whole userdb
+  folder, so `io.systemd.DynamicUser`, which PID 1 serves with its
+  Manager, Unit and Job interfaces, is visible there to our own uid-0
+  code, and to rpm, pacman and `getent` from package files. Seeing the
+  folder isn't being able to connect: the unit has no address family, so
+  nothing in it can connect to the socket. SELinux
+  refuses hiding or binding a single socket in that folder. The run
+  helper's unit doesn't have it: the member's work sees no userdb under
+  `/run/systemd`, and only the root helper reads the view.
 - **Separate prefixes.** The run root is outside `/var/lib/vettid-agent/`,
   so a pairing named `run` can't meet it. The helper's units have their
   own prefix, so no pairing's name can make one of them
@@ -866,7 +915,15 @@ else.
   ProtectSystem=strict
   ProtectHome=yes
   ReadOnlyPaths=-/run/lock
-  InaccessiblePaths=-/run/dbus -/run/systemd/private
+  InaccessiblePaths=-/run/dbus
+  TemporaryFileSystem=/run/systemd:ro
+  BindReadOnlyPaths=/run/systemd/inaccessible
+  BindReadOnlyPaths=-/run/systemd/journal/dev-log -/run/systemd/journal/socket -/run/systemd/journal/stdout
+  RuntimeDirectory=vettid-runhelper-<n>-view vettid-runhelper-<n>-copy
+  RuntimeDirectoryMode=0700
+  BindReadOnlyPaths=/run/systemd/userdb:/run/vettid-runhelper-<n>-view/userdb
+  BindReadOnlyPaths=-/run/systemd/resolve:/run/vettid-runhelper-<n>-view/resolve
+  BindReadOnlyPaths=/run/vettid-runhelper-<n>-copy:/run/systemd/resolve
   CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_KILL
   SyslogIdentifier=vettid-runhelper-<n>
   ```
@@ -943,7 +1000,45 @@ else.
     sandbox that can keep the secret past the run. With those two sockets
     out of reach a run can't make that call over D-Bus. The helper needs
     neither (§11.5). The `-` keeps a computer without them from stopping
-    the helper.
+    the helper. (0.1.15) `/run/dbus` is still hidden by
+    `InaccessiblePaths=`; systemd's private socket is no longer hidden
+    by
+    a line of its own: the unit puts an empty read-only tmpfs over
+    `/run/systemd` (`TemporaryFileSystem=/run/systemd:ro`, no `-`) and
+    binds back, one entry at a time and read-only (chosen): the empty
+    nodes of `/run/systemd/inaccessible`, the journal's three plain
+    sockets, each for a client that runs have
+    (chosen): `dev-log` for `syslog(3)`, `openlog` and `logger(1)`,
+    `socket` for the native protocol (`sd_journal_print`,
+    `sd_journal_send`, programs that link libsystemd), and `stdout` for
+    the stream protocol (`systemd-cat`, `sd_journal_stream_fd`), a
+    second
+    runtime folder, `vettid-runhelper-<n>-copy` (one for each pairing;
+    chosen), bound read-only at `/run/systemd/resolve` and holding the
+    helper's copies of the resolver's two files (below), the resolver's
+    Varlink sockets that `install` kept (each bound by itself onto a
+    file systemd makes in the copy folder, below), and, for
+    the helper alone, resolved's own folder bound read-only into its
+    0700
+    view, with the userdb folder, view below. `notify` is not bound: the
+    helper is `Type=simple` and
+    runs get no
+    `NOTIFY_SOCKET`, so nothing of the helper's or a run's uses it. A
+    kept resolver socket is a plain name directly under
+    `/run/systemd/resolve`, of the characters `A-Z a-z 0-9 . _ -` only
+    (a
+    colon would be read as the separator of `BindReadOnlyPaths=`);
+    anything else is refused before the keep list and the unit are
+    written. A socket that isn't bound isn't there. The journal's
+    folder and the resolver's aren't bound whole, because their other
+    sockets would then have to be hidden one by one, and SELinux refuses
+    that for journald's Varlink socket and, on AlmaLinux 10, for a
+    socket in the resolver's folder, which fails the start with 226. The
+    helper's userdb view is `RuntimeDirectory=vettid-runhelper-<n>-view`
+    (mode 0700; one for each pairing, since systemd removes it when the
+    unit stops; chosen) with `BindReadOnlyPaths=/run/systemd/userdb:`
+    that folder's `userdb` (no `-`): the member's work sees no userdb,
+    and only the root helper reads it (§11.4 "Group sources").
   - **A hidden path that is made again shows through, so the helper
     checks it** (chosen; 0.1.7, GC #29873). `InaccessiblePaths=` mounts an
     empty node over each path in the helper's namespace; a daemon that
@@ -967,10 +1062,11 @@ else.
     cleaned, §9); the helper then closes its connection and exits (when,
     and with what code, is "As built" below), the
     connector takes that as an ordinary close and reconnects, and the next
-    connection's helper mounts over the new file. Hiding
-    `/run/systemd/private` through its folder isn't possible:
-    `/run/systemd` holds what runs need (`journal/dev-log`, `notify`, the
-    resolver's socket). Between the daemon making the file again and the
+    connection's helper mounts over the new file. (0.1.15) Hiding
+    `/run/systemd/private` is now done through the folder: the tmpfs
+    over `/run/systemd` holds nothing but the entries bound back one by
+    one (above), so a socket the daemon makes again is not there.
+    Between the daemon making the file again and the
     helper's event, a run can reach a 0666 socket, and a flaw in the
     helper can reach any of them, said plainly. The details are
     AGENT-LINUX-CHECKER §8's.
@@ -978,7 +1074,13 @@ else.
     **As built** (0.1.9, vettid/vettid-agent#141, merged as e1041cf).
     - **Identity by `lstat`.** Each hidden path is `lstat`ed, never
       followed or opened. One that exists must be one of the two empty
-      nodes; an absent one is fine; a link counts as showing through; one
+      nodes (0.1.15: bound from `/run/systemd/inaccessible`); an absent
+      one is fine, and counts as hidden (so `/run/systemd/private`,
+      `io.systemd.Manager` and the userdb sockets, which the tmpfs
+      leaves out, are hidden when they are absent; anything else there
+      that isn't one of the empty nodes shows through, and with no
+      readable nodes the check still fails closed); a link counts as
+      showing through; one
       already wrong at the helper's start counts as changed. The hidden
       paths are `/run/dbus`, `/run/systemd/private` and the hidden list
       of `/etc/vettid-agent/<n>/varlink.json` when that file is present
@@ -1022,6 +1124,90 @@ else.
       helper exits **1** instead of 0, and `Restart=on-failure` starts the
       unit again after `RestartSec=5`, a start that counts toward the
       unit's thirty in sixty (§9, "A run ended at once").
+  - **The resolver's files are copied before each run** (0.1.15; chosen;
+    not in the spec; this replaces an earlier restart design). The
+    resolver's name servers are in `stub-resolv.conf` and `resolv.conf`
+    (the libc resolver reads one of them; `/etc/resolv.conf` links to
+    it). A file bound by itself keeps its inode while resolved replaces
+    it by a rename, so a helper that lives for days would give runs old
+    name servers. So `/run/systemd` stays a read-only tmpfs, and the
+    unit's second runtime folder, `vettid-runhelper-<n>-copy`, is bound
+    read-only at `/run/systemd/resolve`. resolved's own folder is bound
+    read-only into the helper's 0700 view. **Before each run start the
+    helper copies** the two files from the view into the copy folder,
+    each
+    by its own temporary name (random, made new with `O_EXCL`, mode
+    0600 until it is written completely, then 0644 just before) and
+    then a rename, so a run never reads a half-written file; leftover
+    temporary names are removed when the helper starts. The copy comes
+    first; the kept sockets are looked at after it, so a refusal for
+    a socket skips no copy. The copy also runs when the helper
+    starts and before each administrator check, since the helper's own
+    `sudo` looks up the machine's name:
+    - the copy folder is 0700 until the helper sets 0755 at its start
+      (`Prepare()`, through a descriptor opened `O_NOFOLLOW` and
+      `O_DIRECTORY`, before the helper serves), and no run exists
+      before that. If that fails, or the folder isn't root's, no
+      copies are made, and it is logged;
+    - each file is judged on the descriptor it reads (opened
+      `O_NOFOLLOW`, `O_NONBLOCK` and `O_CLOEXEC`; a regular file,
+      owned by `systemd-resolve` by name (root where there
+      is no such account, since the uid differs by system), not writable
+      by group or others, readable by others, with one hard link, at most
+      64 KiB). The one symbolic link accepted is `stub-resolv.conf`
+      pointing to `resolv.conf`, by the exact `readlink` text, which
+      resolved makes with the stub off. Contents are copied as they
+      are;
+    - a file that resolved replaced between the open and the `fstat`
+      (no link left) is opened again, a few times; if it is still being
+      replaced, the old copy is kept and the next copy takes the new
+      one (chosen);
+    - a failed or unsafe copy removes the old copy and is logged; runs
+      go on (no run is refused for it).
+    A run already going sees new servers only if a copy was made
+    since: at another run start or at an administrator check. A run
+    alone keeps what it started with. The unit is ordered
+    `After=systemd-resolved.service` (no `Wants=`; chosen), so that
+    resolved's folder is there when the unit starts; when the folder is
+    absent while `/etc/resolv.conf` leads there, the helper logs one
+    line, and the rest is a limit (below).
+    **The kept sockets' mount points** are files systemd makes in the
+    copy folder, root's; the renames of the copies leave them alone.
+    Before a run start (and when the helper starts) each kept resolver
+    socket that is there must be a socket, by `lstat` of its name in the
+    private view (a name that is a link, to another socket too, counts
+    as not one); if it is there and is not, or if `lstat` fails with
+    anything but "no such file" or "not a directory" (a doubt, not an
+    absence, as in the hidden check), the run start is refused with
+    the code `kept_socket` (chosen). The member's text, word for word
+    (approved): "something this computer's runs use to find internet
+    addresses isn't set up safely, so no run is made; tell your
+    administrator". The helper's journal line names the path.
+    Measured by hand: a `DNSStubListener=no`
+    change reached a new run, and a running one after a later copy,
+    with no restart, and a run can't write under `/run/systemd`, even
+    from its own user namespace (no test uses a user namespace).
+    **Limits, said plainly:** resolved can change a file between the
+    copy
+    and a run's first read, so a run can read servers one change old
+    until it reads again; a run started beside a going one makes its
+    copy
+    while the other reads the folder, which the rename keeps whole; and
+    a
+    kept resolver socket that resolved made again after a restart is
+    dead
+    in the helper's view, so glibc then uses the stub (which depends on
+    the machine's NSS settings). Also: a failed removal of an old copy
+    can leave it; the kept socket is looked at before a start, not
+    again after each change on the host; a root-owned
+    `stub-resolv.conf` beside an existing resolver account is left out
+    (not copied); each copy makes the hidden guard check everything
+    again; and a folder of resolved's that is absent when the unit
+    starts stays absent for that helper. Measured on
+    Ubuntu 26.04 and Fedora 45: resolved's
+    `systemd-resolved-varlink.socket` keeps its inode across a restart,
+    so its bind stays good; a socket that resolved makes itself would
+    be dead, and that is a limit.
   - **systemd's Varlink sockets stay reachable, said plainly, and the code
     PR hides them by what they serve, not by folder** (chosen; not in the
     spec; 0.1.6). On systemd 262.2 many Varlink sockets are mode 0666
@@ -1042,21 +1228,32 @@ else.
     polkit's defaults and on interfaces that are growing. So **the rule
     is by interface**: the code PR asks each Varlink socket under
     `/run/systemd` that a runner can reach what it serves (`org.varlink.service`'s
-    `GetInfo`) and hides, in the unit's `InaccessiblePaths=`, **every
+    `GetInfo`) and hides, in the unit's `InaccessiblePaths=` (0.1.15: by
+    not binding it into the tmpfs over `/run/systemd`; the kept resolver
+    sockets are bound one by one, and `varlink.json`'s hidden list names
+    what was left out; `varlink.json` lists only sockets in the
+    resolver's
+    folder, the one place under `/run/systemd` whose sockets are bound
+    back or left out), **every
     socket that serves any interface outside exactly this set:
     `io.systemd`, `io.systemd.service`, `org.varlink.service`,
     `io.systemd.UserDatabase` and `io.systemd.Resolve`**. Names are
     matched exactly, not by prefix, and a socket that can't answer
     `GetInfo` is hidden. Exactly four paths are exempt, by path, because
     they are not Varlink: `/run/systemd/journal/dev-log`,
-    `journal/socket`, `journal/stdout` and `/run/systemd/notify`; every
+    `journal/socket`, `journal/stdout` and `/run/systemd/notify` (what
+    `install`'s judging leaves out; the unit binds back only the three
+    journal sockets); every
     other socket under `/run/systemd` a runner can reach is judged, and
     hidden unless it answers with interfaces inside the set. As measured,
     `resolve/io.systemd.Resolve` serves `io.systemd`,
     `io.systemd.Resolve`, `io.systemd.service` and `org.varlink.service`,
     and `userdb/io.systemd.Multiplexer` serves `io.systemd`,
-    `io.systemd.UserDatabase` and `org.varlink.service`; both stay, for
-    NSS lookups (`nss-resolve` for host names), while the
+    `io.systemd.UserDatabase` and `org.varlink.service`; (0.1.15) the
+    resolver's stays, for NSS lookups (`nss-resolve` for host names),
+    while the Multiplexer is no longer reachable for runs (the userdb
+    folder isn't bound into the helper's unit, only into its view), and
+    the
     `resolve/io.systemd.Resolve.Monitor` socket, a separate one, and
     `userdb/io.systemd.DynamicUser` are hidden. Of `io.systemd.service`'s
     methods, `Ping` and `GetLogLevel` answer any caller (harmless reads,
@@ -1295,6 +1492,12 @@ is refused if it repeats one the connection used. Descriptors travel with
   something shows through, the helper sends `error` with `hidden_path`,
   then `exited` with the signal `KILL`, then, after the cleanup,
   `ended`.)
+- **One more helper code** (0.1.15; chosen; not in the spec): `error`
+  with `kept_socket` before a run started, when a resolver socket that
+  `install` kept is there and is not a socket, is a link, or can't be
+  looked at (§6). It is refused as `admit` refuses: a new id gets the
+  error and a clean `ended`; an id that belongs to a run still going
+  gets the error only, and that run goes on.
 - **`go` names what it approves.** The helper starts the program only
   if `go`'s `final` is exactly the `final` it sent for that run;
   otherwise it ends the run as for `refuse` (chosen). So a `go` meant
@@ -2071,7 +2274,10 @@ administrator's group" for those accounts, it means all of these.
 
 **Release gate.** No release of the separate-account mode on Linux ships
 before the `install` and helper PRs that build these checks have merged
-(chosen); until then only the channel's group check exists.
+(chosen); until then only the channel's group check exists. (0.1.15)
+**Release line:** before a release, every unit is started on Fedora and
+AlmaLinux with SELinux enforcing (GitHub's runners have no SELinux),
+since a unit that starts elsewhere can fail there with 226 (§2).
 
 ### 11.4 Polkit (owner a, GC #16331)
 
@@ -2532,7 +2738,8 @@ refused until that `su` session ends; allowing it would reopen the
 `newgrp` gap, so it stays a refusal (the lead's call, reported to the
 owner, #31027).
 **Group sources** (0.1.14, chosen as to the lists; the text of the
-refusal is a proposal). The static build reads only `/etc/passwd` and
+refusal is a proposal; 0.1.15: its own code, `groups_source`). The
+static build reads only `/etc/passwd` and
 `/etc/group`. polkitd resolves a `unix-process` subject's groups with
 glibc's `getgrouplist`, over every NSS source, and `getent` exits 2 for
 a source that can't be reached exactly as for "not found". So the
@@ -2540,21 +2747,32 @@ subgid scan and both held-groups scans (the checker's and the run
 helper's) first prove that `/etc/group` is the only source of
 memberships. One function does it for all three, and for `install` and
 the elevated `status`:
-- it reads `/etc/nsswitch.conf`'s `group:` line, and `initgroups:` if
-  there is one, with their `[...]` actions. A missing `group:` line, an
-  unreadable file, or a word or an action it doesn't know gives
-  `groups_db`;
-- it reads the `passwd:` line too, since polkitd takes the member's name
-  and primary group from the first source of `passwd:`: it must begin
-  with `files`, with no action after `files` that goes on past a
-  success (`[SUCCESS=continue]` or `[SUCCESS=merge]` after `files`
-  refuse), and every later word is judged by the same lists as
-  `group:`. Measured: `passwd: systemd files` with a `*.user` record
-  gives another primary group while `group: files` passes;
-- `files` passes;
-- `systemd`, with or without `[SUCCESS=merge]`, passes only if both
-  hold (the record folders are checked whenever any of `passwd:`,
-  `group:` and `initgroups:` names `systemd`). None of `/etc/userdb`,
+- it reads `/etc/nsswitch.conf`'s `passwd:`, `group:` and `initgroups:`
+  lines (`initgroups:` is optional; a missing `passwd:` or `group:`
+  line refuses), since polkitd takes the member's name and primary group
+  from the first source of `passwd:` (measured: `passwd: systemd files`
+  with a `*.user` record gives another primary group while
+  `group: files` passes). **A closed list of forms** (0.1.15, chosen;
+  the owner's rule is to refuse the unusual, not to imitate it) passes, and
+  everything else in those three lines refuses with `groups_source`:
+  - `passwd:` is `files`, then `systemd` and `sss`, each at most once,
+    in any order, with no action;
+  - `group:` and `initgroups:` are `files`, then `systemd` and `sss`,
+    each at most once, in any order. Each word may be followed by one
+    bracket that is exactly `[SUCCESS=merge]`, the status and the action
+    matched without regard to case, as glibc does. A merge may stand
+    after any word, the last included, since authselect's
+    group-merging renders `files [SUCCESS=merge] systemd
+    [SUCCESS=merge]`;
+  - refused: any other word, status or action, `!`, `continue`,
+    `return`, several clauses or blanks in one bracket, a repeated
+    word, and `files` not first (without `files` first polkitd may not
+    see the member's local groups at all, and an action that goes on
+    past a success may end with "not found" for a group that
+    `/etc/group` has);
+- `systemd` passes only if both hold (the record folders are checked
+  whenever any of `passwd:`, `group:` and `initgroups:` names
+  `systemd`). None of `/etc/userdb`,
   `/run/userdb`, `/run/host/userdb`,
   `/usr/lib/userdb` and `/usr/local/lib/userdb` holds a `*.group`,
   `*.membership` or `*.user` record (a folder that is absent or empty
@@ -2574,7 +2792,10 @@ the elevated `status`:
   DynamicUser serves only live dynamic uids, Machine only container
   uids and Home only homed users (and `install` refuses a member who
   isn't in `/etc/passwd`), and the Multiplexer and NameServiceSwitch
-  bridge back to these and to glibc.
+  bridge back to these and to glibc. (0.1.15, chosen) A homed record,
+  any `*.identity` file in `/var/lib/systemd/home/`, refuses too when
+  a line names `systemd`, since a homed user's record carries its own
+  memberships; the folder joins the digest and the path unit's list.
   A drop-in `.group` record that names the member was measured to
   appear in `getent group` with `nsswitch.conf` unchanged, which is why
   the folders are checked and any record refuses. With every record
@@ -2590,17 +2811,72 @@ the elevated `status`:
   daemon, checking only the file's version and status, so a cache left
   from an earlier domain answers until its records expire. Hence only
   absence passes;
-- any other word gives `groups_db`;
 - **nscd:** glibc asks its daemon before any source, so a cached
   membership can answer. A socket at `/run/nscd/socket` or
-  `/var/run/nscd/socket` gives `groups_db`, naming it;
+  `/var/run/nscd/socket` gives `groups_source`, naming it;
 - **an error counts as present:** a folder or file that can't be read,
-  or an entry that can't be identified, gives `groups_db`. Only "doesn't
-  exist" and "is empty" pass;
+  or an entry that can't be identified, gives `groups_source`. Only
+  "doesn't exist" (`ENOENT`) is absence: every other error, `ENOTDIR`
+  included, counts as present. "Is empty" passes;
+- **how the file is read** (0.1.15; the rules for the whole file). As
+  glibc reads it, where that matters: a backslash doesn't join lines;
+  `#` begins a comment only at the start of a line, after any blanks, so
+  in
+  `group: files # ldap` both `#` and `ldap` are words (and refuse); the
+  database name ends at `:` or at whitespace, so `group ldap` is a live
+  line; names are case-sensitive, so `GROUP:` is ignored, as glibc
+  ignores it. Chosen: every bracket must parse on every line; a
+  `group:`, `passwd:` or `initgroups:` line given twice refuses; outside
+  a comment line (one whose first byte after blanks is `#`), any byte
+  other than a
+  space, a tab or printable ASCII refuses (glibc takes every `isspace`
+  byte as a blank, so a vertical tab or a form feed could hide a live
+  line); and a last line that is neither a comment nor blank and has no
+  final newline refuses;
+- **the userdb folder each caller reads** (0.1.15, chosen): the
+  checker and the policy check read the real `/run/systemd/userdb`; the
+  run helper reads its view, `/run/vettid-runhelper-<n>-view/userdb`
+  (root, 0700, made by the unit, §2, §6), a read-only bind of the real
+  folder. The folder is read by names, `lstat` and `readlink` only:
+  nothing in it is connected to, and every open is `O_CLOEXEC`. The
+  `detail` and the digest keep the real paths, so the three callers'
+  digests agree when the folders hold the same entries. **A view that
+  is given is judged first**, before anything else, and a bad one
+  refuses whatever `nsswitch.conf` names (the same with no `systemd` in
+  it as with it): a view that is missing, or has no bind
+  (`userdb_view_missing`), a view folder that isn't root's with mode
+  0700, or a userdb folder that isn't root's or that others can write
+  (`userdb_view_unsafe`), with no fall back to the real folder; its
+  `detail` is the first one kept. **It fails closed:** with `systemd`
+  named, `io.systemd.DynamicUser` counts only if the `lstat` of it saw a
+  socket, and a listing without it refuses (`userdb_no_dynamicuser`),
+  since PID 1 always serves it (measured on five systems from about 1.5
+  seconds after boot). **The refusal comes before any digest** is
+  compared or recorded, at every caller: a refused reading records no
+  digest in the policy part and keeps none in the scanner. The digest is
+  the same for a healthy machine at all three callers. The helper
+  journals, for the administrator, when its view is the reason it
+  refused (nothing of the folder's content is logged). The member's
+  texts for these two cases, word for word (chosen; for approval). For
+  a missing view and a missing `io.systemd.DynamicUser`: "The
+  administrator check can't be done because it couldn't be shown that
+  this computer takes group memberships only from the local group file,
+  so this run or proxy is refused. This is not your doing. Try again in
+  a minute. If it stays, tell your administrator." For a view that isn't
+  safe: "The administrator check can't be done because a folder it reads
+  isn't set up safely on this computer, so this run or proxy is
+  refused. This is not your doing. Tell your administrator.";
+- **a service in `/run/systemd/userdb/`** (0.1.15, chosen) that is on
+  the list must be a socket, except `io.systemd.DropIn` and
+  `io.systemd.NameServiceSwitch`, which may be a link to
+  `io.systemd.Multiplexer` in the same folder. Anything else there, a
+  hidden entry included, refuses;
 - **read twice:** all of this is read before the scan and again after
-  it, as the rules files are, and a difference is "could not check";
+  it, as the rules files are, and a difference is "could not check"; a
+  refusal in the second read counts, as well as a changed digest;
 - **the digest covers what decides**, not a raw listing, and the helper
-  compares it at each run start, for all three scans: `nsswitch.conf`'s
+  compares it at each run start (not wired yet: that comparison comes
+  with C7h), for all three scans: `nsswitch.conf`'s
   content; in `/run/systemd/userdb/`, the sorted names of the entries
   that are not on the passing list, and whether one couldn't be
   identified; in the five record folders, the sorted names of the
@@ -2610,8 +2886,18 @@ the elevated `status`:
   watches the folders and paths all the same (§2);
 - **the refusal names the source**, and the path if it is a record, a
   configuration or a cache file, in the `detail` (the same alphabet and
-  96 bytes as above), for example `sss:/var/lib/sss/mc/group`. The
-  member's texts (a proposal, for approval). When `detail` names a
+  96 bytes as above, but kept from its start and cut at the end, unlike
+  a rules path, which is cut on the left), for example
+  `sss:/var/lib/sss/mc/group`. (0.1.15) Every refusal above, a change
+  between the two reads and an unreadable or unparseable `nsswitch.conf`
+  included, has the code `groups_source`; the subgid scan's
+  not-checked code for it is `subgid_groups_source`; it is not
+  `subgid_changed`, which is the subgid scan's own code for a digest
+  that
+  changed between its two readings. `groups_db` keeps
+  only its old meaning, that the account's or root's groups couldn't be
+  read, with its old text and no `detail`. The member's texts for
+  `groups_source` (a proposal, for approval). When `detail` names a
   source: "The administrator check can't be done because this computer
   may also take group memberships from "<source>". Only the local group
   file is supported, so this run or proxy is refused. This is not your
@@ -2622,11 +2908,14 @@ the elevated `status`:
   local group file, so this run or proxy is refused. This is not your
   doing. Try again in a minute. If it stays, tell your administrator.".
 
-Measured, all passing as installed and none with an `initgroups:` line:
-Debian 12 `files`; Debian 13 and Ubuntu 24.04 server `files systemd`;
-Ubuntu 24.04 and 26.04 desktop `files systemd sss` with no sssd
-configuration; Fedora 44 `files [SUCCESS=merge] systemd` (authselect
-`local`); Fedora 45 and AlmaLinux 10 `files systemd`.
+Measured; none has an `initgroups:` line. **Pass:**
+Debian 12 `files`; Debian 13, Ubuntu 24.04 server, AlmaLinux 10 and
+Fedora 45 as installed, `files systemd`; the Ubuntu 24.04 and 26.04
+desktops, `files systemd sss` with no sssd configuration; Fedora 44 and
+authselect `local`, `files [SUCCESS=merge] systemd`; `local` with
+group-merging; and `sssd`, plain and with group-merging. **Refuse:**
+authselect with-tlog (`sss` before `files`), with-altfiles, nis and
+winbind.
 In `/run/systemd/userdb/`, with GDM started: Ubuntu 26.04
 (systemd 259, GDM 50) and Fedora 44 (systemd 259, GDM 50) add
 `org.gnome.DisplayManager` to the stock entries; Ubuntu 24.04 desktop
@@ -3749,8 +4038,9 @@ owner's go:
      recovery (after a trigger-limit hit, a wait of the 60 seconds, then
      `reset-failed` on the socket and the service and a socket restart;
      after a service start-limit hit, those at once, §6);
-   - `ReadOnlyPaths=-/run/lock` and `InaccessiblePaths=-/run/dbus
-     -/run/systemd/private`, and the code PR hiding, by interface, every Varlink socket a
+   - `ReadOnlyPaths=-/run/lock` and `InaccessiblePaths=-/run/dbus`, the
+     empty tmpfs over `/run/systemd` with its single binds (0.1.15, §2,
+     §6), and the code PR hiding, by interface, every Varlink socket a
      runner can reach under `/run/systemd` that serves any interface outside
      `io.systemd`, `io.systemd.service`, `org.varlink.service`,
      `io.systemd.UserDatabase` and `io.systemd.Resolve` (§6);
@@ -4297,7 +4587,8 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     `/var/run/nscd/socket` refuses, naming it; a
     `group:` word that is not known (`ldap`, `nis`, `compat`, `sss` with
     a path present), a missing `group:` line, an `initgroups:` line with
-    an unknown word, and an unknown action refuse with `groups_db`; a
+    an unknown word, and an unknown action refuse with `groups_source`
+    (`groups_db` only when the groups themselves can't be read); a
     `*.group`, `*.membership` and `*.user` record in each of the five
     userdb folders refuses, naming the path; an unknown service
     listening in `/run/systemd/userdb/` refuses; `/etc/sssd/sssd.conf`,
@@ -4307,13 +4598,90 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     not check"; a change to any of them after a pass is "not checked" at
     the next run start; `detail` is `<source>:<path>` in its alphabet
     and length;
+  - **group sources, parsing** (0.1.15): each refusal of the closed
+    list (`passwd:` with an action, a repeated word, `files` not first,
+    any other word, a bracket that isn't exactly `[SUCCESS=merge]`,
+    `!`, `continue`, `return`, several clauses or blanks in one
+    bracket) and each stock form (`files`; `files systemd`;
+    `files systemd sss`; `files [SUCCESS=merge] systemd`; that with a
+    merge after the last word; `sssd` plain and with group-merging)
+    pass or refuse as listed, and authselect with-tlog, with-altfiles,
+    nis and winbind refuse; a backslash at a line's end doesn't join the
+    next; `group ldap` (no colon) refuses; `GROUP:` is ignored as glibc
+    ignores it; a line given twice refuses; no `passwd:` line refuses; a
+    bracket that doesn't parse refuses; a last line with no newline
+    refuses; `ENOTDIR` counts as present; a refusal found only in the
+    second read refuses; a listed service that is not a socket refuses,
+    `io.systemd.DropIn` and `io.systemd.NameServiceSwitch` pass as a
+    link
+    to `io.systemd.Multiplexer` in the same folder and refuse as any
+    other link, and a hidden entry refuses; `detail` keeps its start;
+    the subgid scan gives `subgid_groups_source`;
+  - **the units' `/run/systemd`** (0.1.15): the goldens of the
+  policy-check
+    unit and of both helper unit variants; the helper's hidden checks
+    with an absent `/run/systemd/private`, `io.systemd.Manager` and
+    userdb count as hidden, and an entry that isn't an empty node shows
+    through; root tests with the real units, including the helper's view
+    (root's, 0700, a read-only bind, the run's accounts can't list
+    it) and the refusals of a view that is missing or not whole, and of
+    a listing without `io.systemd.DynamicUser`; the group sources are
+    read by names, `lstat` and `readlink` only, with `O_CLOEXEC`; each
+    unit is started on Fedora and AlmaLinux with SELinux enforcing
+    (§11.3's release line);
+  - **the view, the journal and the resolver** (0.1.15): a view that is
+    given refuses first whatever `nsswitch.conf` names (missing, no
+    bind,
+    wrong owner, wrong mode); `io.systemd.DynamicUser` that is listed
+    but
+    not a socket at the `lstat` refuses; the refusal comes before any
+    digest at the around-reading, the scanner and the policy check, and
+    the digest is the same at the three callers on a healthy machine;
+    the
+    helper's scan given its view refuses for a missing one (a scan given
+    the real folder fails the test) and its journal line is written, in
+    the production wiring; the two member texts are those of §11.4; a
+    resolver socket name outside `A-Z a-z 0-9 . _ -`, or with a colon,
+    or not a direct child of `/run/systemd/resolve`, is refused before
+    anything is written; the unit has no `notify` bind, and each journal
+    socket has a client; the copies, each in a resolver folder of the
+    test's own (never the host's): a changed file reaches a new run and
+    a
+    running one after a later copy; a missing file gives no copy and the
+    run goes on; an unsafe file (a link other than `stub-resolv.conf` to
+    `resolv.conf`, a file others can write, one over 64 KiB, another
+    owner) is not copied, the old copy is removed and it is logged; the
+    copy folder not root's gives no copies; a run can't write under
+    `/run/systemd` (measured by hand from its own user namespace; no
+    test uses one); a kept resolver socket that isn't a socket, or is a
+    link, refuses the start with `kept_socket`; a run can't reach the view
+    by
+    path, through the helper's `/proc` entries or its namespace; a name
+    resolves through the kept socket; two pairings keep their own views
+    and copies; a killed helper starts again. The root tests that run on
+    the ubuntu CI runner are on its must-pass list. The enforcing form
+    of the hidden-path tests, where the empty node is mounted over each
+    hidden socket from outside with `nsenter` (SELinux refuses systemd's
+    own `mounton`), runs on CI, in the second hidden-path run of
+    `ci.yml`; only SELinux enforcing itself is checked by hand, on
+    Fedora and AlmaLinux, before a release (§11.3's line);
+  - **group sources against glibc** (0.1.15): a differential test over
+    generated `nsswitch.conf` files (blanks, tabs, comments, case,
+    actions, `!`, NUL, no final newline, over-long lines), run against
+    real glibc: wherever glibc would take a group or passwd entry from a
+    source other than `files` (and `systemd` under the folder rules),
+    the scan never calls the file files-only. It also generates every
+    combination of the allowed forms (orders, merge positions, with and
+    without `initgroups:`): all of them must pass and give the local
+    file's answers. A glibc crash on a refused text is counted; on a
+    passed text it fails the test;
   - **the unit** (0.1.14): the capability set is `CAP_DAC_READ_SEARCH`
     and `CAP_CHOWN` and `admin.json` keeps its group; rpm's `-shm`,
     `-wal`, `.rpm.lock` and `.keyring.lock` are writable and the main
     database file is unchanged after a pass; an empty database folder
     gives `pkg_database` and no database is made; a database folder
     other than the two gives `pkg_database` before any `rpm -q`; with
-    `AF_UNIX` only, nss-systemd's sockets are reached and a network
+    no address family (`RestrictAddressFamilies=none`) and a network
     module's word is refused before it is used; the unit killed at 720
     seconds leaves nothing half written, and its next start works;
   - **the texts and codes** (0.1.14): each of `pkg_locked`,
