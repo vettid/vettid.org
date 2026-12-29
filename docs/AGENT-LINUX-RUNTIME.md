@@ -22,7 +22,9 @@ changelog:
     a differential test against glibc; §13. Not wired yet: the
     run-start comparison of the group sources' digest comes with C7h,
     and `install`'s and the elevated `status`'s use of it with C7g1's
-    second PR.
+    second PR. The three `nsswitch.conf` lines are read by a closed
+    list of forms, which replaces the separate rules for `files`,
+    actions and `passwd:`.
   - 0.1.14: 2026-12-29, erratum: §11.4
     "How the package records are read": a policy-check pass has an
     overall deadline of 10 minutes, reaching every part; running out
@@ -2553,27 +2555,32 @@ subgid scan and both held-groups scans (the checker's and the run
 helper's) first prove that `/etc/group` is the only source of
 memberships. One function does it for all three, and for `install` and
 the elevated `status`:
-- it reads `/etc/nsswitch.conf`'s `group:` line, and `initgroups:` if
-  there is one, with their `[...]` actions. A missing `group:` line, an
-  unreadable file, or a word or an action it doesn't know gives
-  `groups_source`;
-- it reads the `passwd:` line too, since polkitd takes the member's name
-  and primary group from the first source of `passwd:`: it must begin
-  with `files`, with no action after `files` that goes on past a
-  success (`[SUCCESS=continue]` or `[SUCCESS=merge]` after `files`
-  refuse), and every later word is judged by the same lists as
-  `group:`. Measured: `passwd: systemd files` with a `*.user` record
-  gives another primary group while `group: files` passes;
-- `files` passes, and (0.1.15) must be the first word of `group:` and
-  of `initgroups:`, as of `passwd:`, since without it polkitd may not
-  see the member's local groups at all. After that first `files`, no
-  action may go on past a success, except `[SUCCESS=merge]` in `group:`
-  and `initgroups:` (so `[SUCCESS=continue]` and `[!NOTFOUND=continue]`
-  refuse): glibc would otherwise go on after a hit and may end with
-  "not found" for a group that `/etc/group` has;
-- `systemd`, with or without `[SUCCESS=merge]`, passes only if both
-  hold (the record folders are checked whenever any of `passwd:`,
-  `group:` and `initgroups:` names `systemd`). None of `/etc/userdb`,
+- it reads `/etc/nsswitch.conf`'s `passwd:`, `group:` and `initgroups:`
+  lines (`initgroups:` is optional; a missing `passwd:` or `group:`
+  line refuses), since polkitd takes the member's name and primary group
+  from the first source of `passwd:` (measured: `passwd: systemd files`
+  with a `*.user` record gives another primary group while
+  `group: files` passes). **A closed list of forms** (0.1.15, chosen;
+  the owner's rule is to refuse the unusual, not to imitate it) passes, and
+  everything else in those three lines refuses with `groups_source`:
+  - `passwd:` is `files`, then `systemd` and `sss`, each at most once,
+    in any order, with no action;
+  - `group:` and `initgroups:` are `files`, then `systemd` and `sss`,
+    each at most once, in any order. Each word may be followed by one
+    bracket that is exactly `[SUCCESS=merge]`, the status and the action
+    matched without regard to case, as glibc does. A merge may stand
+    after any word, the last included, since authselect's
+    group-merging renders `files [SUCCESS=merge] systemd
+    [SUCCESS=merge]`;
+  - refused: any other word, status or action, `!`, `continue`,
+    `return`, several clauses or blanks in one bracket, a repeated
+    word, and `files` not first (without `files` first polkitd may not
+    see the member's local groups at all, and an action that goes on
+    past a success may end with "not found" for a group that
+    `/etc/group` has);
+- `systemd` passes only if both hold (the record folders are checked
+  whenever any of `passwd:`, `group:` and `initgroups:` names
+  `systemd`). None of `/etc/userdb`,
   `/run/userdb`, `/run/host/userdb`,
   `/usr/lib/userdb` and `/usr/local/lib/userdb` holds a `*.group`,
   `*.membership` or `*.user` record (a folder that is absent or empty
@@ -2612,7 +2619,6 @@ the elevated `status`:
   daemon, checking only the file's version and status, so a cache left
   from an earlier domain answers until its records expire. Hence only
   absence passes;
-- any other word gives `groups_source`;
 - **nscd:** glibc asks its daemon before any source, so a cached
   membership can answer. A socket at `/run/nscd/socket` or
   `/var/run/nscd/socket` gives `groups_source`, naming it;
@@ -2620,23 +2626,19 @@ the elevated `status`:
   or an entry that can't be identified, gives `groups_source`. Only
   "doesn't exist" (`ENOENT`) is absence: every other error, `ENOTDIR`
   included, counts as present. "Is empty" passes;
-- **how the file is read** (0.1.15). As glibc reads it, where that
-  matters: a backslash doesn't join lines; `#` begins a comment only
-  at the start of a line, so in `group: files # ldap` both `#` and
-  `ldap` are words (and refuse); the database name ends at
-  `:` or at whitespace, so `group ldap` is a live line; names are
-  case-sensitive, so `GROUP:` is ignored, as glibc ignores it. Chosen,
-  where glibc doesn't force it: a `group:`, `passwd:` or `initgroups:`
-  line given twice refuses; a missing `passwd:` line refuses
-  (`initgroups:` is optional); the statuses in an action are matched
-  without regard to case, and `!` negation is honored. The owner's rule
-  is to refuse the unusual, not to imitate it: a line outside a small
-  plain form may simply refuse. So, outside a comment line (one whose
-  first byte is `#`), any byte other than a space, a tab or printable
-  ASCII refuses (chosen): glibc takes every `isspace` byte as a blank,
-  so a vertical tab or a form feed could hide a live line; and a last
-  line that is neither a comment nor blank and has no final newline
-  refuses (chosen);
+- **how the file is read** (0.1.15; the rules for the whole file). As
+  glibc reads it, where that matters: a backslash doesn't join lines;
+  `#` begins a comment only at the start of a line, so in
+  `group: files # ldap` both `#` and `ldap` are words (and refuse); the
+  database name ends at `:` or at whitespace, so `group ldap` is a live
+  line; names are case-sensitive, so `GROUP:` is ignored, as glibc
+  ignores it. Chosen: every bracket must parse on every line; a
+  `group:`, `passwd:` or `initgroups:` line given twice refuses; outside
+  a comment line (one whose first byte is `#`), any byte other than a
+  space, a tab or printable ASCII refuses (glibc takes every `isspace`
+  byte as a blank, so a vertical tab or a form feed could hide a live
+  line); and a last line that is neither a comment nor blank and has no
+  final newline refuses;
 - **a service in `/run/systemd/userdb/`** (0.1.15, chosen) that is on
   the list must be a socket, except `io.systemd.DropIn` and
   `io.systemd.NameServiceSwitch`, which may be a link to
@@ -2675,11 +2677,14 @@ the elevated `status`:
   local group file, so this run or proxy is refused. This is not your
   doing. Try again in a minute. If it stays, tell your administrator.".
 
-Measured, all passing as installed and none with an `initgroups:` line:
-Debian 12 `files`; Debian 13 and Ubuntu 24.04 server `files systemd`;
-Ubuntu 24.04 and 26.04 desktop `files systemd sss` with no sssd
-configuration; Fedora 44 `files [SUCCESS=merge] systemd` (authselect
-`local`); Fedora 45 and AlmaLinux 10 `files systemd`.
+Measured, none with an `initgroups:` line except where noted. **Pass:**
+Debian 12 `files`; Debian 13, Ubuntu 24.04 server, AlmaLinux 10 and
+Fedora 45 as installed, `files systemd`; the Ubuntu 24.04 and 26.04
+desktops, `files systemd sss` with no sssd configuration; Fedora 44 and
+authselect `local`, `files [SUCCESS=merge] systemd`; `local` with
+group-merging; and `sssd`, plain and with group-merging. **Refuse:**
+authselect with-tlog (`sss` before `files`), with-altfiles, nis and
+winbind.
 In `/run/systemd/userdb/`, with GDM started: Ubuntu 26.04
 (systemd 259, GDM 50) and Fedora 44 (systemd 259, GDM 50) add
 `org.gnome.DisplayManager` to the stock entries; Ubuntu 24.04 desktop
@@ -4361,16 +4366,23 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     not check"; a change to any of them after a pass is "not checked" at
     the next run start; `detail` is `<source>:<path>` in its alphabet
     and length;
-  - **group sources, parsing** (0.1.15): a backslash at a line's end
-    doesn't join the next; `group: files # ldap` refuses; `group ldap`
-    (no colon) refuses; `GROUP:` is
-    ignored as glibc ignores it; a line given twice refuses; no
-    `passwd:` line refuses; `[success=merge]` and `[!SUCCESS=return]`
-    are read with their case and negation; `ENOTDIR` counts as present;
-    a refusal found only in the second read refuses; a listed service
-    that is not a socket refuses, `io.systemd.DropIn` and
-    `io.systemd.NameServiceSwitch` pass as a link to
-    `io.systemd.Multiplexer` in the same folder and refuse as any
+  - **group sources, parsing** (0.1.15): each refusal of the closed
+    list (`passwd:` with an action, a repeated word, `files` not first,
+    any other word, a bracket that isn't exactly `[SUCCESS=merge]`,
+    `!`, `continue`, `return`, several clauses or blanks in one
+    bracket) and each stock form (`files`; `files systemd`;
+    `files systemd sss`; `files [SUCCESS=merge] systemd`; that with a
+    merge after the last word; `sssd` plain and with group-merging)
+    pass or refuse as listed, and authselect with-tlog, with-altfiles,
+    nis and winbind refuse; a backslash at a line's end doesn't join the
+    next; `group ldap` (no colon) refuses; `GROUP:` is ignored as glibc
+    ignores it; a line given twice refuses; no `passwd:` line refuses; a
+    bracket that doesn't parse refuses; a last line with no newline
+    refuses; `ENOTDIR` counts as present; a refusal found only in the
+    second read refuses; a listed service that is not a socket refuses,
+    `io.systemd.DropIn` and `io.systemd.NameServiceSwitch` pass as a
+    link
+    to `io.systemd.Multiplexer` in the same folder and refuse as any
     other link, and a hidden entry refuses; `detail` keeps its start;
     the subgid scan gives `subgid_groups_source`;
   - **group sources against glibc** (0.1.15): a differential test over
@@ -4378,7 +4390,11 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     actions, `!`, NUL, no final newline, over-long lines), run against
     real glibc: wherever glibc would take a group or passwd entry from a
     source other than `files` (and `systemd` under the folder rules),
-    the scan never calls the file files-only;
+    the scan never calls the file files-only. It also generates every
+    combination of the allowed forms (orders, merge positions, with and
+    without `initgroups:`): all of them must pass and give the local
+    file's answers. A glibc crash on a refused text is counted; on a
+    passed text it fails the test;
   - **the unit** (0.1.14): the capability set is `CAP_DAC_READ_SEARCH`
     and `CAP_CHOWN` and `admin.json` keeps its group; rpm's `-shm`,
     `-wal`, `.rpm.lock` and `.keyring.lock` are writable and the main

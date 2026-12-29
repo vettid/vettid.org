@@ -16,7 +16,8 @@ changelog:
     differential test against glibc. Not wired yet: the run-start
     comparison of the group sources' digest comes with C7h, and
     `install`'s and the elevated `status`'s use of it with C7g1's second
-    PR.
+    PR. The tests follow the runtime note's closed list of forms for
+    the three `nsswitch.conf` lines.
   - 0.1.6: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.14: §3.6
     every "not checked" policy part asks for a new run (except
     `policycheck:manager_unbuilt`), one schedule for all three cases
@@ -1302,13 +1303,17 @@ in the helper, which as root can also reach `/run/systemd/private`.
   `groups_source` with its `detail` and never `groups_db`, which only
   an unreadable group database gives; the subgid scan gives
   `subgid_groups_source`; the parsing cases of the runtime note's §13
-  (no line joining, a name ending at whitespace, case, a line twice, no
-  `passwd:` line, action case and `!`, `ENOTDIR`, a listed service that
-  isn't a socket); and the differential test against glibc over
-  generated `nsswitch.conf` files (blanks, tabs, comments, case,
+  (each refusal of the closed list of forms and each stock form, no line
+  joining, a name ending at whitespace, case, a line twice, no
+  `passwd:` line, a last line with no newline, `ENOTDIR`, a listed
+  service that isn't a socket); and the differential test against glibc
+  over generated `nsswitch.conf` files (blanks, tabs, comments, case,
   actions, `!`, NUL, no final newline, over-long lines): whatever glibc
   would take a group or passwd entry from, other than `files` (and
-  `systemd` under the folder rules), is never called files-only.
+  `systemd` under the folder rules), is never called files-only; every
+  combination of the allowed forms (orders, merge positions, with and
+  without `initgroups:`) passes and gives the local file's answers; a
+  glibc crash on a refused text is counted, on a passed text it fails.
 - **The pending marker and the pass's record (0.1.6):** the marker is
   set before the wait for the lock and again after it, and gone after a
   good write; a failed write leaves it; a pass killed before its first
