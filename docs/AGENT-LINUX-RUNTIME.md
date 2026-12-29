@@ -1,16 +1,26 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4)
-version: 0.1.12
-date: 2026-12-28
+version: 0.1.13
+date: 2026-12-29
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.4), the checker oneshot's design note (§11.4)
+  - AGENT-LINUX-CHECKER.md (0.1.5), the checker oneshot's design note (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.13: 2026-12-29 (the lead's calls, GC #36695 and #36698): §11.4 "Rules that reach the
+    process": every process subject is "could not check" unless the
+    rules scan rules out every rule that can reach the process
+    (`subject.pid`, `polkit.spawn` outside the listed stock files, an
+    unresolved `subject`), with its code and the measured cost; GNOME's
+    `20-gdm.rules` listed. The service-manager subject's hop is
+    measured, and its program and drop-in checks are dropped (the
+    subject's fields can't differ, by polkit's source and runs);
+    SELinux's context is needed on Fedora 44, not 45; §13's systemd 252
+    sentence corrected.
   - 0.1.12: 2026-12-28, erratum (the lead's call, GC #36490; as
     vettid/vettid-agent's rpm backend builds it): §11.4 "How the package
     records are read": the check reads each package manager's records
@@ -2233,30 +2243,38 @@ calls, GC #16589 and #16598):
   call on the system bus for a system service with `User=<member>` and
   no `PAMName` (so no session is opened and no PAM stack runs), which
   runs the checker in a mode that connects to `/run/user/<uid>/bus` and
-  asks the member's manager to start the waiting unit (to measure,
-  §13). That hop unit gets no `ProtectHome=`, no `tmpfs` over `/run`,
+  asks the member's manager to start the waiting unit (measured on
+  Fedora 45, Ubuntu 26.04 and Debian 12, signed in and lingering; GC
+  #36694). That hop unit gets no `ProtectHome=`, no `tmpfs` over `/run`,
   no `PrivateUsers=` and no address-family restriction without
   `AF_UNIX`, since each would hide or block the member's bus; under
-  SELinux it takes the SELinux context of the member's manager, since
-  the user bus refuses a system service's (measured on Fedora 44). A
+  SELinux it takes the SELinux context of the member's manager: the user
+  bus refused a system service's on Fedora 44, though not on Fedora 45,
+  with an unconfined or a confined (`user_u`) manager (measured). A
   hop that fails, times out or is blocked is "could not check". It reports
   the waiting unit's pid back to the checker, which asks polkitd only
-  after confirming that pid itself: its cgroup is the waiting unit's
-  own, under `user@<uid>.service`, its program is the checker's file
-  (by file identity), all four of its uids are the member's, its
-  `NoNewPrivs` is 0, and every drop-in that applies to the unit is
-  plainly the distribution's: under a system root (`/etc/systemd/user`,
-  `/run/systemd/user`, `/usr/local/lib/systemd/user`,
-  `/usr/lib/systemd/user`, `/usr/share/systemd/user`), with every
-  component of its path root-owned, not a link and not writable by
-  group or others (Fedora's user `service.d` is one; the hop
-  runs as the member, who could otherwise name a process of its own
-  choosing, or shape the unit with a drop-in of its own). polkitd sees
-  only the process's system unit, `user@<uid>.service`, and that unit's
-  property, which the member can't change, so the drop-in, program and
-  `NoNewPrivs` confirmations are extra caution, not the boundary (the
-  same holds for the unit's environment, which the member can set
-  without a drop-in). When a policy change is seen while this subject
+  after confirming that pid itself, held through a pidfd, before the
+  question and after it: its cgroup is the waiting unit's own, under
+  `user@<uid>.service`, all four of its uids are the member's, and its
+  `NoNewPrivs` is 0 (read from its `status`; polkit's
+  `subject.no_new_privileges` is the unit's property, not the process's
+  flag, so only this check sees the flag). The hop runs as the member,
+  who could name another process of its own or shape the unit with a
+  drop-in, so the answer stands for the member's processes in that place
+  only because nothing else polkitd reads can differ between them: by
+  polkit's source (122, 124 and 127) and by runs on Fedora 45, Ubuntu
+  26.04 and Debian 12, the subject's user, groups (the database's, for a
+  process), session, seat, `local`, `active`, `system_unit` and
+  `no_new_privileges` are the same for any process there that passes
+  these checks, whatever its program, unit, drop-ins or environment, and
+  the answers were the same (GC #36697). Only a rule that reaches the
+  process itself can tell them apart, which "Rules that reach the
+  process" below refuses. (0.1.13, the lead's call, GC #36695 and
+  #36698) The program's identity and the drop-ins are not checked: they
+  would need `CAP_SYS_PTRACE` and `CAP_DAC_OVERRIDE` in a root process
+  that talks to a manager the member controls (measured: another uid's
+  `/proc/<pid>/exe`, and the manager's private socket), more risk than
+  they take away. When a policy change is seen while this subject
   can't be asked, its stored result is cleared, so it reads "not
   checked" until it is asked again; so that nothing waits on an elevated
   `status`, the helper requests a new check (not by `StartUnit`; how it
@@ -2281,6 +2299,45 @@ calls, GC #16589 and #16598):
   Forked by `install` under `sudo` in a terminal, it sits in that
   terminal's session scope. Its answer is compared as the paragraph on
   comparison says.
+
+**Rules that reach the process** (0.1.13, the lead's call, GC #36698).
+Each subject above is one process asked so that its answer stands for
+all of the member's processes of that kind. That holds only while no
+rule can tell those processes apart, so every process subject (each
+session's, the no-session child and the service manager's) is "could
+not check" unless the scan of polkit's rules (below) rules out every
+rule that can reach the process itself: `subject.pid`; `polkit.spawn`
+outside the stock files accepted by their digest (whose spawns were
+read and hand it nothing of the process); and `subject` in a form the
+scan can't resolve: passed on whole, printed, looped over, or read with
+a computed key. A rule that only reads `subject`'s fixed fields (user,
+groups, seat, session, `local`, `active`, `system_unit`,
+`no_new_privileges`, `isInGroup`, `isInNetGroup`) doesn't reach it.
+Where the scan can't tell (a file outside its grammar), it refuses. This
+is narrower than the scan's `Undecided`, which would also refuse
+ordinary rules that don't reach the process. The answer is a code of
+its own, `checker:rule_reaches_process` (chosen), and its text names the
+rules file and line. A rule such as
+`polkit.spawn(["/bin/cat", "/proc/" + subject.pid + "/comm"])` gave a
+process of the checker and another of the member's, in the same place
+and passing every check above, different answers on polkit 122 and 127
+(measured, GC #36697). The scan runs between the checker's two readings
+of the policy digest, as below, so a rule added between the scan and
+the questions changes the digest and the answers are discarded.
+Measured cost (GC #36699): of the 49 distinct rules files that six
+desktops ship (Ubuntu 24.04 and 26.04, Debian 12 and 13, Fedora 44 and
+45), with libvirt, NetworkManager, flatpak, PackageKit,
+gnome-control-center, cockpit, gnome-software, udisks2 and fwupd
+installed, none reaches the process. One, GNOME's `20-gdm.rules` as
+Ubuntu 26.04 and Fedora 44 ship it, is outside the grammar (a regular
+expression on `system_unit`) and is accepted by its digest after
+reading, by the stock-file table's criteria. **What that listing
+costs:** if a GDM update changes one character of it, those desktops
+read "could not check polkit" until a new list ships; the text names the
+file and says it isn't the member's doing. A scheduled check of the
+listed digests against the distributions' current packages is to tell
+in time (a card of its own). KDE's rules (Fedora's Plasma desktop) are
+not measured yet.
 
 **Groups.** A `unix-process` subject's groups come from the group
 database (`getgrouplist`); from polkit 124 a caller on the bus is judged
@@ -3637,12 +3694,15 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     §11.4 under the oneshot's hardening, opens no session (the probe's
     `systemd-run --user --machine` route does open a transient one) and
     is judged by the display session's kind, on systemd 252 too (whose
-    `StartTransientUnit` checks `CAP_SYS_ADMIN`, which the oneshot's
-    bounding set lacks, and then rests on polkitd granting uid 0); for
+    `StartTransientUnit` from root succeeds without `CAP_SYS_ADMIN`,
+    which the oneshot's bounding set lacks: systemd lets uid 0 through
+    itself, with no polkit call; measured on Debian 12); for
     a reported pid outside `user@<uid>.service` or with other uids,
     polkitd isn't asked and the subject is "could not check"; a hop that
-    fails or is blocked (SELinux, without the manager's context) is
-    "could not check";
+    fails or is blocked is "could not check"; a process the member names
+    there instead (another program, unit or drop-in) gets the same
+    answer while no rule reaches the process, and a rule that reaches
+    it makes every process subject "could not check";
   - on polkit 124 and later a rule deciding on `subject.system_unit`
     sees the session's scope for a session subject and
     `user@<uid>.service` for the manager's (measured on Fedora 44 with
