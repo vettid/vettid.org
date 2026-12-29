@@ -2279,8 +2279,8 @@ calls, GC #16589 and #16598):
   held for that process; below, "A kept authorization"); the readings
   before and after don't certify every moment in between. (0.1.13, the
   lead's call, GC #36695 and #36698) The program's identity and the
-  drop-ins are not checked: they would need `CAP_SYS_PTRACE` and `CAP_DAC_OVERRIDE` in a root process
-  that talks to a manager the member controls (measured: another uid's
+  drop-ins are not checked: they would need `CAP_SYS_PTRACE` and
+  `CAP_DAC_OVERRIDE` in a root process that talks to a manager the member controls (measured: another uid's
   `/proc/<pid>/exe`, and the manager's private socket), more risk than
   they take away. When a policy change is seen while this subject
   can't be asked, its stored result is cleared, so it reads "not
@@ -3789,6 +3789,15 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     there instead (another program, unit or drop-in) gets the same
     answer while no rule reaches the process, and a rule that reaches
     it makes every process subject "could not check";
+  - a rules file outside the grammar, unlisted or listed for group
+    absence only, makes a clear answer "not checked" with
+    `rule_reaches_process` and an admin answer stays admin; every form
+    §11.4 names ("Rules that reach the process") is a test case, in an
+    `addRule` and in an `addAdminRule`, and also after a group finding
+    in the same file; a group reason alone (`neg_group` and the other
+    four) doesn't refuse it, and `group_name` does; a name beginning
+    with `.` or `#` refuses; `detail` holds the first failing file and
+    line, in its alphabet and length;
   - on polkit 124 and later a rule deciding on `subject.system_unit`
     sees the session's scope for a session subject and
     `user@<uid>.service` for the manager's (measured on Fedora 44 with
