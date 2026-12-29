@@ -1,16 +1,28 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds
-version: 0.1.14
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
+version: 0.1.15
 date: 2026-12-29
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.6), the checker oneshot's design note (§11.4)
+  - AGENT-LINUX-CHECKER.md (0.1.7), the checker oneshot's design note
+  (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.15: 2026-12-29, erratum: §11.4 "Group sources": every refusal
+    of the group sources has its own code, `groups_source` (the
+    subgid scan's is `subgid_groups_source`), with the source and path
+    in `detail`; `groups_db` keeps only its old meaning, the account's
+    or root's groups that couldn't be read. How `nsswitch.conf` is
+    parsed, as glibc does it where it matters and otherwise by
+    refusing; what a listed service in `/run/systemd/userdb/` must be;
+    a differential test against glibc; §13. Not wired yet: the
+    run-start comparison of the group sources' digest comes with C7h,
+    and `install`'s and the elevated `status`'s use of it with C7g1's
+    second PR.
   - 0.1.14: 2026-12-29, erratum: §11.4
     "How the package records are read": a policy-check pass has an
     overall deadline of 10 minutes, reaching every part; running out
@@ -2532,7 +2544,8 @@ refused until that `su` session ends; allowing it would reopen the
 `newgrp` gap, so it stays a refusal (the lead's call, reported to the
 owner, #31027).
 **Group sources** (0.1.14, chosen as to the lists; the text of the
-refusal is a proposal). The static build reads only `/etc/passwd` and
+refusal is a proposal; 0.1.15: its own code, `groups_source`). The
+static build reads only `/etc/passwd` and
 `/etc/group`. polkitd resolves a `unix-process` subject's groups with
 glibc's `getgrouplist`, over every NSS source, and `getent` exits 2 for
 a source that can't be reached exactly as for "not found". So the
@@ -2543,7 +2556,7 @@ the elevated `status`:
 - it reads `/etc/nsswitch.conf`'s `group:` line, and `initgroups:` if
   there is one, with their `[...]` actions. A missing `group:` line, an
   unreadable file, or a word or an action it doesn't know gives
-  `groups_db`;
+  `groups_source`;
 - it reads the `passwd:` line too, since polkitd takes the member's name
   and primary group from the first source of `passwd:`: it must begin
   with `files`, with no action after `files` that goes on past a
@@ -2590,15 +2603,32 @@ the elevated `status`:
   daemon, checking only the file's version and status, so a cache left
   from an earlier domain answers until its records expire. Hence only
   absence passes;
-- any other word gives `groups_db`;
+- any other word gives `groups_source`;
 - **nscd:** glibc asks its daemon before any source, so a cached
   membership can answer. A socket at `/run/nscd/socket` or
-  `/var/run/nscd/socket` gives `groups_db`, naming it;
+  `/var/run/nscd/socket` gives `groups_source`, naming it;
 - **an error counts as present:** a folder or file that can't be read,
-  or an entry that can't be identified, gives `groups_db`. Only "doesn't
-  exist" and "is empty" pass;
+  or an entry that can't be identified, gives `groups_source`. Only
+  "doesn't exist" (`ENOENT`) is absence: every other error, `ENOTDIR`
+  included, counts as present. "Is empty" passes;
+- **how the file is read** (0.1.15). As glibc reads it, where that
+  matters: a backslash doesn't join lines; the database name ends at
+  `:` or at whitespace, so `group ldap` is a live line; names are
+  case-sensitive, so `GROUP:` is ignored, as glibc ignores it. Chosen,
+  where glibc doesn't force it: a `group:`, `passwd:` or `initgroups:`
+  line given twice refuses; a missing `passwd:` line refuses
+  (`initgroups:` is optional); the statuses in an action are matched
+  without regard to case, and `!` negation is honored. The owner's rule
+  is to refuse the unusual, not to imitate it: a line outside a small
+  plain form may simply refuse;
+- **a service in `/run/systemd/userdb/`** (0.1.15, chosen) that is on
+  the list must be a socket, except `io.systemd.DropIn` and
+  `io.systemd.NameServiceSwitch`, which may be a link to
+  `io.systemd.Multiplexer` in the same folder. Anything else there, a
+  hidden entry included, refuses;
 - **read twice:** all of this is read before the scan and again after
-  it, as the rules files are, and a difference is "could not check";
+  it, as the rules files are, and a difference is "could not check"; a
+  refusal in the second read counts, as well as a changed digest;
 - **the digest covers what decides**, not a raw listing, and the helper
   compares it at each run start, for all three scans: `nsswitch.conf`'s
   content; in `/run/systemd/userdb/`, the sorted names of the entries
@@ -2610,8 +2640,15 @@ the elevated `status`:
   watches the folders and paths all the same (§2);
 - **the refusal names the source**, and the path if it is a record, a
   configuration or a cache file, in the `detail` (the same alphabet and
-  96 bytes as above), for example `sss:/var/lib/sss/mc/group`. The
-  member's texts (a proposal, for approval). When `detail` names a
+  96 bytes as above, but kept from its start and cut at the end, unlike
+  a rules path, which is cut on the left), for example
+  `sss:/var/lib/sss/mc/group`. (0.1.15) Every refusal above, a change
+  between the two reads and an unreadable or unparseable `nsswitch.conf`
+  included, has the code `groups_source`; the subgid scan's
+  not-checked code for it is `subgid_groups_source`. `groups_db` keeps
+  only its old meaning, that the account's or root's groups couldn't be
+  read, with its old text and no `detail`. The member's texts for
+  `groups_source` (a proposal, for approval). When `detail` names a
   source: "The administrator check can't be done because this computer
   may also take group memberships from "<source>". Only the local group
   file is supported, so this run or proxy is refused. This is not your
@@ -4297,7 +4334,8 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     `/var/run/nscd/socket` refuses, naming it; a
     `group:` word that is not known (`ldap`, `nis`, `compat`, `sss` with
     a path present), a missing `group:` line, an `initgroups:` line with
-    an unknown word, and an unknown action refuse with `groups_db`; a
+    an unknown word, and an unknown action refuse with `groups_source`
+    (`groups_db` only when the groups themselves can't be read); a
     `*.group`, `*.membership` and `*.user` record in each of the five
     userdb folders refuses, naming the path; an unknown service
     listening in `/run/systemd/userdb/` refuses; `/etc/sssd/sssd.conf`,
@@ -4307,6 +4345,23 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     not check"; a change to any of them after a pass is "not checked" at
     the next run start; `detail` is `<source>:<path>` in its alphabet
     and length;
+  - **group sources, parsing** (0.1.15): a backslash at a line's end
+    doesn't join the next; `group ldap` (no colon) refuses; `GROUP:` is
+    ignored as glibc ignores it; a line given twice refuses; no
+    `passwd:` line refuses; `[success=merge]` and `[!SUCCESS=return]`
+    are read with their case and negation; `ENOTDIR` counts as present;
+    a refusal found only in the second read refuses; a listed service
+    that is not a socket refuses, `io.systemd.DropIn` and
+    `io.systemd.NameServiceSwitch` pass as a link to
+    `io.systemd.Multiplexer` in the same folder and refuse as any
+    other link, and a hidden entry refuses; `detail` keeps its start;
+    the subgid scan gives `subgid_groups_source`;
+  - **group sources against glibc** (0.1.15): a differential test over
+    generated `nsswitch.conf` files (blanks, tabs, comments, case,
+    actions, `!`, NUL, no final newline, over-long lines), run against
+    real glibc: wherever glibc would take a group or passwd entry from a
+    source other than `files` (and `systemd` under the folder rules),
+    the scan never calls the file files-only;
   - **the unit** (0.1.14): the capability set is `CAP_DAC_READ_SEARCH`
     and `CAP_CHOWN` and `admin.json` keeps its group; rpm's `-shm`,
     `-wal`, `.rpm.lock` and `.keyring.lock` are writable and the main

@@ -1,14 +1,22 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold on that missing half, and `policycheck:manager_unbuilt` a code of the policy part itself, until the service manager's subject is built (C7g2); both are build holds
-version: 0.1.6
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold on that missing half, and `policycheck:manager_unbuilt` a code of the policy part itself, until the service manager's subject is built (C7g2); both are build holds. The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
+version: 0.1.7
 date: 2026-12-29
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.14) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.15) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.7: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.15: §3.2:
+    a new code `groups_source` for every refusal of the runtime note's
+    §11.4 "Group sources", with the source and path in `detail`;
+    `groups_db` keeps its old meaning only; §9: its tests and the
+    differential test against glibc. Not wired yet: the run-start
+    comparison of the group sources' digest comes with C7h, and
+    `install`'s and the elevated `status`'s use of it with C7g1's second
+    PR.
   - 0.1.6: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.14: §3.6
     every "not checked" policy part asks for a new run (except
     `policycheck:manager_unbuilt`), one schedule for all three cases
@@ -277,9 +285,10 @@ file's text; (0.1.5) for `rule_reaches_process`, `<path>:<line>` of
 the first failing rules file in polkit's order, in letters, digits,
 space and `._()-:/`, any other byte `?`, at most 96 bytes with the
 line, the path cut from the left first, and `<path>` alone for a
-file-level reason; (0.1.6) for `groups_db` because of a group source,
-`<source>` or `<source>:<path>` in the same alphabet and length, as in
-the runtime note's §11.4 "Group sources") and an optional pair
+file-level reason; (0.1.7) for `groups_source`, `<source>` or
+`<source>:<path>` in the same alphabet and length, kept from its start
+and cut at the end, as in the runtime note's §11.4 "Group sources") and
+an optional pair
 `"manager_pid"`, `"manager_start"`
 (C6b, #159: only on a clear result, and only when the checker read both;
 the parser refuses one without the other, and either on another result;
@@ -305,9 +314,11 @@ own not-checked codes to the code PR; as built they are all
   more than the database's, fewer outside the subset rule, or a root-uid
   thread outside its two sets), `groups_proc` (`/proc` couldn't be read
   in full, or hides processes) and `groups_db` (the database's set, the
-  member's or root's, couldn't be read, or (0.1.6) `nsswitch.conf` names
-  a group source not proved to add no memberships, runtime note §11.4
-  "Group sources", naming it in `detail`); and `groups_unchecked`, now
+  member's or root's, couldn't be read; no `detail`); (0.1.7)
+  `groups_source` (`nsswitch.conf` names a group source not proved to
+  add no memberships, or can't be read or parsed, or changed during the
+  read: runtime note §11.4 "Group sources", with the source and path in
+  `detail`); and `groups_unchecked`, now
   only
   the answer of a pass with no scan wired in (0.1.3);
 - the helper's: `busy`, `timeout`, `timeouts`, `bad_result`,
@@ -1287,6 +1298,17 @@ in the helper, which as root can also reach `/run/systemd/private`.
   names of unlisted entries, the record names and the presence of the
   sssd paths and nscd's sockets: an allowed entry that appears and goes
   changes nothing).
+- **Group sources, code and parsing (0.1.7):** each refusal gives
+  `groups_source` with its `detail` and never `groups_db`, which only
+  an unreadable group database gives; the subgid scan gives
+  `subgid_groups_source`; the parsing cases of the runtime note's §13
+  (no line joining, a name ending at whitespace, case, a line twice, no
+  `passwd:` line, action case and `!`, `ENOTDIR`, a listed service that
+  isn't a socket); and the differential test against glibc over
+  generated `nsswitch.conf` files (blanks, tabs, comments, case,
+  actions, `!`, NUL, no final newline, over-long lines): whatever glibc
+  would take a group or passwd entry from, other than `files` (and
+  `systemd` under the folder rules), is never called files-only.
 - **The pending marker and the pass's record (0.1.6):** the marker is
   set before the wait for the lock and again after it, and gone after a
   good write; a failed write leaves it; a pass killed before its first
