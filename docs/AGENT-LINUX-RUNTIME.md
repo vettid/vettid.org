@@ -2280,7 +2280,8 @@ calls, GC #16589 and #16598):
   before and after don't certify every moment in between. (0.1.13, the
   lead's call, GC #36695 and #36698) The program's identity and the
   drop-ins are not checked: they would need `CAP_SYS_PTRACE` and
-  `CAP_DAC_OVERRIDE` in a root process that talks to a manager the member controls (measured: another uid's
+  `CAP_DAC_OVERRIDE` in a root process that talks to a manager the
+  member controls (measured: another uid's
   `/proc/<pid>/exe`, and the manager's private socket), more risk than
   they take away. When a policy change is seen while this subject
   can't be asked, its stored result is cleared, so it reads "not
