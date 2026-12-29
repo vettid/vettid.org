@@ -2612,7 +2612,9 @@ the elevated `status`:
   "doesn't exist" (`ENOENT`) is absence: every other error, `ENOTDIR`
   included, counts as present. "Is empty" passes;
 - **how the file is read** (0.1.15). As glibc reads it, where that
-  matters: a backslash doesn't join lines; the database name ends at
+  matters: a backslash doesn't join lines; `#` begins a comment only
+  at the start of a line, so in `group: files # ldap` both `#` and
+  `ldap` are words (and refuse); the database name ends at
   `:` or at whitespace, so `group ldap` is a live line; names are
   case-sensitive, so `GROUP:` is ignored, as glibc ignores it. Chosen,
   where glibc doesn't force it: a `group:`, `passwd:` or `initgroups:`
@@ -4346,7 +4348,8 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     the next run start; `detail` is `<source>:<path>` in its alphabet
     and length;
   - **group sources, parsing** (0.1.15): a backslash at a line's end
-    doesn't join the next; `group ldap` (no colon) refuses; `GROUP:` is
+    doesn't join the next; `group: files # ldap` refuses; `group ldap`
+    (no colon) refuses; `GROUP:` is
     ignored as glibc ignores it; a line given twice refuses; no
     `passwd:` line refuses; `[success=merge]` and `[!SUCCESS=return]`
     are read with their case and negation; `ENOTDIR` counts as present;
