@@ -11,7 +11,7 @@ related:
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
-  - 0.1.14: 2026-12-29, erratum (the lead's call, GC #36813): §11.4
+  - 0.1.14: 2026-12-29, erratum: §11.4
     "How the package records are read": a policy-check pass has an
     overall deadline of 10 minutes, reaching every part; running out
     writes "not checked" (`policycheck:deadline`) with 60 seconds of its
@@ -36,7 +36,9 @@ changelog:
     `polkitcheck`'s units); the boot pass is started by a timer, so that
     nothing waits for it; which uses of `subject.system_unit` pass the
     reach question and why `subject.no_new_privileges` never does; the
-    tests in §13.
+    group sources the three group scans accept (§11.4, "Group
+    sources"); the pending marker and the time of the last pass kept
+    under `/var/lib/vettid-policycheck`; the tests in §13.
   - 0.1.13: 2026-12-29 (the lead's calls, GC #36695, #36698 and
     #36719): §11.4 "Rules that reach the process": every process
     subject's clear answer is "not checked" unless every rules file is
@@ -416,7 +418,7 @@ group.
 | The helper's socket (chosen) | `/run/vettid-runhelper/<n>.sock` | root:`vettid-c-<h>`, 0660, in `/run/vettid-runhelper/` (root, 0755) |
 | Units | `vettid-agent-<n>.socket`, `vettid-agent-<n>.service`, `vettid-runhelper-<n>.socket`, `vettid-runhelper-<n>.service` | in `/etc/systemd/system/` |
 | The rules file (chosen; shared by the pairings, written only on request) | `/etc/polkit-1/rules.d/40-vettid-agent.rules`, written by the elevated `vettid-agent rules-file --write` (§11.4): one list of VettID members, one entry per pairing, and the rule, which applies to the listed members only (the owner's a, GC #16962) | root, 0644; `forget` removes its pairing's entry, and the file once no entry is left |
-| The policy check (chosen; shared by every pairing) | `vettid-policycheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on the resolved targets of linked `.policy` files, and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4) and `vettid-policycheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and (0.1.14) `CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN` (`CAP_DAC_READ_SEARCH` to read polkit's folders where a distribution makes them polkitd's; `CAP_CHOWN` (chosen) because its write of `admin.json` sets the file's group, and nothing narrower does), `ReadWritePaths=-/var/lib/rpm -/usr/lib/sysimage/rpm` only because rpm itself writes its `-shm` and `-wal` files and its `.rpm.lock` and `.keyring.lock` there (the pass opens nothing there for writing; a test shows the main database file unchanged after a pass; the pass first requires the main file to exist there, since a root `rpm -q` in an empty writable folder creates a database and answers "not installed"; a database folder that `rpm -E %{_dbpath}` names other than these two gives `pkg_database` at once, before any `rpm -q`, since rpm's own write would fail there; chosen), `RestrictAddressFamilies=AF_UNIX` so that the subgid scan's `getent` reaches sssd (an NSS module that needs the network itself fails closed, "could not check"), and `TimeoutStartSec=720` for the pass's deadline. It has no `[Install]` section (0.1.14, chosen): `vettid-policycheck.timer` (`OnBootSec=2min`, `WantedBy=timers.target`, no repeat) starts it once at boot, so that nothing waits for it. A oneshot wanted by `multi-user.target` keeps the boot "starting" for as long as it runs, up to 12 minutes when a lock is stale; the timer is the simplest form that keeps the unit and its time limit as they are. The unit writes every installed pairing's `admin.json`. AGENT-LINUX-CHECKER §2 and §3.6 add (0.1.7): `ReadWritePaths=/run/vettid-policycheck` and `After=systemd-tmpfiles-setup.service` on the service, which exits 0 whenever it ends by itself (0.1.14: systemd's kill at 720 seconds ends it as failed, and `StartLimitIntervalSec=0` lets its next start come) and has `StartLimitIntervalSec=0`; `vettid-policycheck-req.path` for the helper's requests; and `/etc/tmpfiles.d/vettid-policycheck.conf` and `/etc/tmpfiles.d/vettid-checker.conf` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
+| The policy check (chosen; shared by every pairing) | `vettid-policycheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on the resolved targets of linked `.policy` files, and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4) and `vettid-policycheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and (0.1.14) `/var/lib/vettid-policycheck` (root, 0700, made by the tmpfiles file below) writable for the pending marker and the time of the last pass, `CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN` (`CAP_DAC_READ_SEARCH` to read polkit's folders where a distribution makes them polkitd's; `CAP_CHOWN` (chosen) because its write of `admin.json` sets the file's group, and nothing narrower does), `ReadWritePaths=-/var/lib/rpm -/usr/lib/sysimage/rpm` only because rpm itself writes its `-shm` and `-wal` files and its `.rpm.lock` and `.keyring.lock` there (the pass opens nothing there for writing; a test shows the main database file unchanged after a pass; the pass first requires the main file to exist there, since a root `rpm -q` in an empty writable folder creates a database and answers "not installed"; a database folder that `rpm -E %{_dbpath}` names other than these two gives `pkg_database` at once, before any `rpm -q`, since rpm's own write would fail there; chosen), `RestrictAddressFamilies=AF_UNIX` so that the subgid scan's `getent` reaches sssd (an NSS module that needs the network itself fails closed, "could not check"), and `TimeoutStartSec=720` for the pass's deadline. It has no `[Install]` section (0.1.14, chosen): `vettid-policycheck.timer` (`OnBootSec=2min`, `WantedBy=timers.target`, no repeat) starts it once at boot, so that nothing waits for it. A oneshot wanted by `multi-user.target` keeps the boot "starting" for as long as it runs, up to 12 minutes when a lock is stale; the timer is the simplest form that keeps the unit and its time limit as they are. The unit writes every installed pairing's `admin.json`. AGENT-LINUX-CHECKER §2 and §3.6 add (0.1.7): `ReadWritePaths=/run/vettid-policycheck` and `After=systemd-tmpfiles-setup.service` on the service, which exits 0 whenever it ends by itself (0.1.14: systemd's kill at 720 seconds ends it as failed, and `StartLimitIntervalSec=0` lets its next start come) and has `StartLimitIntervalSec=0`; `vettid-policycheck-req.path` for the helper's requests; and `/etc/tmpfiles.d/vettid-policycheck.conf` and `/etc/tmpfiles.d/vettid-checker.conf` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
 | The checker oneshot (chosen principles; 0.1.6, GC #29458) | a `Type=oneshot` unit apart from the policy check above, with the system bus, which asks polkitd and logind the live questions and writes a root-only result for the helper to read (§11.4, "Who asks"). Its unit names, files, request mechanism, folder and the wait's bound are specified in the checker's own design note, AGENT-LINUX-CHECKER (0.1.3), reviewed before its code (AGENT-PLAN §9 rule 6); its unit names keep this section's separate prefixes below | its result is root-only; its units and files are removed by that pairing's uninstall |
 
 - **Separate prefixes.** The run root is outside `/var/lib/vettid-agent/`,
@@ -2520,6 +2522,72 @@ holds the member's uid with that other account's groups, so runs are
 refused until that `su` session ends; allowing it would reopen the
 `newgrp` gap, so it stays a refusal (the lead's call, reported to the
 owner, #31027).
+**Group sources** (0.1.14, chosen as to the lists; the text of the
+refusal is a proposal). The static build reads only `/etc/passwd` and
+`/etc/group`. polkitd resolves a `unix-process` subject's groups with
+glibc's `getgrouplist`, over every NSS source, and `getent` exits 2 for
+a source that can't be reached exactly as for "not found". So the
+subgid scan and both held-groups scans (the checker's and the run
+helper's) first prove that `/etc/group` is the only source of
+memberships. One function does it for all three, and for `install` and
+the elevated `status`:
+- it reads `/etc/nsswitch.conf`'s `group:` line, and `initgroups:` if
+  there is one, with their `[...]` actions. A missing `group:` line, an
+  unreadable file, or a word or an action it doesn't know gives
+  `groups_db`;
+- `files` passes;
+- `systemd`, with or without `[SUCCESS=merge]`, passes only if both
+  hold. None of `/etc/userdb`, `/run/userdb`, `/run/host/userdb`,
+  `/usr/lib/userdb` and `/usr/local/lib/userdb` holds a `*.group`,
+  `*.membership` or `*.user` record (a folder that is absent or empty
+  passes). And only systemd's own services listen in
+  `/run/systemd/userdb/`: `io.systemd.DynamicUser`,
+  `io.systemd.Machine`, `io.systemd.Home`, `io.systemd.Multiplexer`,
+  and `io.systemd.DropIn` and `io.systemd.NameServiceSwitch`, which on
+  systemd are links to the Multiplexer; any other entry refuses. Why
+  these can't give the member a group: DynamicUser serves only live
+  dynamic uids, Machine only container uids and Home only homed users
+  (and `install` refuses a member who isn't in `/etc/passwd`), and the
+  Multiplexer and NameServiceSwitch bridge back to these and to glibc.
+  A drop-in `.group` record that names the member was measured to
+  appear in `getent group` with `nsswitch.conf` unchanged, which is why
+  the folders are checked and any record refuses. With every record
+  refused, the forms not tested (`memberOf` on systemd 257 and later, a
+  merge with a record) need no separate answer;
+- `sss` passes only if all three hold: there is no
+  `/etc/sssd/sssd.conf` and `/etc/sssd/conf.d/` is absent or empty;
+  `/var/lib/sss/mc/` holds no file; and `/var/lib/sss/pipes/nss` doesn't
+  exist. Why: stock Ubuntu desktops have `sss` in `group:` through
+  libnss-sss with no domain, and sssd has no default domain and its
+  unit doesn't start without one of those configuration paths. But
+  `libnss_sss` reads its memory cache in `/var/lib/sss/mc/` before the
+  daemon, checking only the file's version and status, so a cache left
+  from an earlier domain answers until its records expire. Hence only
+  absence passes;
+- any other word gives `groups_db`;
+- **an error counts as present:** a folder or file that can't be read,
+  or an entry that can't be identified, gives `groups_db`. Only "doesn't
+  exist" and "is empty" pass;
+- **read twice:** all of this is read before the scan and again after
+  it, as the rules files are, and a difference is "could not check";
+- **digests:** `nsswitch.conf`, the userdb folders' listings and the
+  presence of the sssd paths join the digests the helper compares at
+  each run start, for all three scans;
+- **the refusal names the source**, and the path if it is a record, a
+  configuration or a cache file, in the `detail` (the same alphabet and
+  96 bytes as above), for example `sss:/var/lib/sss/mc/group`. The
+  member's text: "The administrator check can't be done because this
+  computer can also take group memberships from "<source>". Only the
+  local group file is supported, so this run or proxy is refused. This
+  is not your doing. Tell your administrator." (a proposal, for
+  approval).
+
+Measured, all passing as installed and none with an `initgroups:` line:
+Debian 12 `files`; Debian 13 and Ubuntu 24.04 server `files systemd`;
+Ubuntu 24.04 and 26.04 desktop `files systemd sss` with no sssd
+configuration; Fedora 44 `files [SUCCESS=merge] systemd` (authselect
+`local`); Fedora 45 and AlmaLinux 10 `files systemd`.
+
 **(0.1.10) Fewer groups when no rule grants on an absence** (C7c, as
 vettid/vettid-agent#160 built it; the owner's decision, GC #30863). A
 stock desktop can leave a member's process holding fewer groups than the
@@ -2852,7 +2920,7 @@ chosen: 256 MiB for each output of one rpm run (not for a whole pass),
 2,097,152 files for one package, 64 packages for one path, and 60 s for
 one run of rpm, which is then killed at once (2 s more are only the
 wait for its exit and its open outputs). (0.1.14) A pass has an
-overall deadline of 10 minutes (chosen; the lead's call, GC #36813),
+overall deadline of 10 minutes (chosen),
 and within it is bounded by its parts: in the usual case, one owner
 for each path and nothing asked twice, about 3 + P + K runs of rpm,
 where P is the paths checked (each input and up to 40 links on its way)
@@ -2881,7 +2949,7 @@ never part of either. **What an old clear stands for.** It holds for what was
 checked, and only so far as the helper can tell. *Compared at each run
 start and proxy's opening* (a difference makes it "not checked"): D and
 M, `/etc/subgid`, `nsswitch.conf` and the group sources' files
-(§TODO-GROUPSOURCES), the content of each allowed helper program's
+(§11.4, "Group sources"), the content of each allowed helper program's
 file and its link targets (not a package digest: the helper runs no
 package manager), and the agent's own build (chosen: a stricter list in
 a new build must not inherit an old clear). *Only as last seen:* the
@@ -2890,9 +2958,11 @@ subject's answer (its session kind and groups); the last is a
 condition on C7g2. It still holds for the same files, since the two
 checks that wrote it agreed on them. **A pending marker** (chosen)
 keeps a failed write from hiding behind an old clear: the pass sets
-`/run/vettid-policycheck/pending-<n>` (root-only, outside the
+`/var/lib/vettid-policycheck/pending-<n>` (root-only, outside the
 pairing's lock) before it writes the pairing's `admin.json`, and
-removes it after the write succeeded. While it is there the helper
+removes it after the write succeeded. It is on disk, not in `/run`
+(chosen), so that a failed write followed by a reboot doesn't let an
+old clear stand. While it is there the helper
 reads the policy part as "not checked" and asks for a run. A finding
 whose write fails is then never lost behind an old clear.
 **Who tries again.** The helper requests a new run when it finds the
@@ -2911,7 +2981,11 @@ lasts doesn't cost a pass every minute
   whose digests all match and with no pending marker;
 - requests that arrive during a pass are answered by one more pass, not
   one each;
-- the ten minutes count from the end of the last pass.
+- the ten minutes count from the end of the last pass: the pass writes
+  `/var/lib/vettid-policycheck/last-pass` (root-only; only its
+  modification time counts; chosen) when it ends, and the helper reads
+  that time. A file that is missing or can't be read counts as "long
+  ago", so the helper asks.
 
 A reason that ends by itself (a deadline, a
 lock that stayed held, a user's read lock on `rpmdb.sqlite-shm`, records
@@ -3423,7 +3497,11 @@ terminal where no agent runs.
   `/etc/subgid` ranges are compared with the group
   database (§11.4).
 - **A group inside a subgid range from any source other than
-  `/etc/group`** (a network source, a userdb drop-in, `altfiles`,
+  `/etc/group`** (0.1.14: the scans now refuse a computer whose
+  `nsswitch.conf` names a source not proved to add no memberships,
+  §11.4 "Group sources"; this is what remains for a source that passes
+  there and still changes) (a network source, a userdb drop-in,
+  `altfiles`,
   `extrausers`, a newly added sssd domain) that appears after the last
   scan, or one in a source that couldn't be reached during it (`getent`
   gives the same answer for "not found"), isn't seen until the next
@@ -4047,8 +4125,10 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     of the agent, makes the old clear "not checked" at the next run
     start; a change to the package records alone doesn't; the pending
     marker is set before the write and gone after a good one, is
-    root's and in `/run/vettid-policycheck/`, and outside the pairing's
-    lock; with it present the helper reads "not checked" and asks for a
+    root's and in `/var/lib/vettid-policycheck/` (a reboot keeps it), and
+    outside the pairing's lock; the time of the last pass is written
+    there, and a missing one makes the helper ask; with it present the
+    helper reads "not checked" and asks for a
     run, and a write that fails leaves it;
   - **a pairing uninstalled or replaced** (0.1.14): one removed during a
     pass, and one removed and installed again, get no write and no new
@@ -4064,6 +4144,22 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     with no pending marker; requests during a pass are answered by one
     more pass; the ten minutes count from the end of the last pass; a
     request is made when the helper checks, never by a timer;
+  - **group sources** (0.1.14), each for the subgid scan, the checker's
+    held-groups scan and the helper's: `files`, `files systemd` and
+    `files [SUCCESS=merge] systemd` with empty or absent userdb
+    folders, and `files systemd sss` with no sssd path, pass; a
+    `group:` word that is not known (`ldap`, `nis`, `compat`, `sss` with
+    a path present), a missing `group:` line, an `initgroups:` line with
+    an unknown word, and an unknown action refuse with `groups_db`; a
+    `*.group`, `*.membership` and `*.user` record in each of the five
+    userdb folders refuses, naming the path; an unknown service
+    listening in `/run/systemd/userdb/` refuses; `/etc/sssd/sssd.conf`,
+    a file in `/etc/sssd/conf.d/`, a file in `/var/lib/sss/mc/` and
+    `/var/lib/sss/pipes/nss` each refuse; an unreadable `nsswitch.conf`,
+    folder or file refuses; a change between the two reads gives "could
+    not check"; a change to any of them after a pass is "not checked" at
+    the next run start; `detail` is `<source>:<path>` in its alphabet
+    and length;
   - **the unit** (0.1.14): the capability set is `CAP_DAC_READ_SEARCH`
     and `CAP_CHOWN` and `admin.json` keeps its group; rpm's `-shm`,
     `-wal`, `.rpm.lock` and `.keyring.lock` are writable and the main

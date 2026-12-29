@@ -15,7 +15,9 @@ changelog:
     (once a minute for five minutes, then once in ten), and when the
     first request's time starts again. The same version, a later round:
     the three conditions of that schedule, and that a request is made
-    when the helper checks, not by a timer; the pending marker; the
+    when the helper checks, not by a timer; the pending marker and the
+    time of the last pass, kept in `/var/lib/vettid-policycheck`; the
+    group sources, §3.2; the
     units are named `vettid-policycheck.*` (as the code names them,
     not `vettid-agent-polkitcheck.*`); the boot pass is started by a
     timer, so that nothing waits for it; the policy-check unit does not
@@ -142,8 +144,9 @@ name can make one (`vettid-agent-x-checker` is pairing `x-checker`'s):
 | A request | `/run/vettid-checker/<n>/req/<id>` | root, 0600 |
 | A result | `/run/vettid-checker/<n>/res/<id>` | root, 0600 |
 | The checker's own records | `/run/vettid-checker/<n>/state/` (§5) | root, 0600 |
-| Policy-check requests (shared by the pairings) | `/etc/tmpfiles.d/vettid-policycheck.conf` (`/run/vettid-policycheck/{tmp,req,quarantine}`), and `vettid-policycheck-req.path` (`DirectoryNotEmpty=` on `req`, `Unit=vettid-policycheck.service`) | root, 0700 folders, 0600 files; the first `install` adds them, the last uninstall removes them |
-| The pending marker (0.1.6; chosen; shared folder, one file per pairing) | `/run/vettid-policycheck/pending-<n>`: set by the policy-check pass before it writes the pairing's `admin.json`, removed after the write succeeded (runtime note §11.4, "What an old clear stands for"). It is outside the pairing's lock | root, 0600, in the folder above (root, 0700); read with §3.3's chain walk and checks; removed with the pairing |
+| Policy-check requests (shared by the pairings) | `/etc/tmpfiles.d/vettid-policycheck.conf` (`/run/vettid-policycheck/{tmp,req,quarantine}`, and (0.1.6) a `d` line for `/var/lib/vettid-policycheck`, root, 0700), and `vettid-policycheck-req.path` (`DirectoryNotEmpty=` on `req`, `Unit=vettid-policycheck.service`) | root, 0700 folders, 0600 files; the first `install` adds them, the last uninstall removes them |
+| The pending marker (0.1.6; chosen; one file per pairing) | `/var/lib/vettid-policycheck/pending-<n>`: set by the policy-check pass before it writes the pairing's `admin.json`, removed after the write succeeded (runtime note §11.4, "What an old clear stands for"). It is outside the pairing's lock, and on disk so that a reboot keeps it | root, 0600, in `/var/lib/vettid-policycheck/` (root, 0700, made by a `d` line of `vettid-policycheck.conf`, and in the pass's `ReadWritePaths=`); read with §3.3's chain walk and checks; removed with the pairing |
+| The time of the last pass (0.1.6; chosen) | `/var/lib/vettid-policycheck/last-pass`: written by the pass when it ends; only its modification time counts. The helper reads it for the ten minutes; missing or unreadable counts as long ago | root, 0600, in the folder above; removed with the last pairing |
 
 **Creation after a boot.** `/run` is a fresh tmpfs at each boot, and
 `systemd-tmpfiles-setup.service` makes the folders from those `d` lines
@@ -293,7 +296,10 @@ own not-checked codes to the code PR; as built they are all
   more than the database's, fewer outside the subset rule, or a root-uid
   thread outside its two sets), `groups_proc` (`/proc` couldn't be read
   in full, or hides processes) and `groups_db` (the database's set, the
-  member's or root's, couldn't be read); and `groups_unchecked`, now only
+  member's or root's, couldn't be read, or (0.1.6) `nsswitch.conf` names
+  a group source not proved to add no memberships, runtime note §11.4
+  "Group sources", naming it in `detail`); and `groups_unchecked`, now
+  only
   the answer of a pass with no scan wired in (0.1.3);
 - the helper's: `busy`, `timeout`, `timeouts`, `bad_result`,
   `no_request`, `no_reason`, and `external:policycheck` (the hold below).
@@ -1255,10 +1261,16 @@ in the helper, which as root can also reach `/run/systemd/private`.
     `policycheck:manager_unbuilt` or the manager subject's code while
     `user@<uid>.service` isn't active; a digest mismatch always asks;
   - a request is made at a check and never by a timer.
+- **Group sources (0.1.6):** the cases of the runtime note's §13 for
+  the checker's scan: each passing form, each word, record, service and
+  path that refuses, an unreadable file, a change between the two reads,
+  and the digest change at a run start.
 - **The pending marker (0.1.6):** it is set before the write and gone
   after a good one; a failed write leaves it; with it there the helper
   reads "not checked" and asks; it is root's, 0600, in
-  `/run/vettid-policycheck/`, and outside the pairing's lock.
+  `/var/lib/vettid-policycheck/` (a reboot keeps it), and outside the
+  pairing's lock; a missing or unreadable `last-pass` makes the helper
+  ask.
 - **The policy-check unit (0.1.6):** its units are named
   `vettid-policycheck.*`; killed at 720 seconds it ends failed and the
   next request starts it; at boot, with a stale package lock, the system
