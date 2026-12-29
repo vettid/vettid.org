@@ -2677,7 +2677,7 @@ the elevated `status`:
   local group file, so this run or proxy is refused. This is not your
   doing. Try again in a minute. If it stays, tell your administrator.".
 
-Measured, none with an `initgroups:` line except where noted. **Pass:**
+Measured; none has an `initgroups:` line. **Pass:**
 Debian 12 `files`; Debian 13, Ubuntu 24.04 server, AlmaLinux 10 and
 Fedora 45 as installed, `files systemd`; the Ubuntu 24.04 and 26.04
 desktops, `files systemd sss` with no sssd configuration; Fedora 44 and
