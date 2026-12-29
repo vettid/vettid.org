@@ -1153,7 +1153,7 @@ else.
       `O_NOFOLLOW`, `O_NONBLOCK` and `O_CLOEXEC`; a regular file,
       owned by `systemd-resolve` by name (root where there
       is no such account, since the uid differs by system), not writable
-      by group, readable by others, with one hard link, at most
+      by group or others, readable by others, with one hard link, at most
       64 KiB). The one symbolic link accepted is `stub-resolv.conf`
       pointing to `resolv.conf`, by the exact `readlink` text, which
       resolved makes with the stub off. Contents are copied as they
