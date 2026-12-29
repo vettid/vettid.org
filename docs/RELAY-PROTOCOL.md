@@ -950,8 +950,9 @@ DELETE /v1/pair-code/{claim_id}      (signed by the creating key)
 Then the relay stores `code_mac = HMAC-SHA-256(k_pc, tag)`, never the
 tag, with the bucket (the first 2 bytes of `code_mac`), `claim_id`, the
 creating mailbox, `salt_id`, `salt`, `blob`, `expires_at` (receipt
-plus 600 s, fixed) and a miss count starting at 0. Nothing else: no
-address and no client detail. Code claims count against the creating
+plus 600 s, fixed), a miss count starting at 0 and, (0.14.4) if the
+relay can change its key, an id of the key the claim was made under,
+never the key. Nothing else: no address and no client detail. Code claims count against the creating
 mailbox's blob storage cap, as claims do (§6.9), and are charged to
 limit 11 (§7.2).
 
@@ -990,8 +991,8 @@ instances still use the old one:
   VAULT-MESSAGING §6.7.2 says, and does not rely on it alone, since it
   also denylists the pairing's open token.
 - **Instances with different keys.** Creating step 1, the check of the
-  `claim_id` and a `DELETE` act on the mailbox's claim whatever key it
-  was made under. Matching (creating step 4 and redeeming) and the
+  `claim_id` and a `DELETE` go by mailbox and claim id, whatever key a
+  claim was made under. Matching (creating step 4 and redeeming) and the
   misses are by the key the instance uses: a code created under one key
   is not found under the other, a redeem adds its misses only to claims
   made under the instance's key, and two equal codes made under
