@@ -282,6 +282,20 @@ export class VettidOrgRelayStack extends cdk.Stack {
         resources: [cache.attrArn, valkeyUser.attrArn],
       }),
     );
+    // The pair-code key k_pc (RELAY-PROTOCOL §6.9.1): the relay reads its
+    // secret itself (RELAY_PAIR_CODE_KEY_SECRET_ARN, vettid-relay#46), so
+    // the task role, not the execution role, may read that one secret. The
+    // secret uses the account's default Secrets Manager KMS key, which needs
+    // no kms:Decrypt of its own.
+    if (config.relay.pairCodeKeyArn) {
+      taskDef.taskRole.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          sid: 'RelayPairCodeKey',
+          actions: ['secretsmanager:GetSecretValue'],
+          resources: [config.relay.pairCodeKeyArn],
+        }),
+      );
+    }
 
     // A new name: the SQLite-era group (/vettid-org/<stage>/relay) is
     // retained outside the stack until it is deleted by hand after cutover.
@@ -346,20 +360,13 @@ export class VettidOrgRelayStack extends cdk.Stack {
         RELAY_MAX_TOKEN_LIFETIME: '9600h',
         RELAY_OPEN_TOKEN_MAX_LIFETIME: '168h',
         RELAY_CLAIM_TTL: '168h',
+        // The pair-code key's secret, only when the owner has created it.
+        // The relay reads it at start and every 5 minutes; a task starts
+        // whether or not it can be read, with code claims off until it
+        // reads. ECS no longer injects it, so a missing secret no longer
+        // stops task starts.
+        ...(config.relay.pairCodeKeyArn ? { RELAY_PAIR_CODE_KEY_SECRET_ARN: config.relay.pairCodeKeyArn } : {}),
       },
-      // The pair-code key k_pc (RELAY-PROTOCOL §6.9.1), only when the owner
-      // has created its secret: ECS injects it at task start, and CDK grants
-      // the execution role read on that one secret. Without it the relay
-      // offers no code claims.
-      ...(config.relay.pairCodeKeyArn
-        ? {
-            secrets: {
-              RELAY_PAIR_CODE_KEY: ecs.Secret.fromSecretsManager(
-                secretsmanager.Secret.fromSecretCompleteArn(this, 'PairCodeKey', config.relay.pairCodeKeyArn),
-              ),
-            },
-          }
-        : {}),
       logging: ecs.LogDrivers.awsLogs({ logGroup, streamPrefix: 'relay' }),
       stopTimeout: cdk.Duration.seconds(40), // drain long-polls / WebSockets on SIGTERM
       // Distroless image: the binary checks its own /healthz.
@@ -699,8 +706,32 @@ export class VettidOrgRelayStack extends cdk.Stack {
       treatMissingData: cloudwatch.TreatMissingData.BREACHING,
     });
 
+    // The pair-code key can't be read (vettid-relay#46): each task logs one
+    // warning per failed read, at start and every 5 minutes. "pair codes are
+    // off" means the task offers no code claims; "the key in use stays"
+    // means it still holds the key it read before, until it restarts. A
+    // failed read in two 5-minute periods in a row, so that one slow read
+    // is not an alarm. The relay's own gauge (relay_pair_code_key_unreadable) is not
+    // scraped here: the log line is what the stack can read.
+    if (config.relay.pairCodeKeyArn) {
+      const unreadable = logs.FilterPattern.any(
+        logs.FilterPattern.stringValue('$.msg', '=', 'pair codes are off: key unreadable'),
+        logs.FilterPattern.stringValue('$.msg', '=', 'pair-code key not read again: the key in use stays'),
+      );
+      alarm('PairCodeKeyUnreadable', 'pair-code-key-unreadable', {
+        alarmDescription: says('a failed read of the pair-code key secret was logged in two 5-minute periods in a row: code claims are off on a task that holds no key, and a task that holds one loses it at its next restart'),
+        metric: new logs.MetricFilter(this, 'PairCodeKeyUnreadableMetric', {
+          logGroup, filterPattern: unreadable, metricNamespace: RELAY_METRICS_NAMESPACE, metricName: 'PairCodeKeyUnreadable', metricValue: '1',
+        }).metric({ statistic: 'Sum', period: cdk.Duration.minutes(5) }),
+        threshold: 0,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        evaluationPeriods: 2,
+        datapointsToAlarm: 2,
+      });
+    }
+
     // The pair-code key's secret is created by hand (RUNBOOK "Relay" → "The
-    // pair-code key") and every task start depends on it: a resource policy
+    // pair-code key") and every running task reads it: a resource policy
     // refuses deleting, overwriting or rotating it to everyone, the account's
     // administrators included. Changing it takes a PR that removes this
     // policy first.

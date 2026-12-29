@@ -566,11 +566,12 @@ describe('pair-code key (RELAY-PROTOCOL §6.9.1)', () => {
 
   test('unset: no secret in the container, no Secrets Manager grant', () => {
     expect(relayContainer().Secrets).toBeUndefined();
+    expect((relayContainer().Environment ?? []).map((e: any) => e.Name)).not.toContain('RELAY_PAIR_CODE_KEY_SECRET_ARN');
     const policies = JSON.stringify(t.findResources('AWS::IAM::Policy'));
     expect(policies).not.toContain('secretsmanager:');
   });
 
-  test('set: RELAY_PAIR_CODE_KEY from that one secret, read granted on it only', () => {
+  test('set: the relay reads that one secret itself, with its task role', () => {
     const keyApp = new cdk.App({ context: { relayPairCodeKeyArn: ARN } });
     const k = Template.fromStack(new VettidOrgRelayStack(keyApp, 'RelayKey', {
       config: loadConfig(keyApp.node),
@@ -579,19 +580,44 @@ describe('pair-code key (RELAY-PROTOCOL §6.9.1)', () => {
     }));
     const td = Object.values<any>(k.findResources('AWS::ECS::TaskDefinition'))[0].Properties;
     const c = td.ContainerDefinitions[0];
-    expect(c.Secrets).toEqual([{ Name: 'RELAY_PAIR_CODE_KEY', ValueFrom: ARN }]);
-    // Never as a plain environment variable.
-    expect((c.Environment ?? []).map((e: any) => e.Name)).not.toContain('RELAY_PAIR_CODE_KEY');
-    const grants = Object.values<any>(k.findResources('AWS::IAM::Policy'))
+    // ECS injects nothing: a missing secret can't stop a task start.
+    expect(c.Secrets).toBeUndefined();
+    const vars = Object.fromEntries((c.Environment ?? []).map((e: any) => [e.Name, e.Value]));
+    expect(vars.RELAY_PAIR_CODE_KEY_SECRET_ARN).toBe(ARN);
+    expect(vars).not.toHaveProperty('RELAY_PAIR_CODE_KEY');
+    expect(vars).not.toHaveProperty('RELAY_PAIR_CODE_KEY_FILE');
+    // One grant: GetSecretValue on that secret, held by the task role only.
+    const policies = Object.values<any>(k.findResources('AWS::IAM::Policy'));
+    const grants = policies
       .flatMap((p) => p.Properties.PolicyDocument.Statement)
-      .filter((s: any) => JSON.stringify(s.Action).includes('secretsmanager:'));
-    expect(grants).toHaveLength(1);
-    expect(grants[0].Resource).toBe(ARN);
-    // On the execution role (ECS reads it at task start), not the task role.
-    const execRole = td.ExecutionRoleArn['Fn::GetAtt'][0];
-    const holder = Object.values<any>(k.findResources('AWS::IAM::Policy'))
-      .find((p) => JSON.stringify(p.Properties.PolicyDocument).includes('secretsmanager:'));
-    expect(JSON.stringify(holder.Properties.Roles)).toContain(execRole);
+      .filter((s: any) => JSON.stringify(s.Action).includes('secretsmanager:') || JSON.stringify(s.Action).includes('kms:'));
+    expect(grants).toEqual([expect.objectContaining({ Sid: 'RelayPairCodeKey', Action: 'secretsmanager:GetSecretValue', Effect: 'Allow', Resource: ARN })]);
+    const holders = policies.filter((p) => JSON.stringify(p.Properties.PolicyDocument).includes('secretsmanager:'));
+    expect(holders).toHaveLength(1);
+    expect(JSON.stringify(holders[0].Properties.Roles)).toContain(td.TaskRoleArn['Fn::GetAtt'][0]);
+    expect(JSON.stringify(holders[0].Properties.Roles)).not.toContain(td.ExecutionRoleArn['Fn::GetAtt'][0]);
+    // The alarm on the relay's warnings, both of them, in 2 of 2 five-minute periods.
+    const filters = Object.values<any>(k.findResources('AWS::Logs::MetricFilter'))
+      .filter((f) => f.Properties.MetricTransformations[0].MetricName === 'PairCodeKeyUnreadable');
+    expect(filters).toHaveLength(1);
+    expect(filters[0].Properties.FilterPattern).toContain('pair codes are off: key unreadable');
+    expect(filters[0].Properties.FilterPattern).toContain('pair-code key not read again: the key in use stays');
+    k.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'vettid-org-relay-pair-code-key-unreadable',
+      MetricName: 'PairCodeKeyUnreadable',
+      Statistic: 'Sum',
+      Period: 300,
+      Threshold: 0,
+      ComparisonOperator: 'GreaterThanThreshold',
+      EvaluationPeriods: 2,
+      DatapointsToAlarm: 2,
+      TreatMissingData: 'notBreaching',
+    });
+  });
+
+  test('unset: no key alarm', () => {
+    const names = Object.values<any>(t.findResources('AWS::CloudWatch::Alarm')).map((a) => a.Properties.AlarmName);
+    expect(names).not.toContain('vettid-org-relay-pair-code-key-unreadable');
   });
 
   test('a name or a partial ARN is refused', () => {

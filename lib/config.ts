@@ -42,8 +42,9 @@ export interface AppConfig {
      * The complete ARN of the Secrets Manager secret holding the relay's
      * pair-code key k_pc (RELAY-PROTOCOL §6.9.1): base64 of 32 random
      * bytes, created by the owner and never in the repo or on the bus.
-     * Given to the container as RELAY_PAIR_CODE_KEY. Unset: no secret,
-     * and the relay offers no code claims. Context: relayPairCodeKeyArn.
+     * Given to the container as RELAY_PAIR_CODE_KEY_SECRET_ARN: the relay
+     * reads the secret itself, with its task role. Unset: no secret, and
+     * the relay offers no code claims. Context: relayPairCodeKeyArn.
      */
     readonly pairCodeKeyArn?: string;
   };
