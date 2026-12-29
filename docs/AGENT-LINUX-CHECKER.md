@@ -27,7 +27,9 @@ changelog:
     the pass's record, which makes a pass that dies before its first
     write count as a marker; which records `install` and `status` lift;
     the ten minutes; `detail` for `groups_db`; `install` starts one
-    pass.
+    pass. The last round: a new pass keeps the trace of one that died,
+    what happens when nothing can be written, and the digest of the
+    group sources.
   - 0.1.5: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.13: §3.2
     step 3, its codes and `detail`: `checker:rule_reaches_process`, from
     the rules scan's own result, for every process subject.
@@ -149,8 +151,8 @@ name can make one (`vettid-agent-x-checker` is pairing `x-checker`'s):
 | A result | `/run/vettid-checker/<n>/res/<id>` | root, 0600 |
 | The checker's own records | `/run/vettid-checker/<n>/state/` (§5) | root, 0600 |
 | Policy-check requests (shared by the pairings) | `/etc/tmpfiles.d/vettid-policycheck.conf` (`/run/vettid-policycheck/{tmp,req,quarantine}`, and (0.1.6) a `d` line for `/var/lib/vettid-policycheck`, root, 0700), and `vettid-policycheck-req.path` (`DirectoryNotEmpty=` on `req`, `Unit=vettid-policycheck.service`) | root, 0700 folders, 0600 files; the first `install` adds them, the last uninstall removes them |
-| The pending marker (0.1.6; chosen; one file per pairing) | `/var/lib/vettid-policycheck/pending-<n>`: set by the policy-check pass as soon as the pairing's result is known and before the wait for its lock, and again after the lock is taken, removed after the write succeeded (also by `install` and the elevated `status` after theirs); only "doesn't exist" means no marker (runtime note §11.4, "What an old clear stands for"). It is outside the pairing's lock, and on disk so that a reboot keeps it | root, 0600, in `/var/lib/vettid-policycheck/` (root, 0700, made by a `d` line of `vettid-policycheck.conf`, and in the pass's `ReadWritePaths=`); read with §3.3's chain walk and checks; removed with the pairing |
-| The record of the pass (0.1.6; chosen) | `/var/lib/vettid-policycheck/last-pass`: the boot ID, and the start and the end in `CLOCK_BOOTTIME`; written at the start (no end) and at the end, through a temporary file, `fsync` and `rename`, with the folder synced. The helper reads a record with no end that is from another boot or older than 720 seconds as a pending marker for every pairing; another boot or a future end counts as long ago for the ten minutes | root, 0600, in the folder above; removed with the last pairing |
+| The pending marker (0.1.6; chosen; one file per pairing) | `/var/lib/vettid-policycheck/pending-<n>`: set by the policy-check pass as soon as the pairing's result is known and before the wait for its lock, and again after the lock is taken, removed after the write succeeded (also by `install` and the elevated `status` after theirs, which lift a record without an end only for a part written in the current boot, when the record is from another boot or older than the part; a pass that is still running sets its own marker again when it has a result); a pass that finds a record without an end sets the marker for every pairing it lists, before it writes its own start; only "doesn't exist" means no marker (runtime note §11.4, "What an old clear stands for"). It is outside the pairing's lock, and on disk so that a reboot keeps it | root, 0600, in `/var/lib/vettid-policycheck/` (root, 0700, made by a `d` line of `vettid-policycheck.conf`, and in the pass's `ReadWritePaths=`); read with §3.3's chain walk and checks; removed with the pairing |
+| The record of the pass (0.1.6; chosen) | `/var/lib/vettid-policycheck/last-pass`: the boot ID, and the start and the end in `CLOCK_BOOTTIME`; written at the start (no end) and at the end, through a temporary file, `fsync` and `rename`, with the folder synced (if the start can't be written the pass removes the file, and a missing record counts as a marker for every pairing whose part wasn't written in the current boot). The helper reads a record with no end that is from another boot or older than 720 seconds as a pending marker for every pairing; another boot or a future end counts as long ago for the ten minutes | root, 0600, in the folder above; removed with the last pairing |
 
 **Creation after a boot.** `/run` is a fresh tmpfs at each boot, and
 `systemd-tmpfiles-setup.service` makes the folders from those `d` lines
@@ -1281,14 +1283,21 @@ in the helper, which as root can also reach `/run/systemd/private`.
   included), each word, record, service and path that refuses, a
   `passwd:` line that doesn't begin with `files` or has a continuing
   action, nscd's sockets, an unreadable file, a change between the two
-  reads, and the digest change at a run start.
+  reads, and the digest change at a run start (a digest that covers the
+  names of unlisted entries, the record names and the presence of the
+  sssd paths and nscd's sockets: an allowed entry that appears and goes
+  changes nothing).
 - **The pending marker and the pass's record (0.1.6):** the marker is
   set before the wait for the lock and again after it, and gone after a
   good write; a failed write leaves it; a pass killed before its first
   write leaves a record with no end, a marker for every pairing once it
   is from another boot or older than 720 seconds; an error reading the
   folder counts as a marker; `install` and `status` lift only their own
-  pairing's; a pass removes the markers of pairings that are gone; with
+  pairing's, and none from an earlier boot; a dead pass followed by a
+  new
+  one, in the same boot and after a reboot, leaves a marker for every
+  pairing; a full disk and a read-only disk (runtime note §11.4,
+  §11.6); a pass removes the markers of pairings that are gone; with
   a marker there the helper reads "not checked" and asks; it is root's,
   0600, in `/var/lib/vettid-policycheck/` (a reboot keeps it), and
   outside the pairing's lock.
@@ -1298,7 +1307,10 @@ in the helper, which as root can also reach `/run/systemd/private`.
   leaves "starting" without waiting for the pass, which runs once from
   the timer.
 - **The pass's pairings (0.1.6):** three pairings, two with a held lock,
-  over two passes (the oldest policy part first, in both); one wait for
+  over two passes (the pairing whose last part that wasn't a
+  `policycheck:deadline` is oldest first, in both, by the part's
+  `order_boottime`, which a deadline part carries forward, a part from
+  another boot counting as the oldest); one wait for
   the package lock, 5 minutes in all; a stale lock gives `pkg_locked`
   once, naming the file; a pairing removed during a pass, and one
   removed and installed again, get no write and no new `lock`.

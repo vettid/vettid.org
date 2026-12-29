@@ -44,6 +44,10 @@ changelog:
     marker; uninstall's rename after a good wipe and seal; which records
     `install` and `status` lift; the ten minutes and the fair order; the
     device and inode of a pairing's folder; the texts of the refusals.
+    The last round: a new pass keeps the trace of one that died; which
+    records a policy part lifts; what happens when nothing can be
+    written; the group sources' digest covers what decides, not a
+    listing; where the order's time is kept.
   - 0.1.13: 2026-12-29 (the lead's calls, GC #36695, #36698 and
     #36719): §11.4 "Rules that reach the process": every process
     subject's clear answer is "not checked" unless every rules file is
@@ -2560,10 +2564,12 @@ the elevated `status`:
   `io.systemd.NamespaceResource` (systemd-nsresourced, 256 and later:
   it serves only the ranges it hands to user namespaces, and its
   `GetMemberships` always answers "no record", in `nsresourcework.c`),
-  `org.gnome.DisplayManager` (GDM 50 and later: it serves only its
+  `org.gnome.DisplayManager` (GDM 49.0 and later: it serves only its
   dynamic greeter users, uids 60578 to 60705; its `GetGroupRecord`
-  always answers "no record", and its memberships are only a greeter
-  user's own group, in `gdm-dynamic-user-store.c`),
+  always answers "no record", and its membership is only in the group
+  its greeter user was made for, in `gdm-dynamic-user-store.c`;
+  `install`
+  refuses a member whose name GDM uses for its greeter users, chosen),
   and `io.systemd.DropIn` and `io.systemd.NameServiceSwitch`, which on
   systemd are links to the Multiplexer; any other entry refuses. Why
   the first four and the links can't give the member a group:
@@ -2595,10 +2601,15 @@ the elevated `status`:
   exist" and "is empty" pass;
 - **read twice:** all of this is read before the scan and again after
   it, as the rules files are, and a difference is "could not check";
-- **digests:** `nsswitch.conf`, the userdb folders' listings,
-  `/run/systemd/userdb/`'s listing, the presence of the sssd paths and
-  of nscd's sockets join the digests the helper compares at each run
-  start, for all three scans, and the path unit watches them (§2);
+- **the digest covers what decides**, not a raw listing, and the helper
+  compares it at each run start, for all three scans: `nsswitch.conf`'s
+  content; in `/run/systemd/userdb/`, the sorted names of the entries
+  that are not on the passing list, and whether one couldn't be
+  identified; in the five record folders, the sorted names of the
+  `*.group`, `*.membership` and `*.user` records; and for each of the
+  sssd paths and nscd's sockets, whether it is present. A passing
+  service that starts or stops then keeps a good clear. The path unit
+  watches the folders and paths all the same (§2);
 - **the refusal names the source**, and the path if it is a record, a
   configuration or a cache file, in the `detail` (the same alphabet and
   96 bytes as above), for example `sss:/var/lib/sss/mc/group`. The
@@ -2847,7 +2858,10 @@ renaming it to a name that isn't a valid pairing name
 begins with a letter or digit), and removes it after; a rerun finishes
 any `.removed-<n>-*` it finds. The pass never
 creates `lock`: it opens the one that is there, and a folder that has
-gone gives no new one. After taking the lock it checks that the
+gone gives no new one. The pass keeps each pairing's folder open from
+the listing
+to the write, since a file system can reuse an inode. After taking the
+lock it checks that the
 pairing's folder still has the device and inode it listed, and that the
 path of `lock` still names the file it locked, and under the lock it
 reads `service.json` again and writes only for the same pairing and
@@ -2864,11 +2878,17 @@ pairing's lock (§2) before writing `admin.json`, so neither overwrites
 the other. (0.1.14) A good write of the policy part by `install` or by
 the elevated `status`, under the lock, removes `pending-<n>` as the
 pass does, and lifts an unfinished record of the pass for that pairing
-only (chosen): a record with no end whose start is older, in the same
-boot, than that pairing's policy part written under its lock no longer
-counts for that pairing. For this the policy part gains two fields
-(0.1.14, chosen): `boot_id` and `written_boottime`, the time of its
-writing in `CLOCK_BOOTTIME`. A digest mismatch the helper sees that
+only (chosen): a policy part lifts a record with no end when it was
+written in the current boot and the record is from another boot, or
+both are from the current boot and the part was written after the
+record's start. A pass that is still running sets its own marker again
+when it has a result, so a finding isn't lifted by it. For this the
+policy part gains three fields (0.1.14, chosen): `boot_id`;
+`written_boottime`, the time of its writing in `CLOCK_BOOTTIME`; and
+`order_boottime`, the time of the last part that wasn't
+`policycheck:deadline`, which a `policycheck:deadline` part carries
+forward from the old value. A part from another boot counts as the
+oldest in the order below. A digest mismatch the helper sees that
 persists asks for it again (by a request, not `StartUnit`, §11.4 "Who asks"; on the schedule
 of "Who tries again" below); if it still hasn't settled after a few
 minutes, the result's text says to run the elevated `status`. Each check
@@ -2998,12 +3018,14 @@ temporary file and `rename`, so it is the old file or the new one,
 never part of either. **What an old clear stands for.** It holds for what was
 checked, and only so far as the helper can tell. *Compared at each run
 start and proxy's opening* (a difference makes it "not checked"): D and
-M, `/etc/subgid`, `nsswitch.conf` and the group sources' files
+M, `/etc/subgid`, `nsswitch.conf` and the group sources' digest
 (§11.4, "Group sources"), the content of each allowed helper program's
 file and its link targets (not a package digest: the helper runs no
 package manager), and the agent's own build (chosen: a stricter list in
 a new build must not inherit an old clear). *Only as last seen:* the
-package records, and the live state behind the manager
+package records, netgroups (`isInNetGroup` is still allowed, and the
+group sources say nothing about them), and the live state behind the
+manager
 subject's answer (its session kind and groups); the last is a
 condition on C7g2. It still holds for the same files, since the two
 checks that wrote it agreed on them. **The pass's record and the pending
@@ -3022,7 +3044,17 @@ in the same way, sets it again after the lock is taken, and removes it
 after the write succeeded. Only "doesn't exist" means "no marker": an
 error, or a missing `/var/lib/vettid-policycheck`, counts as one. A
 marker that can't be set: the pass still tries its write, logs it, and
-leaves its record without an end. Both are on disk, not in `/run`, so
+leaves its record without an end. **A new pass keeps the trace of one
+that died:** a pass that finds a record without an end sets
+`pending-<n>` for every pairing it lists, synced, before it writes its
+own start, except for a pairing whose policy part already lifts that
+record (above). **When nothing can be written** (a full disk, say): if
+the record's start can't be written, the pass removes `last-pass`, and
+a missing record counts as a marker for every pairing whose part wasn't
+written in the current boot; if a pairing has a result that isn't clear
+and neither its marker nor its `admin.json` can be written, the pass
+removes that `admin.json`, which already reads as "not checked". It
+logs both. Both are on disk, not in `/run`, so
 that a failed write or a killed pass followed by a reboot doesn't let an
 old clear stand. While a marker is there the helper reads the policy
 part as "not checked" and asks for a run, also when every code in the
@@ -3587,6 +3619,10 @@ terminal where no agent runs.
   `settings.modify.system`, and Fedora's
   third-party opt-out. Code running as the member can use them to delay
   updates, not to install anything.
+- **A read-only disk** (0.1.14): when nothing can be written the pass
+  removes `last-pass` or an `admin.json` it can't replace (§11.4), but
+  if the disk is read-only, so that even removing fails, an old clear
+  can stand until a run start compares a digest that changed.
 - **Processes running as the member's subordinate uids** (a rootless
   container's other users) aren't the member's by uid, so the scan
   doesn't see them. Measured with `pkcheck --process` on one action, for
@@ -4184,7 +4220,10 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     touches only those not yet written, the 60 seconds are one end for
     all late writes (free locks first, then another round), and the
     pairing whose last part that wasn't a deadline is oldest goes first
-    in both passes, a deadline not moving its place;
+    in both passes, a deadline not moving its place (its
+    `order_boottime`
+    is carried forward, and a part from another boot counts as the
+    oldest);
   - **an old clear** (0.1.14): a pass whose write fails leaves the old
     `admin.json`; a change to D, M, `/etc/subgid`, `nsswitch.conf`, an
     allowed helper program's content or its link target, or a new build
@@ -4203,8 +4242,23 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     refuses nothing during a healthy pass; an error reading the folder,
     or its absence, counts as a marker; a good write by `install` or the
     elevated `status` removes the marker and lifts an unfinished record
-    for that pairing only; a pass removes the markers of pairings that
-    are gone;
+    for that pairing only, and only when its part was written in the
+    current boot and the record is from another boot or older than the
+    part (so `status` after a reboot lifts none from before it); a pass
+    removes the markers of pairings that are gone; a dead pass followed
+    by a new one, in the same boot and after a reboot, leaves
+    `pending-<n>` for every pairing before the new start is written; a
+    full disk (the record's start can't be written: `last-pass` is
+    removed and counts as a marker; a result that isn't clear with no
+    marker and no `admin.json` write: that file is removed; both
+    logged) and a read-only disk (an old clear can stand) are as
+    §11.4 and §11.6 say; an allowed userdb service that starts or
+    stops,
+    or an allowed entry that appears and goes, changes no digest and
+    keeps a good clear, while a record, an unknown entry, an sssd path
+    or
+    an nscd socket does; the pass keeps a pairing's folder open from the
+    listing to the write;
   - **a pairing uninstalled or replaced** (0.1.14): one removed during a
     pass, and one removed and installed again (also for the same
     member, by its folder's device and inode), get no write and no new
