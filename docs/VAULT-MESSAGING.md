@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.7
+version: 0.101.8
 date: 2026-12-28
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,44 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
+    GC #36176, #36179, #36219, #36329, #36499, #36851, #36863, #37069;
+    the reviews' lists of vettid-vault#443). Second list: no kept `id` is in
+    the fixed reservation, each counts in the contact's own part, taken
+    at its message's door, with the class that door decided; one a door
+    admitting past the limit takes may stand past L within the reserves:
+    a contact's part at most its quarter and 256 KiB, all of it at most L,
+    2 MiB and the app's 256 KiB (§7.5 "What may stand past L"); a receipt's `id` has no
+    copy time and no `msg_id`s; `rule_t` is the fifth reason the
+    held-open clock counts; the price of the shared clock, and who is
+    told, are stated. Third list: a keep request past the quarter takes
+    its bounded mark as soon as it is marked, its handler reached or not;
+    a refusal on the estimate alone keeps no relay mark and is audited
+    `drop.full`, thinned, with no notice; a contact can use up the shared
+    reserve while the vault is at L (residual). §8.2 gains "Why a message is left open": every
+    reason, with its bound and who can cause it. "A mailbox held open"
+    (step 1) counts the five without a bound of their own (a new epoch
+    before `hs.fin`, held back for room, behind one held, a hold
+    without room, a rule-T deferral); past it a message with no room is refused at once,
+    its sender told, and a `new_epoch` one left open before is dropped
+    too when it comes again. An ephemeral message is never held back
+    for room (§7.5). Every `id` counts in the contact's own part and is
+    taken at its message's door, with room for two mailboxes. Rule U's and rule C's refusals of a
+    `relay.address.update` leave no mark, their audit thinned. A
+    settled collect in the future counts as none. Past the quarter,
+    keep marks bound their `id`s. §3.4.2 RK14 step 2: the dedupe kept past §8.2's
+    16 days has no cap of its own; it counts in the connection's part,
+    which the quarter bounds (§7.5), so past it the connection's
+    messages are refused, never run twice; an `id` counts at its
+    largest from its first write. A `message.receipt`'s `id` is not
+    kept past §8.2's 16 days: a copy of it changes nothing. Step
+    1 gains "A mailbox held open": counted while P runs and only while
+    an existing connection's message under a new epoch before its
+    `hs.fin` is left open, 16 days of that without settling leave no
+    more of them open, whichever connection sends them; History gains `drop.held_open` (§10.9, §12.2). §7.5: the
+    batch's overshoot while its copies wait in the outbox. §7.3 loses
+    `dedupe_kept`, §10.9 `dedupe_cap_dropped`, and the residual "Past
+    the dedupe cap" goes. **For vaults.**
   - 0.101.7: draft, 2026-12-28 (card GC #28273). New §13.10 "Why the
     attested key is enough": the argument that ties the ETK's attestation
     to the sealed requests and the vault's sessions, in one place.
@@ -7499,7 +7537,9 @@ as seen too (§3.4.2 RK12).
   again with a new invitation." The only exit is a new invitation.
 - **Between a vault and its own device or agent** (nothing suspends):
   the first successor followed ((0.90.6) or seen) stays and the other is
-  refused (`conflict`). A vault that sees it for a device sends that
+  refused (`conflict`; (0.101.8) for a `relay.address.update`, with no
+  dedupe mark and its audit entries thinned, as rule U's parse-time
+  refusals are). A vault that sees it for a device sends that
   device nothing more, with a `high` feed item (NEW, for wording
   approval with the app PRs) asking the member to unlink the device and
   pair it again (§6.7; for the app, a recovery, §11.11). (0.90.6) For a
@@ -7548,7 +7588,18 @@ are ignored (§10.1).
 - a key or a signature of the wrong length.
 
 A message with a fault in a link's form is refused `relay_unlinked`, and
-the chain with it. This is an exception to §5.3's "Known fields MUST have
+the chain with it. (0.101.8) With relay-key rotation on, the refusal
+leaves no inner dedupe mark (§8.2 layer 2; the relay `msg_id` mark of
+layer 1 may stay): it comes before §7.3's buckets and §7.5's door, and a
+copy, refused again, changes nothing. Its audit entries come at the 1st,
+then the 4th, 8th, 16th ... of a peer's refusals for that reason in the
+unlock: a sample, not one entry each (a copy that a lost ack brings
+again counts as one more refusal, audited only at one of those counts). So
+does rule C's refusal of a conflict below, which rests on an invariant:
+a copy of the refused update is refused again because the conflict it
+made stays recorded. A connection's suspends it as a fork (§6.6), so
+nothing of it is taken until the member acts; a device's or agent's
+stays with its record, which refuses that successor again. This is an exception to §5.3's "Known fields MUST have
 exactly the type and form given here" (§10.1), which would otherwise make
 the whole message malformed, and it applies to relay link objects only.
 
@@ -7681,7 +7732,10 @@ a key with `relay_links`, that key's mailbox, §3.4.2 RK8). Any other token is i
 refuse the message, except an update's (rule U), and except a
 `relay.token.issued` whose `iss` is a mailbox Q does not yet know for P,
 which is deferred (it may be P's next mailbox, from an update Q has not
-processed). A token never changes P's address; who carried it does not
+processed); (0.101.8) past §3.4.2 RK14 step 1's "A mailbox held open"
+limit it is not deferred, but treated at once as after its deferral, so
+an honest token offer is dropped with an audit row only, until P sends
+one again. A token never changes P's address; who carried it does not
 matter.
 
 **H5, restart.** Whenever Q's current `ik` for P changes, by any message,
@@ -8450,12 +8504,28 @@ each recipient Q).
     not know it was given. If P then processes later messages, and
     locks within that message's lease across the stop, `last_msg_id`
     passes it and the telling does not cover it: it is lost untold.
-  - (0.100.32) **Past the dedupe cap.** A connection with more than
-    `dedupe_kept` (§7.3) `id`s kept past §8.2's 16 days has the
-    earliest of them dropped (§3.4.2 RK14 step 2), first those a copy
-    of which costs little. If Q still keeps the entry of one dropped
-    and deposits it again after a telling, P runs it a second time.
-    Each such drop is audited `dedupe_cap_dropped`.
+  - (0.101.8) **A mailbox held open.** Past §3.4.2 RK14 step 1's 16
+    days of a mailbox's messages left open for the reasons it counts
+    (§8.2 "Why a message is left open": `new_epoch`, `held_for_room`,
+    `behind_held`, `hold_room`, `rule_t`), none is left open until the
+    mailbox settles once: a `new_epoch` message is acked and dropped, one
+    left open before included when it comes again; one with no room is
+    refused at once, its sender told; a `relay.token.issued` for a
+    mailbox not yet known is not deferred, so an honest token offer for
+    the peer's next mailbox is dropped with an audit row only, until the
+    peer sends one again. An honest connection sends no
+    `new_epoch` message (§6.3.1: it sends in the current epoch until
+    confirmed), so only a connection that sends under its new epoch
+    early, and holds the mailbox open that long, loses one; a dropped
+    member message gets no receipt and ends at its sender as "Not
+    confirmed" (§8.3), and the handshake still finishes when its `hs.fin`
+    comes. The clock is the mailbox's: once one contact has used it up, an
+    honest contact's message that finds no room in a write is refused at
+    once and its sender told, where it would otherwise have waited for
+    the next write. First contacts and approved requests are not
+    affected. Not shown: that deposits a connection makes to two of P's
+    mailboxes during a relay-key rotation keep their order across them;
+    the random-pair runs only cover it.
   - **Rapid rotations.** "Rapid rotations exhaust the reconnect token"
     applies with relay-key rotation too. RK6 and RK8 restart reconnects
     on fresh tokens. The residual's rate is to be measured again with
@@ -9565,12 +9635,76 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      limit, and after which P has processed and flushed that batch with
      nothing from the mailbox left open, **and `last_msg_id` is the
      highest `msg_id` P has processed there**. An empty or failed
-     collect, or one answered `mailbox_unknown`, is not. At a settled
+     collect, or one answered `mailbox_unknown`, is not. (0.101.8) A
+     settled collect whose time is later than P's clock (a clock that
+     jumped ahead and came back) counts as none, and the next one
+     replaces it. At a settled
      collect `last_msg_id` is at or past every message the relay had
      accepted into the mailbox by the collect's start, those that
      expired there unseen included, since each is older than one it
      still gave (but see the residual "Arrival order after a relay
      restart").
+   - (0.101.8) **A mailbox held open.** It bounds the reasons for
+     leaving a message open that have no bound of their own across many
+     messages (§8.2 "Why a message is left open"): an existing
+     connection's message under a new epoch of its rekey or reconnect
+     before that handshake's `hs.fin` (`new_epoch`); a durable message
+     held back for room until the next write (`held_for_room`), and a
+     later one of its sender's waiting behind it (`behind_held`); a
+     device's or agent's request with no room for its hold
+     (`hold_room`); and a `relay.token.issued` rule T defers (`rule_t`:
+     its 8 bound the deferrals kept at one time, not one after another).
+     P counts, for each of its mailboxes, how long it has
+     had a message from it left open for one of them since its last
+     settled collect (one whose relay retention has run out counts no
+     more), only while P runs and collects: only while the relay gives
+     such a message again, within its visibility timeout and one
+     long-poll wait, or four long-poll waits if that is longer, of the
+     round (so a relay that refuses the collects adds nothing), and a
+     gap between P's housekeeping rounds longer than four of its
+     long-poll waits counts nothing, so a lock, a restart or a clock
+     that jumped ahead adds nothing, and nor does a clock that went
+     back. What else holds the mailbox open counts nothing. P keeps the
+     count in its state (written at least every 10 minutes of it, and
+     when it reaches the limit: what a restart loses of it is minutes)
+     and zeroes it at a settled collect. Once it reaches 16 days and 5
+     minutes (§8.2's window), P leaves none of them open from that
+     mailbox, whichever sender's, until the mailbox settles once: a
+     `new_epoch` message is acked, dropped and audited `drop.held_open`
+     (a message left open before included, when it comes again, before
+     a restart and after it alike); one with no room is refused at once,
+     its sender told (§8.3 "A message refused for room"), or, a device's
+     or agent's request, answered `limit` (§7.5); a `rule_t` one is not
+     deferred, but treated at once as after its two visibility timeouts;
+     one behind a held message waits only for one held before the limit
+     (at most 90 s for each mailbox), in its order. Only what would be left open changes: a message P can process at once is processed as
+     always, and a withdrawal always is. The clock is the mailbox's, so
+     senders that take turns holding it open share one 16 days, and the
+     time one contact used up counts for another, until the next settled
+     collect: past the limit another contact's message without room in
+     that write is refused at once instead of waiting for the next write,
+     and told, and its `new_epoch` message is dropped even with room.
+     Without the clock, a
+     connection that keeps starting a rekey and never sends its `hs.fin`,
+     or that keeps one of its messages held back for room, would keep
+     the mailbox from ever settling, and every other connection's `id`s
+     past §8.2's window with it (step 2). An honest connection never
+     sends a `new_epoch` message: a rekey's or a reconnect's initiator
+     sends in the current epoch until the new one is confirmed (§6.3.1),
+     and its deposits to one mailbox stay in order, so its `hs.fin` comes
+     first. That its deposits to two of P's mailboxes during a relay-key
+     rotation keep their order across them is not shown, only covered by
+     the random-pair runs. A first contact's messages before its
+     `hs.fin`, and an approved request's before the peer's
+     `connection.approved` (§6.4), are left open as before: each is
+     bounded on its own, by its handshake's or the request's 16 days (an
+     approved request's retention), by one single-use invitation, or one
+     approval of the member, each (so first contacts and approved
+     requests one after another are only as many as the member makes
+     invitations and approves), by §12.2's cap of 32 per answer or
+     request, and by the contact's quarter for what step 2 keeps; §8.2
+     says what they can add up to. See the residual "A mailbox held
+     open".
    - (0.100.32) `last_msg_id` errs low only by what is open: no message
      at or below it is open. Except that P may hold it lower, for
      example when it tracks only so many ids, as long as it keeps every
@@ -9648,11 +9782,25 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      too and with relay-key rotation on or off, in the write of the
      batch that processed them. No prune of §8.2 drops one, an unlock's
      write included. Each is stored with the time P processed it, its
-     `msg_id`, and the class of its type (step 3 does not keep it; a
-     `message.receipt`, `message.attachment.status` or
-     `message.deliver`; or another); the connection's id is the
-     record's own. An `id` held for two mailboxes counts once toward
-     the cap; the drops below are judged for each mailbox on its own,
+     `msg_id`, and the class of its type, by the door its message passes
+     (§7.5): (0.101.8) a `message.receipt`; another type a door that
+     admits past the limit takes (the reserve's: `relay.*`,
+     `identity.rotate`, `connection.approved`, `vote.closed`, `call.offer`,
+     `call.answer`, `call.end` and `call.update`; a keep request's:
+     `connection.removed`; a withdrawal's, `data.revoked` and the like,
+     when it matches); or content (everything else, an unknown type
+     included). An ephemeral message (`presence.*`, `call.ice`, ...)
+     leaves no `id`. The connection's id is the record's own. Records an
+     earlier release made have no class: they count as content, so a
+     receipt's among them is kept as a content `id` is (there were no
+     users of that release, so nothing migrates). (0.101.8) A receipt's
+     `id` is stored with its time and class only, no copy's time and no
+     `msg_id`: it goes at §8.2's 16 days whatever they say. That is safe
+     because a copy of a receipt that comes after its `id` has gone, with
+     its own `ts` or sealed again with a fresh one, runs again (the
+     outcome takes a receipt before the dedupe and the `ts` window, §8.2)
+     and changes nothing (below). An `id` held for two mailboxes is kept once; the
+     drops below are judged for each mailbox on its own,
      and the `id` goes only when no mailbox keeps it. A device's
      messages are not recorded. P drops one only:
      - **when a settled collect begins after its 16 days (and 5
@@ -9685,21 +9833,51 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      - **at the connection's removal or a block** (§7.4): P accepts
        nothing on its tokens or under its epochs after it, so no copy
        reaches P. A `stale` connection keeps them, with their deadlines
-       and the cap running: `stale` is not final (§3.4.1), and Q's keep
-       and its pins (step 3) outlast it;
-     - **past the cap:** at most 4,000 per connection over all of P's
-       mailboxes (§7.3 `dedupe_kept`), counting only those kept past
-       §8.2's own 16 days. Past it P drops first those whose type step
-       3 does not keep (only a held deposit re-addressed after
-       `mailbox_unknown` can bring a copy of one), then those of
-       `message.receipt`, `message.attachment.status` and
-       `message.deliver` (a second copy costs little: a receipt or a
-       status applied again, a message shown again if the member
-       deleted it, another upload for a `missing` status; §10.4,
-       §10.5), then the rest; within each, the earliest processed
-       first, and the lower `msg_id` first at an equal time. Each drop
-       is audited `dedupe_cap_dropped` with the `id`. See the residual
-       "Past the dedupe cap".
+       running: `stale` is not final (§3.4.1), and Q's keep and its pins
+       (step 3) outlast it;
+     - (0.101.8) **with a keep request's mark past the quarter:** a
+       connection past its quarter keeps at most 32 marks of its keep
+       requests (§7.5, a matched withdrawal or `connection.removed`), the
+       oldest going first, each counted from when it is marked, its
+       handler reached or not (one the credential stops is bounded too);
+       each one's `id` goes with its mark, since a second run of it
+       changes nothing (§7.5);
+     - (0.101.8) **for a `message.receipt`, past §8.2's own 16 days:**
+       a copy of a receipt changes no outcome (§10.4: a receipt acts only
+       on a change, and a `refused` receipt is not taken for a message
+       that has its `delivered` or `read` receipt, §8.3), so none is
+       kept past them. A repeated `refused` receipt changes nothing
+       either: the message took `refused` at the first and its copies
+       ended then, so a repeat stores no outcome, ends nothing and
+       tells the member nothing again (§8.3 "A message refused for
+       room"). "No outcome" is not "no trace": an old copy refused for
+       its `ts` can still leave an audit row, and a fresh one its own
+       relay `msg_id` mark.
+     (0.101.8) The record has no cap of its own: what it holds counts in
+     the connection's part (§7.5), which its quarter bounds, so past the
+     quarter the connection's messages are refused, never run twice.
+     Every `id`, whatever its class, counts in the connection's own part,
+     never in its fixed reservation, and the door its message passes
+     takes it with the message, at its largest, in the class that door
+     decided (an answer's by its `re`, not only its type): so one that a
+     door admitting past the limit takes may stand past L within that
+     door's reserves (§7.5 "What may stand past L"). An `id` is counted at
+     its largest from its first write: with a copy's time and a `msg_id`
+     (a ULID) from each of P's mailboxes, and from two at least (the
+     current one and one old one, as during a relay-key rotation; a
+     `msg_id` it holds under a mailbox no longer collected is one of the
+     two), as if stored, so `id`s that grow once stored cannot take the
+     connection past its quarter (a receipt's does not grow). An `id`
+     grows past that only when the mailboxes it can hold a `msg_id` under,
+     the live ones and the ended ones it already holds one under, become
+     more than two: a second rotation while an old mailbox is still
+     collected, or a rotation while it holds a `msg_id` under a mailbox
+     that ended (each such mailbox adds one `msg_id` to every `id` it can
+     reach). That is the member's own doing, never a
+     connection's. A connection it takes past its quarter has its
+     messages refused, each sender told (§8.3), until its `id`s go (at a
+     settled collect after their 16 days, or as the old mailbox's
+     `msg_id`s pass) or the old mailbox ends.
    - **How many there are.** The first kind is what §8.2 holds anyway,
      kept on past its 16 days only until the next settled collect, or,
      after a stop, until the telling's 76 days end. The
@@ -9711,7 +9889,10 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      a request awaiting activation; §12.2, up to the relay's message
      retention), a relay that gives no visibility timeout, or a lock or
      outage that stops the drains. Normally it is at most what the
-     connection sent in 16 days; the cap bounds a busy one.
+     connection sent in 16 days. (0.101.8) "A mailbox held open" (step
+     1) bounds how long a peer can keep a mailbox from settling: about
+     16 days more than §8.2's own, so a contact sending 500 messages a
+     day holds about 0.5 to 1.5 MB past §8.2's own marks.
    - **Q's cutoff makes that enough.** Q deposits an entry again only
      while it is within 60 days of the `deposited_at` of the first
      telling that covered it (step 5), however many rotations follow.
@@ -12910,7 +13091,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | (0.90.6) relay.address.update refused until rule U | §3.4.1 rule U, A5; §10.2 | relayupdate_refused_test.go: TestRelayAddressUpdateRefusedFromEveryPeer, TestRelayAddressUpdateResendAuditedOnce, TestRelayAddressUpdateFromOldCopyRedirectsNothing (tests with vettid-vault #246, #247) |
 | (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged from the unlock's drain on ((0.100.6) §12.2); at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
 | (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
-| (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s held at the last settled collect and since, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, `mailbox_unknown` after a lost answer, and a retry dropped unseen before an empty collect each run a re-deposit once; a tried entry keeps its `ts` through `mailbox_unknown` and its re-address; more than 256 tracked `id`s; the drops and `dedupe_kept` | §3.4.2 RK14 steps 1 and 2; §8.2; §7.3 | gap |
+| (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s held at the last settled collect and since, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, `mailbox_unknown` after a lost answer, and a retry dropped unseen before an empty collect each run a re-deposit once; a tried entry keeps its `ts` through `mailbox_unknown` and its re-address; more than 256 tracked `id`s; the drops; (0.101.8) a receipt's `id` past 16 days, a mailbox held open (one peer, peers in turns, a long lock, a restart) | §3.4.2 RK14 steps 1 and 2; §8.2; §12.2 | gap |
 
 ### 6.4 Connections and invitations
 
@@ -15470,10 +15651,6 @@ something):
   are dropped first, then the oldest of the rest, and a small record of the
   dropped entries tells them if they were needed (§3.4.2 RK14 step 3).
   Not scaled on staging.
-- (0.100.32) as a recipient, 4,000 inner `id`s kept for dedupe past
-  §8.2's 16 days (`dedupe_kept`, §3.4.2 RK14 step 2). Past it the
-  ones a copy of which costs little are dropped first, then the
-  oldest, each audited `dedupe_cap_dropped`. Not scaled on staging.
 
 Excess messages are acked, dropped and audited: (0.101.2) for a
 connection's durable message past its bucket, `rate_limited` with its
@@ -15587,12 +15764,29 @@ as stored), or does not: what it does not take leaves nothing. A test
 checks, after every write of the long runs, that the accounts add up
 and each is within its bound.
 
+(0.101.8) **What may stand past L.** What a door that admits past the
+limit takes (the reserve's, a keep request's, a matched withdrawal's:
+the message, its kept `id` (§3.4.2 RK14 step 2), its marks, its answer)
+may stand past L, within two bounds and no other: each contact's part
+at most its quarter, its own reserve (256 KiB) and its reservation, and
+all of content at most L, the shared reserve (2 MiB) and the member's
+app's own reserve (256 KiB). Under its
+quarter a contact may use its own part for `id`s as for anything else.
+The per-write check asserts both bounds. At the worst case they add
+nothing to the state's ceiling: the shared reserve is one of the terms
+of the headroom above L, and the parent's object holds L (47 MiB) and
+all of that headroom (the reserves, the devices' copies, the unlock's
+room, the strangers' requests, the upkeep band U and the margin M) with
+321,838 bytes to spare (VAULT-HOST-PROTOCOL; the parent's test of it).
+
 **A contact's reservation.** Each contact holds a fixed reservation in
 content, counted in full from the moment it is added, used or not:
 - its **upkeep**, at least a flat 23 KiB: its record (all of it but what
   the contact supplies or what has a door of its own: its name and
   profile, a service's epoch history, its identity links but the newest
-  and the 10 compact ones before it, its seen links but the newest), its
+  and the 10 compact ones before it, its seen links but the newest,
+  (0.101.8) its kept `id`s, §3.4.2 RK14 step 2, each taken at its
+  message's door), its
   retired epochs (at most 24, §6.3.1), its epoch records (at most 32,
   below), its token records (at most 4 of each kind, §7.2), its newest
   identity link, the 10 compact ones before it and its newest seen link.
@@ -15641,7 +15835,14 @@ for room. With L at 47 MiB:
 - **Never dropped or refused on the estimate alone.** When the measured
   state has room and only what was taken in since the last write says
   no, the message is not acked: the relay delivers it again after this
-  batch's write has measured the state. A request is held back before
+  batch's write has measured the state. (0.101.8) Not an ephemeral one
+  (§8.5): it has no outcome to tell, and its sender sends it again if it
+  still matters, so it is acked and dropped; nor, past §3.4.2 RK14 step
+  1's "A mailbox held open", any other: it is refused, its sender told
+  (§8.2 "Why a message is left open"). Either refusal keeps no relay
+  `msg_id` mark and is audited `drop.full`, but thinned (the 1st, then
+  the 4th, 8th, 16th ... of a contact's in the unlock), and posts no
+  "full" notice: the measured state has room. A request is held back before
   anything is spent or deleted for it (a UTK, a named blob, an agent's
   rate), and a connection's message gives back its rate token (§7.3), so
   that it comes again intact. A message's own `msg_id` mark is not
@@ -15686,7 +15887,10 @@ The entries:
   `connection.removed`. Always admitted, so that the owner check, a PIN
   change and an unlock never depend on a reserve. Past the sender's quarter or the limit its dedupe marks are
   bounded: at most 32 a sender, the oldest going first, so that a copy of
-  one long done may run again. Each of these is safe to run twice:
+  one long done may run again. (0.101.8) A connection's counts from when
+  it is marked, its handler reached or not; a device's or agent's from
+  its handler, since one refused or held before it leaves no mark. Each
+  of these is safe to run twice:
   - a delete or a removal of what is gone answers `not_found`, and so do
     a denied session request, a declined connection request and a
     decided approval;
@@ -15784,8 +15988,10 @@ again; one held back on the estimate keeps it, since it comes again.
 stored at the last write, with what the contact sent since; the member's
 own sends of one batch are not in it. So the sends of the batch that
 reaches the quarter are taken, ordinary or approved (at most 32 of them:
-about 1.3 MB past the quarter for plain text, up to about 7 MB for text
-that escapes in its encoding), and every later one is refused `limit`.
+while their copies wait in the outbox, about 2 MB past the quarter for
+plain text and up to about 8 MB for text that escapes in its encoding;
+about 1.3 MB and 7 MB once they are deposited), and every later one is
+refused `limit`.
 The door also asks the contact's share of content, which does not hold
 the conversation, with the message's own size, as a second bound; a
 member's send it refuses for room is answered the same `limit`
@@ -16205,6 +16411,12 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   message is covered by §3.4.2 RK14's other ends.
 - A message the estimate held back comes again after its lease (about
   60 s), not at once.
+- (0.101.8) With content at L, one contact far below its quarter can use
+  up the shared reserve (2 MiB) with what the reserve's doors admit, in
+  about 70 minutes; another contact's message that needs the reserve,
+  a `call.offer` for one, is then refused until room is made. (Before
+  0.101.8 the same held, about four times slower.) A limit per contact
+  past L is left to a card of its own.
 - A dropped `message.attachment.deliver` leaves its blob at the relay,
   never fetched; it expires there.
 - Some parts a contact causes are not counted in its quarter, only in
@@ -16225,7 +16437,7 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   waits on: it is normal, and past the limit dropped; the request is
   asked again.
 - A sender's later messages wait behind one held back for at most 90 s
-  (the relay's lease and a margin, in memory). If the relay delivers it
+  in each mailbox (the relay's lease and a margin, in memory). If the relay delivers it
   again later than that, a later message can overtake it.
 - A device's ephemeral message leaves no relay mark: a copy after a
   restart is stopped by its `exp` alone.
@@ -16346,6 +16558,73 @@ its order (§3.4.1) is refused if it is handled more than 10 minutes after
 its collect began, because another copy's mark may be gone; its `exp` is
 judged at its collect's start. All times here other than that collect
 start are the batch's time, one reading for the batch.
+
+(0.101.8) **Why a message is left open.** A message the relay gave a
+vault is open until the vault has processed it and flushed the result,
+or acked it (§3.4.2 RK14 step 1 "What is open"); an open message keeps
+its mailbox from settling. A vault leaves a message open only for one
+of the reasons below; any other is processed, or acked and dropped, in
+the batch that took it. The first column names the reason as the
+reference implementation does.
+
+| Reason | What is left open | Bound for one message | Who can cause it | Many, one after another |
+|---|---|---|---|---|
+| `new_epoch` | an existing connection's message under a new epoch of its rekey or reconnect, before that handshake's `hs.fin` (§6.3.1) | §12.2's cap of 32 per answer; the answer's life (about 16 days) | that connection | "A mailbox held open" |
+| `first_contact` | a first contact's (or a device's) message before its `hs.fin` | the cap of 32; the handshake's 16 days | whoever holds one of the member's single-use invitations | one invitation each: the member makes them |
+| `approved_request` | an approved request's message before the peer's `connection.approved` (§6.4) | the cap of 32; the request's 16 days | the requester the member approved | one approval each: the member decides |
+| `held_for_room` | a durable message with no room in this write (§7.5) | the vault's next write: stored, or refused and its sender told (§8.3) | any sender | "A mailbox held open" |
+| `behind_held` | a later message of the same sender, waiting behind one held for room, in order (a withdrawal too) | 90 s for each mailbox, or until the held one is decided; past the limit too, behind one held before it | that sender | with `held_for_room` |
+| `hold_room` | a device's or an agent's request to be held for the member (§7.5), with no room for the hold in this write | the next write | the member's own devices and agents | "A mailbox held open" |
+| `rule_t` | a `relay.token.issued` for a mailbox not yet known (§3.4.1 rule T) | two of the relay's visibility timeouts (each at least 60 s) | that connection | "A mailbox held open" (its 8 are the deferrals kept at one time, not one after another) |
+| (held for order) | a message a collector of several mailboxes holds for their order (§3.4.1) | the other mailboxes' collected-to times, S9, a `retry_after` of at most an hour, RK14's stop | the relay | the relay's doing |
+| (a cut batch) | a batch cut off by a lock, a crash or a failed write | the lock or the fault | the member, the host | no clock runs while locked |
+| (a lost ack) | a message whose ack the relay did not get | the next lease, then dropped as a copy of its `msg_id` when the `msg_id` mark remains (§8.2 layer 1) | the relay | the relay's doing |
+
+An ephemeral message (§8.5) is never held back for room: one that finds
+no room is acked and dropped, since it has no outcome to tell and its
+sender sends again if it still matters. (It can be left open for the
+other reasons, as `new_epoch`.) Calls' messages pass a full quarter
+through the reserve (§7.5).
+
+"Its sender told", here and below, is §8.3 "A message refused for room":
+a contact's text or photo, unless the contact is a service, at most 32 a
+batch; any other refused message ends at its sender as "Not confirmed".
+
+`new_epoch`, `held_for_room`, `behind_held`, `hold_room` and `rule_t`
+have no bound across many messages of their own. §3.4.2 RK14 step 1's "A mailbox
+held open" bounds them together: one clock per mailbox counts the time
+any of them is left open there, and past its limit none is left open.
+A `new_epoch` message is then dropped; one with no room is refused at
+once, its sender told, as at a full quarter; a `rule_t` one is not
+deferred but treated at once as after its two timeouts; one behind a
+held message waits only for one held before the limit (up to 90 s), no
+later one before an earlier one still open. The clock is the mailbox's, not a sender's (a clock per
+sender would let several senders add up their 16 days). The price, until the
+mailbox's next settled collect: once one sender has used it up, another
+sender's message that finds no room in a write is refused at once, its
+sender told, instead of waiting for the next write, and another
+connection's `new_epoch` message is dropped even with room. A sender
+whose message has room notices nothing else. A withdrawal is always
+processed, also past the limit: it frees room. A settled collect starts
+the clock again for all five, and a restart
+changes no answer: the count is in the state, and past the limit a
+message left open before is dropped too when it comes again.
+
+What the others add up to: `first_contact` and `approved_request` keep a
+mailbox unsettled only while one of them is open. If
+the member always has an invitation in use and not finished, or an
+approved request whose peer never sends `connection.approved`, the
+mailbox can stay unsettled without end: each lasts at most its 16 days,
+and each needs a new invitation or approval of the member. What it then
+costs is the dedupe kept past §8.2's own window (§3.4.2 RK14 step 2):
+every connection's `id`s, each within the connection's own quarter,
+until the mailbox settles. A relay that keeps losing acks gives the
+message again only until its own retention ends (the message TTL, at
+most 14 days for a relay that serves vaults); each copy is dropped as a
+copy of its `msg_id` (layer 1), or of its `id`, which keeps its copy time
+fresh, so while its mailbox has no anchor the `id` goes at the latest
+78 days after the last copy noted (step 2), and from the anchor as step
+2 says; nothing stays open between a copy and its ack.
 
 **Exception: responses that carry secret values in the clear.** A type
 may mark its responses volatile: they are never cached and never written to
@@ -16649,8 +16928,7 @@ a new `seq`, and is judged there as tried (§3.4.2 RK14 "Deposits sent
 again"). P's dedupe by
 inner `id` (§8.2), kept per connection as §3.4.2 RK14 step 2
 says, drops a copy of anything P did process, an earlier attempt of a
-re-addressed entry included (within `dedupe_kept`, §7.3; see the
-residual "Past the dedupe cap").
+re-addressed entry included (within the connection's quarter, §7.5).
 Every other entry deposited again keeps its `ts`. (0.90.2) When a kept
 or pinned entry ends unconfirmed, the member's notice below applies with
 §3.4.2 RK14 step 3's "Told or audited": a `message.receipt`, a
@@ -21633,7 +21911,10 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `drop.undelivered_removed`, `drop.undelivered_mailbox_unknown` and
   `drop.undelivered_stale`, `drop.undelivered_suspended`,
   `drop.undelivered_refused`, (0.97.1) `drop.undelivered_key_gone`,
-  (0.100.4) `drop.undelivered_unopened`, (0.101.5) `drop.refused_ended`
+  (0.100.4) `drop.undelivered_unopened`, (0.101.8) `drop.held_open`
+  (a message §3.4.2 RK14 step 1's "A mailbox held open" dropped, the
+  peer's `connection_id` and a running count, at counts 1, 2, 4, 8, ...
+  of the peer's in the unlock, as `drop.unacked_cap`), (0.101.5) `drop.refused_ended`
   (one for each re-deposit or resend of a refused message, still
   waiting, that the vault ended, §8.3 "A message refused for room";
   `ref` = that copy's inner `id`)
@@ -35555,7 +35836,14 @@ check. A held vault may still be locked by any trigger of §12.3.
     changed, so the entries come at counts 1, 2, 4, 8, ... of the peer's
     drops in the unlock, each carrying the count, filed under the
     connection (or the device) the peer is. This is the
-    exception §6.3 and §6.4 name. This specification does not fix how
+    exception §6.3 and §6.4 name. (0.101.8) A second exception: past
+    §3.4.2 RK14 step 1's "A mailbox held open", none of an existing
+    connection's messages under a new epoch before its `hs.fin` from
+    that mailbox is left unacked, one left unacked before included when
+    it comes again; each is acked, dropped and audited `drop.held_open`
+    (the peer and a running count, at counts 1, 2, 4, 8, ... as
+    above), until the mailbox settles. A first contact's and a pending
+    request's are left as before (§8.2 "Why a message is left open"). This specification does not fix how
     many open answers or pending requests one peer can hold, so it does
     not fix the bound per peer. The cost of an overflow is a silent loss
     of legitimate messages, which the sender shows as sent.
