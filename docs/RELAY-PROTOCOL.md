@@ -990,9 +990,10 @@ instances still use the old one:
   `204`: it repeats the `DELETE` like any failed one, for as long as
   VAULT-MESSAGING §6.7.2 says, and does not rely on it alone, since it
   also denylists the pairing's open token.
-- **Instances with different keys.** Creating step 1, the check of the
-  `claim_id` and a `DELETE` go by mailbox and claim id, whatever key a
-  claim was made under. Matching (creating step 4 and redeeming) and the
+- **Instances with different keys.** Creating step 1 and a `DELETE`
+  act on the mailbox's own claim, and the `claim_id` check covers the
+  live claims of all mailboxes, each whatever key a claim was made
+  under. Matching (creating step 4 and redeeming) and the
   misses are by the key the instance uses: a code created under one key
   is not found under the other, a redeem adds its misses only to claims
   made under the instance's key, and two equal codes made under
