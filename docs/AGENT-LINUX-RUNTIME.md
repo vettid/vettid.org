@@ -29,7 +29,11 @@ changelog:
     since
     hiding a socket node there fails the unit's start under SELinux
     enforcing; the group sources read the userdb folder through a view
-    for the run helper (§11.4); a release line for SELinux (§11.3).
+    for the run helper (§11.4); a release line for SELinux (§11.3). A
+    view that is given is judged first; the refusal comes before any
+    digest; the helper looks at the resolver's files before a run and
+    answers `helper_restart` or `resolver_files` (§6, §7); `notify` is
+    no longer bound.
   - 0.1.14: 2026-12-29, erratum: §11.4
     "How the package records are read": a policy-check pass has an
     overall deadline of 10 minutes, reaching every part; running out
@@ -910,7 +914,7 @@ else.
   InaccessiblePaths=-/run/dbus
   TemporaryFileSystem=/run/systemd:ro
   BindReadOnlyPaths=/run/systemd/inaccessible
-  BindReadOnlyPaths=-/run/systemd/journal/dev-log -/run/systemd/journal/socket -/run/systemd/journal/stdout -/run/systemd/notify -/run/systemd/resolve/stub-resolv.conf -/run/systemd/resolve/resolv.conf
+  BindReadOnlyPaths=-/run/systemd/journal/dev-log -/run/systemd/journal/socket -/run/systemd/journal/stdout -/run/systemd/resolve/stub-resolv.conf -/run/systemd/resolve/resolv.conf
   RuntimeDirectory=vettid-runhelper-<n>-view
   RuntimeDirectoryMode=0700
   BindReadOnlyPaths=/run/systemd/userdb:/run/vettid-runhelper-<n>-view/userdb
@@ -997,11 +1001,24 @@ else.
     `/run/systemd` (`TemporaryFileSystem=/run/systemd:ro`, no `-`) and
     binds back, one entry at a time and read-only (chosen): the empty
     nodes of `/run/systemd/inaccessible`, the journal's three plain
-    sockets (`dev-log`, `socket`, `stdout`), `notify`, the resolver's
-    two
-    files (`stub-resolv.conf`, `resolv.conf`) and the resolver's Varlink
-    sockets that `install` kept, and, for the helper alone, the userdb
-    view below. A socket that isn't bound isn't there. The journal's
+    sockets, each for a client that runs have
+    (chosen): `dev-log` for `syslog(3)`, `openlog` and `logger(1)`,
+    `socket` for the native protocol (`sd_journal_print`,
+    `sd_journal_send`, programs that link libsystemd), and `stdout` for
+    the stream protocol (`systemd-cat`, `sd_journal_stream_fd`), the
+    resolver's
+    two files (`stub-resolv.conf`, `resolv.conf`) and the resolver's
+    Varlink sockets that `install` kept, and, for the helper alone, the
+    userdb
+    view below. `notify` is not bound: the helper is `Type=simple` and
+    runs get no
+    `NOTIFY_SOCKET`, so nothing of the helper's or a run's uses it. A
+    kept resolver socket is a plain name directly under
+    `/run/systemd/resolve`, of the characters `A-Z a-z 0-9 . _ -` only
+    (a
+    colon would be read as the separator of `BindReadOnlyPaths=`);
+    anything else is refused before the keep list and the unit are
+    written. A socket that isn't bound isn't there. The journal's
     folder and the resolver's aren't bound whole, because their other
     sockets would then have to be hidden one by one, and SELinux refuses
     that for journald's Varlink socket and, on AlmaLinux 10, for a
@@ -1096,6 +1113,37 @@ else.
       helper exits **1** instead of 0, and `Restart=on-failure` starts the
       unit again after `RestartSec=5`, a start that counts toward the
       unit's thirty in sixty (§9, "A run ended at once").
+  - **The resolver's files are looked at before a run** (0.1.15; chosen;
+    not in the spec). The unit binds `stub-resolv.conf` and
+    `resolv.conf` each by itself, so a bound file keeps its inode while
+    resolved replaces it by a rename: a helper that lives for days would
+    give runs the old name servers (measured on Fedora 45 and Ubuntu
+    26.04: a replaced file reads as link count 0 through the bind, for
+    both files; with `DNSStubListener=no` a run kept the old server).
+    Before a run start, and only while no other run is going, the helper
+    looks at both files from inside:
+    - link count 0 means replaced: the helper answers the request with
+      `error` `helper_restart` and `ended`, closes the connection and
+      exits between runs, so that the socket-activated unit starts a new
+      helper; the connector sends the request once more, to the new one,
+      as after a hidden path, and the member sees an ordinary run;
+    - a file that is not there restarts once only, through the marker
+      `/run/vettid-checker/<n>/resolver-restarted`, made with `O_EXCL`
+      (chosen; the unit's own runtime folder goes with the unit). A
+      helper
+      that finds the marker goes ahead, so a machine where resolved
+      never starts doesn't loop into systemd's start limit; the marker
+      goes when both files are there; if none can be made the helper
+      does
+      not restart;
+    - a file that isn't a regular file, with mode 0644 (no write for
+      group or others), owned by `systemd-resolve` by name (root where
+      there is no such account, since the uid differs by system),
+      refuses
+      the run with `error` `resolver_files`.
+    The limit: a run already going keeps its old name servers until it
+    ends. The two codes, `helper_restart` and `resolver_files`, are
+    chosen, and join the helper's codes (§7).
   - **systemd's Varlink sockets stay reachable, said plainly, and the code
     PR hides them by what they serve, not by folder** (chosen; not in the
     spec; 0.1.6). On systemd 262.2 many Varlink sockets are mode 0666
@@ -1126,7 +1174,9 @@ else.
     matched exactly, not by prefix, and a socket that can't answer
     `GetInfo` is hidden. Exactly four paths are exempt, by path, because
     they are not Varlink: `/run/systemd/journal/dev-log`,
-    `journal/socket`, `journal/stdout` and `/run/systemd/notify`; every
+    `journal/socket`, `journal/stdout` and `/run/systemd/notify` (what
+    `install`'s judging leaves out; the unit binds back only the three
+    journal sockets); every
     other socket under `/run/systemd` a runner can reach is judged, and
     hidden unless it answers with interfaces inside the set. As measured,
     `resolve/io.systemd.Resolve` serves `io.systemd`,
@@ -1372,6 +1422,13 @@ is refused if it repeats one the connection used. Descriptors travel with
   something shows through, the helper sends `error` with `hidden_path`,
   then `exited` with the signal `KILL`, then, after the cleanup,
   `ended`.)
+- **Two more helper codes** (0.1.15; chosen; not in the spec): `error`
+  with `helper_restart` before a run started (a resolver file the unit
+  binds was replaced, or was missing once: nothing of the run was done,
+  `ended` follows, the helper exits between runs and the connector sends
+  the request again, once, to the new helper), and with `resolver_files`
+  (a resolver file isn't as resolved makes it: the run is refused). §6
+  has the check.
 - **`go` names what it approves.** The helper starts the program only
   if `go`'s `final` is exactly the `final` it sent for that run;
   otherwise it ends the run as for `refuse` (chosen). So a `go` meant
@@ -2712,16 +2769,26 @@ the elevated `status`:
   folder. The folder is read by names, `lstat` and `readlink` only:
   nothing in it is connected to, and every open is `O_CLOEXEC`. The
   `detail` and the digest keep the real paths, so the three callers'
-  digests agree when the folders hold the same entries. **It fails
-  closed:** with `systemd` named, a listing without
-  `io.systemd.DynamicUser` refuses, since PID 1 always serves it
-  (measured on five systems from about 1.5 seconds after boot); so do a
-  view that is missing (`userdb_view_missing`), a bind that is missing,
-  a view folder that isn't root's with mode 0700, or a userdb folder
-  that isn't root's or that others can write (`userdb_view_unsafe`),
-  with no fall back to the real folder. The `detail` says which
-  (`systemd:userdb_no_dynamicuser` is the first), and the member's text
-  says to try again;
+  digests agree when the folders hold the same entries. **A view that
+  is given is judged first**, before anything else, and a bad one
+  refuses whatever `nsswitch.conf` names (the same with no `systemd` in
+  it as with it): a view that is missing (`userdb_view_missing`), a bind
+  that is missing, a view folder that isn't root's with mode 0700, or a
+  userdb folder that isn't root's or that others can write
+  (`userdb_view_unsafe`), with no fall back to the real folder; its
+  `detail` is the first one kept. **It fails closed:** with `systemd`
+  named, `io.systemd.DynamicUser` counts only if the `lstat` of it saw a
+  socket, and a listing without it refuses (`userdb_no_dynamicuser`),
+  since PID 1 always serves it (measured on five systems from about 1.5
+  seconds after boot). **The refusal comes before any digest** is
+  compared or recorded, at every caller: a refused reading records no
+  digest in the policy part and keeps none in the scanner. The digest is
+  the same for a healthy machine at all three callers. The helper
+  journals, for the administrator, when its view is the reason it
+  refused (nothing of the folder's content is logged). The member's text
+  for a missing view and for a missing `io.systemd.DynamicUser` says to
+  try again in a minute; for a view that isn't safe it says to tell the
+  administrator (named by code; the wording is for approval);
 - **a service in `/run/systemd/userdb/`** (0.1.15, chosen) that is on
   the list must be a socket, except `io.systemd.DropIn` and
   `io.systemd.NameServiceSwitch`, which may be a link to
@@ -4481,6 +4548,32 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     read by names, `lstat` and `readlink` only, with `O_CLOEXEC`; each
     unit is started on Fedora and AlmaLinux with SELinux enforcing
     (§11.3's release line);
+  - **the view, the journal and the resolver** (0.1.15): a view that is
+    given refuses first whatever `nsswitch.conf` names (missing, wrong
+    owner, wrong mode); `io.systemd.DynamicUser` that is listed but not
+    a socket at the `lstat` refuses; the refusal comes before any digest
+    at the around-reading, the scanner and the policy check, and the
+    digest is the same at the three callers on a healthy machine; the
+    helper's scan given its view refuses for a missing one (a scan given
+    the real folder fails the test) and journals it; a resolver socket
+    name outside `A-Z a-z 0-9 . _ -`, or with a colon, or not a direct
+    child of `/run/systemd/resolve`, is refused before anything is
+    written; the unit has no `notify` bind, and each journal socket has
+    a
+    client; in the real unit, a replaced resolver file is read new by
+    the
+    run the new helper serves, nothing is checked while a run goes, a
+    missing file restarts once through the marker and not again, and a
+    file that isn't safe gives `resolver_files`; the connector sends the
+    request again once after `helper_restart`; a run can't reach the
+    view
+    by path, through the helper's `/proc` entries or its namespace; a
+    name resolves through the kept socket; two pairings keep their own
+    views; a killed helper starts again. These root tests are on CI's
+    must-pass list, and the hidden-path tests also run in the form they
+    have under SELinux enforcing, where the empty node is mounted over
+    each hidden socket from outside, with `nsenter`, since SELinux
+    refuses systemd's own `mounton` there;
   - **group sources against glibc** (0.1.15): a differential test over
     generated `nsswitch.conf` files (blanks, tabs, comments, case,
     actions, `!`, NUL, no final newline, over-long lines), run against

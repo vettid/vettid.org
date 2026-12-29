@@ -19,7 +19,9 @@ changelog:
     PR. The tests follow the runtime note's closed list of forms for
     the three `nsswitch.conf` lines. The units' `/run/systemd` is an
     empty read-only tmpfs with single binds, so the hidden check counts
-    an absent path as hidden (§3.6, §8, §9).
+    an absent path as hidden (§3.6, §8, §9). The helper looks at the
+    resolver's files before a run (§8), with the codes `helper_restart`
+    and `resolver_files`; `notify` is no longer bound.
   - 0.1.6: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.14: §3.6
     every "not checked" policy part asks for a new run (except
     `policycheck:manager_unbuilt`), one schedule for all three cases
@@ -949,9 +951,14 @@ Three things follow, which the code PR states:
 - **Hidden by not binding** (0.1.7; chosen). The helper's unit puts an
   empty read-only tmpfs over `/run/systemd` and binds back, one entry at
   a time, the empty nodes of `/run/systemd/inaccessible`, the journal's
-  three plain sockets, `notify`, the resolver's two files and the
-  resolver's sockets that `install` kept (`HelperOptions.KeptSockets`;
-  runtime note §6). So `varlink.json`'s hidden list no longer has
+  three plain sockets (`dev-log` for `syslog(3)` and `logger`, `socket`
+  for the native protocol, `stdout` for the stream protocol; `notify` is
+  not bound, the helper being `Type=simple`), the resolver's two files
+  and
+  the resolver's sockets that `install` kept, each a plain name
+  (`A-Z a-z 0-9 . _ -`) directly under the resolver's folder
+  (`HelperOptions.KeptSockets`; runtime note §6). So `varlink.json`'s
+  hidden list no longer has
   `InaccessiblePaths=` lines: a socket that isn't bound isn't there. The
   journal's folder and the resolver's aren't bound whole (SELinux
   refuses hiding single sockets there and the unit's start fails with
@@ -1158,6 +1165,17 @@ since a restart re-applies the same list.
   budget), the helper asks the administrator check again, sends a second
   `admin` and then the `error` that result gives, without a second
   hidden-path check.
+- **The resolver's files** (0.1.7; chosen; runtime note §6). Before a
+  run start, and only while no run is going, the helper looks at
+  `stub-resolv.conf` and `resolv.conf` from inside: a link count of 0
+  (replaced) gets `error helper_restart` and `ended`, the helper exits
+  between runs, and the connector sends the request once more; a missing
+  file restarts once, through the `O_EXCL` marker
+  `/run/vettid-checker/<n>/resolver-restarted`; a file that isn't a
+  regular file of mode 0644 owned by `systemd-resolve` by name (root
+  with
+  no such account) gives `error resolver_files`. A run already going
+  keeps its old name servers until it ends.
 - **A running run** gets `error hidden_path`, then `exited` with the
   signal `KILL`, then `ended`. A run that fails after it was counted
   among those that something showing through ends gets `hidden_path`
@@ -1341,6 +1359,26 @@ in the helper, which as root can also reach `/run/systemd/private`.
   combination of the allowed forms (orders, merge positions, with and
   without `initgroups:`) passes and gives the local file's answers; a
   glibc crash on a refused text is counted, on a passed text it fails.
+- **The resolver's files (0.1.7):** a replaced file (link count 0) gives
+  `helper_restart` and a new helper serves the run; nothing is checked
+  while a run goes; a missing file restarts once, through the marker,
+  and not again; a file that isn't safe gives `resolver_files`; a kept
+  socket name outside `A-Z a-z 0-9 . _ -`, or not directly under the
+  resolver's folder, is refused before the list and the unit are
+  written; the connector sends the request again once.
+- **The view and the refusal order (0.1.7):** a view that is given
+  refuses first, whatever `nsswitch.conf` names;
+  `io.systemd.DynamicUser`
+  counts only if the `lstat` saw a socket; no digest is compared or
+  recorded for a refused reading, at any caller, and the digest is the
+  same for a healthy machine at the three; the helper journals a refusal
+  caused by its view.
+- **CI (0.1.7):** the root tests above are on the must-pass list, and
+the
+  hidden-path tests also run in the form they have under SELinux
+  enforcing: the empty node is mounted from outside through `nsenter`,
+  since SELinux refuses systemd's own `mounton` there; a real run tries
+  the view; two pairings keep their own.
 - **The units' `/run/systemd` (0.1.7):** the goldens of the
   policy-check unit and the helper's two variants; absent
   `/run/systemd/private`, `io.systemd.Manager` and userdb count as
