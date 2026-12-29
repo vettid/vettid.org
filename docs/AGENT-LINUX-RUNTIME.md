@@ -1491,8 +1491,10 @@ is refused if it repeats one the connection used. Descriptors travel with
   `ended`.)
 - **One more helper code** (0.1.15; chosen; not in the spec): `error`
   with `kept_socket` before a run started, when a resolver socket that
-  `install` kept is there and is not a socket (§6): the run is refused
-  and `ended` follows.
+  `install` kept is there and is not a socket, is a link, or can't be
+  looked at (§6). It is refused as `admit` refuses: a new id gets the
+  error and a clean `ended`; an id that belongs to a run still going
+  gets the error only, and that run goes on.
 - **`go` names what it approves.** The helper starts the program only
   if `go`'s `final` is exactly the `final` it sent for that run;
   otherwise it ends the run as for `refuse` (chosen). So a `go` meant
