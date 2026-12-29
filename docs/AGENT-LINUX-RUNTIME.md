@@ -1,17 +1,25 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
-version: 0.1.15
+version: 0.1.16
 date: 2026-12-29
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.7), the checker oneshot's design note
+  - AGENT-LINUX-CHECKER.md (0.1.8), the checker oneshot's design note
   (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.16: 2026-12-29, erratum, as the policy check's pass was built
+    (vettid/vettid-agent#222): §11.2 "Failures": a sudo that warns it
+    can't resolve the machine's own name has the code `sudo:own_name`
+    and a member text. §11.4: what the pass does when the pairings'
+    folder or a pairing's path can't be read, a full disk with a lock
+    held to the end, and the lock allowance; the limits of the pass,
+    one of them measured; `pkg_locked` naming the lock file in
+    `detail` is deferred.
   - 0.1.15: 2026-12-29, erratum: §11.4 "Group sources": every refusal
     of the group sources has its own code, `groups_source` (the
     subgid scan's is `subgid_groups_source`), with the source and path
@@ -2180,6 +2188,19 @@ overall bound (§11.3; chosen).
   or a timeout is "could not check sudo", naming what was printed, so a
   common case (`sudo: unable to resolve host`, a host name missing from
   `/etc/hosts`) can be fixed (chosen: no line is let through).
+  (0.1.16) That common case has a code of its own: standard error that
+  is exactly one line, `sudo: unable to resolve host <name>: <reason>`,
+  with exit 0, is still "could not check", with the code
+  `sudo:own_name`, at `sudo -V`, at `sudo -ll -U` and at `cvtsudoers`
+  (where it replaces `sudoers_other_hosts`; chosen). Any other output
+  on standard error is as before. It is not let through because, with
+  `fqdn` or with rules for a full host name, sudo's answer can depend
+  on the name resolving, so a check made without it could miss a rule.
+  The member's text, word for word (chosen; for approval): "The
+  administrator check can't be done because this computer can't find
+  its own name on the network, so this run or proxy is refused. This is
+  not your doing. Ask your administrator to add this computer's name to
+  /etc/hosts."
 - Without any setuid `sudo`, there is no sudo rule.
 
 ### 11.3 Where and when it is checked, and where the result lives
@@ -3348,6 +3369,35 @@ old clear stand. While a marker is there the helper reads the policy
 part as "not checked" and asks for a run, also when every code in the
 old part is one that never asks. A finding whose write fails is then
 never lost behind an old clear.
+
+**What the pass does with errors** (0.1.16; chosen; as built).
+- Only "doesn't exist" (ENOENT) for `/etc/vettid-agent` means there are
+  no pairings. Any other error opening or listing it removes no marker,
+  writes no end to the record, keeps an earlier unfinished trace, and
+  is logged.
+- A pairing is gone only when its path is ENOENT or ENOTDIR, or names
+  another device and inode than the one listed. Any other error, and a
+  `lock` that is missing or replaced, keeps the marker, counts the
+  pairing as failed, and is logged.
+- With a full disk and a lock held to the end: when the late round
+  gives up on a pairing whose marker isn't on disk, it removes that
+  pairing's `admin.json`, which reads as "not checked", as above.
+- No wait sleeps past what is left of the lock allowance.
+- `pending-<n>` goes with its pairing at uninstall (AGENT-LINUX-CHECKER
+  §2).
+
+**Limits of the pass** (0.1.16; said plainly).
+- With very many pairings or very slow checks, all first checks come
+  before the first write, so a pass can end with `policycheck:deadline`
+  for every pairing.
+- Measured: a change that the path unit sees while a pass is running
+  starts no second pass after it (the oneshot is active, so the trigger
+  is not queued), and the pass sees only what it reads after the
+  change.
+- A stuck lock keeps its pairing at the front.
+- An install during a pass may wait for the next trigger.
+- Deferred to a later change: `pkg_locked` naming the lock file in
+  `detail` (the text of `pkg_locked`, below, says what it will show).
 **Who tries again.** The helper requests a new run when it finds the
 policy part "not checked", whatever the code, or a pending marker. It
 makes the request when it checks (a run start, a proxy's opening or a
