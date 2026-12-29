@@ -1,14 +1,17 @@
 ---
 title: AGENT-LINUX-CHECKER
 status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet.
-version: 0.1.4
-date: 2026-12-28
+version: 0.1.5
+date: 2026-12-29
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.12) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.13) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.5: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.13: §3.2
+    step 3, its codes and `detail`: `checker:rule_reaches_process`, from
+    the rules scan's own result, for every process subject.
   - 0.1.4: 2026-12-28, erratum beside AGENT-LINUX-RUNTIME 0.1.12: §3.6
     no longer names `dpkg --verify` or `rpm -V`; the pass
     reads the package records as RUNTIME §11.4 says.
@@ -210,7 +213,18 @@ fast answers well under it (§4):
    answer, before step 4, it scans polkit's rules and then the groups
    the member's threads hold (the runtime note §11.4: the scope, the
    root-uid rule, the subset rule under a `None` rules scan); a finding
-   makes the answer not checked with the scan's code. The checker also
+   makes the answer not checked with the scan's code. (0.1.5) The same
+   rules scan also answers whether a rule can reach the process itself
+   (runtime note §11.4, "Rules that reach the process"): unless every
+   rules file is our own, listed for that property, or parsed to its
+   end by the strict grammar, and none has a name beginning with `.` or
+   `#`, a clear answer is not checked with
+   `checker:rule_reaches_process`, and `detail` names the first failing
+   file and line (an admin answer stays admin). The questions and the
+   scan come in either order between the two readings of §5 (the code
+   asks first and scans only a clear answer), so a rule added after the
+   scan discards the answers.
+   The checker also
    evaluates the runtime note's allowlist (§11.4) and reads its
    conditions again in each pass: fwupd's `OnlyTrusted`, the
    `nsswitch.conf` `sudoers` line, and the rest. Nothing of them is kept
@@ -236,7 +250,11 @@ triggers deactivates, and §9 tests it.
 `{"v":1,"id":"<id>","uid":<uid>,"boot":"<boot id>","made":<CLOCK_BOOTTIME ns>,"result":"clear"|"admin"|"not_checked","reasons":[...],"not_checked":[...],"polkit":"<BackendVersion>"}`,
 and (0.1.3, as built) an optional `"detail"` (the safe detail of a
 `groups_differ` or `groups_proc` finding: a pid and program, never a
-file's text) and an optional pair `"manager_pid"`, `"manager_start"`
+file's text; (0.1.5) for `rule_reaches_process`, `<path>:<line>` of
+the first failing rules file in polkit's order, in letters, digits,
+space and `._()-:/`, any other byte `?`, at most 96 bytes with the
+line, the path cut from the left first, and `<path>` alone for a
+file-level reason) and an optional pair `"manager_pid"`, `"manager_start"`
 (C6b, #159: only on a clear result, and only when the checker read both;
 the parser refuses one without the other, and either on another result;
 a clear without them is valid, and the helper then refuses any
@@ -253,6 +271,10 @@ own not-checked codes to the code PR; as built they are all
   `polkit_reply`, `polkit_actions`, `polkit_check`, `polkit_pidfd`,
   `polkit_identity`, `polkit_route`, `logind`, `logind_changed`,
   `session_process`, `nosession`, `conditions` and `budget`;
+- (0.1.5) the rules scan's: `rule_reaches_process` (a rules file that
+  is not our own, not listed for that property and not parsed to its
+  end by the strict grammar, or whose name begins with `.` or `#`;
+  runtime note §11.4);
 - the held-groups scan's: `groups_differ` (a thread's groups differ:
   more than the database's, fewer outside the subset rule, or a root-uid
   thread outside its two sets), `groups_proc` (`/proc` couldn't be read
