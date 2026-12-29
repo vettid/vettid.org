@@ -75,13 +75,17 @@ turning that off in code (or the console) first.
 On 2026-12-11 the job `VaultAttemptsJob` failed on every run for 80
 minutes after a production deploy and nothing said so. Since then every
 schedule in the member API alarms when its task does not finish, and every
-job fed by a table stream alarms when it fails; `test/job-alarms.test.ts`
-fails for one without. Production's alarms email the security alerts, when
-they start and when they end; staging has the alarms without a recipient.
+job fed by a table stream alarms when it fails. Since GC #26070 so do the
+vault scaler, the release-list sync and the mailing list's sweep, and
+`test/job-alarms.test.ts` goes through every stack of both stages and fails
+for a schedule without such an alarm. Production's alarms email the
+security alerts (the vault account's: its own alerts topic), when they
+start and when they end; in staging only the vault host stack's have a
+recipient.
 
 | Alarm `vettid-org-…` | Means |
 |---|---|
-| `job-silent-<job>` | No finished run of a scheduled task: an error, a timeout, throttling, a disabled schedule, or a run that could not do part of its work (a vault's queue refused a message, a release notice could not be emailed, the release log could not be read). The five-minute tasks (`vault-attempts`, `cleanup-start-over`) after 20 to 30 minutes (29 when one was stopped on staging to try it), the fifteen-minute ones (`verifications`, `cleanup-requests`, `vault-alarms-waiting`, `vault-names-waiting`) after an hour or a little more, the daily ones (`cleanup-daily`, `vault-notices`) after 26 hours. |
+| `job-silent-<job>` | No finished run of a scheduled task: an error, a timeout, throttling, a disabled schedule, or a run that could not do part of its work (a vault's queue refused a message, a release notice could not be emailed, the release log could not be read). The five-minute tasks (`vault-attempts`, `cleanup-start-over`) after 20 to 30 minutes (29 when one was stopped on staging to try it), the fifteen-minute ones (`verifications`, `cleanup-requests`, `vault-alarms-waiting`, `vault-names-waiting`) after an hour or a little more, the daily ones (`cleanup-daily`, `vault-notices`) after 26 hours. Outside the member API: the vault account's `vault-scaler` (every minute) after 10 minutes at the earliest, at most about 20 (not measured yet), and `vault-manifest-sync` (every five) after 20 to 30; the mailing list's `mailing-list-sweep` (every fifteen, production only) after an hour or a little more. |
 | `job-errors-<job>` | A stream job (`members-stream`, `vault-alarms`, `vault-names`) failed. The stream tries a record up to 4 times; for the two vault jobs the host's writes to a waiting row bring further records (for a name change, for the first 10 minutes). `job-errors-mail-jobs`: the mail-jobs worker failed or was throttled as a whole (its Errors plus Throttles); its messages come back after the visibility timeout (9 minutes). |
 | `job-iterator-age-vault-alarms`, `job-iterator-age-vault-names` | The stream job is more than an hour behind the vaults stream, which keeps a record for 24 hours. Look at the job's errors and at its event source (`list-event-source-mappings`, below). |
 | `mail-enqueue-failures` | A vault job could not queue a vault warning email (`mail not queued` in its log, with `type` and `vault_id`). The mark stays on the vault row (for a name change, on the member row): the stream tries again, then the 15-minute check. Look at the queue (`vettid-org-mail-jobs`) and the job's role. |
@@ -106,8 +110,24 @@ to a day for the two daily tasks. The `…-waiting` and `vault-notices-refused`
 alarms read a count that every run writes, and keep their state between runs. The release log
 monitor's `job-silent-release-monitor-<name>` read its heartbeats instead (3 whole clock hours) and stay in ALARM
 while its schedule is off ("Release log monitor"). The pause watcher has its own alarm
-(`vault-service-watch-silent`), and the mailing list's sweep alarms on
-errors ("Mailing list").
+(`vault-service-watch-silent`). The scaler's and the sweep's errors have
+alarms of their own (`vault-scaler-errors`, "Mailing list").
+
+**`job-silent-vault-scaler`: act at once.** If the scaler does not run at
+all, no vault host is started or stopped, so a member whose release has no
+host cannot unlock, and `vault-active-release-down` and the `vault-start-…`
+alarms say nothing, because the scaler writes what they read. If only its
+schedule stopped, a start request still runs it, but idle hosts are not
+stopped in between and those alarms go quiet. Only the runs of the schedule
+count, so that start requests do not hide this. Look at the schedule and the function in the vault
+account (`VettidOrgVaultHostStack`, `ScalerSchedule`: `aws events
+list-rule-names-by-target --target-arn <function arn>`, then
+`describe-rule`), then at its log. `job-silent-vault-manifest-sync`: a
+rejected manifest is a finished run (`vault-manifest-rejected` says so); a
+sync without a pinned key is not. A sync started by hand counts too, so
+after one this alarm can be OK for up to half an hour while the schedule is
+stopped. `job-silent-mailing-list-sweep`: also when SES refused every
+lookup (`ses_error` in the sweep's log).
 
 **The order of a deploy** that changes `lib/vault/access.ts`:
 `VettidOrgVaultStack` first, then `VettidOrgMemberApiStack`. The other way
@@ -300,8 +320,16 @@ for j in verifications cleanup-requests cleanup-start-over vault-attempts vault-
   echo "$j $(aws cloudwatch get-metric-statistics --namespace VettID/Jobs --metric-name JobDone --dimensions Name=Job,Value=$j \
     --start-time $SINCE --end-time $(date -u +%FT%TZ) --period 60 --statistics Sum --query 'sum(Datapoints[].Sum)')"
 done
+# With SINCE as above. The sweep is in the main account, the other two in the vault account.
+for x in default:mailing-list-sweep vault-prod:vault-scaler vault-prod:vault-manifest-sync; do
+  echo "${x#*:} $(aws --profile ${x%%:*} cloudwatch get-metric-statistics --namespace VettID/Jobs --metric-name JobDone --dimensions Name=Job,Value=${x#*:} \
+    --start-time $SINCE --end-time $(date -u +%FT%TZ) --period 60 --statistics Sum --query 'sum(Datapoints[].Sum)')"
+done
 aws lambda list-event-source-mappings --query 'EventSourceMappings[].[FunctionArn,State,LastProcessingResult]' --output table
 aws cloudwatch describe-alarms --alarm-name-prefix vettid-org- --state-value ALARM --query 'MetricAlarms[].AlarmName'
+# The same two for the vault account.
+aws --profile vault-prod lambda list-event-source-mappings --query 'EventSourceMappings[].[FunctionArn,State,LastProcessingResult]' --output table
+aws --profile vault-prod cloudwatch describe-alarms --alarm-name-prefix vettid-org- --state-value ALARM --query 'MetricAlarms[].AlarmName'
 ```
 
 **When one alarms:** read the function's log (`VettidOrgMemberApiStack`,
@@ -1065,6 +1093,7 @@ will extend it.
 | `stagingCallsTurnImage` | The TURN server's image by digest (a tag fails the synth). **Committed in cdk.json.** Never override it with an empty value on a deploy: the Elastic IP would drop out of the data stack and be orphaned (it is retained, so billed, and phones lose the address). |
 | `callsIssuerStub` | `true`: the origin is the **stub**, for the handshake test only. With the real issuer committed, the stub needs the committed issuer emptied on its command (`-c stagingCallsIssuer=`, as in the commands below), or the synth refuses the two together. The renewer and its account stay as committed, so a stub deploy also builds the renewer, its schedule and the CAA record, and needs `npm run calls:fetch` first like any staging command. |
 | `stagingCallsIssuer`, `stagingCallsIssuerFile` | The real issuer: `<release URL>@sha256:<hex>`, **committed in cdk.json**, as is `stagingCallsRenewer`, the renewer's, the same way. Without `…File` the synth reads the archive that **`npm run calls:fetch`** downloaded, checked against the pin and kept in `.calls-archives/` (not committed), and says to run it when the archive is missing: run it once after a clone and after every pin change. `…File` names another copy. Either way the synth fails unless the file has the pin's SHA-256. Never with the stub. **Every staging synth needs the archives**, whatever stack it is for (the whole app is synthesized), so on a fresh clone a staging command of any kind fails, saying so, until `npm run calls:fetch` has run (it reaches github.com). |
+| `stagingCallsTurnTls` | `true`: TURN over TLS on 443 (CALLING-SERVICE §8.5, runbook 10 step 7; see "TURN over TLS on 443" below). Off unless given; not committed until step 7's checks pass. Needs the TURN image, the real issuer from a release with `turns:` (vettid-calls fe166f3 or later), and the renewer with its account, or the synth refuses. |
 
 **The stub** answers `GET /v1/health` with `200 {}` and everything else with
 `403 attestation_invalid`, with header `x-vettid-calls-stub: 1`. It reads
@@ -1257,7 +1286,7 @@ Diff and destroy are as for the issuer. Destroying the service stack removes the
 
 **AMI replacement.** The instance's image is the latest Amazon Linux 2023 arm64 (an SSM parameter, resolved at each deploy). A new AMI release therefore replaces the instance (calls drop; the addresses stay) on whichever deploy of `VettidOrgCallsStack` happens next. Read `cdk diff` before deploying.
 
-Alarms (to `vettid-org-calls-alerts`): `no-turn-heartbeat` (also on recovery; **it fires during a daily stop**, with no instance there is no heartbeat), `relay-volume-day` (5 GB out in a day), `relay-stopped` (30 GB: the group is set to zero), `relay-capacity`, `turn-agent-errors` (turn-agent's own errors; its log is dropped), `turn-auth-failures` (placeholder baseline of 1,000 an hour until the first week's numbers).
+Alarms (to `vettid-org-calls-alerts`): `no-turn-heartbeat` (also on recovery; **it fires during a daily stop**, with no instance there is no heartbeat), `relay-volume-day` (5 GB out in a day), `relay-stopped` (30 GB: the group is set to zero), `relay-capacity`, `turn-agent-errors` (turn-agent's own errors; its log is dropped), `turn-auth-failures` (placeholder baseline of 1,000 an hour until the first week's numbers); with TLS switched on, also `turn-no-tls`, `turn-tls-served`, `turn-tls-status` and `turns-not-listed` (below).
 
 **First deployment, step 4** (on the owner's go; `--exclusively` as above):
 
@@ -1295,9 +1324,107 @@ aws cloudwatch enable-alarm-actions --alarm-names vettid-org-staging-calls-relay
 
 A CloudFormation deploy of the service stack does not change the desired capacity unless the template's value changes. While the group is at zero, nothing is running and costs about $3.7 a month (the address).
 
+### TURN over TLS on 443 (context `stagingCallsTurnTls`): CALLING-SERVICE runbook 10 step 7
+
+The switch is **off unless given**. Off, every template is the one without the switch (a test compares them). On, it adds, in `VettidOrgCallsStack` only:
+- TCP 443 inbound, IPv4 and IPv6;
+- for the server's role: read of `vettid-org/staging/calls/tls-cert` through the TLS key, and put of the parameter `/vettid-org/staging/calls/turns-status`, which the stack makes as `{"verified_at":0,"not_after":0}`;
+- the boot's `net.ipv4.ip_unprivileged_port_start=443` (also in `/etc/sysctl.d/`, so it survives a reboot), and `CALLS_TLS_SECRET_ID` and `CALLS_TURNS_STATUS` for turn-agent;
+- for the issuer: `CALLS_TURNS_STATUS`, and read of that one parameter;
+- the alarms `turn-no-tls`, `turn-tls-served`, `turn-tls-status` and `turns-not-listed` (CALLING-SERVICE §10).
+
+The data stack and every other stack are untouched.
+
+**Before it**, all of these hold. The synth refuses the switch without the first two; the third and fourth are the operator's checks.
+1. A TURN image, the real issuer, and the renewer with its account (`stagingCallsAcmeAccount`).
+2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed today, and any pin that is not the issuer's archive of one release (`https://github.com/vettid/vettid-calls/releases/download/issuer-<12 hex>/vettid-calls-issuer-linux-arm64.zip`). Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
+3. Steps 1 to 6 are done:
+   - the first `renew` issued;
+   - a scheduled 04:17 UTC run succeeded with outcome `kept`;
+   - `renewer-run-failed` and `renewer-schedule-failed` are quiet.
+4. The TURN image's turn-agent has TLS (vettid-calls c32d066 or later; the committed image, f2089a9, has it). The synth cannot check this: a digest names no commit.
+
+**The deploy** is the owner's go, `--exclusively` as above. It **replaces the instance**, since the boot changes, so the calls being relayed drop:
+
+```bash
+npx cdk diff   VettidOrgCallsStack --exclusively -c stage=staging -c stagingCallsTurnTls=true --profile vault-staging
+npx cdk deploy VettidOrgCallsStack --exclusively -c stage=staging -c stagingCallsTurnTls=true --profile vault-staging
+```
+
+The diff shows the pieces above and nothing else.
+
+**Commit `"stagingCallsTurnTls": true` to cdk.json** in a pull request of its own once the checks below pass. Until it is committed, every later staging deploy needs `-c stagingCallsTurnTls=true`: without it, that deploy switches TLS off (below).
+
+**Checks, within about 10 minutes of the new instance's start:**
+- **The server:** `no-turn-heartbeat` is OK, and the metric `tls` (namespace `vettid-org/staging/calls`) is 1.
+- **The status:** `aws ssm get-parameter --name /vettid-org/staging/calls/turns-status --profile vault-staging` shows a `verified_at` from the last 11 minutes (turn-agent puts it after each read, at most 10 minutes apart, and the put itself takes a moment) and a `not_after` equal to the certificate's end. It is not a secret.
+- **From the image** (a one-off container, so with its roots; the image's entrypoint is turn-agent, so each command names its own; `openssl` and `turnutils_uclient` are in the image, amd64 and arm64):
+
+  ```bash
+  IMAGE=<the committed stagingCallsTurnImage>
+  H=turn.staging.vettid.org
+  # the chain the renewer stored, and the root it ends at; exits 0 only if the
+  # chain verifies to the image's roots for this name ("Verify return code: 0 (ok)")
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -showcerts -verify_hostname "$H" -verify_return_error </dev/null
+  # each refused by the server, exit 1 (SECLEVEL=0, so that the client itself offers them)
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1   -cipher 'DEFAULT@SECLEVEL=0' </dev/null
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1_1 -cipher 'DEFAULT@SECLEVEL=0' </dev/null
+  # TLS 1.2: first a control that must succeed (exit 0), then a CBC suite for the
+  # certificate's key type, ECDSA, that must be refused (exit 1); an RSA suite such
+  # as AES128-SHA is refused by any server with an ECDSA certificate, so proves nothing
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1_2 -cipher 'ECDHE-ECDSA-AES128-GCM-SHA256' </dev/null
+  docker run --rm --entrypoint openssl "$IMAGE" s_client -connect $H:443 -servername $H -tls1_2 -cipher 'ECDHE-ECDSA-AES128-SHA:@SECLEVEL=0' </dev/null
+  # an allocation over turns: (TCP, TLS, 443) with a callsctl credential credential, exit 0;
+  # -t is TCP (without it, -S is DTLS over UDP, which 443 does not serve); -y relays
+  # client to client, so that no peer address is needed; -c leaves out RTCP.
+  # With a wrong password it ends "Cannot complete Allocation", exit 255.
+  docker run --rm --entrypoint turnutils_uclient "$IMAGE" -t -S -p 443 -y -c -u "<username>" -w "<password>" $H
+  ```
+
+  These commands were run against the pinned image serving a throwaway test certificate (ECDSA, the image's coturn with the template's TLS settings, the test CA given with `-CAfile`): each gave the exit named, and a server that allowed `ECDHE-ECDSA-AES128-SHA` made the CBC check succeed. `turnutils_uclient` does not verify the certificate: the chain check above does.
+- **The issuer:** at the next vault fetch, `turns_listed` is 1. On staging a fetch is rare, so the exit call shows it: a call from a network that allows only TCP 443.
+- **The baseline of `turn-auth-failures`:** HTTPS scanners on 443 raise it. Set it again from the first week with TLS (CALLING-SERVICE §10).
+
+`turns-not-listed` breaches an hour in which the issuer answered and never listed `turns:` while `tls` was 1; it is raised by two such hours out of six (CALLING-SERVICE 0.3.7, §10). So a request soon after the new instance starts, which reads the initial or an old status, does not page; a status that never reaches the issuer pages at the second hour with a request. **Its limits:** it pages only if two such hours fall within six hours, so with requests further apart than that it never does; `turn-tls-status` covers a failed put without any request. Two requests just after a start, on both sides of a full hour, can still page once.
+
+A change to the status parameter's own definition (its name, type or value in the stack) puts it back to `{"verified_at":0,"not_after":0}`: the issuer lists no `turns:` until turn-agent's next put, up to about 20 minutes.
+
+**A deploy that stops half way.** Look at the stack's events (`aws cloudformation describe-stack-events --stack-name VettidOrgCallsStack --profile vault-staging`). If CloudFormation is rolling back, wait for it to end. If the rollback failed (`UPDATE_ROLLBACK_FAILED`), recover it:
+
+```bash
+aws cloudformation continue-update-rollback --stack-name VettidOrgCallsStack --profile vault-staging
+# only for a resource checked by hand: --resources-to-skip <logical id>
+```
+
+Skip only resources you have checked by hand, and bring each one skipped in line with the template before the next deploy. Wait for `UPDATE_ROLLBACK_COMPLETE` (`aws cloudformation describe-stacks --stack-name VettidOrgCallsStack --profile vault-staging --query 'Stacks[0].StackStatus'`). Then check what is really there:
+- the issuer's configuration (whether `CALLS_TURNS_STATUS` is set);
+- the instance (whether it is the new one, and whether it has TLS);
+- 3478 (an allocation without TLS, as for C2);
+- the status parameter.
+
+Only then decide on a deploy with the switch off. In an ordinary rollback leave the certificate alone: `{}` would outlive the rollback, and the next 04:17 renew would issue a new one.
+
+**Switching it off.** There are two ways.
+- **For good: deploy without the switch.** Remove it from cdk.json (a pull request), or give `-c stagingCallsTurnTls=false`, then deploy as above. This:
+  - replaces the instance, without TLS (calls drop);
+  - closes 443;
+  - gives the issuer a configuration without the status, so it stops listing `turns:` as soon as the update is deployed, and deletes the status parameter;
+  - removes the four alarms.
+
+  A vault keeps the `turns:` URL of its last answer for up to about 4 hours (CALLING-SERVICE §8.5). The renewer, its schedule and the certificate stay, so switching on again is the same deploy.
+- **At once, without a deploy: put `{}` in the certificate secret**, with the CLI or the API, never in the console (CALLING-SERVICE runbook 11):
+
+  ```bash
+  aws secretsmanager put-secret-value --secret-id vettid-org/staging/calls/tls-cert --secret-string '{}' --profile vault-staging
+  ```
+
+  At its next read (at most 10 minutes), turn-agent restarts coturn without TLS (calls drop) and puts the zero status. The issuer stops listing `turns:` within about 20 minutes. `turn-no-tls` mails about 30 minutes after `tls` goes to 0, so 30 to 40 minutes after the put: expected. 443 stays open, with nothing listening. **This lasts only until the next 04:17 UTC renew,** which finds no valid certificate and issues a new one (one of Let's Encrypt's 5 a week for this name); TLS then comes back by itself. To keep it off, follow with the deploy without the switch. For a compromised key, use `rekey` (runbook 11), not `{}`.
+
 ### Tear down
 
 `cdk destroy VettidOrgCallsStack` as above removes the front and the origin.
+
+Once `"stagingCallsTurnTls": true` is committed, the tear-down and the stub's commands above need `-c stagingCallsTurnTls=false` as well: with the stub as issuer the synth refuses the switch.
 
 ## Push gateway (push.vettid.org, push.staging.vettid.org)
 

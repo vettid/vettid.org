@@ -409,7 +409,25 @@ export interface CallsConfig {
    * runbook 10 step 4.
    */
   readonly acmeAccount: string | undefined;
+  /**
+   * (§8.5) The switch, context `stagingCallsTurnTls` (runbook 10 step 7).
+   * On: TCP 443 inbound, the server's TLS settings and status parameter,
+   * the issuer's `turns:` entry, and the TLS alarms. Off (the default):
+   * none of them, and the templates are as before the switch existed.
+   */
+  readonly turnTls: boolean;
 }
+
+/**
+ * (§8.5) vettid-calls releases whose issuer predates `turns:` (vettid-calls
+ * fe166f3, CALLS_TURNS_STATUS): with one of these pinned, switching TLS on
+ * would serve 443 while the issuer never lists it, and no alarm would say
+ * so (`turns_listed` would not exist). The synth refuses that.
+ */
+export const CALLS_ISSUER_RELEASES_WITHOUT_TURNS: readonly string[] = [
+  'issuer-870bd3871d3c', 'issuer-ce2aa5287cbb', 'issuer-d9a17c43adf9',
+  'issuer-2693249221b8', 'issuer-7d3df8ced815', 'issuer-b73678b3e0bf',
+];
 
 /**
  * A function archive's pin: `<https URL>@sha256:<64 hex>` (the issuer's and
@@ -462,6 +480,7 @@ export const LETS_ENCRYPT_ACCOUNT_URL = /^https:\/\/acme-v02\.api\.letsencrypt\.
  *   -c stagingCallsRenewer=<url>@sha256:<hex> [-c stagingCallsRenewerFile=<path>]   (the certificate renewer, §8.5)
 
  *   -c stagingCallsAcmeAccount=https://acme-v02.api.letsencrypt.org/acme/acct/<n>   (its schedule, CAA, alarms)
+ *   -c stagingCallsTurnTls=true   (TURN over TLS on 443, runbook 10 step 7; needs all of the above but the stub)
  *
  * cdk.json carries staging's pins (the issuer, the renewer, the TURN image,
  * the ACME account), so a staging command needs no -c of its own. Without a
@@ -492,9 +511,15 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
   const renewerArchive = String(node.tryGetContext('stagingCallsRenewer') ?? '');
   const renewerFile = String(node.tryGetContext('stagingCallsRenewerFile') ?? '');
   const acmeAccount = String(node.tryGetContext('stagingCallsAcmeAccount') ?? '');
+  const tls = node.tryGetContext('stagingCallsTurnTls');
+  const turnTls = tls === true || tls === 'true';
+  if (tls !== undefined && !turnTls && tls !== false && tls !== 'false') {
+    throw new Error(`context stagingCallsTurnTls: expected true or false, got ${JSON.stringify(tls)}`);
+  }
   if (!listed.includes(stage)) {
     for (const [k, v] of [['callsIssuerStub', stubOn ? 'true' : ''], ['stagingCallsIssuer', archive], ['stagingCallsIssuerFile', file], ['stagingCallsTurnImage', turnImage],
-      ['stagingCallsRenewer', renewerArchive], ['stagingCallsRenewerFile', renewerFile], ['stagingCallsAcmeAccount', acmeAccount]]) {
+      ['stagingCallsRenewer', renewerArchive], ['stagingCallsRenewerFile', renewerFile], ['stagingCallsAcmeAccount', acmeAccount],
+      ['stagingCallsTurnTls', turnTls ? 'true' : '']]) {
       if (v) throw new Error(`context ${k} is set but callsStages does not name "${stage}"`);
     }
     return undefined;
@@ -529,9 +554,28 @@ function loadCalls(node: Node, stage: string, zoneName: string): CallsConfig | u
     // the renewer there is nothing to schedule (runbook 10 steps 2 and 4).
     if (!renewer) throw new Error('context stagingCallsAcmeAccount: needs the renewer (stagingCallsRenewer)');
   }
+  if (turnTls) {
+    // Runbook 10 step 7 comes after steps 1-6: a server to serve 443, the
+    // real issuer to list it, and a renewer with its schedule to keep a
+    // certificate there.
+    if (!turnImage) throw new Error('context stagingCallsTurnTls: needs the TURN server (stagingCallsTurnImage)');
+    if (issuer.kind !== 'archive') throw new Error('context stagingCallsTurnTls: needs the real issuer (stagingCallsIssuer), not the stub');
+    if (!renewer || !acmeAccount) throw new Error('context stagingCallsTurnTls: needs the renewer and its account (stagingCallsRenewer, stagingCallsAcmeAccount)');
+    // Only the issuer's own archive of vettid/vettid-calls, by its release,
+    // tells whether it has turns:. Any other URL (latest/download, a raw
+    // file, an encoded tag, other capitals, another repository, the
+    // renewer's archive of the same release) is refused: fails closed.
+    const release = /^https:\/\/github\.com\/vettid\/vettid-calls\/releases\/download\/(issuer-[0-9a-f]{12})\/vettid-calls-issuer-linux-arm64\.zip$/.exec(issuer.url)?.[1];
+    if (!release) {
+      throw new Error(`context stagingCallsTurnTls: the pinned issuer's URL (${issuer.url}) is not the issuer's archive of exactly one release (https://github.com/vettid/vettid-calls/releases/download/issuer-<12 hex>/vettid-calls-issuer-linux-arm64.zip), so whether it has turns: (vettid-calls fe166f3) can't be told; pin the issuer by its release`);
+    }
+    if (CALLS_ISSUER_RELEASES_WITHOUT_TURNS.includes(release)) {
+      throw new Error(`context stagingCallsTurnTls: the pinned issuer (${release}) predates turns: (vettid-calls fe166f3); pin a later issuer release first`);
+    }
+  }
   return {
     host: `calls.${zoneName}`, turnHost: `turn.${zoneName}`, issuer, turnImage: turnImage || undefined,
-    renewer, acmeAccount: acmeAccount || undefined,
+    renewer, acmeAccount: acmeAccount || undefined, turnTls,
   };
 }
 
@@ -710,7 +754,7 @@ export function vaultRoleArn(vault: VaultConfig, role: keyof typeof VAULT_ROLE_N
   return `arn:aws:iam::${vault.account}:role/${VAULT_ROLE_NAMES[role]}`;
 }
 
-const PROD_STAGE = 'prod';
+export const PROD_STAGE = 'prod';
 
 /**
  * A stage's vault data bucket (VettidOrgVaultStack; VAULT-RELEASES §8.2):
@@ -879,7 +923,7 @@ export function timeScaleEnv(config: Pick<AppConfig, 'stage' | 'timeScale' | 'ti
  * `vettid-org-<stage>-<thing>` elsewhere. Use for tables, buckets, pools,
  * functions — anything with a name that must stay stable across deploys.
  */
-export function resourceName(config: AppConfig, thing: string): string {
+export function resourceName(config: Pick<AppConfig, 'stage'>, thing: string): string {
   return config.stage === PROD_STAGE ? `vettid-org-${thing}` : `vettid-org-${config.stage}-${thing}`;
 }
 

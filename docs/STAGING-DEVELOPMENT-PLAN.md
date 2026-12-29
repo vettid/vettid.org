@@ -1,8 +1,8 @@
 ---
 title: STAGING-DEVELOPMENT-PLAN
 status: approved by the owner 2026-10-11 (D1–D11 as recommended; D3 as in ANDROID-PLAN 0.1.36, which replaced 0.1.34's answer the same day)
-version: 0.1.9
-date: 2026-11-21
+version: 0.1.10
+date: 2026-12-28
 owner: Al Liebl (Mesmer)
 related:
   - VAULT-RELEASES.md (0.1.10) §3 releases, §8.6 scaler, §8.9 cost, §11.1 staging, §15 O2
@@ -54,6 +54,8 @@ changelog:
     row but 0a); §7 actions 2, 3, 4, 6, 8 and 10 say where they stand;
     §8.5's status note says staging is at release 32, with three
     releases not `removed`
+  - 0.1.10: erratum, 2026-12-28 (GC #17618). §2.5 item 3: test vaults
+    stay unlocked after a session (owner, 2026-10-27)
 classification: public (no secrets; safe for github.com/vettid)
 ---
 
@@ -180,7 +182,9 @@ release 1 exists; staging no longer follows that cadence.
    once a week** from a list the assistant prepares; the assistant
    confirms each deletion after its 7 days.
 3. A vault left unlocked keeps its release's host running (about $2 a
-   day, §8.2). Lock test vaults at the end of a session.
+   day, §8.2). That is accepted: test vaults stay unlocked after a
+   session, as most members' will (owner, 2026-10-27; STAGING-TESTING
+   §5).
 4. Test members: automated runs use a fresh `@test.staging.vettid.org`
    address and delete the member at the end. Named test members (the
    phones) are kept; the assistant lists the members table monthly and
