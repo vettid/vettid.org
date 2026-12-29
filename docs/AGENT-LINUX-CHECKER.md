@@ -20,8 +20,10 @@ changelog:
     the three `nsswitch.conf` lines. The units' `/run/systemd` is an
     empty read-only tmpfs with single binds, so the hidden check counts
     an absent path as hidden (§3.6, §8, §9). The helper looks at the
-    resolver's files before a run (§8), with the codes `helper_restart`
-    and `resolver_files`; `notify` is no longer bound.
+    resolver's two files into a folder of its own before each run start
+    (§8), so no restart is needed; `notify` is no longer bound; the
+    hidden
+    check's four fixed paths and `varlink.json` are described as built.
   - 0.1.6: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.14: §3.6
     every "not checked" policy part asks for a new run (except
     `policycheck:manager_unbuilt`), one schedule for all three cases
@@ -488,7 +490,7 @@ All three use the same request, with no result waited for:
   logs to its standard error, so it binds no journal socket). Its stated
   limit is in the runtime note's §2: the whole userdb folder is bound,
   so
-  `io.systemd.DynamicUser` is reachable there to our own uid-0 code and
+  `io.systemd.DynamicUser` is visible there to our own uid-0 code and
   to rpm, pacman and `getent` from package files.
 - **At boot** (0.1.6; chosen) a timer, `vettid-policycheck.timer`
   (`OnBootSec=2min`, `WantedBy=timers.target`, no repeat), starts the
@@ -912,7 +914,9 @@ The rule is the runtime note's §6 rule, with one stricter choice:
   four that aren't Varlink (`journal/dev-log`, `journal/socket`,
   `journal/stdout`, `notify`). A socket that serves an interface outside
   the five allowed, or can't answer `GetInfo` within 1 second, is hidden
-  in the unit's `InaccessiblePaths=`. (0.1.2: as built, install's
+  (0.1.7: by not binding it into the unit's tmpfs over `/run/systemd`,
+  where the earlier text said `InaccessiblePaths=`; that is replaced).
+  (0.1.2: as built, install's
   judging, `JudgeVarlink`, also leaves out `/run/systemd/private`, which
   the unit hides by its own rule, and everything under
   `/run/systemd/inaccessible/`, the empty nodes the hidden paths are
@@ -953,16 +957,21 @@ Three things follow, which the code PR states:
   a time, the empty nodes of `/run/systemd/inaccessible`, the journal's
   three plain sockets (`dev-log` for `syslog(3)` and `logger`, `socket`
   for the native protocol, `stdout` for the stream protocol; `notify` is
-  not bound, the helper being `Type=simple`), the resolver's two files
-  and
-  the resolver's sockets that `install` kept, each a plain name
-  (`A-Z a-z 0-9 . _ -`) directly under the resolver's folder
-  (`HelperOptions.KeptSockets`; runtime note §6). So `varlink.json`'s
-  hidden list no longer has
+  not bound, the helper being `Type=simple`) and the resolver's sockets
+  that `install` kept, each a plain name (`A-Z a-z 0-9 . _ -`) directly
+  under the resolver's folder (`HelperOptions.KeptSockets`; runtime note
+  §6). The resolver's two files are not bound by themselves: a second
+  runtime folder, `vettid-runhelper-<n>-copy`, is bound read-only at
+  `/run/systemd/resolve`, and the helper copies the files into it before
+  each run start (below). `varlink.json` lists only sockets in the
+  resolver's folder, the one place under `/run/systemd` whose sockets
+  are bound back or left out, and its hidden list no longer has
   `InaccessiblePaths=` lines: a socket that isn't bound isn't there. The
   journal's folder and the resolver's aren't bound whole (SELinux
   refuses hiding single sockets there and the unit's start fails with
-  226).
+  226). The fixed hidden paths are four: `/run/dbus`,
+  `/run/systemd/private`, `/run/systemd/io.systemd.Manager` and
+  `/run/systemd/userdb`.
 - **The hidden list is fixed when `install` writes the unit**, as the
   runtime note's §6 says. The helper can't change it: it can't write a
   drop-in, and it has no bus to reload with.
@@ -1002,10 +1011,11 @@ example:
   in "The refusals" below (an `admin` answer stays `admin`). The guard
   gives one code, not a list: when the watches are not whole too, it is
   `hidden:watch` and not `hidden:varlink_file`.
-- **An absent file** turns off the judging of sockets on neither list;
-  the identity check of `/run/dbus` and `/run/systemd/private`, and the
-  watches over the folders, still run. The install part is to make an
-  absent file "not checked" on an installed unit.
+- **An absent file** (0.1.7, as built): refuses every run start with
+  `hidden:varlink_none`; only the test build leaves the judging of
+  sockets on neither list off, with the identity check of the four
+  fixed hidden paths and the watches over the folders still running.
+  (The earlier text, "merely no judging", is replaced.)
 - **`JudgeVarlink`**, which the install part is to call, judges the
   sockets under `/run/systemd` and gives an error and no list for a walk
   that isn't whole (a folder that can't be read, too many entries,
@@ -1165,23 +1175,25 @@ since a restart re-applies the same list.
   budget), the helper asks the administrator check again, sends a second
   `admin` and then the `error` that result gives, without a second
   hidden-path check.
-- **The resolver's files** (0.1.7; chosen; runtime note §6). Before a
-  run start, and only while no run is going, the helper looks at
-  `stub-resolv.conf` and `resolv.conf` from inside: a link count of 0
-  (replaced) gets `error helper_restart` and `ended`, the helper exits
-  between runs, and the connector sends the request once more; a file
-  the
-  computer's `/etc/resolv.conf` leads to (read by `readlink`) that is
-  missing restarts the helper through the `O_EXCL` marker
-  `/run/vettid-checker/<n>/resolver-restarted`, when it is absent or
-  older than 10 minutes, renewed each time (at most 6 an hour; a time in
-  the future counts as old), and never on a computer without resolved;
-  an `ended` before anything started is resent exactly once; a file that
-  isn't a
-  regular file of mode 0644 owned by `systemd-resolve` by name (root
-  with
-  no such account) gives `error resolver_files`. A run already going
-  keeps its old name servers until it ends.
+- **The resolver's files are copied** (0.1.7; chosen; runtime note §6;
+  this replaces an earlier restart design, with `helper_restart`,
+  `resolver_files` and a marker, which are gone). Before each run start
+  the helper copies `stub-resolv.conf` and `resolv.conf` from its view
+  of
+  resolved's folder into its copy folder, each by its own temporary name
+  and a rename, mode 0644. The copy folder is 0700 until the helper sets
+  0755 at its start; if that fails, or the folder isn't root's, no copy
+  is made and it is logged. Each file is judged on the descriptor read
+  (`O_NOFOLLOW`, regular, owned by `systemd-resolve` by name or root
+  where
+  there is none, not writable by group or others, at most 64 KiB); the
+  one link accepted is `stub-resolv.conf` to `resolv.conf`, by the exact
+  `readlink` text. A failed or unsafe copy removes the old one and is
+  logged, and runs go on. A running run sees new servers if it reads the
+  file again. Limits: a change between the copy and a run's first read;
+  a kept resolver socket made dead by a resolved restart (glibc then
+  uses
+  the stub).
 - **A running run** gets `error hidden_path`, then `exited` with the
   signal `KILL`, then `ended`. A run that fails after it was counted
   among those that something showing through ends gets `hidden_path`
@@ -1365,15 +1377,18 @@ in the helper, which as root can also reach `/run/systemd/private`.
   combination of the allowed forms (orders, merge positions, with and
   without `initgroups:`) passes and gives the local file's answers; a
   glibc crash on a refused text is counted, on a passed text it fails.
-- **The resolver's files (0.1.7):** a replaced file (link count 0) gives
-  `helper_restart` and a new helper serves the run; nothing is checked
-  while a run goes; a missing file that `/etc/resolv.conf` leads to
-  restarts through the marker, at most once in 10 minutes and 6 an hour,
-  and a computer without resolved never; a file that isn't safe gives
-  `resolver_files`; a kept
-  socket name outside `A-Z a-z 0-9 . _ -`, or not directly under the
-  resolver's folder, is refused before the list and the unit are
-  written; the connector sends the request again exactly once.
+- **The resolver's copies (0.1.7):** in a resolver folder of the test's
+  own, never the host's: a changed file reaches a new run and a running
+  one that reads again; a missing file gives no copy and the run goes
+  on;
+  an unsafe file (another link, a file others can write, over 64 KiB,
+  another owner) is not copied, the old copy is removed and it is
+  logged;
+  a copy folder that isn't root's gives no copies; a run can't write
+  under `/run/systemd`, from its own user namespace too; a kept socket
+  that isn't a socket is not used; a kept socket name outside
+  `A-Z a-z 0-9 . _ -`, or not directly under the resolver's folder, is
+  refused before the list and the unit are written.
 - **The view and the refusal order (0.1.7):** a view that is given
   refuses first, whatever `nsswitch.conf` names;
   `io.systemd.DynamicUser`
@@ -1381,12 +1396,13 @@ in the helper, which as root can also reach `/run/systemd/private`.
   recorded for a refused reading, at any caller, and the digest is the
   same for a healthy machine at the three; the helper journals a refusal
   caused by its view.
-- **CI (0.1.7):** the root tests above are on the must-pass list, and
-the
-  hidden-path tests also run in the form they have under SELinux
-  enforcing: the empty node is mounted from outside through `nsenter`,
-  since SELinux refuses systemd's own `mounton` there; a real run tries
-  the view; two pairings keep their own.
+- **CI (0.1.7):** the root tests that run on the ubuntu CI runner are on
+  the must-pass list. The enforcing form of the hidden-path tests (the
+  empty node mounted from outside through `nsenter`, since SELinux
+  refuses systemd's own `mounton`) runs only on Fedora and AlmaLinux
+  with SELinux enforcing, by hand before a release, not on CI. A real
+  run trying the view and two pairings keeping their own views are
+  among the root tests of the ubuntu runner.
 - **The units' `/run/systemd` (0.1.7):** the goldens of the
   policy-check unit and the helper's two variants; absent
   `/run/systemd/private`, `io.systemd.Manager` and userdb count as
