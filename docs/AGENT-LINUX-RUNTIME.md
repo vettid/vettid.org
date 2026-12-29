@@ -2564,7 +2564,9 @@ the elevated `status`:
   refuse), and every later word is judged by the same lists as
   `group:`. Measured: `passwd: systemd files` with a `*.user` record
   gives another primary group while `group: files` passes;
-- `files` passes;
+- `files` passes, and (0.1.15) must be the first word of `group:` and
+  of `initgroups:`, as of `passwd:`, since without it polkitd may not
+  see the member's local groups at all;
 - `systemd`, with or without `[SUCCESS=merge]`, passes only if both
   hold (the record folders are checked whenever any of `passwd:`,
   `group:` and `initgroups:` names `systemd`). None of `/etc/userdb`,
@@ -2622,7 +2624,10 @@ the elevated `status`:
   (`initgroups:` is optional); the statuses in an action are matched
   without regard to case, and `!` negation is honored. The owner's rule
   is to refuse the unusual, not to imitate it: a line outside a small
-  plain form may simply refuse;
+  plain form may simply refuse. So, outside a comment line (one whose
+  first byte is `#`), any byte other than a space, a tab or printable
+  ASCII refuses (chosen): glibc takes every `isspace` byte as a blank,
+  so a vertical tab or a form feed could hide a live line;
 - **a service in `/run/systemd/userdb/`** (0.1.15, chosen) that is on
   the list must be a socket, except `io.systemd.DropIn` and
   `io.systemd.NameServiceSwitch`, which may be a link to
