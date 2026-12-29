@@ -1293,9 +1293,8 @@ in the helper, which as root can also reach `/run/systemd/private`.
   write leaves a record with no end, a marker for every pairing once it
   is from another boot or older than 720 seconds; an error reading the
   folder counts as a marker; `install` and `status` lift only their own
-  pairing's, and none from an earlier boot; a dead pass followed by a
-  new
-  one, in the same boot and after a reboot, leaves a marker for every
+  pairing's, and a part written after a reboot lifts the unfinished
+  record from before it; a dead pass followed by a new one, in the same boot and after a reboot, leaves a marker for every
   pairing; a full disk and a read-only disk (runtime note §11.4,
   §11.6); a pass removes the markers of pairings that are gone; with
   a marker there the helper reads "not checked" and asks; it is root's,
@@ -1309,8 +1308,10 @@ in the helper, which as root can also reach `/run/systemd/private`.
 - **The pass's pairings (0.1.6):** three pairings, two with a held lock,
   over two passes (the pairing whose last part that wasn't a
   `policycheck:deadline` is oldest first, in both, by the part's
-  `order_boottime`, which a deadline part carries forward, a part from
-  another boot counting as the oldest); one wait for
+  `order_boottime`, which a deadline part carries forward only within
+  the current boot and otherwise writes as 0, a part from another boot
+  counting as the oldest; a deadline part after a reboot writes 0); one
+  wait for
   the package lock, 5 minutes in all; a stale lock gives `pkg_locked`
   once, naming the file; a pairing removed during a pass, and one
   removed and installed again, get no write and no new `lock`.

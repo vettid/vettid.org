@@ -2567,9 +2567,7 @@ the elevated `status`:
   `org.gnome.DisplayManager` (GDM 49.0 and later: it serves only its
   dynamic greeter users, uids 60578 to 60705; its `GetGroupRecord`
   always answers "no record", and its membership is only in the group
-  its greeter user was made for, in `gdm-dynamic-user-store.c`;
-  `install`
-  refuses a member whose name GDM uses for its greeter users, chosen),
+  its greeter user was made for, in `gdm-dynamic-user-store.c`),
   and `io.systemd.DropIn` and `io.systemd.NameServiceSwitch`, which on
   systemd are links to the Multiplexer; any other entry refuses. Why
   the first four and the links can't give the member a group:
@@ -2887,7 +2885,8 @@ policy part gains three fields (0.1.14, chosen): `boot_id`;
 `written_boottime`, the time of its writing in `CLOCK_BOOTTIME`; and
 `order_boottime`, the time of the last part that wasn't
 `policycheck:deadline`, which a `policycheck:deadline` part carries
-forward from the old value. A part from another boot counts as the
+forward from the old value only when that value is from the current
+boot, and otherwise writes as 0. A part from another boot counts as the
 oldest in the order below. A digest mismatch the helper sees that
 persists asks for it again (by a request, not `StartUnit`, §11.4 "Who asks"; on the schedule
 of "Who tries again" below); if it still hasn't settled after a few
@@ -3054,7 +3053,7 @@ a missing record counts as a marker for every pairing whose part wasn't
 written in the current boot; if a pairing has a result that isn't clear
 and neither its marker nor its `admin.json` can be written, the pass
 removes that `admin.json`, which already reads as "not checked". It
-logs both. Both are on disk, not in `/run`, so
+logs both. The record and the marker are on disk, not in `/run`, so
 that a failed write or a killed pass followed by a reboot doesn't let an
 old clear stand. While a marker is there the helper reads the policy
 part as "not checked" and asks for a run, also when every code in the
@@ -4224,9 +4223,9 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     all late writes (free locks first, then another round), and the
     pairing whose last part that wasn't a deadline is oldest goes first
     in both passes, a deadline not moving its place (its
-    `order_boottime`
-    is carried forward, and a part from another boot counts as the
-    oldest);
+    `order_boottime` is carried forward within the current boot, and a
+    part from another boot counts as the oldest; a deadline part after
+    a reboot writes 0);
   - **an old clear** (0.1.14): a pass whose write fails leaves the old
     `admin.json`; a change to D, M, `/etc/subgid`, `nsswitch.conf`, an
     allowed helper program's content or its link target, or a new build
@@ -4247,7 +4246,8 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     elevated `status` removes the marker and lifts an unfinished record
     for that pairing only, and only when its part was written in the
     current boot and the record is from another boot or older than the
-    part (so `status` after a reboot lifts none from before it); a pass
+    part (so a part written after a reboot lifts the unfinished record
+    from before it); a pass
     removes the markers of pairings that are gone; a dead pass followed
     by a new one, in the same boot and after a reboot, leaves
     `pending-<n>` for every pairing before the new start is written; a
