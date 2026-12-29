@@ -2312,8 +2312,9 @@ answer stands for all of the member's processes of that kind, for the
 request's fixed details (§11.6, "What the checks can't see"; for the
 no-session subject, not as to `system_unit` and `no_new_privileges`,
 §11.6 too) and for the state at the time it was asked. That holds
-only while no rule can tell those processes, or two moments, apart. **The condition is stated
-as what passes:** every rules file polkitd may load (the scan's four
+only while no rule can tell those processes, or two moments, apart.
+**The condition is stated as what passes:** every rules file polkitd may
+load (the scan's four
 folders, below) must be this tool's own rules file exactly, a stock file
 listed by its digest **for this property** (below), or a file the scan's
 strict grammar parses **to its end** without a failure. Any other file
@@ -2327,8 +2328,9 @@ them to the file's end, and only a file so read passes. A group test
 reads a field that can't differ between the member's processes. The
 grammar reads only `subject.user`, `system_unit`, `local`, `active`,
 `no_new_privileges`, `isInGroup` and `isInNetGroup`; `subject.uid`
-(polkit 127 and later), `seat` and `session` are fixed fields too, which it may come to read.
-Forms that tell two processes apart, and that the grammar refuses:
+(polkit 127 and later), `seat` and `session` are fixed fields too, which
+it may come to read. Forms that tell two processes apart, and that the
+grammar refuses:
 `subject.pid`; `polkit.spawn` with anything of the process; `subject`
 passed on whole, printed, looped over, stored or read with a computed
 key; `arguments[1]`; a named function given to `addRule` or
