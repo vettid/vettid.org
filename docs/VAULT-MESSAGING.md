@@ -31,15 +31,18 @@ related:
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
   - 0.101.9: draft, 2026-12-28 (card GC #35741; RELAY-PROTOCOL 0.14.3
-    §6.3). §12.2 gains "A short batch that proves a mailbox drained": a
+    §6.3). §12.2 gains "A short batch that proves a mailbox drained" (the
+    HTTP transport's own resend counted; an attempt with no answer as
+    ending 75 s later; a closed WebSocket session as an attempt): a
     collect that returns fewer than `max` shows its mailbox drained only
     if it started at least the visibility timeout, the attempt's `wait`
     and 5 s after the latest collect attempt of that mailbox that failed
     or was not answered (retries inside the relay client included;
     after a restart, from the vault's start), and it returned a message
     or was asked with `wait=0`. The drain point (§12.2), §3.4.2 RK14 step
-    1's drain that shows a message gone and its settled collect, and
-    S9's short collects (§3.4.1) take only such a batch. **For vaults.**
+    1's drain that shows a message gone and its settled collect, S9's
+    short collects (§3.4.1) and §10.5.1's first drain take only such a
+    batch. **For vaults.**
   - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
     GC #36176, #36179, #36219, #36329, #36499, #36851, #36863, #37069;
     the reviews' lists of vettid-vault#443). Second list: no kept `id` is in
@@ -35775,10 +35778,18 @@ check. A held vault may still be locked by any trigger of §12.3.
       60 s), plus that attempt's `wait`, plus 5 s, after the end of the
       latest collect attempt of that mailbox that failed or whose answer
       the vault did not read, the retries inside its relay client
-      included. Such an attempt may have leased messages, as late as the
-      end of its `wait`, that the short batch is short without. After a
-      restart the vault does not know its earlier attempts: it counts
-      from its start, with the longest `wait` it uses (25 s); and
+      included, and the HTTP transport's own resend of a request on a
+      connection the relay closed before answering (an enclave's host fails
+      such a collect rather than hand it on). Such an attempt may have
+      leased messages, as late as the end of its `wait`, that the short
+      batch is short without. One that got no answer at all (no status: a
+      transport error, a timeout, a cancel) counts as ending 75 s after the
+      vault gave up on it, since the enclave's host may still send it that
+      much later. A WebSocket session the vault closes counts as such an
+      attempt too, with the longest `wait`: frames it leased may never have
+      been given. After a restart the vault does not know its earlier
+      attempts: it counts from its start, with the longest `wait` it uses
+      (25 s); and
     - it returned a message, or was asked with `wait=0`. An empty answer
       to a waiting collect may rest on an earlier look. After one, the
       vault asks once with `wait=0` at its next collect while the
@@ -35786,8 +35797,9 @@ check. A held vault may still be locked by any trigger of §12.3.
       after `u`), and otherwise at most every 10 minutes.
 
     The drain point below, §3.4.2 RK14 step 1's drain that shows a
-    message gone and its settled collect, and S9's short collects
-    (§3.4.1) take only such a batch. Without the first condition each
+    message gone and its settled collect, S9's short collects (§3.4.1),
+    and the first drain after the unlock that §10.5.1's purge of orphan
+    blobs waits for take only such a batch. Without the first condition each
     could take a mailbox for drained while messages the vault never
     received were still leased; were the mailbox then to end (a key
     rotation), those messages would be lost without a word.
