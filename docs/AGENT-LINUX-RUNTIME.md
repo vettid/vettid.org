@@ -2777,9 +2777,9 @@ wait for its exit and its open outputs). (0.1.14) A pass has an
 overall deadline of 10 minutes (chosen; the lead's call, GC #36813),
 and within it is bounded by its parts: in the usual case, one owner
 for each path and nothing asked twice, about 3 + P + K runs of rpm,
-where P is the paths checked (each input and up to 40 links on its way) and K the
-packages that own them (choosing the package manager can repeat its own
-questions); a wait for the lock of at most 5 minutes, which a pass can
+where P is the paths checked (each input and up to 40 links on its way)
+and K the packages that own them (choosing the package manager can
+repeat its own questions); a wait for the lock of at most 5 minutes, which a pass can
 make twice; and up to 1 GiB hashed for each file. The deadline reaches
 every part through the caller's context: a running rpm or pacman is
 killed at once, and every loop over files stops. Running out of it makes
