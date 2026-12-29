@@ -1016,7 +1016,8 @@ else.
     runtime folder, `vettid-runhelper-<n>-copy` (one for each pairing;
     chosen), bound read-only at `/run/systemd/resolve` and holding the
     helper's copies of the resolver's two files (below), the resolver's
-    Varlink sockets that `install` kept (still single binds), and, for
+    Varlink sockets that `install` kept (each bound by itself onto a
+    file systemd makes in the copy folder, below), and, for
     the helper alone, resolved's own folder bound read-only into its
     0700
     view, with the userdb folder, view below. `notify` is not bound: the
@@ -1135,13 +1136,18 @@ else.
     read-only into the helper's 0700 view. **Before each run start the
     helper copies** the two files from the view into the copy folder,
     each
-    by its own temporary name and then a rename, mode 0644:
-    - the copy folder is 0700 until the helper sets 0755 at its start,
-    and
-      no run exists before that. If that fails, or the folder isn't
-      root's, no copies are made, and it is logged;
-    - each file is judged on the descriptor it reads (`O_NOFOLLOW`, a
-      regular file, owned by `systemd-resolve` by name (root where there
+    by its own temporary name (random, made new with `O_EXCL`) and
+    then a rename, mode 0644. The copy also runs when the helper
+    starts and before each administrator check, since the helper's own
+    `sudo` looks up the machine's name:
+    - the copy folder is 0700 until the helper sets 0755 at its start
+      (`Prepare()`, through a descriptor opened `O_NOFOLLOW` and
+      `O_DIRECTORY`, before the helper serves), and no run exists
+      before that. If that fails, or the folder isn't root's, no
+      copies are made, and it is logged;
+    - each file is judged on the descriptor it reads (opened
+      `O_NOFOLLOW`, `O_NONBLOCK` and `O_CLOEXEC`; a regular file,
+      owned by `systemd-resolve` by name (root where there
       is no such account, since the uid differs by system), not writable
       by group or others, readable for the run, at most 64 KiB). The one
       link accepted is `stub-resolv.conf` pointing to `resolv.conf`, by
@@ -1151,9 +1157,14 @@ else.
     - a failed or unsafe copy removes the old copy and is logged; runs
     go
       on (no run is refused for it).
-    A run already going sees new servers if it reads the file again. A
-    kept resolver socket is checked to be a socket (not a link to
-    another kind) before a run start. Measured: a `DNSStubListener=no`
+    A run already going sees new servers if it reads the file again.
+    **The kept sockets' mount points** are files systemd makes in the
+    copy folder, root's; the renames of the copies leave them alone.
+    Before a run start (and when the helper starts) each kept resolver
+    socket that is there must be a socket, by `lstat` (a link counts as
+    not one); if it is there and is not, the run start is refused with
+    the code `kept_socket` (chosen; its text is not fixed yet).
+    Measured: a `DNSStubListener=no`
     change reached a new run and a running one with no restart, and a
     run
     can't write under `/run/systemd`, even from its own user namespace.
@@ -1166,7 +1177,11 @@ else.
     a
     kept resolver socket that resolved made again after a restart is
     dead
-    in the helper's view, so glibc then uses the stub.
+    in the helper's view, so glibc then uses the stub. Measured on
+    Ubuntu 26.04 and Fedora 45: resolved's
+    `systemd-resolved-varlink.socket` keeps its inode across a restart,
+    so its bind stays good; a socket that resolved makes itself would
+    be dead, and that is a limit.
   - **systemd's Varlink sockets stay reachable, said plainly, and the code
     PR hides them by what they serve, not by folder** (chosen; not in the
     spec; 0.1.6). On systemd 262.2 many Varlink sockets are mode 0666

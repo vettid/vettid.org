@@ -1180,11 +1180,15 @@ since a restart re-applies the same list.
   `resolver_files` and a marker, which are gone). Before each run start
   the helper copies `stub-resolv.conf` and `resolv.conf` from its view
   of
-  resolved's folder into its copy folder, each by its own temporary name
-  and a rename, mode 0644. The copy folder is 0700 until the helper sets
-  0755 at its start; if that fails, or the folder isn't root's, no copy
-  is made and it is logged. Each file is judged on the descriptor read
-  (`O_NOFOLLOW`, regular, owned by `systemd-resolve` by name or root
+  resolved's folder into its copy folder, each by a random temporary
+  name (`O_EXCL`) and a rename, mode 0644; it also copies when it
+  starts and before each administrator check (its own `sudo` looks up
+  the machine's name). The copy folder is 0700 until the helper sets
+  0755 at its start (`Prepare()`, through a descriptor opened
+  `O_NOFOLLOW` and `O_DIRECTORY`, before it serves); if that fails, or
+  the folder isn't root's, no copy is made and it is logged. Each file
+  is judged on the descriptor read (opened `O_NOFOLLOW`, `O_NONBLOCK`
+  and `O_CLOEXEC`; regular, owned by `systemd-resolve` by name or root
   where
   there is none, not writable by group or others, at most 64 KiB); the
   one link accepted is `stub-resolv.conf` to `resolv.conf`, by the exact
@@ -1192,8 +1196,13 @@ since a restart re-applies the same list.
   logged, and runs go on. A running run sees new servers if it reads the
   file again. Limits: a change between the copy and a run's first read;
   a kept resolver socket made dead by a resolved restart (glibc then
-  uses
-  the stub).
+  uses the stub). The kept sockets' mount points are files systemd
+  makes in the copy folder, root's, which the renames leave alone;
+  resolved's `systemd-resolved-varlink.socket` keeps its inode across a
+  restart (Ubuntu 26.04, Fedora 45), a socket resolved makes itself
+  would be dead. A kept socket that is there and is not a socket
+  (`lstat`; a link counts as not one) refuses the run start with
+  `kept_socket`.
 - **A running run** gets `error hidden_path`, then `exited` with the
   signal `KILL`, then `ended`. A run that fails after it was counted
   among those that something showing through ends gets `hidden_path`
@@ -1380,8 +1389,11 @@ in the helper, which as root can also reach `/run/systemd/private`.
 - **The resolver's copies (0.1.7):** in a resolver folder of the test's
   own, never the host's: a changed file reaches a new run and a running
   one that reads again; a missing file gives no copy and the run goes
-  on;
-  an unsafe file (another link, a file others can write, over 64 KiB,
+  on; the copy also runs at the helper's start and before each
+  administrator check; a kept resolver socket that is there and is not
+  a socket (a link counts as not one) refuses the start with
+  `kept_socket`; an unsafe file (another link, a file others can
+  write, over 64 KiB,
   another owner) is not copied, the old copy is removed and it is
   logged;
   a copy folder that isn't root's gives no copies; a run can't write
