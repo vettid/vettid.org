@@ -3235,18 +3235,16 @@ folder, or `/etc/alternatives` under these conditions.
 
 **Package owners.** Where an alternatives step counts, neither
 alternatives link is asked for a package owner: dpkg lists neither
-(measured with FirewallD on Debian and Ubuntu). The final file is
-judged for owner, digest and package as before, and any other unlisted
-link still needs its owner. **Why:** FirewallD's action file on Debian
+(measured with FirewallD on Debian and Ubuntu), so no package vouches
+for the `/etc/alternatives` step. That is enough: the link and its
+folder are root's and only root can write them, and the final file is
+judged in full (owner, digest, package) as before. Any other
+unlisted link still needs its owner. **Why:** FirewallD's action file on Debian
 and Ubuntu is such a chain; on Fedora, AlmaLinux and Arch its link
 stays in the same folder (measured).
 
-The member's text for `pkg_link_outside`, none yet since no member
-reads it; proposed for when a reader maps it (proposed): "The
-administrator check can't be done because a polkit action file on this
-computer leads somewhere this check does not watch ("<place>"), so
-this run or proxy is refused. This is not your doing. Tell your
-administrator."
+No member reads `pkg_link_outside` yet; its text comes with the change
+that shows it.
 
 **How the package records are read.** The package manager used is the
 one whose database owns polkitd's own program; none, or more than one,
