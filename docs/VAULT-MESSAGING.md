@@ -6981,8 +6981,8 @@ these rules hold against anyone but the relay and its host (§13.5).
     is the session's time, or during a rotation the earliest of the start
     of the earliest collect that brought a message still held (from any
     mailbox; an adopted message keeps its start), and the start of each
-    mailbox's latest collect that returned fewer than `max`
-    (`collectPart.seen` carries it across a new collector). A mailbox
+    mailbox's latest batch that proved it drained (§12.2, 0.101.9;
+    `collectPart.seen` carries it across a new collector). A mailbox
     whose relay asked to wait, or whose collects fail, holds it back until
     it is collected again; a mailbox with no such collect yet holds it
     before every real message, so no silence is judged by it until the
@@ -22787,7 +22787,7 @@ device of an active call is gone.
     has been handled. It is the batch's time, or during a rotation the
     earliest of the start of the earliest collect that brought a message
     still held (from any mailbox), and the start of each mailbox's
-    latest collect that returned fewer than `MaxBatch`. So a keep-alive
+    latest batch that proved it drained (§12.2, 0.101.9). So a keep-alive
     held in the current or an old mailbox, a mailbox whose relay asked to
     wait (`retry_after`), one whose collects fail, and one draining a
     backlog `MaxBatch` at a time, no longer end a live call `failed`.
@@ -35898,8 +35898,10 @@ check. A held vault may still be locked by any trigger of §12.3.
     message gone and its settled collect, S9's short collects (§3.4.1),
     the first drain after the unlock that §10.5.1's purge of orphan
     blobs waits for, a mailbox's collected-to time (§3.4.1 "Order of
-    processing"), §8.3's `confirmed_through` and §10.10's call liveness
-    (a mailbox's gap ends only at such a batch) take only such a batch.
+    processing"), §8.3's `confirmed_through` and, with two mailboxes,
+    §10.10's `Session.HandledThrough`, which follows collected-to, take
+    only such a batch (a mailbox's gap still ends at any batch with fewer
+    than `max`).
     So after a start the purge comes about 90 to 115 s later with
     traffic, 180 to 205 s without; and with two mailboxes a dead device's
     call can stay active about 10 minutes instead of 2. Without the first condition each
