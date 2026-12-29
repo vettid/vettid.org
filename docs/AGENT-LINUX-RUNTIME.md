@@ -1126,16 +1126,22 @@ else.
       `error` `helper_restart` and `ended`, closes the connection and
       exits between runs, so that the socket-activated unit starts a new
       helper; the connector sends the request once more, to the new one,
-      as after a hidden path, and the member sees an ordinary run;
-    - a file that is not there restarts once only, through the marker
-      `/run/vettid-checker/<n>/resolver-restarted`, made with `O_EXCL`
-      (chosen; the unit's own runtime folder goes with the unit). A
-      helper
-      that finds the marker goes ahead, so a machine where resolved
-      never starts doesn't loop into systemd's start limit; the marker
-      goes when both files are there; if none can be made the helper
-      does
-      not restart;
+      as after a hidden path, and the member sees an ordinary run. An
+      `ended` that comes before anything started means the request never
+      runs twice: exactly one resend;
+    - a file counts as missing only when the computer's
+      `/etc/resolv.conf` leads to it (read by `readlink`), so a computer
+      without resolved never restarts for it. A missing file restarts
+      the helper through the marker
+      `/run/vettid-checker/<n>/resolver-restarted` (chosen; the unit's
+      own runtime folder goes with the unit): the helper restarts when
+      the marker is not there (made with `O_EXCL`) or is older than 10
+      minutes, and renews it each time, so at most 6 times an hour; a
+      marker time in the future counts as old. Within the 10 minutes a
+      helper that finds the marker goes ahead, so a machine where
+      resolved never starts doesn't loop into systemd's start limit; the
+      marker goes when both files are there; if none can be made the
+      helper does not restart;
     - a file that isn't a regular file, with mode 0644 (no write for
       group or others), owned by `systemd-resolve` by name (root where
       there is no such account, since the uid differs by system),
@@ -4563,9 +4569,16 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     client; in the real unit, a replaced resolver file is read new by
     the
     run the new helper serves, nothing is checked while a run goes, a
-    missing file restarts once through the marker and not again, and a
+    missing file, when `/etc/resolv.conf` leads to it, restarts through
+    the
+    marker at most once in 10 minutes and 6 times an hour (a future
+    marker
+    time counts as old), a computer without resolved never restarts for
+    it, and a
     file that isn't safe gives `resolver_files`; the connector sends the
-    request again once after `helper_restart`; a run can't reach the
+    request again exactly once after `helper_restart`, an `ended` before
+    anything started never running the request twice; a run can't reach
+    the
     view
     by path, through the helper's `/proc` entries or its namespace; a
     name resolves through the kept socket; two pairings keep their own

@@ -1169,9 +1169,15 @@ since a restart re-applies the same list.
   run start, and only while no run is going, the helper looks at
   `stub-resolv.conf` and `resolv.conf` from inside: a link count of 0
   (replaced) gets `error helper_restart` and `ended`, the helper exits
-  between runs, and the connector sends the request once more; a missing
-  file restarts once, through the `O_EXCL` marker
-  `/run/vettid-checker/<n>/resolver-restarted`; a file that isn't a
+  between runs, and the connector sends the request once more; a file
+  the
+  computer's `/etc/resolv.conf` leads to (read by `readlink`) that is
+  missing restarts the helper through the `O_EXCL` marker
+  `/run/vettid-checker/<n>/resolver-restarted`, when it is absent or
+  older than 10 minutes, renewed each time (at most 6 an hour; a time in
+  the future counts as old), and never on a computer without resolved;
+  an `ended` before anything started is resent exactly once; a file that
+  isn't a
   regular file of mode 0644 owned by `systemd-resolve` by name (root
   with
   no such account) gives `error resolver_files`. A run already going
@@ -1361,11 +1367,13 @@ in the helper, which as root can also reach `/run/systemd/private`.
   glibc crash on a refused text is counted, on a passed text it fails.
 - **The resolver's files (0.1.7):** a replaced file (link count 0) gives
   `helper_restart` and a new helper serves the run; nothing is checked
-  while a run goes; a missing file restarts once, through the marker,
-  and not again; a file that isn't safe gives `resolver_files`; a kept
+  while a run goes; a missing file that `/etc/resolv.conf` leads to
+  restarts through the marker, at most once in 10 minutes and 6 an hour,
+  and a computer without resolved never; a file that isn't safe gives
+  `resolver_files`; a kept
   socket name outside `A-Z a-z 0-9 . _ -`, or not directly under the
   resolver's folder, is refused before the list and the unit are
-  written; the connector sends the request again once.
+  written; the connector sends the request again exactly once.
 - **The view and the refusal order (0.1.7):** a view that is given
   refuses first, whatever `nsswitch.conf` names;
   `io.systemd.DynamicUser`
