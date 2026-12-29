@@ -2566,7 +2566,11 @@ the elevated `status`:
   gives another primary group while `group: files` passes;
 - `files` passes, and (0.1.15) must be the first word of `group:` and
   of `initgroups:`, as of `passwd:`, since without it polkitd may not
-  see the member's local groups at all;
+  see the member's local groups at all. After that first `files`, no
+  action may go on past a success, except `[SUCCESS=merge]` in `group:`
+  and `initgroups:` (so `[SUCCESS=continue]` and `[!NOTFOUND=continue]`
+  refuse): glibc would otherwise go on after a hit and may end with
+  "not found" for a group that `/etc/group` has;
 - `systemd`, with or without `[SUCCESS=merge]`, passes only if both
   hold (the record folders are checked whenever any of `passwd:`,
   `group:` and `initgroups:` names `systemd`). None of `/etc/userdb`,
@@ -2630,7 +2634,9 @@ the elevated `status`:
   plain form may simply refuse. So, outside a comment line (one whose
   first byte is `#`), any byte other than a space, a tab or printable
   ASCII refuses (chosen): glibc takes every `isspace` byte as a blank,
-  so a vertical tab or a form feed could hide a live line;
+  so a vertical tab or a form feed could hide a live line; and a last
+  line that is neither a comment nor blank and has no final newline
+  refuses (chosen);
 - **a service in `/run/systemd/userdb/`** (0.1.15, chosen) that is on
   the list must be a socket, except `io.systemd.DropIn` and
   `io.systemd.NameServiceSwitch`, which may be a link to
