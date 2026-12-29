@@ -17,6 +17,7 @@ import { readRef } from '../constructs/ssm-refs';
 import { stageZone } from '../constructs/stage-zone';
 import {
   CALLS_ALERTS_TOPIC_NAME, callsIssuerLogGroupName, callsIssuerRoleName, callsMetricsNamespace, callsName, callsSecretName,
+  callsTurnsStatusParamName,
 } from './calls-data-stack';
 import { CallsRenewer } from './calls-renewer';
 import { CallsServer } from './calls-server';
@@ -99,6 +100,11 @@ export const CALLS_STUB_CODE = `exports.handler = async (event) => {
  *    to zero).
  *  - (0.3.0) **The certificate renewer** (CALLING-SERVICE §8.5), only
  *    with context `stagingCallsRenewer`; see {@link CallsRenewer}.
+ *  - (0.3.0) **TURN over TLS on 443** (§8.5), only with context
+ *    `stagingCallsTurnTls`: TCP 443 inbound, the server's certificate
+ *    secret and status parameter, the issuer's `CALLS_TURNS_STATUS` and
+ *    its read of that parameter, and the TLS alarms. Off, the templates
+ *    are those of before the switch.
  *  - **The cost budget**: $30 a month on the tag `vettid-service=calls`,
  *    mailed to the admin address (the owner activates the tag as a cost
  *    allocation tag; it shows in Billing 24 h later).
@@ -159,7 +165,17 @@ export class VettidOrgCallsStack extends cdk.Stack {
         CALLS_SECRET_ID: callsSecretName(config),
         CALLS_METRICS: 'cloudwatch',
         CALLS_METRICS_NAMESPACE: namespace,
+        // (0.3.0, §8.5) While TLS is switched on: answers list `turns:` on
+        // 443 only while the server's status is fresh.
+        ...(calls.turnTls ? { CALLS_TURNS_STATUS: callsTurnsStatusParamName(config) } : {}),
       };
+      if (calls.turnTls) {
+        role.addToPrincipalPolicy(new iam.PolicyStatement({
+          sid: 'TurnsStatus',
+          actions: ['ssm:GetParameter'],
+          resources: [`arn:${this.partition}:ssm:${this.region}:${this.account}:parameter${callsTurnsStatusParamName(config)}`],
+        }));
+      }
       // By name (-?????? is Secrets Manager's six-character suffix): the
       // secret is the operator's, not a stack's (VettidOrgCallsDataStack).
       role.addToPrincipalPolicy(new iam.PolicyStatement({

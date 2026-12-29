@@ -1,8 +1,8 @@
 ---
 title: CALLING-SERVICE
 status: approved by the owner 2026-10-12 (D12–D26 of CALLS-PLAN §13.5; D23 as (c))
-version: 0.3.6
-date: 2026-12-22
+version: 0.3.7
+date: 2026-12-28
 owner: Al Liebl (Mesmer)
 component: calling-service (optional, media plane only): a STUN/TURN server and a credential issuer
 related:
@@ -146,6 +146,19 @@ changelog:
     "until an accepted answer has listed STUN URLs"; §7.5's per-address
     rule counts the vaults behind one address, a zone's after
     VAULT-RELEASES §8.4's per-zone egress proxy (GC #28490).
+  - 0.3.7 (2026-12-28): erratum, with the stack's switch for TLS
+    (vettid.org #873). §10's `turns-not-listed` is raised by two
+    breaching hours out of the last six, not by one: a request soon
+    after a start reads the initial or an old status before `tls` turns
+    1, and with nobody asking again that hour a single hour breaches
+    while all is well. A real fault breaches every hour with a request,
+    and pages at the second, if two such hours fall within six; with
+    requests further apart it never pages, and `turn-tls-status` covers
+    a failed put without any request. Two requests just after a start,
+    on both sides of a full hour, can still page once. §8.2 records that the pinned image's
+    `turnserver` already carries `cap_net_bind_service`; the boot's port
+    setting is kept, so binding 443 does not depend on how the image is
+    built
 classification: public (no secrets; safe for github.com/vettid)
 review-cycle: 6 months or upon WebRTC PQC / AWS milestone, whichever first
 ---
@@ -595,6 +608,10 @@ instance that is coturn, `turn-agent`, Docker and the Systems Manager
 agent, and the security group lets nothing in on those ports but 443.
 The alternative, `cap_net_bind_service` on coturn's binary in the
 image, is narrower but changes the image's privileges; it is not taken.
+(0.3.7) The pinned image's `turnserver` carries `cap_net_bind_service`
+already, and binds 443 as `nobody` without the setting; the setting is
+kept all the same, so that binding 443 does not depend on how the image
+is built.
 **Outbound:** UDP to anywhere (that is the relay), TCP 443 (the image
 registry, Secrets Manager, CloudWatch, Systems Manager).
 
@@ -1113,7 +1130,7 @@ address, a username or a single request is kept anywhere.
 | (0.3.3) `renewer-schedule-failed` | any `FailedInvocations` of the daily rule (`AWS/Events`) within 5 minutes: the rule could not start the state machine (§8.5) |
 | (0.3.0) `turn-no-tls` | only while TLS is switched on: `tls` under 1 for 30 minutes. Missing data does not breach: a server that is not running is `no-turn-heartbeat`'s, and the daily stop's |
 | (0.3.0) `turn-tls-served` | only while TLS is switched on: `tls_served_life_left` under 20 for 30 minutes (coturn serves an old certificate: a reload that did not take) |
-| (0.3.0) `turns-not-listed` | only while TLS is switched on: in the last hour at least one `turns_listed` sample exists, every one is 0, and `tls` was 1 (the status is not reaching the issuer: a failed put, a right taken away). `turns_listed` exists only when a vault fetches, which is rare on staging, so missing data does not breach; the check that needs no request is the next alarm |
+| (0.3.0) `turns-not-listed` | only while TLS is switched on: an hour breaches when at least one `turns_listed` sample exists, every one is 0, and `tls` was 1 (the status is not reaching the issuer: a failed put, a right taken away); (0.3.7) two such hours out of the last six raise it, so that a request soon after a start, which reads the initial or an old status, does not page. With requests more than six hours apart it never pages (`turn-tls-status` covers a failed put without any request), and two requests just after a start, on both sides of a full hour, can still page once. `turns_listed` exists only when a vault fetches, which is rare on staging, so missing data does not breach; the check that needs no request is the next alarm |
 | (0.3.0) `turn-tls-status` | only while TLS is switched on: `agent_errors{kind="tls_status"}` in every 5 minutes for 30 minutes (the server cannot put its status) |
 | the cost budget | this service's tagged cost forecast above $30 for the month |
 

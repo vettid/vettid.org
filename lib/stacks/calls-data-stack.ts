@@ -51,6 +51,12 @@ export const CALLS_TLS_KEY_ALIAS = 'alias/vettid-org-calls-tls';
  */
 export const callsTlsCertSecretName = (config: Pick<AppConfig, 'stage'>): string => `vettid-org/${config.stage}/calls/tls-cert`;
 export const callsAcmeAccountSecretName = (config: Pick<AppConfig, 'stage'>): string => `vettid-org/${config.stage}/calls/acme-account`;
+/**
+ * (0.3.0, §8.5) The server's TLS status for the issuer, a standard `String`
+ * SSM parameter (not a secret): the service stack makes it while TLS is
+ * switched on; the server's role puts it, the issuer's reads it.
+ */
+export const callsTurnsStatusParamName = (config: Pick<AppConfig, 'stage'>): string => `/vettid-org/${config.stage}/calls/turns-status`;
 /** (0.3.0, §8.5, §10) The renewer's log, 14 days: one line per run, never a key, a token or a record value. */
 export const callsRenewerLogGroupName = (config: Pick<AppConfig, 'stage'>): string => `/vettid-org/${config.stage}/calls-renewer`;
 /** The metrics namespace of the issuer and of `turn-agent` (§10). */
