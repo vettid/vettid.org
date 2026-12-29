@@ -2627,11 +2627,14 @@ main file (`rpmdb.sqlite`, `Packages.db`, `Packages` or `data.mdb`) and
 not writable by group or others, else "not checked". The limits are
 chosen: 256 MiB for each output of one rpm run (not for a whole pass),
 2,097,152 files for one package, 64 packages for one path, and 60 s for
-one run of rpm, killed 2 s after that. A pass has no overall deadline;
-it is bounded by its parts: about 3 + P + K runs of rpm, where P is the
+one run of rpm, which is then killed at once (2 s more are only the
+wait for its exit and its open outputs). A pass has no overall deadline;
+it is bounded by its parts: in the usual case, one owner for each path
+and nothing asked twice, about 3 + P + K runs of rpm, where P is the
 paths checked (each input and up to 40 links on its way) and K the
-packages that own them, a wait for the lock of at most 5 minutes, which
-a pass can make twice, and 1 GiB read from each file it hashes. For
+packages that own them (choosing the package manager can repeat its own
+questions); a wait for the lock of at most 5 minutes, which a pass can
+make twice; and up to 1 GiB hashed for each file. For
 pacman: run with `LC_ALL=C`, the owner from `pacman -Qqo <path>`, the
 database path from `pacman-conf DBPath`, and the package's `mtree`
 (gzip), found through the local database entry whose `desc` names that
