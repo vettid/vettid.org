@@ -2855,10 +2855,10 @@ the elevated `status`, under the lock, removes `pending-<n>` as the
 pass does, and lifts an unfinished record of the pass for that pairing
 only (chosen): a record with no end whose start is older, in the same
 boot, than that pairing's policy part written under its lock no longer
-counts for that pairing (the part carries the boot ID and the time of
-its writing). A digest mismatch the helper sees that persists asks for
-it
-again (by a request, not `StartUnit`, §11.4 "Who asks"; on the schedule
+counts for that pairing. For this the policy part gains two fields
+(0.1.14, chosen): `boot_id` and `written_boottime`, the time of its
+writing in `CLOCK_BOOTTIME`. A digest mismatch the helper sees that
+persists asks for it again (by a request, not `StartUnit`, §11.4 "Who asks"; on the schedule
 of "Who tries again" below); if it still hasn't settled after a few
 minutes, the result's text says to run the elevated `status`. Each check
 records the files' digests in `admin.json`; at a run start or a proxy's
@@ -2979,7 +2979,8 @@ last policy part that wasn't `policycheck:deadline` is oldest goes
 first, in every pass (a deadline doesn't move a pairing's place, or the
 same pairings would run out of time every pass), so that none starves.
 The unit's `TimeoutStartSec=720` is 600 + 60 + 60 seconds: the pass,
-the late writes, and the last write of the pass's record. **If that
+the late writes, and 60 of margin, so that systemd's kill never comes
+before the pass's own end. **If that
 write fails too** (the pairing's lock not free within the 60 seconds,
 the unit killed), `admin.json` stays as it was: its writes go through a
 temporary file and `rename`, so it is the old file or the new one,
