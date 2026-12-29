@@ -1,14 +1,17 @@
 ---
 title: AGENT-LINUX-CHECKER
 status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet.
-version: 0.1.3
-date: 2026-12-19
+version: 0.1.4
+date: 2026-12-28
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.11) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.12) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.4: 2026-12-28, erratum beside AGENT-LINUX-RUNTIME 0.1.12: §3.6
+    no longer names `dpkg --verify` or `rpm -V`; the pass
+    reads the package records as RUNTIME §11.4 says.
   - 0.1.3: 2026-12-19, erratum beside AGENT-LINUX-RUNTIME 0.1.10: the
     `groups_unchecked` hold is lifted (C6, vettid/vettid-agent#148); the
     scan decides a clear between the readings, with the subset rule
@@ -386,7 +389,8 @@ It reads the file with §3.3's chain walk and checks, and writes it
 through a `tmp/` file and `rename`. A record that is unreadable, or from
 another boot, counts as no request yet: safe, since a request is cheap
 and still rate-limited from then on. This matters because a
-policy-check pass runs `dpkg --verify`, `rpm -V` or pacman's checks.
+policy-check pass reads the package manager's records (AGENT-LINUX-RUNTIME
+§11.4 "How the package records are read").
 
 ## 4. The wait
 

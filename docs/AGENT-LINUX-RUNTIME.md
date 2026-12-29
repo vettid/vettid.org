@@ -1,16 +1,30 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4)
-version: 0.1.11
-date: 2026-12-20
+version: 0.1.12
+date: 2026-12-28
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.3), the checker oneshot's design note (§11.4)
+  - AGENT-LINUX-CHECKER.md (0.1.4), the checker oneshot's design note (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.12: 2026-12-28, erratum (the lead's call, GC #36490; as
+    vettid/vettid-agent's rpm backend builds it): §11.4 "How the package
+    records are read": the check reads each package manager's records
+    and compares them itself, never `dpkg --verify` or `rpm -V`; the rpm
+    paragraph (owner and records by full name, environment, `FILESTATES`,
+    digest algorithms, `%verify(not size)`, `%config`, link targets, the
+    merged `/usr`, the transaction lock); FirewallD's `.policy` is a
+    `%ghost` path its install makes a link. After the reviews: names
+    and link targets read raw (no `:json`, which rpm 4.19 lacks), the
+    lock probed for a read lock, the working folder `/`, the database
+    files' owners and modes, `LONGFILESIZES`, `Provides` and uninstalled
+    files, what `rpm -q` writes as root, the limits; §11.4's answer holds
+    for the records as read; §11.5 no longer names `dpkg --verify` and
+    `rpm -V`; §1 names the measured rpm versions.
   - 0.1.11: 2026-12-20, erratum with AGENT-SEPARATE-ACCOUNT 0.1.19
     (owner, GC #31516): §4 "Logs" points to the one log event that may
     also carry a run's request id, slot and process count.
@@ -334,7 +348,10 @@ never judges a system by its name. The distributions measured are
 §11.4's polkit check only); on each of them the member installs §11.4's
 rules file, since each stock desktop grants an action it covers (GC
 #16894 and #16914); Fedora 38
-or later meets these requirements too. Ubuntu 22.04 (systemd 249) and Fedora 37 (251) do
+or later meets these requirements too, except that §11.4's package
+check is measured only on rpm 4.19.1.1 (AlmaLinux 10.3, as Fedora 40
+has it), 6.0.2 (Fedora 44) and 6.1.0 (Fedora 45): an older rpm isn't
+measured. Ubuntu 22.04 (systemd 249) and Fedora 37 (251) do
 not.
 
 ## 2. Names, files and units
@@ -2486,10 +2503,10 @@ one on disk: a `.policy` file on the computer that makes one of them
 weaker (`yes` where the recorded default asks for a password) counts as
 a grant to every account, so the member is an administrator. For every
 other action, a `.policy` file whose defaults include `yes` for any
-kind of subject is checked against the package database (`dpkg
---verify`, `rpm -V`, or pacman's own records: `pacman -Qqo` for the
-owner, and the SHA-256 digest and size in that package's `mtree` file,
-read as root, as the paragraph on records says): one no
+kind of subject is checked against the package database (the package
+manager's own records, read as root and compared by the check itself,
+never the package manager's verdict, as the paragraph on records says):
+one no
 package owns, or one whose content the
 package manager reports as changed (its digest or size; a changed time
 stamp or mode alone doesn't count), counts likewise (except a file
@@ -2506,8 +2523,10 @@ transaction lock, pacman's lock file `db.lck`, whose presence is the
 lock; one that stays for minutes, as a crashed pacman leaves it, keeps
 the result "not checked", and its text names the file) is free and the database is quiet, then checks, and
 records a result only when two checks a few seconds apart agree; until
-then it records "not checked". So it never judges a file in the middle
-of the update that wrote it. It rewrites only the policy part of each
+then it records "not checked". Each answer holds for the package records
+as they were when they were read: an update that finishes while the
+files are being hashed can leave it based on the earlier records, as
+"changed" or as "unchanged", and the next check corrects it. It rewrites only the policy part of each
 `admin.json`, carrying every other finding forward (the snapd and
 Kubernetes items, the sudo, PAM and group findings): it never writes
 "clear" for what it didn't check. It and the elevated `status` take the
@@ -2532,16 +2551,90 @@ not check", so it isn't allowed (the lead's condition, GC
 one whose database owns polkitd's own program; none, or more than one,
 is "could not check polkit". Each path is resolved through its
 symbolic links: each link on the way must be listed by a package (for
-an rpm `%ghost` link, as Fedora's FirewallD `.policy` is, which
-`rpm -V` doesn't verify, the package that lists it; measured), and the
+a path an rpm package lists as `%ghost`, as Fedora's FirewallD lists the
+`.policy` path that its own install turns into a link, the package that
+lists it; measured on Fedora 44, rpm 6.0.2: such a listing covers only
+the link, and the link's destination is checked by itself, as every
+final file is), and the
 final regular file must be owned and unchanged. rpm and pacman record
-a link's target, which is compared; dpkg doesn't, so each link's target
+a link's target, which is compared, so a link passes by its target
+even with no digest recorded for it; dpkg doesn't, so each link's target
 string is recorded in `admin.json` with the digests, and a changed one
-counts as a changed file. "Could not check" too:
+counts as a changed file. A `%ghost` link with a recorded target has it
+compared; whether one is recorded depends on the package, not on rpm's
+version (on AlmaLinux 10.3 FirewallD's path is an ordinary link, not a
+`%ghost`). "Could not check" too:
 a regular file with no recorded digest (dpkg with no `md5sums` entry
 for it, rpm's `%ghost` or `%verify(not filedigest)`, an `mtree` entry
-with no `sha256digest`, or no `mtree`), a `?` in `rpm -V`'s output (a file
-it couldn't read), and a file more than one package claims. For
+with no `sha256digest`, or no `mtree`), and a file more than one package
+claims. For rpm (the lead's call, GC #36490): the owner from `rpm -qf`, then that
+package's records from `rpm -q --qf`, asked by the full name, epoch,
+version, release and architecture the first answer gave, so that an
+update between the two gives "could not check", never a mix; one record
+for that name, the same in its header. Both run as `/usr/bin/rpm` with
+`--dbpath` the database folder checked, `LC_ALL=C`, `PATH=/usr/bin`, `/`
+as the working folder and no `HOME`: with a `HOME` rpm reads
+`~/.rpmmacros` and `~/.config/rpm`, and without one it looks for
+`.rpmmacros` in the working folder (measured on rpm 4.14 to 6.1), which is
+why that folder is `/`. Names and link targets are printed raw, for every
+rpm version alike (rpm's `:json` exists only from 4.20); the answer's
+fields are separated by the control bytes 0x1f (after each element) and
+0x1e (after each section), and a section of eight counts that rpm itself
+makes (`:arraysize`) comes before the arrays. The bytes of a name can only
+add separators to what rpm prints, never take one away, so the answer is
+read only when it has exactly its sections, all eight counts are equal,
+and each array holds exactly that many elements before it is split;
+every name must be non-empty, and every name and link target valid UTF-8
+and free of control characters (0x00 to 0x1f, 0x7f; a regular file's
+target is empty). Sizes come from `LONGFILESIZES`, so the record of a
+file over 4 GB is read too (measured on 4.19.1.1 and 6.1.0); the file
+itself is over the 1 GiB that is hashed, and stays "could not check". "Could not
+check" too: anything on rpm's standard
+error or a failed run, an answer that doesn't read as above, a digest
+algorithm other than MD5 and SHA-256 (none
+recorded is MD5, as rpm's own default; chosen), a file whose
+`FILESTATES` isn't normal (replaced, not installed, wrong color: the
+package's digest doesn't cover what is on disk), a path the package
+lists twice, and a path that a package only `Provides`, which `rpm -qf`
+also answers with (refused either way). A file rpm left uninstalled (a
+`--excludedocs` install) or that another package replaced is not in
+`rpm -qf`'s answer for that package (measured for the uninstalled one on
+4.19.1.1 and 6.0.2), so with no other owner it counts as not owned. The digest and size are
+compared, the size not when
+`%verify(not size)` says so; mode and time never; a `%config` file whose
+digest differs counts as changed. A link's target is compared with
+`FILELINKTOS`. A recorded name under `/bin`, `/sbin`, `/lib`, `/lib32`,
+`/lib64`, `/libx32` or `/libo32` is read as its `/usr` path when that
+folder is a link whose target is exactly `usr/<name>` (chosen, measured:
+Fedora lists its kernel modules under `/lib/modules`). The check
+waits for rpm's transaction lock (`%_rpmlock_path`, probed with
+`F_GETLK` for a read lock, which sees only the write lock a transaction
+takes: the lock file is readable by every user, whose own read lock
+must not count as a transaction; dpkg's lock files are root's alone,
+0640, on Debian 12 and 13 and Ubuntu 24.04). A user can still hold the
+check up another way: a read lock on the database's shared-memory file
+(`rpmdb.sqlite-shm`) makes even root's `rpm -q` fail, so the check is
+"could not check" while it is held. That is rpm's own limit, and it
+fails closed. `rpm -q` doesn't
+take the lock, but as root it does write: it creates the database's
+`-shm` and `-wal` files (and `.rpm.lock` on 6.0.2, `.keyring.lock` on
+6.1) when they are missing,
+and with them missing on a read-only database folder it fails with an
+error, so the check is "not checked" there (measured on 4.19.1.1 and
+6.0.2). The database files compared before and after the read are the
+main file (`rpmdb.sqlite`, `Packages.db`, `Packages` or `data.mdb`) and
+`rpmdb.sqlite-wal` (chosen); they and their folders must be root's and
+not writable by group or others, else "not checked". The limits are
+chosen: 256 MiB for each output of one rpm run (not for a whole pass),
+2,097,152 files for one package, 64 packages for one path, and 60 s for
+one run of rpm, which is then killed at once (2 s more are only the
+wait for its exit and its open outputs). A pass has no overall deadline;
+it is bounded by its parts: in the usual case, one owner for each path
+and nothing asked twice, about 3 + P + K runs of rpm, where P is the
+paths checked (each input and up to 40 links on its way) and K the
+packages that own them (choosing the package manager can repeat its own
+questions); a wait for the lock of at most 5 minutes, which a pass can
+make twice; and up to 1 GiB hashed for each file. For
 pacman: run with `LC_ALL=C`, the owner from `pacman -Qqo <path>`, the
 database path from `pacman-conf DBPath`, and the package's `mtree`
 (gzip), found through the local database entry whose `desc` names that
@@ -2877,8 +2970,8 @@ logind or the oneshot's start are the checker oneshot's (the held-groups
 scan stays the helper's too):
 - it runs each `sudo` of §11.2 and `cvtsudoers`, after §6's folder
   checks on their paths (`install` and the elevated `status` also run
-  `dpkg --verify`, `rpm -V`, or `pacman -Qqo` and the `mtree` read, for
-  §11.4's package check, with the owner lookups of polkitd and of each
+  §11.4's package check, which reads dpkg's, rpm's or pacman's records
+  (`rpm -qf` and `rpm -q --qf`, `pacman -Qqo` and the `mtree` read), with the owner lookups of polkitd and of each
   allowed helper and `pacman-conf DBPath`; the helper doesn't);
 - it reads `/etc/passwd`, `/etc/shadow`, `/etc/sudo.conf`,
   `/etc/doas.conf` (and `/usr/local/etc/doas.conf`), the PAM files of
