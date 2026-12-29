@@ -1136,8 +1136,12 @@ else.
     read-only into the helper's 0700 view. **Before each run start the
     helper copies** the two files from the view into the copy folder,
     each
-    by its own temporary name (random, made new with `O_EXCL`) and
-    then a rename, mode 0644. The copy also runs when the helper
+    by its own temporary name (random, made new with `O_EXCL`, mode
+    0600 until it is written completely, then 0644 just before) and
+    then a rename, so a run never reads a half-written file; leftover
+    temporary names are removed when the helper starts. The copy comes
+    first; the kept sockets are looked at after it, so a refusal for
+    a socket skips no copy. The copy also runs when the helper
     starts and before each administrator check, since the helper's own
     `sudo` looks up the machine's name:
     - the copy folder is 0700 until the helper sets 0755 at its start
@@ -1149,7 +1153,7 @@ else.
       `O_NOFOLLOW`, `O_NONBLOCK` and `O_CLOEXEC`; a regular file,
       owned by `systemd-resolve` by name (root where there
       is no such account, since the uid differs by system), not writable
-      by group or others, readable for the run, at most 64 KiB). The one
+      by group, and readable by others, at most 64 KiB). The one
       link accepted is `stub-resolv.conf` pointing to `resolv.conf`, by
       the
       exact `readlink` text, which resolved makes with the stub off.
@@ -1157,22 +1161,29 @@ else.
     - a failed or unsafe copy removes the old copy and is logged; runs
     go
       on (no run is refused for it).
-    A run already going sees new servers if it reads the file again.
+    A run already going sees new servers only if a copy was made
+    since: at another run start or at an administrator check. A run
+    alone keeps what it started with. The unit is ordered
+    `After=systemd-resolved.service` (no `Wants=`; chosen), so that
+    resolved's folder is there when the unit starts; when the folder is
+    absent while `/etc/resolv.conf` leads there, the helper logs one
+    line, and the rest is a limit (below).
     **The kept sockets' mount points** are files systemd makes in the
     copy folder, root's; the renames of the copies leave them alone.
     Before a run start (and when the helper starts) each kept resolver
-    socket that is there must be a socket, by `lstat` (a link counts as
-    not one); if it is there and is not, or if `lstat` fails with
+    socket that is there must be a socket, by `lstat` of its name in the
+    private view (a name that is a link, to another socket too, counts
+    as not one); if it is there and is not, or if `lstat` fails with
     anything but "no such file" or "not a directory" (a doubt, not an
     absence, as in the hidden check), the run start is refused with
     the code `kept_socket` (chosen). The member's text, word for word
     (approved): "something this computer's runs use to find internet
     addresses isn't set up safely, so no run is made; tell your
     administrator". The helper's journal line names the path.
-    Measured: a `DNSStubListener=no`
-    change reached a new run and a running one with no restart, and a
-    run
-    can't write under `/run/systemd`, even from its own user namespace.
+    Measured by hand: a `DNSStubListener=no`
+    change reached a new run, and a running one after a later copy,
+    with no restart, and a run can't write under `/run/systemd`, even
+    from its own user namespace (no test uses a user namespace).
     **Limits, said plainly:** resolved can change a file between the
     copy
     and a run's first read, so a run can read servers one change old
@@ -1182,7 +1193,14 @@ else.
     a
     kept resolver socket that resolved made again after a restart is
     dead
-    in the helper's view, so glibc then uses the stub. Measured on
+    in the helper's view, so glibc then uses the stub (which depends on
+    the machine's NSS settings). Also: a failed removal of an old copy
+    can leave it; the kept socket is looked at before a start, not
+    again after each change on the host; a root-owned
+    `stub-resolv.conf` beside an existing resolver account is left out
+    (not copied); each copy makes the hidden guard check everything
+    again; and a folder of resolved's that is absent when the unit
+    starts stays absent for that helper. Measured on
     Ubuntu 26.04 and Fedora 45: resolved's
     `systemd-resolved-varlink.socket` keeps its inode across a restart,
     so its bind stays good; a socket that resolved makes itself would
@@ -1471,6 +1489,10 @@ is refused if it repeats one the connection used. Descriptors travel with
   something shows through, the helper sends `error` with `hidden_path`,
   then `exited` with the signal `KILL`, then, after the cleanup,
   `ended`.)
+- **One more helper code** (0.1.15; chosen; not in the spec): `error`
+  with `kept_socket` before a run started, when a resolver socket that
+  `install` kept is there and is not a socket (§6): the run is refused
+  and `ended` follows.
 - **`go` names what it approves.** The helper starts the program only
   if `go`'s `final` is exactly the `final` it sent for that run;
   otherwise it ends the run as for `refuse` (chosen). So a `go` meant
@@ -4620,23 +4642,24 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     socket has a client; the copies, each in a resolver folder of the
     test's own (never the host's): a changed file reaches a new run and
     a
-    running one that reads again; a missing file gives no copy and the
+    running one after a later copy; a missing file gives no copy and the
     run goes on; an unsafe file (a link other than `stub-resolv.conf` to
     `resolv.conf`, a file others can write, one over 64 KiB, another
     owner) is not copied, the old copy is removed and it is logged; the
     copy folder not root's gives no copies; a run can't write under
-    `/run/systemd`, from its own user namespace too; a kept resolver
-    socket that isn't a socket is not used; a run can't reach the view
+    `/run/systemd` (measured by hand from its own user namespace; no
+    test uses one); a kept resolver socket that isn't a socket, or is a
+    link, refuses the start with `kept_socket`; a run can't reach the view
     by
     path, through the helper's `/proc` entries or its namespace; a name
     resolves through the kept socket; two pairings keep their own views
     and copies; a killed helper starts again. The root tests that run on
     the ubuntu CI runner are on its must-pass list. The enforcing form
-    of
-    the hidden-path tests, where the empty node is mounted over each
+    of the hidden-path tests, where the empty node is mounted over each
     hidden socket from outside with `nsenter` (SELinux refuses systemd's
-    own `mounton`), runs only on Fedora and AlmaLinux with SELinux
-    enforcing, by hand before a release (§11.3's line), not on CI;
+    own `mounton`), runs on CI, in the second hidden-path run of
+    `ci.yml`; only SELinux enforcing itself is checked by hand, on
+    Fedora and AlmaLinux, before a release (§11.3's line);
   - **group sources against glibc** (0.1.15): a differential test over
     generated `nsswitch.conf` files (blanks, tabs, comments, case,
     actions, `!`, NUL, no final newline, over-long lines), run against

@@ -19,7 +19,7 @@ changelog:
     PR. The tests follow the runtime note's closed list of forms for
     the three `nsswitch.conf` lines. The units' `/run/systemd` is an
     empty read-only tmpfs with single binds, so the hidden check counts
-    an absent path as hidden (§3.6, §8, §9). The helper looks at the
+    an absent path as hidden (§3.6, §8, §9). The helper copies the
     resolver's two files into a folder of its own before each run start
     (§8), so no restart is needed; `notify` is no longer bound; the
     hidden
@@ -915,7 +915,7 @@ The rule is the runtime note's §6 rule, with one stricter choice:
   `journal/stdout`, `notify`). A socket that serves an interface outside
   the five allowed, or can't answer `GetInfo` within 1 second, is hidden
   (0.1.7: by not binding it into the unit's tmpfs over `/run/systemd`,
-  where the earlier text said `InaccessiblePaths=`; that is replaced).
+  where the earlier text said `InaccessiblePaths=`; that is history).
   (0.1.2: as built, install's
   judging, `JudgeVarlink`, also leaves out `/run/systemd/private`, which
   the unit hides by its own rule, and everything under
@@ -976,7 +976,10 @@ Three things follow, which the code PR states:
   runtime note's §6 says. The helper can't change it: it can't write a
   drop-in, and it has no bus to reload with.
 
-**`install` writes the lists.** It writes the judged sockets, the kept
+**`install` writes the lists.** (History: this paragraph and the
+next, from 0.1.2 and 0.1.3, speak of the unit's `InaccessiblePaths=`
+and of "today"; since 0.1.7 the unit binds back and hides by not
+binding, above.) It writes the judged sockets, the kept
 and the hidden, with each one's answer, to
 `/etc/vettid-agent/<n>/varlink.json` (root, 0644, the same folder checks
 as `service.json`), at the same time as the unit's
@@ -987,7 +990,7 @@ as `service.json`), at the same time as the unit's
 of Varlink sockets, is built as installer functions (C5,
 vettid/vettid-agent#151) that `install` doesn't call yet, so on an
 installed unit today the file is absent, no Varlink socket is hidden,
-and none is judged. The helper
+and none is judged (history, as of 0.1.3). The helper
 accepts only the exact bytes `json.Marshal` gives for this shape, for
 example:
 
@@ -1193,15 +1196,28 @@ since a restart re-applies the same list.
   there is none, not writable by group or others, at most 64 KiB); the
   one link accepted is `stub-resolv.conf` to `resolv.conf`, by the exact
   `readlink` text. A failed or unsafe copy removes the old one and is
-  logged, and runs go on. A running run sees new servers if it reads the
-  file again. Limits: a change between the copy and a run's first read;
-  a kept resolver socket made dead by a resolved restart (glibc then
-  uses the stub). The kept sockets' mount points are files systemd
+  logged, and runs go on. A running run sees new servers only if a
+  copy was made since, at another start or at an administrator check;
+  a run alone keeps what it started with. Limits: a change between the
+  copy and a run's first read; a kept resolver socket made dead by a
+  resolved restart (glibc then uses the stub, depending on the
+  machine's NSS settings); a failed removal can leave the old copy; the
+  kept socket is looked at before a start, not after each change on the
+  host; a root-owned `stub-resolv.conf` beside an existing resolver
+  account is left out; each copy makes the hidden guard check
+  everything again; a resolved folder absent when the unit starts (the
+  unit is `After=systemd-resolved.service`, no `Wants=`; one log line
+  when `/etc/resolv.conf` leads to the absent folder). The copy is
+  written 0600 and made 0644 just before the rename, leftovers are
+  removed at the start, sources must be readable by others, and the
+  copy comes before the look at the kept sockets. The kept sockets'
+  mount points are files systemd
   makes in the copy folder, root's, which the renames leave alone;
   resolved's `systemd-resolved-varlink.socket` keeps its inode across a
   restart (Ubuntu 26.04, Fedora 45), a socket resolved makes itself
   would be dead. A kept socket that is there and is not a socket
-  (`lstat`; a link counts as not one), or whose `lstat` fails with
+  (`lstat` of its name in the private view; a link counts as not one),
+  or whose `lstat` fails with
   anything but "no such file" or "not a directory" (a doubt, not an
   absence, as in the hidden check), refuses the run start with
   `kept_socket` (RUNTIME §6 has the member's text; the helper's
@@ -1391,7 +1407,7 @@ in the helper, which as root can also reach `/run/systemd/private`.
   glibc crash on a refused text is counted, on a passed text it fails.
 - **The resolver's copies (0.1.7):** in a resolver folder of the test's
   own, never the host's: a changed file reaches a new run and a running
-  one that reads again; a missing file gives no copy and the run goes
+  one after a later copy; a missing file gives no copy and the run goes
   on; the copy also runs at the helper's start and before each
   administrator check; a kept resolver socket that is there and is not
   a socket (a link counts as not one), or an `lstat` that fails other
@@ -1401,8 +1417,9 @@ in the helper, which as root can also reach `/run/systemd/private`.
   another owner) is not copied, the old copy is removed and it is
   logged;
   a copy folder that isn't root's gives no copies; a run can't write
-  under `/run/systemd`, from its own user namespace too; a kept socket
-  that isn't a socket is not used; a kept socket name outside
+  under `/run/systemd` (measured by hand from its own user namespace;
+  no test uses one); a kept socket that isn't a socket, or is a link,
+  refuses the start; a kept socket name outside
   `A-Z a-z 0-9 . _ -`, or not directly under the resolver's folder, is
   refused before the list and the unit are written.
 - **The view and the refusal order (0.1.7):** a view that is given
@@ -1415,8 +1432,10 @@ in the helper, which as root can also reach `/run/systemd/private`.
 - **CI (0.1.7):** the root tests that run on the ubuntu CI runner are on
   the must-pass list. The enforcing form of the hidden-path tests (the
   empty node mounted from outside through `nsenter`, since SELinux
-  refuses systemd's own `mounton`) runs only on Fedora and AlmaLinux
-  with SELinux enforcing, by hand before a release, not on CI. A real
+  refuses systemd's own `mounton`) runs on CI, in the second
+  hidden-path run of `ci.yml`; only SELinux
+  enforcing itself is checked by hand, on Fedora and AlmaLinux, before
+  a release. A real
   run trying the view and two pairings keeping their own views are
   among the root tests of the ubuntu runner.
 - **The units' `/run/systemd` (0.1.7):** the goldens of the
