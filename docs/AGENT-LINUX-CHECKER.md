@@ -1,6 +1,6 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet.
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold on that missing half, and `policycheck:manager_unbuilt` a code of the policy part itself, until the service manager's subject is built (C7g2); both are build holds
 version: 0.1.6
 date: 2026-12-29
 owner: Al Liebl (Mesmer)
@@ -13,7 +13,15 @@ changelog:
     every "not checked" policy part asks for a new run (except
     `policycheck:manager_unbuilt`), one schedule for all three cases
     (once a minute for five minutes, then once in ten), and when the
-    first request's time starts again.
+    first request's time starts again. The same version, a later round:
+    the three conditions of that schedule, and that a request is made
+    when the helper checks, not by a timer; the pending marker; the
+    units are named `vettid-policycheck.*` (as the code names them,
+    not `vettid-agent-polkitcheck.*`); the boot pass is started by a
+    timer, so that nothing waits for it; the policy-check unit does not
+    always exit 0 (systemd's kill at 720 seconds); what
+    `external:policycheck` and `policycheck:manager_unbuilt` are; tests
+    in §9.
   - 0.1.5: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.13: §3.2
     step 3, its codes and `detail`: `checker:rule_reaches_process`, from
     the rules scan's own result, for every process subject.
@@ -134,7 +142,8 @@ name can make one (`vettid-agent-x-checker` is pairing `x-checker`'s):
 | A request | `/run/vettid-checker/<n>/req/<id>` | root, 0600 |
 | A result | `/run/vettid-checker/<n>/res/<id>` | root, 0600 |
 | The checker's own records | `/run/vettid-checker/<n>/state/` (§5) | root, 0600 |
-| Policy-check requests (shared by the pairings) | `/etc/tmpfiles.d/vettid-policycheck.conf` (`/run/vettid-policycheck/{tmp,req,quarantine}`), and `vettid-policycheck-req.path` (`DirectoryNotEmpty=` on `req`, `Unit=vettid-agent-polkitcheck.service`) | root, 0700 folders, 0600 files; the first `install` adds them, the last uninstall removes them |
+| Policy-check requests (shared by the pairings) | `/etc/tmpfiles.d/vettid-policycheck.conf` (`/run/vettid-policycheck/{tmp,req,quarantine}`), and `vettid-policycheck-req.path` (`DirectoryNotEmpty=` on `req`, `Unit=vettid-policycheck.service`) | root, 0700 folders, 0600 files; the first `install` adds them, the last uninstall removes them |
+| The pending marker (0.1.6; chosen; shared folder, one file per pairing) | `/run/vettid-policycheck/pending-<n>`: set by the policy-check pass before it writes the pairing's `admin.json`, removed after the write succeeded (runtime note §11.4, "What an old clear stands for"). It is outside the pairing's lock | root, 0600, in the folder above (root, 0700); read with §3.3's chain walk and checks; removed with the pairing |
 
 **Creation after a boot.** `/run` is a fresh tmpfs at each boot, and
 `systemd-tmpfiles-setup.service` makes the folders from those `d` lines
@@ -153,7 +162,7 @@ policy-check path unit watches polkit's own folders and files with
 `/run/polkit-1/rules.d`, a folder named `polkitd.conf`), root's and
 0700, changing what polkitd reads. That is why the policy-check requests
 have a path unit of their own rather than an entry in
-`vettid-agent-polkitcheck.path`.
+`vettid-policycheck.path`.
 
 ## 3. The request and its result
 
@@ -306,7 +315,12 @@ clear answers in its turn, for the policy-check oneshot's half (§3.6): until th
 half lands, a result with no admin and no not-checked code becomes not
 checked with `external:policycheck`, in the production build only (the
 `runtest` stand-in has none). Lifting that hold is a change that needs
-its own independent review (AGENT-PLAN §9 rule 6).
+its own independent review (AGENT-PLAN §9 rule 6). (0.1.6) A second
+code holds in the same way once that half is built:
+`policycheck:manager_unbuilt`, which the policy part carries until the
+member's service-manager subject is built (C7g2). The first is the
+helper's own and is not written to `admin.json`; the second is. The
+connector gives both its "not available in this build" text.
 
 ### 3.3 The helper reads it
 
@@ -381,42 +395,68 @@ now.
   `systemctl reset-failed` on that unit, then `systemctl start` on it.
   The helper can't see it (no bus); after three timeouts in a row its
   refusal text points at that `status` (§3.3).
-- No timer: a check is made only when a request asks for one.
+- No timer serves requests: a check is made only when a request asks for
+  one. (0.1.6) The policy check has one timer, which starts its pass
+  once at boot (§3.6); it is not a request.
 
 ### 3.6 The policy-check oneshot's requests
 
 The runtime note asks the helper to request a new run of the shared
 policy-check oneshot (§11.4) in three cases:
 - **a digest mismatch that persists** at a run start, compared with
-  `admin.json`;
+  `admin.json`: always;
 - **the subject in the member's service manager reads "not checked"**
   while `user@<uid>.service` is active (not while it reads
   `policycheck:manager_unbuilt`);
 - (0.1.6) **the policy part reads "not checked", whatever the code**
   (runtime note §11.4, "How the package records are read": a reason
   that ends by itself changes no digest, so nothing else would start
-  the oneshot again before the next change or boot), except
-  `policycheck:manager_unbuilt`, which no run can change.
+  the oneshot again before the next change or boot), or a pending marker
+  is there (§2). It makes none only if every code in the part is one no
+  run can change now: `policycheck:manager_unbuilt`, or the manager
+  subject's own code while `user@<uid>.service` isn't active. This case
+  takes in the second.
+
+**A request is made when the helper checks** (a run start, a proxy's
+opening or a `check`), not by a timer: with nobody checking, nothing is
+requested.
 
 All three follow one schedule (0.1.6): at most once a minute for the
-first five minutes, then at most once in ten minutes; after the first
-few minutes the text says to run the elevated `status`.
+first five minutes after the first request, then at most once in ten
+minutes; after the first few minutes the text says to run the elevated
+`status`. It has three conditions:
+- the first request's time restarts only at a "clear" or "admin" part
+  whose digests all match and with no pending marker;
+- requests that arrive during a pass are answered by one more pass, not
+  one each;
+- the ten minutes count from the end of the last pass.
 
 All three use the same request, with no result waited for:
 - the helper writes `/run/vettid-policycheck/tmp/req-<id>` and renames it
   into `req/`, as in §3.1;
-- `vettid-policycheck-req.path` starts `vettid-agent-polkitcheck.service`;
+- `vettid-policycheck-req.path` starts `vettid-policycheck.service`;
 - the policy-check oneshot empties `req/` at its start, with §3.1's
   open checks, removal and quarantine, and writes `admin.json` as now.
   **This adds to the runtime note's §2 unit**:
   `ReadWritePaths=/run/vettid-policycheck` next to `/etc/vettid-agent`,
   and `After=systemd-tmpfiles-setup.service`. Without it the oneshot
   couldn't empty `req/`, and its path unit would start it again and
-  again. It always exits 0, and its `StartLimitIntervalSec=` is written
-  out (0, as for the checker, since it now has a second trigger).
+  again. It exits 0 whenever it ends by itself; when systemd kills it at
+  its `TimeoutStartSec=720` it ends failed, and the next request starts
+  it again (its `StartLimitIntervalSec=` is written out: 0, as for the
+  checker, since it now has a second trigger).
+- **At boot** (0.1.6; chosen) a timer, `vettid-policycheck.timer`
+  (`OnBootSec=2min`, `WantedBy=timers.target`, no repeat), starts the
+  same service once. The service has no `[Install]` section: a oneshot
+  wanted by `multi-user.target` keeps the boot "starting" for as long as
+  it runs, up to 12 minutes with a stale package lock. A timer keeps the
+  unit and its `TimeoutStartSec=720` as they are, and nothing waits for
+  the pass.
 
-**The rate** is at most one request a minute per pairing, for either
-case. The helper keeps the time of its last request, and the time of
+**The rate** is at most one request a minute per pairing for the first
+five minutes after the first request, and then at most one in ten
+minutes counted from the end of the last pass, for all three cases. The
+helper keeps the time of its last request, and the time of
 the first request, for the five minutes and the "few minutes", in
 `/run/vettid-checker/<n>/state/policycheck.json` (root, 0600) as
 `CLOCK_BOOTTIME` values with the boot id. So the limits hold across
@@ -425,8 +465,8 @@ It reads the file with §3.3's chain walk and checks, and writes it
 through a `tmp/` file and `rename`. A record that is unreadable, or from
 another boot, counts as no request yet: safe, since a request is cheap
 and still rate-limited from then on. (0.1.6) The time of the first
-request starts again at the first "clear" or "admin" policy part the
-helper reads after it. This matters because a
+request starts again only at a "clear" or "admin" policy part whose
+digests all match and with no pending marker. This matters because a
 policy-check pass reads the package manager's records (AGENT-LINUX-RUNTIME
 §11.4 "How the package records are read").
 
@@ -599,8 +639,10 @@ where `M` is the digest of the times below.
      them.
 
    The allowed helper programs (runtime note §11.4) are not in `D`:
-   polkitd doesn't load them, and their own check is the package digest
-   the policy-check oneshot records and the helper compares.
+   polkitd doesn't load them, and their own check is the content of each
+   program's file and its link targets, which the policy-check oneshot
+   records and the helper compares (the helper runs no package
+   manager).
 
    **Content and times.** Beside `D` the checker keeps `M`: each input's
    path, inode and `ctime`, and each watched folder's `ctime`. A change
@@ -1202,7 +1244,31 @@ in the helper, which as root can also reach `/run/systemd/private`.
 - **The digest:** a FIFO, `/dev/zero`, a large file and a link loop
   among polkit's inputs neither block nor stall a pass.
 - **The rate:** the once-a-minute policy-check request holds across
-  helper restarts.
+  helper restarts. (0.1.6) Also:
+  - the schedule is once a minute for five minutes, then once in ten
+    minutes counted from the end of the last pass;
+  - the first request's time restarts only at a clear or admin part
+    whose digests all match and with no pending marker, not at one with
+    a mismatch or a marker;
+  - requests that arrive during a pass are answered by one more pass;
+  - every "not checked" policy part asks, except one whose codes are all
+    `policycheck:manager_unbuilt` or the manager subject's code while
+    `user@<uid>.service` isn't active; a digest mismatch always asks;
+  - a request is made at a check and never by a timer.
+- **The pending marker (0.1.6):** it is set before the write and gone
+  after a good one; a failed write leaves it; with it there the helper
+  reads "not checked" and asks; it is root's, 0600, in
+  `/run/vettid-policycheck/`, and outside the pairing's lock.
+- **The policy-check unit (0.1.6):** its units are named
+  `vettid-policycheck.*`; killed at 720 seconds it ends failed and the
+  next request starts it; at boot, with a stale package lock, the system
+  leaves "starting" without waiting for the pass, which runs once from
+  the timer.
+- **The pass's pairings (0.1.6):** three pairings, two with a held lock,
+  over two passes (the oldest policy part first, in both); one wait for
+  the package lock, 5 minutes in all; a stale lock gives `pkg_locked`
+  once, naming the file; a pairing removed during a pass, and one
+  removed and installed again, get no write and no new `lock`.
 - **Uninstall:** the units, the `tmpfiles.d` file and
   `/run/vettid-checker/<n>` go with the pairing; the shared policy-check
   files go with the last pairing.
