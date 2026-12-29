@@ -957,34 +957,45 @@ limit 11 (§7.2).
 
 **`k_pc`** is a secret of the relay, shared by all its server
 instances, held in its secret store and never in the claim store.
-A relay rotates it only when it may be exposed. (0.14.4) Rotating it
-makes every live code claim made under the old key unredeemable at each
-server instance from the moment that instance uses the new key, since
-the `code_mac`s no longer match; their members see their codes fail and
-get new ones. The relay need not delete these claims then: each goes
-with its mailbox's next code claim, with its creator's `DELETE`, or at
-its `expires_at`.
+(0.14.4) A server instance starts, and serves its other routes, without
+`k_pc` too: a secret store that can't be read turns code claims off,
+nothing else. A relay rotates `k_pc` only when it may be exposed. A
+live code claim made under the old key is unredeemable at each server
+instance from the moment that instance uses the new key, since its
+`code_mac` no longer matches; the members see their codes fail and get
+new ones. The relay need not delete these claims then: each goes with
+its mailbox's next code claim, with its creator's `DELETE`, or at its
+`expires_at`. Putting an old key back makes the claims made under it
+that are still live redeemable again, with the misses they had.
 
 (0.14.4) **Server instances that differ for a while.** An instance may
-start without `k_pc` (it can't read its secret store), and during a
-rotation some instances still use the old key:
+hold no key (it can't read the secret yet), and during a rotation some
+instances still use the old one:
 
 - **An instance without the key** offers no code claims: its `limits`
   has no `pair_codes`, and it answers all four routes of this section
-  with `404 not_found`. So `pair_codes` can differ from one answer to
-  the next, and a create or a redeem that reaches such an instance fails
-  as on a relay that offers no code claims. An instance MUST NOT fail
-  to start, or refuse its other routes, because it has no `k_pc`.
-- **A `DELETE`** answered `404 not_found` has deleted nothing: the claim
-  stays until another `DELETE` succeeds, its mailbox's next code claim,
-  or its `expires_at`. The creator does not take that answer for the
-  `204`. It repeats the `DELETE` like any failed one, and never relies
-  on it alone: it also denylists the pairing's open token (VAULT-MESSAGING
-  §6.7.2).
-- **Instances with different keys:** a code created at one fails at the
-  other, as `code_unknown`, and the collision check (creating step 4)
-  sees only claims made under its instance's own key. One request uses
-  one key throughout.
+  with `404 not_found`, at once and before it looks at anything. The
+  rules below on one answer and one timing are those of an instance that
+  holds a key; this answer tells a guesser only that the instance holds
+  none. Nothing is created, replaced, deleted or spent, and no miss is
+  added. So `pair_codes` can differ from one answer to the next. A
+  vault that registered (§6.1) at such an instance offers no codes until
+  it registers again, and a create or a redeem that reaches one fails:
+  the member uses the link, or enters the code again.
+- **A `DELETE`** answered `404 not_found` has deleted nothing. The claim,
+  if it is still live, stays redeemable at the instances that hold its
+  key until a `DELETE` gets its `204`, its mailbox's next code claim, or
+  its `expires_at`. So the creator does not take that answer for the
+  `204`: it repeats the `DELETE` like any failed one, for as long as
+  VAULT-MESSAGING §6.7.2 says, and does not rely on it alone, since it
+  also denylists the pairing's open token.
+- **Instances with different keys.** Creating step 1, the check of the
+  `claim_id` and a `DELETE` act on the mailbox's claim whatever key it
+  was made under. Matching (creating step 4 and redeeming) and the
+  misses are by the key the instance uses: a code created under one key
+  is not found under the other, a redeem adds its misses only to claims
+  made under the instance's key, and two equal codes made under
+  different keys do not collide. One request uses one key throughout.
 - **An instance that can no longer read the secret** keeps the key it
   holds. After a rotation because of an exposure the operator therefore
   makes sure that every instance uses the new key; until then the old
@@ -1011,7 +1022,8 @@ rotation some instances still use the old key:
   (as for a claim GET, §6.9).
 - **No match.** If no tag of the request matched, each tag adds one
   miss to every live code claim of its salt in its bucket (once per
-  request and claim). A request in which one tag matched adds no
+  request and claim; (0.14.4) of those made under the key the instance
+  uses). A request in which one tag matched adds no
   misses. At 32 misses (chosen; not in the card) the claim is
   cancelled: deleted, as if expired. That is the per-code limit (§7.2
   limit 15).
@@ -1437,7 +1449,7 @@ a network: the per-process and per-key limits.)
 | 12 | blob bytes | authenticated key, per relay process; and network as a ceiling, relay-wide (0.9.4: one bucket per network for all relay processes; per process before) | per key 1 MiB/s, burst 32 MiB; per network 8 MiB/s, burst 256 MiB (0.9.4: the same numbers, now relay-wide) | charged in bytes. Blob uploads: the key is the token's `sub`, which the mailbox owner wrote and the request signature proves only after the body (§5.3 step 7); so after §5.3 steps 1–6 and the checks of §6.8 (an upload they refuse, with `quota_exceeded` or, for reservations only, `rate_limited`, holds no slot and is charged nothing), and before the body is read, the network's ceiling is charged with the declared length (an upload without one is refused `bad_request` before this, §6.8) and the key's budget is only checked (an empty one is refused unread); once the signature has verified the key's budget is charged with the bytes received, unconditionally (it may go into debt). Blob downloads: after the owner's signature verified, the owner's key and the network's ceiling are charged together with the blob's size, at most a key's burst (refused by either, charged to neither). An upload that stores nothing is refunded only the part of its network charge it never sent: the bytes that reached the relay stay charged whatever refused it (body failure, signature, quota, store failure); an upload refused a transfer slot (13), or refused at it for its reservation (§6.8), holds none and is refunded entirely. A download by an owner whose budget, or whose network's, is empty is refused before the store is read. `429` with `retry_after` |
 | 13 | blob transfers | relay process; mailbox; sender and mailbox | 8 per process; per mailbox 2 uploads and, apart, 2 downloads; 1 upload per sender key and mailbox; uploads at most 8 − 2 = 6 per process | to blob uploads once their body has begun to arrive (an upload that has sent nothing holds no slot), and to blob downloads; the mailbox is the recipient's for an upload and the owner's for a download. Uploads never take a mailbox's download slots nor the 2 process slots kept for downloads. `429` with `retry_after` 2. A transfer's body must move at least 16 KiB in every 5 s and finish within 5 minutes, or the transfer is dropped (an upload is answered `400` with `Connection: close`): an upload that trickles at the minimum pace holds its slot up to 5 minutes unless it is cut off for a new upload (0.9.1). When a new upload finds no upload slot free (in the process, or in its mailbox), one in-progress upload is cut off and the new upload takes its slot. It is chosen among the uploads still reading their body (to that mailbox, if the mailbox is full) that are *evictable*: that have run at least 5 s (one pace window), come from another network than the new upload's, and have run at least 30 s or come from a network that has held upload slots on the process for at least 30 s. "Network" here is the IPv4 address or the IPv6 /48, and its 30 s run on across gaps shorter than 30 s with no slot. Of those, the one that received the fewest bytes per second over the last 10 s (over its age, at least 5 s, if younger) goes; of nearly equal speeds (within 10% or 1 KiB/s), the one whose network holds the most upload slots. A sender's own upload to a mailbox is never cut off for its next upload to that mailbox. The cut-off upload is answered `429` with `retry_after` 2 and `Connection: close`, and the bytes it sent stay charged (12). If none is evictable, the new upload is refused as above |
 | 14 | (0.14.0) code redeems | network, and IPv6 aggregates | 20 per 10 minutes per IPv4 address; 10 per 10 minutes per IPv6 /64, with ceilings of 200 per 10 minutes per /48 and 1,000 per 10 minutes per /32 (chosen; not in the card) | to `POST /v1/pair-code/redeem` (§6.9.1), after the flood guard; a request is charged to its /64, /48 and /32 together and refused if any is empty. A refusal does no lookup, never matches, deletes or adds a miss, does dummy work of the same cost, and is answered as every other failed redeem, `404 code_unknown` at the same hold, never `429` (the one exception to the contract above). The /32 ceiling means that one attacker inside a large carrier's /32 can stop code redeems from that carrier for as long as it keeps sending; the link fallback is untouched |
-| 15 | (0.14.0) misses per code | code claim | 32 unmatched redeems in its bucket (chosen; not in the card) | to a live code claim: each redeem that passes limit 14 and matches no code adds one miss to the live code claims of each tag's salt in that tag's bucket; at 32 the claim is deleted (§6.9.1). Not visible to anyone: later redeems of that code get `404 code_unknown` |
+| 15 | (0.14.0) misses per code | code claim | 32 unmatched redeems in its bucket (chosen; not in the card) | to a live code claim: each redeem that passes limit 14 and matches no code adds one miss to the live code claims of each tag's salt in that tag's bucket (0.14.4: those made under the key the instance uses, §6.9.1); at 32 the claim is deleted (§6.9.1). Not visible to anyone: later redeems of that code get `404 code_unknown` |
 
 Nothing else is keyed on a network. A request that is properly signed by a
 key with a mailbox can be refused on account of its network only by the
@@ -2133,13 +2145,17 @@ The push gateway API is specified separately.
 ## 10. Changelog
 
 - **0.14.4** — 2026-12-29 (erratum, card GC #18331, as
-  vettid/vettid-relay#46 builds it): §6.9.1, `k_pc`: a rotation makes
-  the old key's live code claims unredeemable but need not delete them
-  (it said the relay deletes them all, which vettid-relay never did);
-  new "Server instances that differ for a while": an instance without
-  the key offers no code claims and still serves everything else, a
-  `DELETE` answered `404 not_found` has deleted nothing, and instances
-  with different keys don't find each other's claims. No wire change.
+  vettid/vettid-relay#46 builds it). §6.9.1, `k_pc`: after a rotation
+  the old key's live code claims are unredeemable at each instance that
+  uses the new key, but the relay need not delete them (it said the
+  relay deletes them all, which vettid-relay never did). New
+  requirement: a server instance starts and serves its other routes
+  without the key (vettid-relay does since #46; VettID's own deployment
+  still gives it the key at the task's start until vettid/vettid.org#878
+  is deployed). New "Server instances that differ for a while": what an
+  instance without the key answers, that a `DELETE` answered `404
+  not_found` has deleted nothing, and what goes by the instance's key.
+  No wire change.
 
 - **0.14.3** — 2026-12-27 (erratum, card GC #35671, from the reviews of
   vettid/vettid-vault#443; as vettid/vettid-relay builds it): §6.3 says
