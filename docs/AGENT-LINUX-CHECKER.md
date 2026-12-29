@@ -11,7 +11,7 @@ related:
 changelog:
   - 0.1.5: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.13: §3.2
     step 3 and its codes: `checker:rule_reaches_process`, from the rules
-    scan, for every process subject.
+    scan's own result, for every process subject.
   - 0.1.4: 2026-12-28, erratum beside AGENT-LINUX-RUNTIME 0.1.12: §3.6
     no longer names `dpkg --verify` or `rpm -V`; the pass
     reads the package records as RUNTIME §11.4 says.
@@ -215,10 +215,11 @@ fast answers well under it (§4):
    root-uid rule, the subset rule under a `None` rules scan); a finding
    makes the answer not checked with the scan's code. (0.1.5) The same
    rules scan also answers whether a rule can reach the process itself
-   (runtime note §11.4, "Rules that reach the process"); unless it
-   rules that out, every answer for a process subject is not checked
-   with `checker:rule_reaches_process`, whatever polkitd said, and the
-   text names the file and line. Since the scan runs between the two
+   (runtime note §11.4, "Rules that reach the process"): unless every
+   rules file is our own, listed for that property, or parsed to its
+   end by the strict grammar, a clear answer is not checked with
+   `checker:rule_reaches_process`, and `detail` names the file and line
+   (an admin answer stays admin). Since the scan runs between the two
    readings of step 4, a rule added after it discards the answers.
    The checker also
    evaluates the runtime note's allowlist (§11.4) and reads its
@@ -263,8 +264,9 @@ own not-checked codes to the code PR; as built they are all
   `polkit_reply`, `polkit_actions`, `polkit_check`, `polkit_pidfd`,
   `polkit_identity`, `polkit_route`, `logind`, `logind_changed`,
   `session_process`, `nosession`, `conditions` and `budget`;
-- (0.1.5) the rules scan's: `rule_reaches_process` (a rule can reach the
-  process itself, or the scan can't tell; runtime note §11.4);
+- (0.1.5) the rules scan's: `rule_reaches_process` (a rules file that
+  is not our own, not listed for that property and not parsed to its
+  end by the strict grammar; runtime note §11.4);
 - the held-groups scan's: `groups_differ` (a thread's groups differ:
   more than the database's, fewer outside the subset rule, or a root-uid
   thread outside its two sets), `groups_proc` (`/proc` couldn't be read
