@@ -53,8 +53,9 @@ changelog:
     runs without any mark (no relay mark either), so what stands past L
     stays within the two bounds whatever the number of contacts; each
     keep type's second run, second answer and late run are stated. A
-    message held back for room: a copy held again from another mailbox
-    renews its 90 s, at most for that mailbox's own limit. **For
+    message held back for room: a copy held again renews its 90 s, at
+    most for its mailbox's own limit. After an unlock in the same
+    process, a collect the lock cut counts as one with no answer. **For
     vaults.**
   - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
     GC #36176, #36179, #36219, #36329, #36499, #36851, #36863, #37069;
@@ -9706,9 +9707,9 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      or agent's request, answered `limit` (§7.5); a `rule_t` one is not
      deferred, but treated at once as after its two visibility timeouts;
      one behind a held message waits only for one held before the limit
-     (90 s from that one's latest hold; (0.101.9) its copy held again
-     from another mailbox renews it, at most for as long as that
-     mailbox's own limit, plus 90 s), in its order. Only what would be left open changes: a message P can process at once is processed as
+     (90 s from that one's latest hold; (0.101.9) a copy of it held
+     again, from any of its mailboxes, renews it, at most for as long as
+     that mailbox's own limit, plus 90 s), in its order. Only what would be left open changes: a message P can process at once is processed as
      always, and a withdrawal always is. The clock is the mailbox's, so
      senders that take turns holding it open share one 16 days, and the
      time one contact used up counts for another, until the next settled
@@ -15935,7 +15936,9 @@ The entries:
   limit. Past them too, the request still runs, but without any mark:
   no inner mark, no kept `id`, no kept answer and no relay `msg_id` mark
   (past the limit none is made; one made while only the sender's part is
-  past its reserve is taken back), so a copy runs it again. A relay mark
+  past its reserve is taken back), so a copy runs it again. One held for
+  an approval keeps its inner mark while it waits, as every held request
+  does: at most 8 a device, for 5 minutes (§6.8 "Approvals"). A relay mark
   kept beside no inner mark would grow without a shared bound, and a
   second run is safe for each of these. So what stands past L stays
   within the two bounds of "What may stand past L", whatever the number
@@ -15981,13 +15984,13 @@ The entries:
   | `connection.remove`, `device.unlink` | gone: `not_found` | `not_found` | a contact or device added again is a new connection or device, a new `id` |
   | `leash.grant.revoke`, `grant.revoke` | stays revoked: nothing changes | as the first, or `not_found` | a grant given again has a new `id` |
   | `location.share.stop` | the share is gone: nothing | as the first, or `not_found` | a new share has a new `id` |
-  | `block.add` | blocked: `exists` | `exists` | after an unblock, the connection or request it named is gone: `not_found`, no new block |
+  | `block.add` | the connection or request it named is gone: `not_found` (`exists` while another connection of that identity stays) | `not_found`, the block done | after an unblock, the connection or request it named is still gone: `not_found`, no new block |
   | `vault.lock`, `credential.lock` | locks again, ends the unlock window again | as the first | the member unlocks again: a step, never a loss |
   | `device.session.end` (untargeted) | ends the session then open | as the first | ends a later session, which the device asks for again |
   | `device.session.deny`, `connection.decline`, `approval.decide` | the request is gone: `not_found` | `not_found` | a new request has a new `id` |
   | owner check, `pin.change`, `credential.password.change`, `credential.unlock`, `credential.reset`, `credential.rotate`, `vault.delete` | the UTK is spent: `utk_invalid` | `utk_invalid`, the step done | the next step spends a new UTK |
   | `credential.recover` | refused here (§11.11) | as the first | — |
-  | `credential.utk.get` | issues only what is missing up to 20 | the pool as it is | a resync at most once in its window (residual below) |
+  | `credential.utk.get` | issues only what is missing up to 20: none after a first run | after a lost first answer, no UTKs: the device resyncs (once in its window, residual below) | a later request issues what is missing then |
   | `credential.get`, `credential.ack`, `credential.alarm.confirm` | reads again; acks the named version again or `stale`; finds the alarm confirmed | as the first, or `stale` | a new version or alarm is named by its own `id` |
   | a contact's `connection.removed` | the connection is gone: dropped, its sender no one's | none (not a request) | a connection made again has new keys: the copy's sender is still no one's |
   | a contact's matched withdrawal (`data.revoked`, `location.stopped`, `connection.authenticate.withdraw`, `intro.closed`) | it names nothing now: dropped, nothing left | none | a grant, share, challenge or introduction made again has a new `id` |
@@ -16512,10 +16515,9 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   waits on: it is normal, and past the limit dropped; the request is
   asked again.
 - A sender's later messages wait behind one held back for 90 s from its
-  latest hold (the relay's lease and a margin, in memory). (0.101.9) Its
-  copy held again from another mailbox renews the 90 s, so with two live
-  mailboxes (a rotation) they wait at most as long as that mailbox's own
-  limit, plus 90 s. If the relay delivers it
+  latest hold (the relay's lease and a margin, in memory). (0.101.9) A
+  copy of it held again, from any of its mailboxes, renews the 90 s, so
+  they wait at most as long as that mailbox's own limit, plus 90 s. If the relay delivers it
   again later than that, a later message can overtake it.
 - A device's ephemeral message leaves no relay mark: a copy after a
   restart is stopped by its `exp` alone.
@@ -16651,7 +16653,7 @@ reference implementation does.
 | `first_contact` | a first contact's (or a device's) message before its `hs.fin` | the cap of 32; the handshake's 16 days | whoever holds one of the member's single-use invitations | one invitation each: the member makes them |
 | `approved_request` | an approved request's message before the peer's `connection.approved` (§6.4) | the cap of 32; the request's 16 days | the requester the member approved | one approval each: the member decides |
 | `held_for_room` | a durable message with no room in this write (§7.5) | the vault's next write: stored, or refused and its sender told (§8.3) | any sender | "A mailbox held open" |
-| `behind_held` | a later message of the same sender, waiting behind one held for room, in order (a withdrawal too) | 90 s from the held one's latest hold, or until it is decided; (0.101.9) a copy of it from another mailbox, held again there, renews the 90 s, so with two live mailboxes (a rotation) the wait lasts at most as long as that mailbox's own limit, plus 90 s; past the limit too, behind one held before it | that sender | with `held_for_room` |
+| `behind_held` | a later message of the same sender, waiting behind one held for room, in order (a withdrawal too) | 90 s from the held one's latest hold, or until it is decided; (0.101.9) a copy of it held again (a redelivery, or a copy from another mailbox) renews the 90 s, each copy held on its own mailbox's clock, so the wait lasts at most as long as that mailbox's own limit, plus 90 s; past the limit too, behind one held before it | that sender | with `held_for_room` |
 | `hold_room` | a device's or an agent's request to be held for the member (§7.5), with no room for the hold in this write | the next write | the member's own devices and agents | "A mailbox held open" |
 | `rule_t` | a `relay.token.issued` for a mailbox not yet known (§3.4.1 rule T) | two of the relay's visibility timeouts (each at least 60 s) | that connection | "A mailbox held open" (its 8 are the deferrals kept at one time, not one after another) |
 | (held for order) | a message a collector of several mailboxes holds for their order (§3.4.1) | the other mailboxes' collected-to times, each moved by a batch that proves its mailbox drained, asked for at most a minute after it is wanted (§12.2), S9, a `retry_after` of at most an hour, RK14's stop | the relay | the relay's doing |
@@ -35855,7 +35857,10 @@ check. A held vault may still be locked by any trigger of §12.3.
       know its earlier attempts: it counts from its start, with the longest
       `wait` it uses (25 s) and no 75 s, since the enclave's host drops a
       vault process's requests when the process ends; a host that kept them
-      would need the 75 s here too; and
+      would need the 75 s here too. A lock is not a restart: a collect it
+      cut may still be sent, so after an unlock in the same process the
+      vault counts that collect as one with no answer (the 75 s and the
+      longest `wait`, from the lock); and
     - it returned a message, or was asked with `wait=0`. An empty answer
       to a waiting collect may rest on an earlier look. After one, the
       vault asks once with `wait=0` at its next collect, once the first
@@ -35864,9 +35869,10 @@ check. A held vault may still be locked by any trigger of §12.3.
       for the proof: it has had no such batch of that mailbox since 180 s
       after `u`; a message of another mailbox is held for order behind
       this one's collected-to time (§3.4.1 "Order of processing");
-      messages were processed since its latest proof, so that §8.3's
-      `confirmed_through` could move; or an S9 boundary waits to start
-      (§3.4.1). Otherwise it asks at most every 10 minutes. With traffic
+      messages were processed since its latest proof, with §8.3's message
+      outcomes kept, so that `confirmed_through` could move; or an S9
+      boundary waits to start (§3.4.1). Such a want is served before the
+      180 s too. Otherwise it asks at most every 10 minutes. With traffic
       the usual batches, each with a message, prove it, so a sender
       cannot make the vault ask more often.
 
