@@ -17,7 +17,9 @@ changelog:
     comparison of the group sources' digest comes with C7h, and
     `install`'s and the elevated `status`'s use of it with C7g1's second
     PR. The tests follow the runtime note's closed list of forms for
-    the three `nsswitch.conf` lines.
+    the three `nsswitch.conf` lines. The units' `/run/systemd` is an
+    empty read-only tmpfs with single binds, so the hidden check counts
+    an absent path as hidden (§3.6, §8, §9).
   - 0.1.6: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.14: §3.6
     every "not checked" policy part asks for a new run (except
     `policycheck:manager_unbuilt`), one schedule for all three cases
@@ -477,7 +479,15 @@ All three use the same request, with no result waited for:
   again. It exits 0 whenever it ends by itself; when systemd kills it at
   its `TimeoutStartSec=720` it ends failed, and the next request starts
   it again (its `StartLimitIntervalSec=` is written out: 0, as for the
-  checker, since it now has a second trigger).
+  checker, since it now has a second trigger). (0.1.7) It also has
+  `InaccessiblePaths=-/run/dbus`, `TemporaryFileSystem=/run/systemd:ro`
+  and `BindReadOnlyPaths=-/run/systemd/userdb` (runtime note §2: under
+  SELinux enforcing a hidden socket node fails the start with 226; it
+  logs to its standard error, so it binds no journal socket). Its stated
+  limit is in the runtime note's §2: the whole userdb folder is bound,
+  so
+  `io.systemd.DynamicUser` is reachable there to our own uid-0 code and
+  to rpm, pacman and `getent` from package files.
 - **At boot** (0.1.6; chosen) a timer, `vettid-policycheck.timer`
   (`OnBootSec=2min`, `WantedBy=timers.target`, no repeat), starts the
   same service once. The service has no `[Install]` section: a oneshot
@@ -936,6 +946,16 @@ Three things follow, which the code PR states:
   `DynamicUser` hidden, a run's lookups through `nss-systemd` lose only
   systemd's dynamic users. Lookups in `/etc/passwd` and `/etc/group` are
   not affected.
+- **Hidden by not binding** (0.1.7; chosen). The helper's unit puts an
+  empty read-only tmpfs over `/run/systemd` and binds back, one entry at
+  a time, the empty nodes of `/run/systemd/inaccessible`, the journal's
+  three plain sockets, `notify`, the resolver's two files and the
+  resolver's sockets that `install` kept (`HelperOptions.KeptSockets`;
+  runtime note §6). So `varlink.json`'s hidden list no longer has
+  `InaccessiblePaths=` lines: a socket that isn't bound isn't there. The
+  journal's folder and the resolver's aren't bound whole (SELinux
+  refuses hiding single sockets there and the unit's start fails with
+  226).
 - **The hidden list is fixed when `install` writes the unit**, as the
   runtime note's §6 says. The helper can't change it: it can't write a
   drop-in, and it has no bus to reload with.
@@ -1000,6 +1020,8 @@ for `/run/dbus` and `/run/systemd/private` too (GC #29873). Hiding
 `/run/systemd/private` through its folder instead isn't possible:
 `/run/systemd` holds what the helper and runs need (`journal/dev-log`,
 `notify`, the resolver's socket), so the folder can't be hidden whole.
+(0.1.7) The unit now does it with an empty tmpfs over the folder and
+single binds back, above.
 
 **So the helper checks each hidden path by its identity.**
 - **What it records.** At its start it reads the device and inode of the
@@ -1010,6 +1032,11 @@ for `/run/dbus` and `/run/systemd/private` too (GC #29873). Hiding
   hidden list. A path already wrong at start counts as changed. A path
   that is absent (with the `-` prefix nothing is mounted over it), or
   that goes away later, is not a refusal: nothing is there to reach.
+  (0.1.7) Under the tmpfs `/run/systemd/private`, `io.systemd.Manager`
+  and the userdb sockets are absent, which counts as hidden; anything
+  else there that is not one of the empty nodes shows through, and with
+  no readable nodes the check still fails closed. The judging of Varlink
+  sockets leaves out what the tmpfs covers.
   Several on the list come and go on their own (`fsck.progress`,
   `io.systemd.sysext`, `io.systemd.AskPassword` while their job runs;
   `/run/dbus` on a computer without D-Bus), and on 24.04 a hidden socket
@@ -1314,6 +1341,15 @@ in the helper, which as root can also reach `/run/systemd/private`.
   combination of the allowed forms (orders, merge positions, with and
   without `initgroups:`) passes and gives the local file's answers; a
   glibc crash on a refused text is counted, on a passed text it fails.
+- **The units' `/run/systemd` (0.1.7):** the goldens of the
+  policy-check unit and the helper's two variants; absent
+  `/run/systemd/private`, `io.systemd.Manager` and userdb count as
+  hidden, and any other entry that isn't an empty node shows through;
+  root tests with the real units, the helper's view (root's, 0700,
+  read-only bind, not listable by the run's accounts) and a missing or
+  unsafe view, and a listing without `io.systemd.DynamicUser`, refused;
+  every unit is started on Fedora and AlmaLinux with SELinux enforcing
+  before a release.
 - **The pending marker and the pass's record (0.1.6):** the marker is
   set before the wait for the lock and again after it, and gone after a
   good write; a failed write leaves it; a pass killed before its first
