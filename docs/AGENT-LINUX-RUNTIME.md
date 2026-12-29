@@ -11,16 +11,16 @@ related:
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
-  - 0.1.13: 2026-12-29 (the lead's calls, GC #36695 and #36698): §11.4 "Rules that reach the
-    process": every process subject is "could not check" unless the
-    rules scan rules out every rule that can reach the process
-    (`subject.pid`, `polkit.spawn` outside the listed stock files, an
-    unresolved `subject`), with its code and the measured cost; GNOME's
-    `20-gdm.rules` listed. The service-manager subject's hop is
-    measured, and its program and drop-in checks are dropped (the
-    subject's fields can't differ, by polkit's source and runs);
-    SELinux's context is needed on Fedora 44, not 45; §13's systemd 252
-    sentence corrected.
+  - 0.1.13: 2026-12-29 (the lead's calls, GC #36695 and #36698):
+    §11.4 "Rules that reach the process": every process subject is
+    "could not check" unless the rules scan rules out every rule that
+    can reach the process (`subject.pid`, `polkit.spawn` outside the
+    listed stock files, an unresolved `subject`), with its code and the
+    measured cost; GNOME's `20-gdm.rules` listed. The service-manager
+    subject's hop is measured, and its program and drop-in checks are
+    dropped (the subject's fields can't differ, by polkit's source and
+    runs); SELinux's context is needed on Fedora 44, not 45; §13's
+    systemd 252 sentence corrected.
   - 0.1.12: 2026-12-28, erratum (the lead's call, GC #36490; as
     vettid/vettid-agent's rpm backend builds it): §11.4 "How the package
     records are read": the check reads each package manager's records

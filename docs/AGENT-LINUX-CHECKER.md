@@ -219,7 +219,8 @@ fast answers well under it (§4):
    rules that out, every answer for a process subject is not checked
    with `checker:rule_reaches_process`, whatever polkitd said, and the
    text names the file and line. Since the scan runs between the two
-   readings of step 4, a rule added after it discards the answers. The checker also
+   readings of step 4, a rule added after it discards the answers.
+   The checker also
    evaluates the runtime note's allowlist (§11.4) and reads its
    conditions again in each pass: fwupd's `OnlyTrusted`, the
    `nsswitch.conf` `sudoers` line, and the rest. Nothing of them is kept
