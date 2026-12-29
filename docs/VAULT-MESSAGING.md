@@ -35786,15 +35786,17 @@ check. A held vault may still be locked by any trigger of §12.3.
       transport error, a timeout, a cancel) counts as ending 75 s after the
       vault gave up on it, since the enclave's host may still send it that
       much later. A WebSocket session the vault closes counts as such an
-      attempt too, with the longest `wait`: frames it leased may never have
-      been given. After a restart the vault does not know its earlier
-      attempts: it counts from its start, with the longest `wait` it uses
-      (25 s); and
+      attempt too, with the longest `wait` and the same 75 s: frames it
+      leased may never have been given. After a restart the vault does not
+      know its earlier attempts: it counts from its start, with the longest
+      `wait` it uses (25 s) and no 75 s, since the enclave's host drops a
+      vault process's requests when the process ends; a host that kept them
+      would need the 75 s here too; and
     - it returned a message, or was asked with `wait=0`. An empty answer
       to a waiting collect may rest on an earlier look. After one, the
-      vault asks once with `wait=0` at its next collect while the
-      unlock's drain waits for that mailbox's drain point (from 180 s
-      after `u`), and otherwise at most every 10 minutes.
+      vault asks once with `wait=0` at its next collect, once the first
+      condition can hold, while it has had no such batch of that mailbox
+      since 180 s after `u`, and otherwise at most every 10 minutes.
 
     The drain point below, §3.4.2 RK14 step 1's drain that shows a
     message gone and its settled collect, S9's short collects (§3.4.1),
