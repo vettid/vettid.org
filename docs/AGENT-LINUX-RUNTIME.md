@@ -2274,8 +2274,8 @@ calls, GC #16589 and #16598):
   these checks, whatever its program, unit, drop-ins or environment,
   and the answers were the same (GC #36697). Beside a rule that reaches
   the process itself, which "Rules that reach the process" below
-  refuses, only a kept authorization differs between them, in the
-  stable fields polkit resolved (one the member typed a password for,
+  refuses, as far as the fields polkit resolved are stable, only a kept
+  authorization differs between them (one the member typed a password for,
   held for that process; below, "A kept authorization"); the readings
   before and after don't certify every moment in between. (0.1.13, the
   lead's call, GC #36695 and #36698) The program's identity and the
@@ -2390,7 +2390,8 @@ same as, or fewer than, those scanned.
 **What a listing vouches for.** Each entry of the stock-file table says
 for which property it was read, with its argument: reaching the process
 (no form above), or group absence (fewer groups can't gain anything: no
-grant on a group's absence), or both. An entry read for the first only
+grant on a group's absence, and nothing under a group that could hide a
+later grant), or both. An entry read for the first only
 doesn't switch off the second: the group scan reads that file as it
 would unlisted. The seven texts listed before 0.1.13 are outside the
 grammar too and pass only through the table; each was read again for
@@ -3789,7 +3790,7 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     fails or is blocked is "could not check"; a process the member names
     there instead (another program, unit or drop-in) gets the same
     answer while no rule reaches the process, and a rule that reaches
-    it makes every process subject "could not check";
+    it makes every process subject's clear answer "not checked";
   - a rules file outside the grammar, unlisted or listed for group
     absence only, makes a clear answer "not checked" with
     `rule_reaches_process` and an admin answer stays admin; every form
