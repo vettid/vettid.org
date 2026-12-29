@@ -54,8 +54,11 @@ changelog:
     stays within the two bounds whatever the number of contacts; each
     keep type's second run, second answer and late run are stated. A
     message held back for room: a copy held again renews its 90 s, at
-    most for its mailbox's own limit. After an unlock in the same
-    process, a collect the lock cut counts as one with no answer. **For
+    most for its mailbox's own limit. The host sends a signed relay
+    request no later than 75 s after its signed time. A lock ends the
+    process: an unlock counts as a start. With two mailboxes, after a
+    start nothing is released before the first proof (a call offer can
+    expire meanwhile). **For
     vaults.**
   - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
     GC #36176, #36179, #36219, #36329, #36499, #36851, #36863, #37069;
@@ -6929,8 +6932,16 @@ these rules hold against anyone but the relay and its host (§13.5).
   after the next collector adopts it. But a hold can last about 90 s or
   more, up to an hour
   behind an old mailbox's `retry_after`, and until an old mailbox whose
-  collects keep failing is collected again. (Relay-key rotation is off in
-  every build today, so no release holds anything yet.) Rules follow, from
+  collects keep failing is collected again. (0.101.9) Collected-to moves
+  only on a batch that proves its mailbox drained (§12.2), so: after a
+  start or an unlock nothing is released before each mailbox's first such
+  batch (about 90 to 115 s); and nothing is released while collects of
+  one mailbox keep getting no answer at least every 150 s or so, each
+  starting the bound again. A call offer lives 45 s: it can expire in that
+  wait, without ringing and without a missed call. A bound on this wait
+  comes with a change of its own, before rotation is switched on.
+  (Relay-key rotation is off in every build today, and the enclave
+  refuses it, so no release holds anything yet.) Rules follow, from
   the owner's decisions of GC #30403, #30426 and #30845.
   - **Only a held ephemeral message has its `exp` judged at the start of
     its collect**, by the vault's clock (`multiCollector.releasedGot`,
@@ -15933,7 +15944,8 @@ The entries:
   (0.101.9) Those marks, and the kept `id` with each, are taken in the
   reserves (below) while they have room: the sender's own 256 KiB past
   its quarter, the shared 2 MiB (and the app's own 256 KiB) past the
-  limit. Past them too, the request still runs, but without any mark:
+  limit. Past them too (which the batch's estimate alone can reach, even
+  in a vault far from full), the request still runs, but without any mark:
   no inner mark, no kept `id`, no kept answer and no relay `msg_id` mark
   (past the limit none is made; one made while only the sender's part is
   past its reserve is taken back), so a copy runs it again. One held for
@@ -15973,7 +15985,8 @@ The entries:
   first answer arrived is dropped by its sender; after a lost first
   answer the sender takes the second, which answers for the state after
   the first run, and the step stands as done); a late run after the
-  member did something new with the same thing.
+  member did something new with the same thing. A copy can come up to 16
+  days after the first (§8.2).
 
   | Type | A second run | Its answer | Late, after something new |
   |---|---|---|---|
@@ -15984,15 +15997,16 @@ The entries:
   | `connection.remove`, `device.unlink` | gone: `not_found` | `not_found` | a contact or device added again is a new connection or device, a new `id` |
   | `leash.grant.revoke`, `grant.revoke` | stays revoked: nothing changes | as the first, or `not_found` | a grant given again has a new `id` |
   | `location.share.stop` | the share is gone: nothing | as the first, or `not_found` | a new share has a new `id` |
-  | `block.add` | the connection or request it named is gone: `not_found` (`exists` while another connection of that identity stays) | `not_found`, the block done | after an unblock, the connection or request it named is still gone: `not_found`, no new block |
-  | `vault.lock`, `credential.lock` | locks again, ends the unlock window again | as the first | the member unlocks again: a step, never a loss |
-  | `device.session.end` (untargeted) | ends the session then open | as the first | ends a later session, which the device asks for again |
+  | `block.add` | the connection or request it named is gone: `not_found` (`exists` while another connection of that identity stays; `limit` once the block list is full) | `not_found`, the block done | after an unblock, the connection or request it named is still gone: `not_found`, no new block |
+  | `vault.lock`, `credential.lock` | locks again, ends the unlock window again; a `vault.lock` naming an `unlock_id` is refused as stale once that unlock has ended | as the first, or `stale` | the member unlocks again: a step, never a loss |
+  | `device.session.end` (untargeted) | ends the session then open, with the device's waiting requests, its held approvals (denied) and its live calls | as the first | ends a later session and what waits on it, which the device asks for again; the form with `session_id` ends only that session |
   | `device.session.deny`, `connection.decline`, `approval.decide` | the request is gone: `not_found` | `not_found` | a new request has a new `id` |
   | owner check, `pin.change`, `credential.password.change`, `credential.unlock`, `credential.reset`, `credential.rotate`, `vault.delete` | the UTK is spent: `utk_invalid` | `utk_invalid`, the step done | the next step spends a new UTK |
   | `credential.recover` | refused here (§11.11) | as the first | — |
-  | `credential.utk.get` | issues only what is missing up to 20: none after a first run | after a lost first answer, no UTKs: the device resyncs (once in its window, residual below) | a later request issues what is missing then |
-  | `credential.get`, `credential.ack`, `credential.alarm.confirm` | reads again; acks the named version again or `stale`; finds the alarm confirmed | as the first, or `stale` | a new version or alarm is named by its own `id` |
-  | a contact's `connection.removed` | the connection is gone: dropped, its sender no one's | none (not a request) | a connection made again has new keys: the copy's sender is still no one's |
+  | `credential.utk.get`, top-up | issues only what is missing up to 20: none after a first run | after a lost first answer, no UTKs: the device resyncs | a later request issues what is missing then |
+  | `credential.utk.get`, `resync` | once in its window; a second within it is refused | as the first, or refused | a later window allows one more (residual below) |
+  | `credential.get`, `credential.ack`, `credential.alarm.confirm` | reads again (no version: the current credential); acks the named version again or `stale`; finds the alarm confirmed | as the first, or `stale` | a new acked version or alarm is named by its own `id` |
+  | a contact's `connection.removed` | the connection is gone: dropped, its sender no one's | none (not a request) | a connection made again has a new epoch: the copy's old epoch opens nothing |
   | a contact's matched withdrawal (`data.revoked`, `location.stopped`, `connection.authenticate.withdraw`, `intro.closed`) | it names nothing now: dropped, nothing left | none | a grant, share, challenge or introduction made again has a new `id` |
 
   What such a step sends the contact (a stop, a revoke, a removal) is
@@ -35850,17 +35864,19 @@ check. A held vault may still be locked by any trigger of §12.3.
       leased messages, as late as the end of its `wait`, that the short
       batch is short without. One that got no answer at all (no status: a
       transport error, a timeout, a cancel) counts as ending 75 s after the
-      vault gave up on it, since the enclave's host may still send it that
-      much later. A WebSocket session the vault closes counts as such an
+      vault gave up on it: the enclave's host sends a vault's signed relay
+      request no later than 75 s after its signed time, however long it
+      waited in the host's queue, and the vault gives up no earlier than it
+      signed (both on the one machine's clock). A WebSocket session the vault closes counts as such an
       attempt too, with the longest `wait` and the same 75 s: frames it
       leased may never have been given. After a restart the vault does not
       know its earlier attempts: it counts from its start, with the longest
       `wait` it uses (25 s) and no 75 s, since the enclave's host drops a
       vault process's requests when the process ends; a host that kept them
-      would need the 75 s here too. A lock is not a restart: a collect it
-      cut may still be sent, so after an unlock in the same process the
-      vault counts that collect as one with no answer (the 75 s and the
-      longest `wait`, from the lock); and
+      would need the 75 s here too. A lock ends the vault's process, so an
+      unlock is such a start; a host that opened a vault again in the same
+      process would have to wait the 75 s as well. A WebSocket session that
+      fails to open counts as an attempt with the longest `wait`; and
     - it returned a message, or was asked with `wait=0`. An empty answer
       to a waiting collect may rest on an earlier look. After one, the
       vault asks once with `wait=0` at its next collect, once the first
@@ -35874,13 +35890,19 @@ check. A held vault may still be locked by any trigger of §12.3.
       boundary waits to start (§3.4.1). Such a want is served before the
       180 s too. Otherwise it asks at most every 10 minutes. With traffic
       the usual batches, each with a message, prove it, so a sender
-      cannot make the vault ask more often.
+      cannot make the vault ask more often. The ask is per collector: a
+      collector of several mailboxes asks for each. A relay that fails
+      without pause delays every proof as long as it does.
 
     The drain point below, §3.4.2 RK14 step 1's drain that shows a
     message gone and its settled collect, S9's short collects (§3.4.1),
     the first drain after the unlock that §10.5.1's purge of orphan
     blobs waits for, a mailbox's collected-to time (§3.4.1 "Order of
-    processing") and §8.3's `confirmed_through` take only such a batch. Without the first condition each
+    processing"), §8.3's `confirmed_through` and §10.10's call liveness
+    (a mailbox's gap ends only at such a batch) take only such a batch.
+    So after a start the purge comes about 90 to 115 s later with
+    traffic, 180 to 205 s without; and with two mailboxes a dead device's
+    call can stay active about 10 minutes instead of 2. Without the first condition each
     could take a mailbox for drained while messages the vault never
     received were still leased; were the mailbox then to end (a key
     rotation), those messages would be lost without a word.
