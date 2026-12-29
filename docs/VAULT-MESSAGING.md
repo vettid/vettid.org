@@ -36,8 +36,8 @@ changelog:
     the fixed reservation, each counts in the contact's own part, taken
     at its message's door, with the class that door decided; one a door
     admitting past the limit takes may stand past L within the reserves:
-    a contact's part at most its quarter and 256 KiB, all of it at most L
-    and 2 MiB (§7.5 "What may stand past L"); a receipt's `id` has no
+    a contact's part at most its quarter and 256 KiB, all of it at most L,
+    2 MiB and the app's 256 KiB (§7.5 "What may stand past L"); a receipt's `id` has no
     copy time and no `msg_id`s; `rule_t` is the fifth reason the
     held-open clock counts; the price of the shared clock, and who is
     told, are stated. Third list: a keep request past the quarter takes
@@ -9838,8 +9838,10 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      - (0.101.8) **with a keep request's mark past the quarter:** a
        connection past its quarter keeps at most 32 marks of its keep
        requests (§7.5, a matched withdrawal or `connection.removed`), the
-       oldest going first; each one's `id` goes with its mark, since a
-       second run of it changes nothing (§7.5);
+       oldest going first, each counted from when it is marked, its
+       handler reached or not (one the credential stops is bounded too);
+       each one's `id` goes with its mark, since a second run of it
+       changes nothing (§7.5);
      - (0.101.8) **for a `message.receipt`, past §8.2's own 16 days:**
        a copy of a receipt changes no outcome (§10.4: a receipt acts only
        on a change, and a `refused` receipt is not taken for a message
@@ -15767,7 +15769,8 @@ limit takes (the reserve's, a keep request's, a matched withdrawal's:
 the message, its kept `id` (§3.4.2 RK14 step 2), its marks, its answer)
 may stand past L, within two bounds and no other: each contact's part
 at most its quarter, its own reserve (256 KiB) and its reservation, and
-all of content at most L and the shared reserve (2 MiB). Under its
+all of content at most L, the shared reserve (2 MiB) and the member's
+app's own reserve (256 KiB). Under its
 quarter a contact may use its own part for `id`s as for anything else.
 The per-write check asserts both bounds. At the worst case they add
 nothing to the state's ceiling: the shared reserve is one of the terms
@@ -15834,9 +15837,12 @@ for room. With L at 47 MiB:
   no, the message is not acked: the relay delivers it again after this
   batch's write has measured the state. (0.101.8) Not an ephemeral one
   (§8.5): it has no outcome to tell, and its sender sends it again if it
-  still matters, so it is acked and dropped as at a full quarter; nor,
-  past §3.4.2 RK14 step 1's "A mailbox held open", any other: it is
-  refused, its sender told (§8.2 "Why a message is left open"). A request is held back before
+  still matters, so it is acked and dropped; nor, past §3.4.2 RK14 step
+  1's "A mailbox held open", any other: it is refused, its sender told
+  (§8.2 "Why a message is left open"). Either refusal keeps no relay
+  `msg_id` mark and is audited `drop.full`, but thinned (the 1st, then
+  the 4th, 8th, 16th ... of a contact's in the unlock), and posts no
+  "full" notice: the measured state has room. A request is held back before
   anything is spent or deleted for it (a UTK, a named blob, an agent's
   rate), and a connection's message gives back its rate token (§7.3), so
   that it comes again intact. A message's own `msg_id` mark is not
@@ -15881,7 +15887,10 @@ The entries:
   `connection.removed`. Always admitted, so that the owner check, a PIN
   change and an unlock never depend on a reserve. Past the sender's quarter or the limit its dedupe marks are
   bounded: at most 32 a sender, the oldest going first, so that a copy of
-  one long done may run again. Each of these is safe to run twice:
+  one long done may run again. (0.101.8) A connection's counts from when
+  it is marked, its handler reached or not; a device's or agent's from
+  its handler, since one refused or held before it leaves no mark. Each
+  of these is safe to run twice:
   - a delete or a removal of what is gone answers `not_found`, and so do
     a denied session request, a declined connection request and a
     decided approval;
