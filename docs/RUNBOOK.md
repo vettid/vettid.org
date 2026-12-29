@@ -1006,6 +1006,15 @@ bytes. It was created by hand on 2026-11-25 (owner decision #18312) and
   heals by itself. Once it holds a key, a failed read keeps it (`pair-code key
   not read again: the key in use stays`). Either line, in two 5-minute
   periods in a row, raises `pair-code-key-unreadable`. This relay serves production and staging.
+- **Deploy order: the relay image first, then the stack.** An image from
+  before vettid-relay#46 knows only the injected `RELAY_PAIR_CODE_KEY`, which
+  this stack no longer sets: under this stack it starts with code claims off
+  and logs neither warning, so `pair-code-key-unreadable` stays OK. After any
+  relay deploy, and after rolling the image back, check that every task
+  logged `pair codes are on` with the expected `key_id` (`aws logs tail
+  /vettid-org/prod/relay-service --since 15m --filter-pattern '"pair codes are on"'`).
+  To roll back an image to one before #46, deploy the stack before this
+  change first (it injects the key again).
 - **Never delete, overwrite, rotate, re-encrypt (another KMS key) or
   replicate it without a PR first.** That includes routine account
   cleanup. A resource policy (`PairCodeKeyGuard` in `VettidOrgRelayStack`)

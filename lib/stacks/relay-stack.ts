@@ -692,12 +692,12 @@ export class VettidOrgRelayStack extends cdk.Stack {
       treatMissingData: cloudwatch.TreatMissingData.BREACHING,
     });
     // Capacity: fewer healthy tasks behind the load balancer than the
-    // service's minimum. Whatever the cause, including tasks that can no
-    // longer start because the pair-code key's secret is gone (ECS reads it
-    // at every task start), capacity drains as tasks are replaced, and no
-    // deploy is under way to roll back. Missing data counts.
+    // service's minimum. Whatever the cause, capacity drains as tasks are
+    // replaced, and no deploy is under way to roll back. (The pair-code
+    // key's secret no longer stops a task from starting: the relay reads it
+    // itself, vettid-relay#46.) Missing data counts.
     const belowMin = alarm('TasksBelowMin', 'tasks-below-min', {
-      alarmDescription: says(`fewer than ${RELAY_MIN_TASKS} healthy relay tasks for 5 minutes: tasks are failing to start or failing health checks (if the pair-code key's secret is missing, ECS stops tasks with ResourceInitializationError)`),
+      alarmDescription: says(`fewer than ${RELAY_MIN_TASKS} healthy relay tasks for 5 minutes: tasks are failing to start or failing health checks`),
       metric: relayTargets.metrics.healthyHostCount({ statistic: 'Minimum', period: minute }),
       threshold: RELAY_MIN_TASKS,
       comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
