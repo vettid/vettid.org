@@ -1153,14 +1153,17 @@ else.
       `O_NOFOLLOW`, `O_NONBLOCK` and `O_CLOEXEC`; a regular file,
       owned by `systemd-resolve` by name (root where there
       is no such account, since the uid differs by system), not writable
-      by group, and readable by others, at most 64 KiB). The one
-      link accepted is `stub-resolv.conf` pointing to `resolv.conf`, by
-      the
-      exact `readlink` text, which resolved makes with the stub off.
-      Contents are copied as they are;
+      by group, readable by others, with one hard link, at most
+      64 KiB). The one symbolic link accepted is `stub-resolv.conf`
+      pointing to `resolv.conf`, by the exact `readlink` text, which
+      resolved makes with the stub off. Contents are copied as they
+      are;
+    - a file that resolved replaced between the open and the `fstat`
+      (no link left) is opened again, a few times; if it is still being
+      replaced, the old copy is kept and the next copy takes the new
+      one (chosen);
     - a failed or unsafe copy removes the old copy and is logged; runs
-    go
-      on (no run is refused for it).
+      go on (no run is refused for it).
     A run already going sees new servers only if a copy was made
     since: at another run start or at an administrator check. A run
     alone keeps what it started with. The unit is ordered
