@@ -32,11 +32,13 @@ changelog:
     one of them measured; `pkg_locked` naming the lock file in
     `detail` is deferred. The record's rule (a missing `last-pass`
     counts as a marker for every pairing, whatever the boot, and only a
-    pass lifts it; the order at a pass's start; a failed listing removes
-    the record) replaces the earlier text on a record that ended or none;
+    pass lifts it; at a pass's start an ended record gets the new start
+    and every other one is removed; a failed listing removes the
+    record) replaces the earlier text on a record that ended or none;
     what the run-start comparison doesn't cover; "none starves" says
     what it still means; a live pairing with no `lock` stays "not
-    checked".
+    checked"; the `admin.json` of a skipped pairing or a changed member
+    with no marker on disk is removed.
   - 0.1.15: 2026-12-29, erratum: §11.4 "Group sources": every refusal
     of the group sources has its own code, `groups_source` (the
     subgid scan's is `subgid_groups_source`), with the source and path
@@ -3451,23 +3453,24 @@ never lost behind an old clear.
 - **The record's rule** (chosen). A missing `last-pass` counts as a
   marker for every pairing, whatever the boot, and no part lifts it;
   only a pass does. Removing it is therefore the strictest state, and it
-  works on a full disk. At the start of a pass, before the listing or
-  any lookup:
-  - a record with an end: this pass's start, without an end, is written
-    at once; if that can't be written, the record is removed;
-  - a record that can't be read: it is removed;
-  - a record without an end, or none: it is left; the pass lists, sets
-    the marker for every pairing the record stands for (for a missing
-    one: all of them), and then writes its own start. A marker for a
-    dead or missing record that can't be set means the start is not
-    written over it: the record is removed.
+  works on a full disk. At a pass's start, before the listing or any
+  lookup, an ended record gets the new start (without an end), and
+  every other one is removed; if the start can't be written, the record
+  is removed too. The pass then lists, sets the marker for every pairing
+  that a record without an end, read before the removal, stands for
+  (for a missing or unreadable one: all of them), and then writes its
+  own start. A pass killed in between leaves no record. A marker that
+  can't be set means the start is not written: the record stays
+  removed.
 - A pairing is gone only when its path is ENOENT or ENOTDIR, or names
   another device and inode than the one listed. Any other error, and a
   `lock` that is missing or replaced, keeps the marker, counts the
   pairing as failed, and is logged.
 - With a full disk and a lock held to the end: when the late round
   gives up on a pairing whose marker isn't on disk, it removes that
-  pairing's `admin.json`, which reads as "not checked", as above.
+  pairing's `admin.json`, which reads as "not checked", as above. So
+  does a pairing that is skipped, or whose member changed in place,
+  when its marker can't be set and none is on disk.
 - No wait sleeps past what is left of the lock allowance.
 - `pending-<n>` goes with its pairing at uninstall (AGENT-LINUX-CHECKER
   §2).
