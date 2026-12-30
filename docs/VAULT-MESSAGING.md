@@ -6914,8 +6914,9 @@ these rules hold against anyone but the relay and its host (§13.5).
 **Terms.**
 - **P and Q.** P is a connection's vault, or, between a vault and its
   own device or agent, the other side; a device rotates no `ik` (§6.7),
-  so there Table B applies only to the vault's keys, with one difference
-  ((0.101.11) "A device or agent and its vault's links", below).
+  so there Table B applies only to the vault's keys, with the differences
+  of "A device or agent and its vault's links" (0.101.11, below) and of
+  §15 item 51 (no demotion).
 - **From P.** A message is from P when it opens under P's session: by
   its `recipient_kid` (an epoch Q keeps for P, §6.5), or, for a sealed
   `hs.init` of a reconnect, by its `ctx` (an epoch of P's) and
@@ -7041,7 +7042,8 @@ these rules hold against anyone but the relay and its host (§13.5).
 **Outcomes.**
 - **accept**: processed under the rest of this specification. *Follow*
   (a link), *answer* (an `hs.init`: `hs.resp` sent, state changed only at
-  `hs.fin`, §6.6) and *ignore* (acked with no effect and no audit) are
+  `hs.fin`, §6.6; (0.101.11) a device or agent follows its vault's links
+  at the answer, below) and *ignore* (acked with no effect and no audit) are
   accepts.
 - **refuse**: acked, dropped and audited `drop.peer_key` (§10.9) with
   `ref` = the reason in parentheses. A refused `hs.resp` or `hs.fin` from
@@ -7162,23 +7164,29 @@ separate (H5, Exempt).
 
 **A device or agent and its vault's links** (0.101.11). A device or agent
 follows the links of its vault's rekey `hs.init` when it **answers** it,
-in the write that stores the answer, not at the `hs.fin` as row Reached
-says. They are judged first, as any links are (rule C); if one is
-refused, the `hs.init` is refused and none is followed. The `hs.init` came
-under the session, as an `identity.rotate` does, and the device follows
-that one's links at once too, so waiting for the `hs.fin` protects
-nothing here, while a device whose `hs.fin` never comes would go on with
-its vault's old key. A later `hs.fin` applies nothing more.
+not at the `hs.fin` as row Reached says: in the write that stores the
+answer, once the `hs.init` has passed every check, and also if the answer
+then ends without being sent (rule J, no valid token). The links are
+judged first, as any are (rule C); if one is refused, the `hs.init` is
+refused and none is followed (what rule C keeps as seen, and a conflict it
+finds, stay recorded). The `hs.init` came under the session, as an
+`identity.rotate` does, and the device follows that one's links at once
+too. So waiting for the `hs.fin` protects nothing here, while a device
+whose `hs.fin` never comes would go on with its vault's old key. A later
+`hs.fin` applies nothing more.
 
-H5 binds it here as well. Whenever its vault's current `ik` changes, by an
-`identity.rotate`, a rekey or a `relay.address.update`, the device or agent
-drops, in the same write, every answer awaiting `hs.fin` whose pinned `ik`
-is no longer current, together with an `hs.resp` of it not yet deposited.
-The answer whose `hs.init` made the change pins the new `ik` and stays.
-Without this, an old copy of the vault whose `hs.init` was answered before
-the change could finish it afterwards and move the device to its own
-epoch, where the vault's rekeys no longer reach it. The vault loses
-nothing: it restarts its own handshakes under the new `ik` (S5).
+H5 binds it here as well. Whenever its vault's current `ik` changes, by any
+message (an `identity.rotate`, a rekey, a `relay.address.update`), the
+device or agent drops, in the same write, every answer awaiting `hs.fin`
+whose pinned `ik` is no longer current, together with an `hs.resp` of it
+not yet deposited. The answer whose `hs.init` made the change pins the new
+`ik` and stays. A device's answer to a rekey carries no token, so nothing
+is revoked. Row Ancestor refuses an `hs.fin` for such an answer; the drop
+leaves nothing that could take it. A device that did neither could be moved
+to an old copy's epoch, by an `hs.init` it answered before the change and
+an `hs.fin` after it; once the copy sends under that epoch, the vault's
+rekeys no longer reach the device. The vault loses nothing: it abandoned
+that handshake when it rotated, and restarts it under the new `ik` (S5).
 
 **Epochs after an `ik` link.** When Q follows a link at position x, an
 epoch of P whose signer is that link's `old_ik` or an ancestor and that
