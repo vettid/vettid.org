@@ -1,12 +1,12 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.8
+version: 0.101.9
 date: 2026-12-28
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
-  - RELAY-PROTOCOL.md (0.14.1)
+  - RELAY-PROTOCOL.md (0.14.3)
   - VAULT-SERVICE-CONTRACT.md (1.0.0), VAULT-SERVICE-INDEPENDENCE.md (0.2.1)
   - RELAY-PLAN.md
   - PQC-MIGRATION.md
@@ -30,6 +30,36 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.9: draft, 2026-12-28 (card GC #35741; RELAY-PROTOCOL 0.14.3
+    §6.3). §12.2 gains "A short batch that proves a mailbox drained" (the
+    HTTP transport's own resend counted; an attempt with no answer as
+    ending 75 s later; a closed WebSocket session as an attempt): a
+    collect that returns fewer than `max` shows its mailbox drained only
+    if it started at least the visibility timeout, the attempt's `wait`
+    and 5 s after the latest collect attempt of that mailbox that failed
+    or was not answered (retries inside the relay client included;
+    after a restart, from the vault's start), and it returned a message
+    or was asked with `wait=0`. The drain point (§12.2), §3.4.2 RK14 step
+    1's drain that shows a message gone and its settled collect, S9's
+    short collects (§3.4.1), §10.5.1's first drain, (the lead's decision
+    GC #37068) a mailbox's collected-to time (§3.4.1 "Order of
+    processing") and §8.3's `confirmed_through` take only such a batch.
+    The vault asks with `wait=0` a minute after its latest such ask while
+    something waits for that proof (a message held for order,
+    `confirmed_through` with messages processed since, an S9 boundary),
+    otherwise every 10 minutes. (The lead's decisions GC #37232,
+    #37245.) §7.5 "keep": past the limit a keep request's marks and kept
+    `id` are taken in the reserves while they have room; past them it
+    runs without any mark (no relay mark either), so what stands past L
+    stays within the two bounds whatever the number of contacts; each
+    keep type's second run, second answer and late run are stated. A
+    message held back for room: a copy held again renews its 90 s, at
+    most for its mailbox's own limit. The host sends a signed relay
+    request no later than 75 s after its signed time. A lock ends the
+    process: an unlock counts as a start. With two mailboxes, after a
+    start nothing is released before the first proof (a call offer can
+    expire meanwhile). **For
+    vaults.**
   - 0.101.8: draft, 2026-12-28 (card GC #34002; the lead's decisions
     GC #36176, #36179, #36219, #36329, #36499, #36851, #36863, #37069;
     the reviews' lists of vettid-vault#443). Second list: no kept `id` is in
@@ -6886,8 +6916,9 @@ these rules hold against anyone but the relay and its host (§13.5).
   processes nothing deposited after the earliest **collected-to** time of
   its mailboxes until every mailbox is collected past it. A mailbox's
   collected-to time is the start, by Q's clock, of its last collect that
-  returned fewer than `max` messages, less the 90-second freshness
-  window of RELAY-PROTOCOL §4.1; a mailbox answered `mailbox_unknown`
+  returned fewer than `max` messages (0.101.9: and proved it drained,
+  §12.2 "A short batch that proves a mailbox drained"), less the
+  90-second freshness window of RELAY-PROTOCOL §4.1; a mailbox answered `mailbox_unknown`
   leaves the set, and so does (0.90.2) a vault's own old mailbox whose
   collects §3.4.2 RK14 step 1 has ended.
 - **What a hold does to `exp`, to silence and to gaps** (0.100.19: as built in
@@ -6901,8 +6932,16 @@ these rules hold against anyone but the relay and its host (§13.5).
   after the next collector adopts it. But a hold can last about 90 s or
   more, up to an hour
   behind an old mailbox's `retry_after`, and until an old mailbox whose
-  collects keep failing is collected again. (Relay-key rotation is off in
-  every build today, so no release holds anything yet.) Rules follow, from
+  collects keep failing is collected again. (0.101.9) Collected-to moves
+  only on a batch that proves its mailbox drained (§12.2), so: after a
+  start or an unlock nothing is released before each mailbox's first such
+  batch (about 90 to 115 s); and nothing is released while collects of
+  one mailbox keep getting no answer at least every 150 s or so, each
+  starting the bound again. A call offer lives 45 s: it can expire in that
+  wait, without ringing and without a missed call. A bound on this wait
+  comes with a change of its own, before rotation is switched on.
+  (Relay-key rotation is off in every build today, and the enclave
+  refuses it, so no release holds anything yet.) Rules follow, from
   the owner's decisions of GC #30403, #30426 and #30845.
   - **Only a held ephemeral message has its `exp` judged at the start of
     its collect**, by the vault's clock (`multiCollector.releasedGot`,
@@ -6942,8 +6981,8 @@ these rules hold against anyone but the relay and its host (§13.5).
     is the session's time, or during a rotation the earliest of the start
     of the earliest collect that brought a message still held (from any
     mailbox; an adopted message keeps its start), and the start of each
-    mailbox's latest collect that returned fewer than `max`
-    (`collectPart.seen` carries it across a new collector). A mailbox
+    mailbox's latest batch that proved it drained (§12.2, 0.101.9;
+    `collectPart.seen` carries it across a new collector). A mailbox
     whose relay asked to wait, or whose collects fail, holds it back until
     it is collected again; a mailbox with no such collect yet holds it
     before every real message, so no silence is judged by it until the
@@ -9624,7 +9663,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
    - (0.100.32) **What is open.** A message the relay gave P from that
      mailbox is **open** until P has processed and flushed it, or until
      a drain shows it gone: a collect of that mailbox that returns fewer
-     than its limit and starts more than the **lease bound** after the
+     than its limit, (0.101.9) a batch that proves the mailbox drained
+     (§12.2), and starts more than the **lease bound** after the
      message was last given, two of the relay's visibility timeouts
      (each at least 60 s) and a long-poll. A relay that gives no
      visibility timeout shows nothing gone, and a message left unacked
@@ -9632,7 +9672,8 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      lease ended, so either stays open.
    - (0.100.32) **A settled collect** of that mailbox is one in which
      the relay gave at least one message and returned fewer than its
-     limit, and after which P has processed and flushed that batch with
+     limit, (0.101.9) a batch that proves the mailbox drained (§12.2),
+     and after which P has processed and flushed that batch with
      nothing from the mailbox left open, **and `last_msg_id` is the
      highest `msg_id` P has processed there**. An empty or failed
      collect, or one answered `mailbox_unknown`, is not. (0.101.8) A
@@ -9677,7 +9718,9 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      or agent's request, answered `limit` (§7.5); a `rule_t` one is not
      deferred, but treated at once as after its two visibility timeouts;
      one behind a held message waits only for one held before the limit
-     (at most 90 s for each mailbox), in its order. Only what would be left open changes: a message P can process at once is processed as
+     (90 s from that one's latest hold; (0.101.9) a copy of it held
+     again, from any of its mailboxes, renews it, at most for as long as
+     that mailbox's own limit, plus 90 s), in its order. Only what would be left open changes: a message P can process at once is processed as
      always, and a withdrawal always is. The clock is the mailbox's, so
      senders that take turns holding it open share one 16 days, and the
      time one contact used up counts for another, until the next settled
@@ -9835,11 +9878,14 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
        reaches P. A `stale` connection keeps them, with their deadlines
        running: `stale` is not final (§3.4.1), and Q's keep and its pins
        (step 3) outlast it;
-     - (0.101.8) **with a keep request's mark past the quarter:** a
-       connection past its quarter keeps at most 32 marks of its keep
+     - (0.101.8) **with a keep request's mark past the quarter or the
+       limit:** a connection past its quarter or the limit keeps at most
+       32 marks of its keep
        requests (§7.5, a matched withdrawal or `connection.removed`), the
        oldest going first, each counted from when it is marked, its
-       handler reached or not (one the credential stops is bounded too);
+       handler reached or not (one the credential stops is bounded too),
+       and (0.101.9) only while the reserves have room for it: past them
+       it keeps no mark and no `id` (§7.5 "keep");
        each one's `id` goes with its mark, since a second run of it
        changes nothing (§7.5);
      - (0.101.8) **for a `message.receipt`, past §8.2's own 16 days:**
@@ -13092,6 +13138,7 @@ repository root, `M/` the model `internal/trustmodel/`). R29-F2 (the
 | (0.100.4) RF1, the rekey fallback: 48 h from the `hs.init`'s `201`, judged from the unlock's drain on ((0.100.6) §12.2); at once on a message under a later epoch abandoned while pending; deferred with its `ctx`; one per current epoch | §6.3.1 The rekey fallback; §6.5; §6.6 "When to use it" | gap |
 | (0.100.4) RF2, told when it cannot be opened: owed ids (58 days from `deposited_at`), eligible epoch, at most 8 notices admitted in any 24 h of up to 64 ids; Q's lookup, carry-over, hold and release, one reserved resend, case 10 | §8.3 Told when it cannot be opened; §3.4.2 RK14 step 3; §10.2 | gap |
 | (0.100.32) RK14's dedupe past §8.2's 16 days: the `id`s held at the last settled collect and since, and those above `last_msg_id`, kept through a lock to the telling; a lock with an open message, a retried deposit, `mailbox_unknown` after a lost answer, and a retry dropped unseen before an empty collect each run a re-deposit once; a tried entry keeps its `ts` through `mailbox_unknown` and its re-address; more than 256 tracked `id`s; the drops; (0.101.8) a receipt's `id` past 16 days, a mailbox held open (one peer, peers in turns, a long lock, a restart) | §3.4.2 RK14 steps 1 and 2; §8.2; §12.2 | gap |
+| (0.101.9) A short batch that proves a mailbox drained: after a collect attempt that failed, was retried inside the relay client, or was cut off, and after a restart, none within the visibility timeout, the attempt's `wait` and 5 s; an empty long poll asked again with `wait=0`; an old mailbox's and a lone collector's drain after a lost answer | §12.2; §3.4.2 RK14 step 1 | gap |
 
 ### 6.4 Connections and invitations
 
@@ -15767,7 +15814,9 @@ and each is within its bound.
 (0.101.8) **What may stand past L.** What a door that admits past the
 limit takes (the reserve's, a keep request's, a matched withdrawal's:
 the message, its kept `id` (§3.4.2 RK14 step 2), its marks, its answer)
-may stand past L, within two bounds and no other: each contact's part
+may stand past L, within two bounds and no other (0.101.9: a keep
+request's marks too, taken in the reserves or not at all, "keep" below):
+each contact's part
 at most its quarter, its own reserve (256 KiB) and its reservation, and
 all of content at most L, the shared reserve (2 MiB) and the member's
 app's own reserve (256 KiB). Under its
@@ -15839,10 +15888,12 @@ for room. With L at 47 MiB:
   (§8.5): it has no outcome to tell, and its sender sends it again if it
   still matters, so it is acked and dropped; nor, past §3.4.2 RK14 step
   1's "A mailbox held open", any other: it is refused, its sender told
-  (§8.2 "Why a message is left open"). Either refusal keeps no relay
-  `msg_id` mark and is audited `drop.full`, but thinned (the 1st, then
-  the 4th, 8th, 16th ... of a contact's in the unlock), and posts no
-  "full" notice: the measured state has room. A request is held back before
+  (§8.2 "Why a message is left open"). A contact's refusal of either
+  kind keeps no relay `msg_id` mark and is audited `drop.full`, but
+  thinned (the 1st, then the 4th, 8th, 16th ... of a contact's in the
+  unlock), and posts no "full" notice: the measured state has room. A
+  device's or an agent's request is answered `limit`, and its other
+  messages are audited `full`, each time. A request is held back before
   anything is spent or deleted for it (a UTK, a named blob, an agent's
   rate), and a connection's message gives back its rate token (§7.3), so
   that it comes again intact. A message's own `msg_id` mark is not
@@ -15889,8 +15940,21 @@ The entries:
   bounded: at most 32 a sender, the oldest going first, so that a copy of
   one long done may run again. (0.101.8) A connection's counts from when
   it is marked, its handler reached or not; a device's or agent's from
-  its handler, since one refused or held before it leaves no mark. Each
-  of these is safe to run twice:
+  its handler, since one refused or held before it leaves no mark.
+  (0.101.9) Those marks, and the kept `id` with each, are taken in the
+  reserves (below) while they have room: the sender's own 256 KiB past
+  its quarter, the shared 2 MiB (and the app's own 256 KiB) past the
+  limit. Past them too (which the batch's estimate alone can reach, even
+  in a vault far from full), the request still runs, but without any mark:
+  no inner mark, no kept `id`, no kept answer and no relay `msg_id` mark
+  (past the limit none is made; one made while only the sender's part is
+  past its reserve is taken back), so a copy runs it again. One held for
+  an approval keeps its inner mark while it waits, as every held request
+  does: at most 8 a device, for 5 minutes (§6.8 "Approvals"). A relay mark
+  kept beside no inner mark would grow without a shared bound, and a
+  second run is safe for each of these. So what stands past L stays
+  within the two bounds of "What may stand past L", whatever the number
+  of contacts. Each of these is safe to run twice:
   - a delete or a removal of what is gone answers `not_found`, and so do
     a denied session request, a declined connection request and a
     decided approval;
@@ -15916,6 +15980,34 @@ The entries:
     `credential.reset` and `vault.delete` spend a UTK, so a second run is
     refused `utk_invalid`; `credential.recover` is always refused here
     (recovery completes in the open, §11.11).
+
+  (0.101.9) Per type: a second run; a second answer (§8.1: one whose
+  first answer arrived is dropped by its sender; after a lost first
+  answer the sender takes the second, which answers for the state after
+  the first run, and the step stands as done); a late run after the
+  member did something new with the same thing. A copy can come up to 16
+  days after the first (§8.2).
+
+  | Type | A second run | Its answer | Late, after something new |
+  |---|---|---|---|
+  | `message.delete`, one message | the message is gone: `not_found` | `not_found`, the delete done | a later message has a new vault `id`: untouched |
+  | `message.delete`, a conversation | the `through` message is gone: deletes nothing, `not_found` | `not_found` | later messages are past `through` in the vault's order: untouched |
+  | `item.delete`, `feed.delete` | gone: `not_found` | `not_found` | a new item or feed item has a new vault `id` |
+  | `location.history.delete` | deletes samples up to `through` again | its count of the second run | a sample that came late with an older time can go (residual) |
+  | `connection.remove`, `device.unlink` | gone: `not_found` | `not_found` | a contact or device added again is a new connection or device, a new `id` |
+  | `leash.grant.revoke`, `grant.revoke` | stays revoked: nothing changes | as the first, or `not_found` | a grant given again has a new `id` |
+  | `location.share.stop` | the share is gone: nothing | as the first, or `not_found` | a new share has a new `id` |
+  | `block.add` | the connection or request it named is gone: `not_found` (`exists` while another connection of that identity stays; `limit` once the block list is full) | `not_found`, the block done | after an unblock, the connection or request it named is still gone: `not_found`, no new block |
+  | `vault.lock`, `credential.lock` | locks again, ends the unlock window again; a `vault.lock` naming an `unlock_id` is refused as stale once that unlock has ended | as the first, or `stale` | the member unlocks again: a step, never a loss |
+  | `device.session.end` (untargeted) | ends the session then open, with the device's waiting requests, its held approvals (denied) and its live calls | as the first | ends a later session and what waits on it, which the device asks for again; the form with `session_id` ends only that session |
+  | `device.session.deny`, `connection.decline`, `approval.decide` | the request is gone: `not_found` | `not_found` | a new request has a new `id` |
+  | owner check, `pin.change`, `credential.password.change`, `credential.unlock`, `credential.reset`, `credential.rotate`, `vault.delete` | the UTK is spent: `utk_invalid` | `utk_invalid`, the step done | the next step spends a new UTK |
+  | `credential.recover` | refused here (§11.11) | as the first | — |
+  | `credential.utk.get`, top-up | issues only what is missing up to 20: none after a first run | after a lost first answer, no UTKs: the device resyncs | a later request issues what is missing then |
+  | `credential.utk.get`, `resync` | once in its window; a second within it is refused | as the first, or refused | a later window allows one more (residual below) |
+  | `credential.get`, `credential.ack`, `credential.alarm.confirm` | reads again (no version: the current credential); acks the named version again or `stale`; finds the alarm confirmed | as the first, or `stale` | a new acked version or alarm is named by its own `id` |
+  | a contact's `connection.removed` | the connection is gone: dropped, its sender no one's | none (not a request) | a connection made again has a new epoch: the copy's old epoch opens nothing |
+  | a contact's matched withdrawal (`data.revoked`, `location.stopped`, `connection.authenticate.withdraw`, `intro.closed`) | it names nothing now: dropped, nothing left | none | a grant, share, challenge or introduction made again has a new `id` |
 
   What such a step sends the contact (a stop, a revoke, a removal) is
   queued and counted with it, one entry for each share, grant or block,
@@ -16436,8 +16528,10 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   quota refresh (which is kept), names a request the vault no longer
   waits on: it is normal, and past the limit dropped; the request is
   asked again.
-- A sender's later messages wait behind one held back for at most 90 s
-  in each mailbox (the relay's lease and a margin, in memory). If the relay delivers it
+- A sender's later messages wait behind one held back for 90 s from its
+  latest hold (the relay's lease and a margin, in memory). (0.101.9) A
+  copy of it held again, from any of its mailboxes, renews the 90 s, so
+  they wait at most as long as that mailbox's own limit, plus 90 s. If the relay delivers it
   again later than that, a later message can overtake it.
 - A device's ephemeral message leaves no relay mark: a copy after a
   restart is stopped by its `exp` alone.
@@ -16573,10 +16667,10 @@ reference implementation does.
 | `first_contact` | a first contact's (or a device's) message before its `hs.fin` | the cap of 32; the handshake's 16 days | whoever holds one of the member's single-use invitations | one invitation each: the member makes them |
 | `approved_request` | an approved request's message before the peer's `connection.approved` (§6.4) | the cap of 32; the request's 16 days | the requester the member approved | one approval each: the member decides |
 | `held_for_room` | a durable message with no room in this write (§7.5) | the vault's next write: stored, or refused and its sender told (§8.3) | any sender | "A mailbox held open" |
-| `behind_held` | a later message of the same sender, waiting behind one held for room, in order (a withdrawal too) | 90 s for each mailbox, or until the held one is decided; past the limit too, behind one held before it | that sender | with `held_for_room` |
+| `behind_held` | a later message of the same sender, waiting behind one held for room, in order (a withdrawal too) | 90 s from the held one's latest hold, or until it is decided; (0.101.9) a copy of it held again (a redelivery, or a copy from another mailbox) renews the 90 s, each copy held on its own mailbox's clock, so the wait lasts at most as long as that mailbox's own limit, plus 90 s; past the limit too, behind one held before it | that sender | with `held_for_room` |
 | `hold_room` | a device's or an agent's request to be held for the member (§7.5), with no room for the hold in this write | the next write | the member's own devices and agents | "A mailbox held open" |
 | `rule_t` | a `relay.token.issued` for a mailbox not yet known (§3.4.1 rule T) | two of the relay's visibility timeouts (each at least 60 s) | that connection | "A mailbox held open" (its 8 are the deferrals kept at one time, not one after another) |
-| (held for order) | a message a collector of several mailboxes holds for their order (§3.4.1) | the other mailboxes' collected-to times, S9, a `retry_after` of at most an hour, RK14's stop | the relay | the relay's doing |
+| (held for order) | a message a collector of several mailboxes holds for their order (§3.4.1) | the other mailboxes' collected-to times, each moved by a batch that proves its mailbox drained, asked for at most a minute after it is wanted (§12.2), S9, a `retry_after` of at most an hour, RK14's stop | the relay | the relay's doing |
 | (a cut batch) | a batch cut off by a lock, a crash or a failed write | the lock or the fault | the member, the host | no clock runs while locked |
 | (a lost ack) | a message whose ack the relay did not get | the next lease, then dropped as a copy of its `msg_id` when the `msg_id` mark remains (§8.2 layer 1) | the relay | the relay's doing |
 
@@ -17369,7 +17463,9 @@ the newer state had sent.)
   the latest complete collect that began after some message's deadline.
   It only moves forward. A collect is complete when, for every mailbox a
   receipt from that contact could come through, a collect begun after
-  the deadline has returned short, and what those collects returned has
+  the deadline has returned short (0.101.9: and proved its mailbox
+  drained, §12.2 "A short batch that proves a mailbox drained"), and what
+  those collects returned has
   been handled (nothing of that contact held back, §7.5: a message held
   for one contact holds back that contact's judgment only; the
   mailboxes stay the vault's; a message collected and not yet handled
@@ -22691,7 +22787,7 @@ device of an active call is gone.
     has been handled. It is the batch's time, or during a rotation the
     earliest of the start of the earliest collect that brought a message
     still held (from any mailbox), and the start of each mailbox's
-    latest collect that returned fewer than `MaxBatch`. So a keep-alive
+    latest batch that proved it drained (§12.2, 0.101.9). So a keep-alive
     held in the current or an old mailbox, a mailbox whose relay asked to
     wait (`retry_after`), one whose collects fail, and one draining a
     backlog `MaxBatch` at a time, no longer end a live call `failed`.
@@ -35755,9 +35851,67 @@ check. A held vault may still be locked by any trigger of §12.3.
     no mailbox left, the drain needs only the messages already
     collected to be handled (below); S9 (§3.4.1) does not start its wait
     while the set is empty, since nothing can arrive.
+  - (0.101.9) **A short batch that proves a mailbox drained.** A collect
+    of a mailbox that returns fewer than `max` messages shows that
+    mailbox drained only if (RELAY-PROTOCOL 0.14.3 §6.3 "A short batch"):
+    - it started at least the relay's visibility timeout (at least
+      60 s), plus that attempt's `wait`, plus 5 s, after the end of the
+      latest collect attempt of that mailbox that failed or whose answer
+      the vault did not read, the retries inside its relay client
+      included, and the HTTP transport's own resend of a request on a
+      connection the relay closed before answering (an enclave's host fails
+      such a collect rather than hand it on). Such an attempt may have
+      leased messages, as late as the end of its `wait`, that the short
+      batch is short without. One that got no answer at all (no status: a
+      transport error, a timeout, a cancel) counts as ending 75 s after the
+      vault gave up on it: the enclave's host sends a vault's signed relay
+      request no later than 75 s after its signed time, however long it
+      waited in the host's queue, and the vault gives up no earlier than it
+      signed (both on the one machine's clock). A WebSocket session the vault closes counts as such an
+      attempt too, with the longest `wait` and the same 75 s: frames it
+      leased may never have been given. After a restart the vault does not
+      know its earlier attempts: it counts from its start, with the longest
+      `wait` it uses (25 s) and no 75 s, since the enclave's host drops a
+      vault process's requests when the process ends; a host that kept them
+      would need the 75 s here too. A lock ends the vault's process, so an
+      unlock is such a start; a host that opened a vault again in the same
+      process would have to wait the 75 s as well. A WebSocket session that
+      fails to open counts as an attempt with the longest `wait`; and
+    - it returned a message, or was asked with `wait=0`. An empty answer
+      to a waiting collect may rest on an earlier look. After one, the
+      vault asks once with `wait=0` at its next collect, once the first
+      condition can hold, at most a minute after its latest such ask
+      (one that failed or proved nothing counts) while something waits
+      for the proof: it has had no such batch of that mailbox since 180 s
+      after `u`; a message of another mailbox is held for order behind
+      this one's collected-to time (§3.4.1 "Order of processing");
+      messages were processed since its latest proof, with §8.3's message
+      outcomes kept, so that `confirmed_through` could move; or an S9
+      boundary waits to start (§3.4.1). Such a want is served before the
+      180 s too. Otherwise it asks at most every 10 minutes. With traffic
+      the usual batches, each with a message, prove it, so a sender
+      cannot make the vault ask more often. The ask is per collector: a
+      collector of several mailboxes asks for each. A relay that fails
+      without pause delays every proof as long as it does.
+
+    The drain point below, §3.4.2 RK14 step 1's drain that shows a
+    message gone and its settled collect, S9's short collects (§3.4.1),
+    the first drain after the unlock that §10.5.1's purge of orphan
+    blobs waits for, a mailbox's collected-to time (§3.4.1 "Order of
+    processing"), §8.3's `confirmed_through` and, with two mailboxes,
+    §10.10's `Session.HandledThrough`, which follows collected-to, take
+    only such a batch (a mailbox's gap still ends at any batch with fewer
+    than `max`).
+    So after a start the purge comes about 90 to 115 s later with
+    traffic, 180 to 205 s without; and with two mailboxes a dead device's
+    call can stay active about 10 minutes instead of 2. Without the first condition each
+    could take a mailbox for drained while messages the vault never
+    received were still leased; were the mailbox then to end (a key
+    rotation), those messages would be lost without a word.
   - **A mailbox's drain point** is its first long-poll collect started
-    at least 180 s after `u` that returns fewer than `max` messages. A
-    failed collect is not one. Its collected-to time (§3.4.1 "Order of
+    at least 180 s after `u` that returns fewer than `max` messages and
+    (0.101.9) proves the mailbox drained (above). A failed collect is
+    not one. Its collected-to time (§3.4.1 "Order of
     processing") is then at least `t`, so that rule holds back nothing
     deposited by `t` once every mailbox in the set has one. With the
     relay's visibility timeout of 60 s (RELAY-PROTOCOL §6.3, vettid-relay)
