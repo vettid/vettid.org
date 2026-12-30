@@ -17713,12 +17713,14 @@ message's outcome"), only when it changes something.
     a **take-back mark**: the contact, the take-back's type, the id, and
     when. Known are: a grant received from or given to that contact, in
     any state; a location share of either side, running or ended, until
-    its own end time; a challenge received, open, or ended until its
-    `exp` and 13 minutes have passed, and one the vault sent; an
+    its own end time; a challenge received, open, or for 13 minutes
+    after it ended or was dropped (signed, denied, withdrawn, expired,
+    suppressed by §10.4.1, past its limits), and one the vault sent; an
     introduction received or made, until §10.15's retention ends; a call
     in the history, a call the vault's own device is placing, and an
     offer of that contact's the vault dropped (glare, calls off, a share
-    that does not verify) among the last 32 (kept in memory). So a second `withdraw` (§10.4
+    that does not verify, held past its `exp`) among the last 32 (kept
+    in memory). So a second `withdraw` (§10.4
     allows one), both sides ending at once, a take-back of the vault's
     own share and a withdrawal run again after a crash leave no mark. A
     mark with the same contact, type and id is not added again.
@@ -17758,6 +17760,16 @@ message's outcome"), only when it changes something.
     stands past L stays within §7.5's two bounds. The marks are in the
     vault's state: they hold across a lock and a restart, and go with
     the connection.
+
+    The two records of ended ids this needs are bounded too: a
+    contact's ended challenges at 32 (past that the soonest forgotten
+    goes, and a withdraw for it may leave a mark), about 90 bytes each,
+    so about 3 KB a contact; the member's own ended location shares at
+    one per share the member started, kept until that share's own end
+    (at most 7 days), as the contact's ended shares already are
+    (§10.16). Both are in their features' state, which counts in the
+    whole limit (§7.5) as the open challenges and running shares beside
+    them do, not in the contact's part.
   - **Residual.** What a mark would have named comes back live, as
     before 0.101.10, when its mark was dropped (33 take-backs of one
     type of unknown ids from that contact within the mark's life), was
@@ -26975,11 +26987,11 @@ connection. The receiving vault keeps with each connection's list the
 `seq` it came with, and drops an `action.offered` whose `seq` is not
 above it (audited `drop.action_stale`): a list that arrives late never
 replaces a newer one (§8.4). One without `seq` is malformed
-(`drop.action_malformed`), and a vault before 0.101.10 refuses one with
-it in the same way. `action.offered` goes only between vaults (no app,
-desktop or agent sends or reads it), so every vault takes this release
-together: until both of a connection's vaults have it, the offers
-between them do not change.
+(`drop.action_malformed`); a vault before 0.101.10 ignores `seq` and
+keeps each list as it comes, as before. `action.offered` goes only
+between vaults (no app, desktop or agent sends or reads it), so every
+vault takes this release together: until it has, a vault of 0.101.10
+keeps the last list it had from a vault before it.
 
 | Type | Request body | Response / event body |
 |---|---|---|
