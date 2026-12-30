@@ -42,8 +42,9 @@ changelog:
     vault's state, admitted as a keep request's mark is), and what the
     mark names arrives already taken back: a grant not stored (and left
     out of an `action.result`), a location share not stored, a challenge
-    or an introduction with no ask, a call that rings nothing, is judged
-    before glare and is one missed call (always `hangup`). What differs
+    or an introduction with no ask, a call that rings nothing and is
+    one missed call (always `hangup`) that wins against no call of the
+    member's in glare. What differs
     from the two in order is stated. The other messages that end or
     replace something are named, with why they need nothing, and one
     case is left open (two `location.shared` out of order). §7.5's
@@ -17722,9 +17723,12 @@ message's outcome"), only when it changes something.
   - **When a mark is left.** One that names an id the vault does not
     know, as open, ended, answered, or its own, leaves a **take-back
     mark**: the contact, the take-back's type, the id, and when. An id
-    is known whichever contact it is known for: one of another
+    is known whichever contact it is known for (one of another
     contact's is not the sender's to take back, and leaves no mark
-    either. Known are, by type:
+    either), except a grant received, which is looked up with the
+    contact that gave it: another contact's take-back of its id leaves
+    a mark that never works, since ids are ULIDs and that contact's
+    grants never carry it. Known are, by type:
     - a grant received from a contact or given to one, in any state;
     - a location share of either side, running, or ended until its own
       end time (judged by the time, not by the last cleanup);
@@ -17739,9 +17743,11 @@ message's outcome"), only when it changes something.
       making a record (glare, calls off, a share that does not verify, a
       bad form 2, held past its `exp`).
 
-    Not known, so a take-back of them leaves a mark that never works:
-    an introduction that was suppressed or over the limit (none is
-    kept); a challenge past the 32 ended ones a contact keeps (the
+    Not known, so a take-back of them leaves a mark that never works,
+    are for example: an introduction that was suppressed or over the
+    limit (none is kept); a location share over its limit; a grant
+    received past the 1,000 active ones a vault holds; anything refused
+    before its feature handled it; a challenge past the 32 ended ones a contact keeps (the
     soonest forgotten goes); and a dropped offer past the last 32 kept
     for **all** contacts together, which are kept in memory only and
     lost at a restart. So a second `withdraw` (§10.4 allows one), both
@@ -17763,10 +17769,13 @@ message's outcome"), only when it changes something.
       is answered nothing: it is recorded ended (`hangup`) and is one
       missed call (feed `call.missed`, counted toward the
       unanswered-call limit), as when the caller ends a call that
-      rings. It is judged **before glare** (§10.10 "Glare"): a dead
-      offer wins against no call of the member's, whichever `call_id`
-      is lower, and the member's own call to that contact keeps
-      ringing. An offer past its `exp` is judged by that first (§10.10,
+      rings. A dead offer wins against no call of the member's
+      (§10.10 "Glare"): when the member's own ringing call to that
+      contact has the lower `call_id`, glare drops the offer as it
+      would have in order (`drop.call_glare`, no record, no missed
+      call); when the offer's `call_id` is lower, the member's call is
+      not ended and keeps ringing, and the offer is the one missed
+      call. An offer past its `exp` is judged by that first (§10.10,
       §3.4.1), so it is never two missed calls.
 
     The member is told nothing else: nothing of it was ever live. What
