@@ -7180,13 +7180,14 @@ message (an `identity.rotate`, a rekey, a `relay.address.update`), the
 device or agent drops, in the same write, every answer awaiting `hs.fin`
 whose pinned `ik` is no longer current, together with an `hs.resp` of it
 not yet deposited. The answer whose `hs.init` made the change pins the new
-`ik` and stays. A device's answer to a rekey carries no token, so nothing
+`ik` and stays. No rekey carries a token (release 29, §6.3.1), so nothing
 is revoked. Row Ancestor refuses an `hs.fin` for such an answer; the drop
 leaves nothing that could take it. A device that did neither could be moved
 to an old copy's epoch, by an `hs.init` it answered before the change and
 an `hs.fin` after it; once the copy sends under that epoch, the vault's
 rekeys no longer reach the device. The vault loses nothing: it abandoned
-that handshake when it rotated, and restarts it under the new `ik` (S5).
+its own open handshakes when it rotated, and restarts them under the new
+`ik` (S5).
 
 **Epochs after an `ik` link.** When Q follows a link at position x, an
 epoch of P whose signer is that link's `old_ik` or an ancestor and that
