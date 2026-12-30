@@ -23,12 +23,12 @@ changelog:
     is laid out on Debian and Ubuntu. No `rules.d` folder, no `..`
     after a name in a target, and a walk stopped at a missing place
     must stop where the targets say. A file that is outside but holds
-    no "yes" is skipped as before. "What the watches don't see": a
+    no "yes" is skipped as before; D covers it. "What the watches don't see": a
     replaced parent folder, a later mount, a retargeted link to a
     helper, and the one unit's fault with a watch on a missing path
     (measured), fixed by splitting the unit next. A burst doesn't stop
     the unit (measured). Before `external:policycheck` is lifted: the
-    split, and an automated root test of the watches in CI.
+    split, an automated root test of the watches in CI, and C7h.
   - 0.1.16: 2026-12-29, erratum, as the policy check's pass was built
     (vettid/vettid-agent#222): §11.2 "Failures": a sudo that warns it
     can't resolve the machine's own name has the code `sudo:own_name`
@@ -3276,7 +3276,10 @@ folder, or `/etc/alternatives` under these conditions.
 - There are never two steps there, and never the final file.
 - Otherwise the action is "could not check", with the code
   `pkg_link_outside` and, in `detail`, the first place on the chain
-  that is outside (only the first).
+  that is outside (only the first; for a target refused for its `..`,
+  the link that holds that target). No `detail` is written beside the
+  rule-reach code (`policycheck:rule_reaches_process`), whose own detail it
+  is.
 
 A `rules.d` folder is not such a folder: polkit reads no action file
 there. A link met on a folder of the path, rather than on the file
@@ -3289,16 +3292,19 @@ chain is outside. The path unit's file must hold the
 `PathChanged=/etc/alternatives` line (a regular file of root's, not
 writable by group or others) for an alternatives step to count: the
 service, in its sandbox, can't ask systemd what the unit watches, so it
-reads the file, and the elevated `status` reports a
-`vettid-policycheck.path` that isn't active (the file says what is
-meant to be watched, `status` that it is). A link that is swapped
+reads the file, and the elevated `status` will report a
+`vettid-policycheck.path` that isn't active (no code does yet; the file
+says what is meant to be watched, `status` that it is). A link that is swapped
 between the look and the read is caught: the alternatives link is read
 again, on descriptors, and must say the same; elsewhere the pass's
 second whole look must agree with the first.
 
 A `.policy` file that is outside but holds no "yes" is skipped, as any
-such file is, when its content was read and is in the digest; one whose
-content can't be read stays "could not check".
+such file is, when its content was read; one whose content can't be
+read stays "could not check". The skip depends on the digest D: it
+follows each link to the file, wherever it is, so a "yes" written into
+it later changes D, and the helper's comparison of D at each run's
+start (C7h) sees it. No watch does.
 
 **Package owners.** Where an alternatives step counts, a missing
 package owner is not held against either alternatives link: dpkg lists
@@ -3322,6 +3328,8 @@ that shows it.
   no link rule, because the comparison at each run's start (C7h)
   judges them again by their digests; that comparison also covers a
   replaced parent folder, once C7h is built;
+- an outside `.policy` file with no "yes" that later gains one (above):
+  only the comparison of D at a run's start (C7h) sees it;
 - a known fault of the one path unit (measured on Ubuntu 26.04, systemd
   259, and AlmaLinux 10.3, systemd 257): a `PathChanged=` on a path
   that doesn't exist hides changes to existing watched files in the
@@ -3342,9 +3350,11 @@ a start. A change made while a pass runs starts no pass after it
 next change closes that window.
 
 **Before `external:policycheck` is lifted** (0.1.17): the path unit is
-split as above, and an automated root test on Ubuntu, in CI, shows
-that a replaced helper, a renamed or rewritten watched file and a
-retargeted alternatives link each start the service.
+split as above; an automated root test on Ubuntu, in CI, shows that a
+replaced helper, a renamed or rewritten watched file and a retargeted
+alternatives link each start the service; and C7h's comparison at each
+run's start (of D and M, the subgid scan, `nsswitch.conf` and the group
+sources) is in, as "Limits of the pass" below already requires.
 
 **How the package records are read.** The package manager used is the
 one whose database owns polkitd's own program; none, or more than one,

@@ -11,7 +11,8 @@ related:
 changelog:
   - 0.1.9: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.17: §2:
     the policy-check path unit also watches `/etc/alternatives`, always
-    (the runtime note's §2 and §11.4 "Linked action files").
+    (the runtime note's §2 and §11.4 "Linked action files"). §3.5: the
+    elevated `status` also detects a failed `vettid-policycheck.path`.
   - 0.1.8: 2026-12-29, erratum beside AGENT-LINUX-RUNTIME 0.1.16: §2:
     `pending-<n>` is removed with its pairing, at its uninstall. The
     sudo code `sudo:own_name` and the pass's errors and limits are in
@@ -433,8 +434,9 @@ now.
     by each pass and each pass at least a process start long, that rate
     is not reached; §9 drives a pass that fails at once, in a loop, to
     show it.
-- **The elevated `status`** detects a failed `vettid-checker-<n>.path` or
-  `vettid-policycheck-req.path`, and names the recovery:
+- **The elevated `status`** detects a failed `vettid-checker-<n>.path`,
+  `vettid-policycheck-req.path` or (0.1.9) `vettid-policycheck.path`,
+  which watches nothing once failed, and names the recovery:
   `systemctl reset-failed` on that unit, then `systemctl start` on it.
   The helper can't see it (no bus); after three timeouts in a row its
   refusal text points at that `status` (§3.3).
