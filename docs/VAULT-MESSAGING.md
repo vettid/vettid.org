@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.10
+version: 0.101.11
 date: 2026-12-30
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,15 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.11: draft, 2026-12-30 (card GC #37557; review of
+    vettid-desktop#182). §3.4.1 gains "A device or agent and its vault's
+    links": a device follows the links of its vault's rekey when it
+    answers the `hs.init`, not at the `hs.fin` (Table B, row Reached,
+    said the latter; the reference client does the former), and H5
+    is stated for a device: when its vault's `ik` changes, it drops every
+    waiting answer pinned to another key. Terms and §15 item 51 point to
+    it. **For apps, desktops, agents and the reference client; vaults
+    change nothing.**
   - 0.101.10: draft, 2026-12-30 (card GC #37580, approved by the owner
     GC #37664). §8.4 gains "A take-back before what it takes back": a
     contact's `data.revoked`, `location.stopped`,
@@ -6905,7 +6914,8 @@ these rules hold against anyone but the relay and its host (§13.5).
 **Terms.**
 - **P and Q.** P is a connection's vault, or, between a vault and its
   own device or agent, the other side; a device rotates no `ik` (§6.7),
-  so there Table B applies only to the vault's keys.
+  so there Table B applies only to the vault's keys, with one difference
+  ((0.101.11) "A device or agent and its vault's links", below).
 - **From P.** A message is from P when it opens under P's session: by
   its `recipient_kid` (an epoch Q keeps for P, §6.5), or, for a sealed
   `hs.init` of a reconnect, by its `ctx` (an epoch of P's) and
@@ -7149,6 +7159,26 @@ no `hs.fin`, ignores the notice). (0.87.0: owner decision
 O3a's `stale` outcome, which was only for a peer from before release 29,
 and the record it kept are gone.) An answer H5 keeps as fork evidence is
 separate (H5, Exempt).
+
+**A device or agent and its vault's links** (0.101.11). A device or agent
+follows the links of its vault's rekey `hs.init` when it **answers** it,
+in the write that stores the answer, not at the `hs.fin` as row Reached
+says. They are judged first, as any links are (rule C); if one is
+refused, the `hs.init` is refused and none is followed. The `hs.init` came
+under the session, as an `identity.rotate` does, and the device follows
+that one's links at once too, so waiting for the `hs.fin` protects
+nothing here, while a device whose `hs.fin` never comes would go on with
+its vault's old key. A later `hs.fin` applies nothing more.
+
+H5 binds it here as well. Whenever its vault's current `ik` changes, by an
+`identity.rotate`, a rekey or a `relay.address.update`, the device or agent
+drops, in the same write, every answer awaiting `hs.fin` whose pinned `ik`
+is no longer current, together with an `hs.resp` of it not yet deposited.
+The answer whose `hs.init` made the change pins the new `ik` and stays.
+Without this, an old copy of the vault whose `hs.init` was answered before
+the change could finish it afterwards and move the device to its own
+epoch, where the vault's rekeys no longer reach it. The vault loses
+nothing: it restarts its own handshakes under the new `ik` (S5).
 
 **Epochs after an `ik` link.** When Q follows a link at position x, an
 epoch of P whose signer is that link's `old_ik` or an ancestor and that
@@ -40470,6 +40500,10 @@ Follow-ups:
     is the same, so release 29 is no worse. The intended fix, a task
     for the apps and the reference client after release 29: the device
     applies Table B's demotion and, having no reconnect, pairs again.
+    (0.101.11) This item is about an epoch the copy *established* before
+    the link. An answer still awaiting its `hs.fin` is not part of the
+    gap: the device drops it (§3.4.1 "A device or agent and its vault's
+    links").
     (0.87.1) The trust model finds it as I3 and I7 violations (step 4's
     finding D); owner decision a (GC 01M6RJF5NZBS92JEYXJXTWKSKM) keeps it
     a stated gap of release 29, the device exception of §3.4.1
