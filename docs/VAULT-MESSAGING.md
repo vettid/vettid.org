@@ -36,20 +36,27 @@ changelog:
     `connection.authenticate.withdraw`, `intro.closed` or `call.end`
     that names an id the vault does not know for that contact (as open,
     ended, answered or its own) leaves a take-back mark (the type and
-    the one id it names; at most 32 a contact for each type; 16 days, or
-    as long as a challenge or an offer can still come alive; in the
+    the one id it names, a ULID; at most 32 a contact for each type; 16
+    days, or as long as a challenge or an offer can still come alive,
+    each with 13 minutes for clock skew and the hold for order; in the
     vault's state, admitted as a keep request's mark is), and what the
-    mark names arrives already taken back: a grant not stored, a
-    location share not stored, a challenge or an introduction with no
-    ask, a call that rings nothing and is one missed call. The other
-    messages that end or replace something are named, with why they
-    need nothing. §7.5's withdrawal: one that names an unknown id leaves
-    that mark instead of nothing. §10.14: `action.offered`
-    carries `seq`, and an older list never replaces a newer one; one
-    without `seq` is dropped, so every vault takes this release together.
-    §10.4 "Withdrawing a challenge", §10.10 "Ending" and 0.90.2 "Order at
-    P" point to it; §10.9 gains `drop.taken_back`, `drop.taken_back_mark`
-    and `drop.action_stale`. **For vaults.**
+    mark names arrives already taken back: a grant not stored (and left
+    out of an `action.result`), a location share not stored, a challenge
+    or an introduction with no ask, a call that rings nothing, is judged
+    before glare and is one missed call (always `hangup`). What differs
+    from the two in order is stated. The other messages that end or
+    replace something are named, with why they need nothing, and one
+    case is left open (two `location.shared` out of order). §7.5's
+    withdrawal: one that names an unknown id leaves that mark instead of
+    nothing. §10.14: `action.offered` carries `seq`, and an older list
+    never replaces a newer one; one without `seq` is dropped, so every
+    vault takes this release together. §10.4 "Withdrawing a challenge"
+    ("Matching", "Order") and §15 item 47 no longer say that an unknown
+    `withdraw` is not remembered, and answer why it was not (the marks
+    are bounded; nothing sent back shows whether an id was known).
+    §10.10 "Ending" and 0.90.2 "Order at P" point to it; §10.9 gains
+    `drop.taken_back`, `drop.taken_back_mark` (thinned) and
+    `drop.action_stale`. Review fixes, GC #37765. **For vaults.**
   - 0.101.9: draft, 2026-12-28 (card GC #35741; RELAY-PROTOCOL 0.14.3
     §6.3). §12.2 gains "A short batch that proves a mailbox drained" (the
     HTTP transport's own resend counted; an attempt with no answer as
@@ -17696,34 +17703,51 @@ message's outcome"), only when it changes something.
 
   | Take-back | Names | What it takes back | Mark lives |
   |---|---|---|---|
-  | `data.revoked` | `grant_id` | a grant in `data.shared`, `data.decided` or an action's `action.result` | 16 days |
-  | `location.stopped` | `share_id` | `location.shared` | 16 days |
-  | `intro.closed` | `intro_id` | `intro.offer` | 16 days |
+  | `data.revoked` | `grant_id` | a grant in `data.shared`, `data.decided` or an action's `action.result` | 16 days 13 min |
+  | `location.stopped` | `share_id` | `location.shared` | 16 days 13 min |
+  | `intro.closed` | `intro_id` | `intro.offer` | 16 days 13 min |
   | `connection.authenticate.withdraw` | `request_id` | `connection.authenticate.challenge` | 24 h 13 min |
   | a contact's `call.end` (not `not_encrypted`, which only a callee sends) | `call_id` | `call.offer` | 14 min 30 s |
 
   16 days is the `ts` window for durable types (above). A challenge
   lives at most 24 hours past its arrival and an offer at most 90 s
-  (2 × 45 s, §10.10), each never past its `exp`; to that come the 5
+  (2 × 45 s, §10.10), each never past its `exp`. To each come the 5
   minutes a sender's clock may be ahead and the hold for order's 8
-  minutes (§3.4.1, the owner's decision GC #37671). Past that, what the
-  mark names can no longer come alive, so the mark is not needed.
+  minutes (§3.4.1, the owner's decision GC #37671): a share whose `ts`
+  is 5 minutes ahead and that is held 8 minutes is still inside its
+  window when a 16-day mark would have run out. Past that, what the
+  mark names can no longer come alive, so the mark is not needed. Every
+  id a take-back names is a ULID; a take-back naming anything else
+  leaves no mark.
   - **When a mark is left.** One that names an id the vault does not
-    know for that contact, as open, ended, answered, or its own, leaves
-    a **take-back mark**: the contact, the take-back's type, the id, and
-    when. Known are: a grant received from or given to that contact, in
-    any state; a location share of either side, running or ended, until
-    its own end time; a challenge received, open, or for 13 minutes
-    after it ended or was dropped (signed, denied, withdrawn, expired,
-    suppressed by §10.4.1, past its limits), and one the vault sent; an
-    introduction received or made, until §10.15's retention ends; a call
-    in the history, a call the vault's own device is placing, and an
-    offer of that contact's the vault dropped (glare, calls off, a share
-    that does not verify, held past its `exp`) among the last 32 (kept
-    in memory). So a second `withdraw` (§10.4
-    allows one), both sides ending at once, a take-back of the vault's
-    own share and a withdrawal run again after a crash leave no mark. A
-    mark with the same contact, type and id is not added again.
+    know, as open, ended, answered, or its own, leaves a **take-back
+    mark**: the contact, the take-back's type, the id, and when. An id
+    is known whichever contact it is known for: one of another
+    contact's is not the sender's to take back, and leaves no mark
+    either. Known are, by type:
+    - a grant received from a contact or given to one, in any state;
+    - a location share of either side, running, or ended until its own
+      end time (judged by the time, not by the last cleanup);
+    - a challenge received: open, or for 13 minutes after it ended or
+      was dropped (signed, denied, withdrawn, expired, suppressed by
+      §10.4.1, past its limits, dropped for its approval document, or
+      held for order and handled past its `exp`), judged by the time;
+      and one the vault sent;
+    - an introduction received or made, until §10.15's retention ends;
+    - a call in the history, a call the vault's own device is placing or
+      ended while it waited, and an offer the vault dropped before
+      making a record (glare, calls off, a share that does not verify, a
+      bad form 2, held past its `exp`).
+
+    Not known, so a take-back of them leaves a mark that never works:
+    an introduction that was suppressed or over the limit (none is
+    kept); a challenge past the 32 ended ones a contact keeps (the
+    soonest forgotten goes); and a dropped offer past the last 32 kept
+    for **all** contacts together, which are kept in memory only and
+    lost at a restart. So a second `withdraw` (§10.4 allows one), both
+    sides ending at once, a take-back of the vault's own share and a
+    withdrawal run again after a crash leave no mark. A mark with the
+    same contact, type and id is not added again.
   - **What a mark does.** What it names arrives already taken back, from
     that contact only:
     - a grant with that `grant_id` is not stored (the rest of its
@@ -17735,15 +17759,26 @@ message's outcome"), only when it changes something.
       answered;
     - a `call.offer` with that `call_id` that passes §10.10's checks
       that drop an offer with no missed call (its `exp`, a repeated
-      `call_id`, the shares, calls off, glare) and the hold rings no
-      device and is answered nothing: it is recorded ended (`hangup`)
-      and is one missed call (feed `call.missed`, counted toward the
+      `call_id`, the shares, calls off) and the hold rings no device and
+      is answered nothing: it is recorded ended (`hangup`) and is one
+      missed call (feed `call.missed`, counted toward the
       unanswered-call limit), as when the caller ends a call that
-      rings. An offer past its `exp` is judged by that first (§10.10,
+      rings. It is judged **before glare** (§10.10 "Glare"): a dead
+      offer wins against no call of the member's, whichever `call_id`
+      is lower, and the member's own call to that contact keeps
+      ringing. An offer past its `exp` is judged by that first (§10.10,
       §3.4.1), so it is never two missed calls.
 
-    The member is told nothing else: nothing of it was ever live. Had the
-    two come in order, the member would have seen the same at the end.
+    The member is told nothing else: nothing of it was ever live. What
+    is the same as if the two had come in order: nothing of it is live
+    at the end, and a call is one missed call. What is not: a call's
+    reason in the history is always `hangup` (the lead's decision, GC
+    #37765), whatever reason the
+    caller's `call.end` gave; a challenge, an introduction and a grant
+    leave no feed item or history row (in order the member would have
+    seen it arrive and then end); and a `location.shared` taken back
+    does not end the contact's share before it, as one in order would
+    have replaced it.
     The mark stays after it has worked, since another copy of the same
     message may come (§8.2); the first is audited `drop.taken_back`
     (`ref` = the id), later copies are not.
@@ -17751,14 +17786,20 @@ message's outcome"), only when it changes something.
     made again has a new id, and no mark touches it.
   - **Bounds.** At most 32 marks a contact for each take-back type, so
     that one kind of traffic never drops another's marks: a 33rd drops
-    that type's oldest, audited `drop.taken_back_mark` (`ref` = the id it
-    named). A mark is about 110 bytes in the contact's record, so at most
-    about 18 KB a contact. A mark is admitted as a keep request's mark is
-    (§7.5 "keep"): within the contact's quarter and the limit; past them
-    in the reserves while they have room; past the reserves no mark is
-    left, and the take-back is dropped as before 0.101.10. So what
-    stands past L stays within §7.5's two bounds. The marks are in the
-    vault's state: they hold across a lock and a restart, and go with
+    that type's oldest and takes its place, audited
+    `drop.taken_back_mark` (`ref` = the id it named), thinned as
+    `drop.peer_key` is (the 1st of a contact's in an unlock, then the
+    4th, 8th, 16th …), so that made-up ids cannot fill the audit. A mark
+    is about 110 bytes in the contact's record, so at most about 18 KB a
+    contact. A mark that grows the record is admitted as a keep
+    request's mark is (§7.5 "keep"): within the contact's quarter and
+    the limit; past them in the reserves while they have room; past the
+    reserves no mark is left, and the take-back is dropped as before
+    0.101.10. A mark that takes the oldest's place grows nothing and
+    needs no room. So what stands past L stays within §7.5's two
+    bounds. The marks are in the vault's state: they hold across a lock
+    and a restart, go when their life ends (at the vault's regular
+    cleanup, and whenever the contact leaves another mark), and go with
     the connection.
 
     The two records of ended ids this needs are bounded too: a
@@ -17767,7 +17808,7 @@ message's outcome"), only when it changes something.
     so about 3 KB a contact; the member's own ended location shares at
     one per share the member started, kept until that share's own end
     (at most 7 days), as the contact's ended shares already are
-    (§10.16). Both are in their features' state, which counts in the
+    (§10.16); they stay after the contact is removed, until that end. Both are in their features' state, which counts in the
     whole limit (§7.5) as the open challenges and running shares beside
     them do, not in the contact's part.
   - **Residual.** What a mark would have named comes back live, as
@@ -17788,7 +17829,18 @@ message's outcome"), only when it changes something.
     (§10.14); `vote.closed` is unsigned and closes no vote (§10.19.4);
     `connection.removed` opens nothing (§7.5), and
     `connection.approved` and `.declined` are judged by the handshake
-    (§6.4).
+    (§6.4); `identity.rotate` carries the whole chain since the epoch's
+    signer (§3.4.1), so a late older one has only links already followed
+    and is ignored; `relay.address.update` likewise skips the links
+    already followed (§3.4.2 rule U); `relay.mailbox.closed` acts only
+    for a mailbox the vault has followed the sender away from (§3.4.2
+    RK14), and relay-key rotation is off in every build; `vote.extended`
+    is numbered, and one ahead of its predecessors is kept aside until
+    they arrive (§10.19.4). **Open:** a contact's `location.shared` replaces
+    the share the vault has from that contact (§10.16); if two come out
+    of order, the older replaces the newer, and the share left running
+    is one the contact no longer sends to, so none works. This stays
+    open until the hold for order (§3.4.1) covers it.
 - Receivers MUST reject `ts` more than 5 minutes in the future. For durable
   types, they MUST also reject `ts` more than 16 days in the past.
   (0.88.7) A vault's waiting entry to a connection takes a fresh `ts`
@@ -19140,7 +19192,10 @@ vault signs a fresh challenge with the member's **credential key**
     unknown, already decided, expired, already withdrawn or never
     opened (a suppressed challenge, §10.4.1) is **ignored silently**:
     nothing is sent back and nothing is audited, and the vault never
-    reveals whether a request was open. A body whose `request_id` is
+    reveals whether a request was open. (0.101.10) An id the vault does
+    not know at all (a ULID) leaves a take-back mark (§8.4), so that the
+    challenge, if it comes later, opens no ask; that changes nothing the
+    challenger can see. A body whose `request_id` is
     missing or not a string is ignored the same way. **A suppressed
     challenge's held neutral answer** (§10.4.1) whose `request_id`
     matches, on that same connection, is **dropped silently** (no
@@ -19197,13 +19252,18 @@ vault signs a fresh challenge with the member's **credential key**
     "Withdrawn challenges"). A repeated or late `withdraw` changes
     nothing.
   - **Order.** Messages arrive in no guaranteed order across relay
-    batches (§8.4). A `withdraw` that arrives before the challenge it
-    names is an unknown id and is ignored; the vault does not remember
-    it, because remembering ids it never saw would be a state kept for
-    any id a connection sends and would show whether it had. The
-    challenge then stays an ask until the member decides it or its
-    `exp`, and the challenger ignores the answer. This is the same
-    result as a vault before 0.80.0 and is accepted (§15 item 47).
+    batches (§8.4). (0.101.10, card GC #37580, owner's approval GC
+    #37664) A `withdraw` that arrives before the challenge it names
+    leaves a take-back mark (§8.4 "A take-back before what it takes
+    back"): the challenge, when it comes, opens no ask and is not
+    answered. Until 0.101.10 the vault did not remember it, for two
+    reasons, and neither holds against the mark: the state is bounded
+    (at most 32 marks of this type a contact, each living 24 h 13 min,
+    in the contact's room, §8.4), and nothing is sent back for a
+    `withdraw`, known or not, so the mark shows the challenger nothing
+    about whether the id was known. Before 0.101.10 the challenge stayed
+    an ask until the member decided it or its `exp`, and the challenger
+    ignored the answer.
   - **Older vaults.** A vault before this release drops the unknown
     type (§5.3); for a service connection, that is the existing
     `drop.service_type` (§6.4 "Service connections"), dropped and
@@ -22075,7 +22135,8 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   (`connection_id`) (§10.10); (0.98.0) `drop.call_update` (`ref` =
   `call_id`; §10.10 "Changing a call"); (0.101.10) `drop.taken_back`,
   `drop.taken_back_mark` (`connection_id`, `ref` = the id; §8.4 "A
-  take-back before what it takes back"), `drop.action_stale`
+  take-back before what it takes back"; the latter thinned, as
+  `drop.peer_key` is), `drop.action_stale`
   (`connection_id`; §10.14); (0.88.17) `feature.load_failed` (`ref` =
   the feature's name; §3.3); `leash.grant.issued`, `leash.grant.updated`,
   `leash.grant.revoked`, `leash.rate_limited` (`device_id` = the agent,
@@ -26983,7 +27044,9 @@ when none). The receiving vault keeps the latest list per connection
 sends to a connection, the larger of the last `seq` it sent that
 connection plus 1 and its clock in milliseconds since 1970 (so that a
 vault restored to older state still goes up), and keeps it per
-connection. The receiving vault keeps with each connection's list the
+connection. A vault restored to older state **and** with a clock behind
+the time of the last list it sent sends lists the receiver drops until
+its clock passes that time; nothing more is done about it. The receiving vault keeps with each connection's list the
 `seq` it came with, and drops an `action.offered` whose `seq` is not
 above it (audited `drop.action_stale`): a list that arrives late never
 replaces a newer one (§8.4). One without `seq` is malformed
@@ -27003,7 +27066,7 @@ keeps the last list it had from a vault before it.
 | `action.pending` (V→D, apps and desktops) | — | `{invocation_id, connection_id, action_id, sensitivity, params, exp}` |
 | `action.respond` (app; desktop: deny only; critical: app in the unlock window) | `{invocation_id, approve}`; `approve: true` only from an app (`forbidden` otherwise) | `{status}`: the result sent |
 | `action.result` (V↔V) | — | `{invocation_id, status: "ok", result}` or `{invocation_id, status: "denied" \| "expired" \| "unavailable"}` |
-| `action.result` (V→D, apps and desktops) | — | `{connection_id, invocation_id, action_id, status, result?}` |
+| `action.result` (V→D, apps and desktops) | — | `{connection_id, invocation_id, action_id, status, result?}`; (0.101.10) an `items.share` grant taken back before it arrived (§8.4) is not stored and is left out: `result` is `{grants: []}` |
 
 - The member's vault answers `unavailable` for an action that is not in
   its catalog, not offered to that connection, of another `version`,
@@ -39837,6 +39900,10 @@ Follow-ups:
        received on that same connection; an unknown, decided, expired
        or already withdrawn id is ignored silently, nothing is sent
        back, and the vault never reveals whether a request was open;
+       ((0.101.10, card GC #37580, owner's approval GC #37664) an id
+       the vault does not know at all leaves a bounded take-back mark,
+       so that a challenge arriving after its `withdraw` opens no ask;
+       still nothing is sent back, §10.4 "Order");
     3. the closing sync event is the flag `withdrawn: true` on the
        existing `connection.authenticate.decided` (with `approved:
        false`), not a new event, so an app that does not know the flag
@@ -39865,7 +39932,9 @@ Follow-ups:
       remains, and the site can only tell the member to approve the
       newest request by its match code).
     - *Settled with the decision:* the vault ignores a withdrawal of an
-      unknown, decided or expired id with silence; the member-facing
+      unknown, decided or expired id with silence ((0.101.10) and keeps
+      a take-back mark for an unknown one, §8.4; nothing is sent back);
+      the member-facing
       texts are approved (owner decision 2026-10-30, ANDROID-PLAN
       0.1.101).
     - *Owner decision 2026-10-30 (after review):* **(a)** a withdraw
