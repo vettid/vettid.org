@@ -15,7 +15,10 @@ changelog:
   - 0.1.16: 2026-12-29, erratum, as the policy check's pass was built
     (vettid/vettid-agent#222): §11.2 "Failures": a sudo that warns it
     can't resolve the machine's own name has the code `sudo:own_name`
-    and a member text. §11.4: what the pass does when the pairings'
+    and a member text (not at `cvtsudoers`, which never prints it). §9:
+    a failed kill of a cgroup that is gone doesn't set the unkillable
+    mark; what "gone" means; the log line's `result` words
+    (vettid/vettid-agent#224). §11.4: what the pass does when the pairings'
     folder or a pairing's path can't be read, a full disk with a lock
     held to the end, and the lock allowance; the limits of the pass,
     one of them measured; `pkg_locked` naming the lock file in
@@ -1791,19 +1794,38 @@ the root-owned program folder, as the slot's runner:
   list empty, the fallback has succeeded.
   **The unkillable mark** is the helper's own flag, set once a run that
   was ended at once can't be shown to have ended. It is set in two cases.
-  - **The kill and the fallback both fail.** The mark is set at once. The
-    run's end then skips the wait for the program, the emptiness check
-    and the closing of the cgroup, so it takes no time for them.
+  - **The kill and the fallback both fail.** The mark is set at once,
+    unless `cgroup.events` says the cgroup is gone (below): the run's
+    own end removes the cgroup's folder before it marks the cgroup
+    closed, so a kill in between finds the files gone. A failed kill
+    alone, an ENOENT from `cgroup.kill` or `cgroup.procs` included,
+    never lifts the mark. The run's end then skips the wait for the
+    program, the emptiness check and the closing of the cgroup, so it
+    takes no time for them.
   - **The kill works, but the cgroup is not empty.** The check for
     `populated 0` takes up to 10 s. A cgroup that is gone or already
     closed counts as ended. Otherwise a timeout, or any other error (a
-    `cgroup.events` with no `populated` line, say), fails the check;
-    failing sets the mark, and only the closing
-    of the cgroup is skipped. For a run that is going, the end first waits
-    for the program, up to 10 s, but only if it has not been waited for
-    and the mark is still clear; the watcher that ends the run checks the
-    cgroup at once, as does a run ended while starting or at the last
-    check.
+    `cgroup.events` with no `populated` line, or one that can't be
+    opened or read, say), fails the check; failing sets the mark, and
+    only the closing of the cgroup is skipped. For a run that is going,
+    the end first waits for the program, up to 10 s, but only if it has
+    not been waited for and the mark is still clear; the watcher that
+    ends the run checks the cgroup at once, as does a run ended while
+    starting or at the last check.
+  **Gone** means that `cgroup.events` is not there: ENOENT at its open,
+  or, for the folder the helper's own descriptor still holds, ENODEV at
+  its read (or, in a narrow race, at its open). A removed cgroup takes
+  no new process, and the kernel doesn't remove one with a process in
+  it. For a folder the helper doesn't hold, ENODEV is an error like any
+  other, and a failed kill counts a cgroup as gone only for a folder it
+  holds (chosen).
+  **The log line.** Each case logs one line with `code=hidden_path` and
+  `result=`, a fixed word for why, never an error's text
+  (AGENT-SEPARATE-ACCOUNT §3 "Logs"; the words chosen): `populated`
+  (still populated after the wait), `events_open_failed`,
+  `events_read_failed`, `no_populated_line`, `kill_failed` (the kill
+  and the fallback failed and `cgroup.events` was read), or `other` for
+  any other failure.
   Whenever the mark is set, a run's end with a cgroup leaves the cgroup
   and reports the cgroup reason, so that slot is out of use; the cleanup
   of step 2 and after still runs. The mark is the helper's, not the
@@ -2195,11 +2217,14 @@ overall bound (§11.3; chosen).
   common case (`sudo: unable to resolve host`, a host name missing from
   `/etc/hosts`) can be fixed (chosen: no line is let through).
   (0.1.16) That common case has a code of its own: standard error that
-  is exactly one line, `sudo: unable to resolve host <name>: <reason>`,
-  with exit 0, is still "could not check", with the code
-  `sudo:own_name`, at `sudo -V`, at `sudo -ll -U` and at `cvtsudoers`
-  (where it replaces `sudoers_other_hosts`; chosen). Any other output
-  on standard error is as before. It is not let through because, with
+  is exactly one line, `sudo: unable to resolve host <name>: <reason>`
+  (a name with no white space or colon, and a reason that is not
+  empty), with exit 0, is still "could not check", with the code
+  `sudo:own_name`, at `sudo -V` and at `sudo -ll -U` (chosen).
+  `cvtsudoers` never prints it: the message is sudo's own (sudo 1.9.17
+  on Ubuntu 26.04 printed it at `sudo -V`, while `cvtsudoers` exited 0
+  with nothing on standard error), so it is not one of the places. Any
+  other output on standard error is as before. It is not let through because, with
   `fqdn` or with rules for a full host name, sudo's answer can depend
   on the name resolving, so a check made without it could miss a rule.
   The member's text, word for word (chosen; for approval): "The
