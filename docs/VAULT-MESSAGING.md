@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.9
-date: 2026-12-28
+version: 0.101.10
+date: 2026-12-30
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,22 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.10: draft, 2026-12-30 (card GC #37580, approved by the owner
+    GC #37664). §8.4 gains "A take-back before what it takes back": a
+    contact's `data.revoked`, `location.stopped`,
+    `connection.authenticate.withdraw`, `intro.closed` or `call.end`
+    that names nothing the vault holds for that contact leaves a
+    take-back mark (the type and the one id it names; at most 32 a
+    contact, 16 days, in the vault's state), and what the mark names
+    arrives already taken back: a grant not stored, a location share not
+    stored, a challenge or an introduction with no ask, a call that rings
+    nothing and is a missed call. §7.5's withdrawal: one that names
+    nothing leaves that mark instead of nothing. §10.14: `action.offered`
+    carries `seq`, and an older list never replaces a newer one; one
+    without `seq` is dropped, so every vault takes this release together.
+    §10.4 "Withdrawing a challenge", §10.10 "Ending" and 0.90.2 "Order at
+    P" point to it; §10.9 gains `drop.taken_back`, `drop.taken_back_mark`
+    and `drop.action_stale`. **For vaults.**
   - 0.101.9: draft, 2026-12-28 (card GC #35741; RELAY-PROTOCOL 0.14.3
     §6.3). §12.2 gains "A short batch that proves a mailbox drained" (the
     HTTP transport's own resend counted; an attempt with no answer as
@@ -10108,6 +10124,9 @@ definite refusal ... ends the resends" for `mailbox_unknown` there.
      state can then arrive after a newer one: `location.shared` and
      `location.stopped`, `data.shared` and `data.revoked`,
      `action.offered`. `profile.update` carries its `version` (§10.8).
+     (0.101.10) A take-back that comes first leaves a mark, and what it
+     takes back arrives already taken back (§8.4 "A take-back before
+     what it takes back"); `action.offered` carries `seq` (§10.14).
    - (0.90.2) **Attachments.** For a `message.attachment.deliver` whose
      blob was in the ended mailbox, Q makes a fresh upload to P's
      current mailbox first, under the conditions §10.5.1 sets for
@@ -16007,7 +16026,7 @@ The entries:
   | `credential.utk.get`, `resync` | once in its window; a second within it is refused | as the first, or refused | a later window allows one more (residual below) |
   | `credential.get`, `credential.ack`, `credential.alarm.confirm` | reads again (no version: the current credential); acks the named version again or `stale`; finds the alarm confirmed | as the first, or `stale` | a new acked version or alarm is named by its own `id` |
   | a contact's `connection.removed` | the connection is gone: dropped, its sender no one's | none (not a request) | a connection made again has a new epoch: the copy's old epoch opens nothing |
-  | a contact's matched withdrawal (`data.revoked`, `location.stopped`, `connection.authenticate.withdraw`, `intro.closed`) | it names nothing now: dropped, nothing left | none | a grant, share, challenge or introduction made again has a new `id` |
+  | a contact's matched withdrawal (`data.revoked`, `location.stopped`, `connection.authenticate.withdraw`, `intro.closed`) | it names nothing now: (0.101.10) dropped, its take-back mark left (§8.4; the same mark is not added twice) | none | a grant, share, challenge or introduction made again has a new `id`, which no mark names |
 
   What such a step sends the contact (a stop, a revoke, a removal) is
   queued and counted with it, one entry for each share, grant or block,
@@ -16021,8 +16040,11 @@ The entries:
   challenge or a held answer to it, an introduction not yet closed) is
   keep: what only removes is bounded by what is there, and a second run
   finds nothing. One that names nothing is dropped and leaves nothing
-  new: no mark and no audit row (the rate it used and the steps before
-  the gate stay as for any message). If a message of the same contact
+  new but (0.101.10) its take-back mark (§8.4 "A take-back before what
+  it takes back"): no dedupe mark and no audit row (the rate it used
+  and the steps before the gate stay as for any message). The marks are
+  bounded on their own (32 a contact) and count in the contact's part;
+  the gate does not judge them. If a message of the same contact
   is held back (in that batch or an earlier one, for up to 90 s), it
   waits behind it instead: what it withdraws may be that message.
 - **reserve**: admitted past the sender's quarter and the limit within
@@ -17659,6 +17681,60 @@ message's outcome"), only when it changes something.
   devices carries explicit versions, defined per feature schema.
   (0.41.0) An agent's grant set carries `grant_seq` (§10.11), so an
   agent can tell an older list of its grants from a newer one.
+  (0.101.10) A connection's `action.offered` carries `seq` (§10.14), so
+  an older list of offers never replaces a newer one.
+- (0.101.10, card GC #37580) **A take-back before what it takes back.**
+  A contact's take-back can arrive before the message it takes back: a
+  collect answer lost on the way leaves the earlier message with the
+  relay until its lease ends, and the later one is collected first
+  (§12.2); a re-deposit takes a fresh `ts` and `seq` (§3.4.2 RK14). The
+  take-backs, and the id each names:
+
+  | Take-back | Names | What it takes back |
+  |---|---|---|
+  | `data.revoked` | `grant_id` | a grant in `data.shared`, `data.decided` or an action's `action.result` |
+  | `location.stopped` | `share_id` | `location.shared` |
+  | `connection.authenticate.withdraw` | `request_id` | `connection.authenticate.challenge` |
+  | `intro.closed` | `intro_id` | `intro.offer` |
+  | a contact's `call.end` | `call_id` | `call.offer` |
+
+  - One that names nothing the vault holds for that contact (§7.5's
+    withdrawal that names nothing; a `call.end` for no call of that
+    contact's, other than `not_encrypted`, which only a callee sends)
+    leaves a **take-back mark**: the contact, the take-back's
+    type, the id it names, and when. A mark with the same contact, type
+    and id is not added again.
+  - What a mark names arrives already taken back, from that contact
+    only, and is audited once `drop.taken_back` (`ref` = the id):
+    - a grant with that `grant_id` is not stored (the rest of its
+      message is handled as usual);
+    - a `location.shared` with that `share_id` is not stored, and ends
+      no other share of that contact's;
+    - a `connection.authenticate.challenge` with that `request_id`, and
+      an `intro.offer` with that `intro_id`, open no ask and are not
+      answered;
+    - a `call.offer` with that `call_id` that passes §10.10's checks
+      that drop an offer with no missed call (its `exp`, a repeated
+      `call_id`, the shares, calls off, glare) and the hold rings no
+      device and is answered nothing: it is recorded ended (`hangup`)
+      and is a missed call (feed `call.missed`, counted toward the
+      unanswered-call limit), as when the caller ends a call that
+      rings.
+
+    The member is told nothing else: nothing of it was ever live. Had the
+    two come in order, the member would have seen the same at the end.
+  - A mark names exactly the one id taken back: a grant, share,
+    challenge, introduction or call made again has a new id, and no mark
+    touches it.
+  - At most 32 marks a contact: a 33rd drops the oldest, audited
+    `drop.taken_back_mark` (`ref` = the id it named). A mark lives 16
+    days (the `ts` window for durable types, above). The marks are in
+    the vault's state: they hold across a lock and a restart, count in
+    the contact's part (§7.5), and go with the connection.
+  - Residual: a message whose mark was dropped (33 or more take-backs of
+    unknown ids from that contact within 16 days) or that arrives more
+    than 16 days after its take-back comes back live, as before
+    0.101.10. Only the contact itself can cause either.
 - Receivers MUST reject `ts` more than 5 minutes in the future. For durable
   types, they MUST also reject `ts` more than 16 days in the past.
   (0.88.7) A vault's waiting entry to a connection takes a fresh `ts`
@@ -18991,7 +19067,9 @@ vault signs a fresh challenge with the member's **credential key**
   - **Challenger.** It SHOULD send `withdraw` for a challenge it will no
     longer accept: a superseded or cancelled sign-in, an approval that
     is decided or cancelled. It MAY send it once more after about a
-    minute; a repeat is harmless (the id is then unknown and ignored). It applies to every challenge, whatever
+    minute; a repeat is harmless (the id is then unknown and ignored;
+    (0.101.10) it leaves a take-back mark, §8.4, which names only that
+    id). It applies to every challenge, whatever
     its `purpose`. It still ignores any answer that arrives for that
     challenge, signed or denied (§8.1: an answer to an unknown id is
     dropped), so a challenge it withdrew can never be accepted, whether
@@ -21942,7 +22020,10 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   `drop.call_glare`, `drop.call_off`, `drop.call_rate`, (0.100.27)
   `drop.call_end` (`connection_id`, `ref` = `call_id`), `call.permission_off`, `call.permission_on`
   (`connection_id`) (§10.10); (0.98.0) `drop.call_update` (`ref` =
-  `call_id`; §10.10 "Changing a call"); (0.88.17) `feature.load_failed` (`ref` =
+  `call_id`; §10.10 "Changing a call"); (0.101.10) `drop.taken_back`,
+  `drop.taken_back_mark` (`connection_id`, `ref` = the id; §8.4 "A
+  take-back before what it takes back"), `drop.action_stale`
+  (`connection_id`; §10.14); (0.88.17) `feature.load_failed` (`ref` =
   the feature's name; §3.3); `leash.grant.issued`, `leash.grant.updated`,
   `leash.grant.revoked`, `leash.rate_limited` (`device_id` = the agent,
   `ref` = `grant_id`), (0.88.5) `leash.grant.dropped` (`device_id` = the
@@ -22669,7 +22750,10 @@ new one on the other device.
   call (feed `call.missed`), except (0.100.27) one its own device ends
   `not_encrypted` (the reasons, under the message table above).
   Removing or blocking the connection ends its
-  live calls (`unavailable`). A ringing call stops counting as busy at its
+  live calls (`unavailable`). (0.101.10) A peer's `call.end` for no call
+  of that peer's leaves a take-back mark, and an offer it names that
+  arrives later rings nothing and is a missed call (§8.4 "A take-back
+  before what it takes back"). A ringing call stops counting as busy at its
   `exp`, an active call 12 h after it was answered. **A device SHOULD
   end a call 12 hours after it was answered** ((0.98.0) a MUST for a call
   that has carried video, "Nonce uniqueness of video") (`call.end{hangup}`): the
@@ -26841,11 +26925,26 @@ when none). The receiving vault keeps the latest list per connection
 (`action.list{connection_id}`) and tells its owner devices
 `sync.event{kind: "action.offers", connection_id}`.
 
+(0.101.10, card GC #37580) **Which list is the latest.** Each
+`action.offered` carries `seq`: the sending vault takes, for each one it
+sends to a connection, the larger of the last `seq` it sent that
+connection plus 1 and its clock in milliseconds since 1970 (so that a
+vault restored to older state still goes up), and keeps it per
+connection. The receiving vault keeps with each connection's list the
+`seq` it came with, and drops an `action.offered` whose `seq` is not
+above it (audited `drop.action_stale`): a list that arrives late never
+replaces a newer one (§8.4). One without `seq` is malformed
+(`drop.action_malformed`), and a vault before 0.101.10 refuses one with
+it in the same way. `action.offered` goes only between vaults (no app,
+desktop or agent sends or reads it), so every vault takes this release
+together: until both of a connection's vaults have it, the offers
+between them do not change.
+
 | Type | Request body | Response / event body |
 |---|---|---|
 | `action.list` (app, desktop) | `{connection_id?}` | without it: `{catalog_version, actions: [{action_id, version, sensitivity, available, param_schema, result_schema, mode, config_version, connections?, items?}]}`; with it, what that connection offers: `{actions: [{action_id, version, prompt}]}` |
 | `action.configure` (app; desktop: step-up) | `{action_id, version?, mode, connections?, items?}`; `version` is the configuration version it is based on (`conflict` if stale, §10.1) | `{version}` (the new configuration version) |
-| `action.offered` (V↔V) | — | `{actions: [{action_id, version, prompt}]}` (at most 64) |
+| `action.offered` (V↔V) | — | `{seq, actions: [{action_id, version, prompt}]}` (at most 64; (0.101.10) `seq` an integer from 1 to 2^53−1, below) |
 | `action.invoke` (app, desktop) | `{connection_id, action_id, params}` | `{invocation_id}` |
 | `action.invocation` (V↔V) | — | `{invocation_id, action_id, version, params}` |
 | `action.pending` (V→D, apps and desktops) | — | `{invocation_id, connection_id, action_id, sensitivity, params, exp}` |
