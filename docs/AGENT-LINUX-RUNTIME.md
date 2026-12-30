@@ -1,17 +1,36 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
-version: 0.1.15
+version: 0.1.16
 date: 2026-12-29
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.7), the checker oneshot's design note
+  - AGENT-LINUX-CHECKER.md (0.1.8), the checker oneshot's design note
   (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.16: 2026-12-29, erratum, as the policy check's pass was built
+    (vettid/vettid-agent#222): §11.2 "Failures": a sudo that warns it
+    can't resolve the machine's own name has the code `sudo:own_name`
+    and a member text (not at `cvtsudoers`, which never prints it). §9:
+    a failed kill of a cgroup that is gone doesn't set the unkillable
+    mark; what "gone" means; the log line's `result` words
+    (vettid/vettid-agent#224). §11.4: what the pass does when the pairings'
+    folder or a pairing's path can't be read, a full disk with a lock
+    held to the end, and the lock allowance; the limits of the pass,
+    one of them measured; `pkg_locked` naming the lock file in
+    `detail` is deferred. The record's rule (a missing `last-pass`
+    counts as a marker for every pairing, whatever the boot, and only a
+    pass lifts it; at a pass's start an ended record gets the new start
+    and every other one is removed; a failed listing removes the
+    record) replaces the earlier text on a record that ended or none;
+    what the run-start comparison doesn't cover; "none starves" says
+    what it still means; a live pairing with no `lock` stays "not
+    checked"; the `admin.json` of a skipped pairing or a changed member
+    with no marker on disk is removed.
   - 0.1.15: 2026-12-29, erratum: §11.4 "Group sources": every refusal
     of the group sources has its own code, `groups_source` (the
     subgid scan's is `subgid_groups_source`), with the source and path
@@ -1777,19 +1796,38 @@ the root-owned program folder, as the slot's runner:
   list empty, the fallback has succeeded.
   **The unkillable mark** is the helper's own flag, set once a run that
   was ended at once can't be shown to have ended. It is set in two cases.
-  - **The kill and the fallback both fail.** The mark is set at once. The
-    run's end then skips the wait for the program, the emptiness check
-    and the closing of the cgroup, so it takes no time for them.
+  - **The kill and the fallback both fail.** The mark is set at once,
+    unless `cgroup.events` says the cgroup is gone (below): the run's
+    own end removes the cgroup's folder before it marks the cgroup
+    closed, so a kill in between finds the files gone. A failed kill
+    alone, an ENOENT from `cgroup.kill` or `cgroup.procs` included,
+    never lifts the mark. The run's end then skips the wait for the
+    program, the emptiness check and the closing of the cgroup, so it
+    takes no time for them.
   - **The kill works, but the cgroup is not empty.** The check for
     `populated 0` takes up to 10 s. A cgroup that is gone or already
     closed counts as ended. Otherwise a timeout, or any other error (a
-    `cgroup.events` with no `populated` line, say), fails the check;
-    failing sets the mark, and only the closing
-    of the cgroup is skipped. For a run that is going, the end first waits
-    for the program, up to 10 s, but only if it has not been waited for
-    and the mark is still clear; the watcher that ends the run checks the
-    cgroup at once, as does a run ended while starting or at the last
-    check.
+    `cgroup.events` with no `populated` line, or one that can't be
+    opened or read, say), fails the check; failing sets the mark, and
+    only the closing of the cgroup is skipped. For a run that is going,
+    the end first waits for the program, up to 10 s, but only if it has
+    not been waited for and the mark is still clear; the watcher that
+    ends the run checks the cgroup at once, as does a run ended while
+    starting or at the last check.
+  **Gone** means that `cgroup.events` is not there: ENOENT at its open,
+  or, for the folder the helper's own descriptor still holds, ENODEV at
+  its read (or, in a narrow race, at its open). A removed cgroup takes
+  no new process, and the kernel doesn't remove one with a process in
+  it. For a folder the helper doesn't hold, ENODEV is an error like any
+  other, and a failed kill counts a cgroup as gone only for a folder it
+  holds (chosen).
+  **The log line.** Each case logs one line with `code=hidden_path` and
+  `result=`, a fixed word for why, never an error's text
+  (AGENT-SEPARATE-ACCOUNT §3 "Logs"; the words chosen): `populated`
+  (still populated after the wait), `events_open_failed`,
+  `events_read_failed`, `no_populated_line`, `kill_failed` (the kill
+  and the fallback failed and `cgroup.events` was read), or `other` for
+  any other failure.
   Whenever the mark is set, a run's end with a cgroup leaves the cgroup
   and reports the cgroup reason, so that slot is out of use; the cleanup
   of step 2 and after still runs. The mark is the helper's, not the
@@ -2180,6 +2218,22 @@ overall bound (§11.3; chosen).
   or a timeout is "could not check sudo", naming what was printed, so a
   common case (`sudo: unable to resolve host`, a host name missing from
   `/etc/hosts`) can be fixed (chosen: no line is let through).
+  (0.1.16) That common case has a code of its own: standard error that
+  is exactly one line, `sudo: unable to resolve host <name>: <reason>`
+  (a name with no white space or colon, and a reason that is not
+  empty), with exit 0, is still "could not check", with the code
+  `sudo:own_name`, at `sudo -V` and at `sudo -ll -U` (chosen).
+  `cvtsudoers` never prints it: the message is sudo's own (sudo 1.9.17
+  on Ubuntu 26.04 printed it at `sudo -V`, while `cvtsudoers` exited 0
+  with nothing on standard error), so it is not one of the places. Any
+  other output on standard error is as before. It is not let through because, with
+  `fqdn` or with rules for a full host name, sudo's answer can depend
+  on the name resolving, so a check made without it could miss a rule.
+  The member's text, word for word (chosen; for approval): "The
+  administrator check can't be done because this computer can't find
+  its own name on the network, so this run or proxy is refused. This is
+  not your doing. Ask your administrator to add this computer's name to
+  /etc/hosts."
 - Without any setuid `sudo`, there is no sudo rule.
 
 ### 11.3 Where and when it is checked, and where the result lives
@@ -3145,7 +3199,9 @@ renaming it to a name that isn't a valid pairing name
 begins with a letter or digit), and removes it after; a rerun finishes
 any `.removed-<n>-*` it finds. The pass never
 creates `lock`: it opens the one that is there, and a folder that has
-gone gives no new one. The pass keeps each pairing's folder open from
+gone gives no new one. A live pairing with no `lock` stays "not
+checked", so `install` must make it (0.1.16). The pass keeps each
+pairing's folder open from
 the listing
 to the write, since a file system can reuse an inode. After taking the
 lock it checks that the
@@ -3296,7 +3352,13 @@ the late writes together: the pairings whose lock is free are written
 first, then the pass goes round again for the others. The pairing whose
 last policy part that wasn't `policycheck:deadline` is oldest goes
 first, in every pass (a deadline doesn't move a pairing's place, or the
-same pairings would run out of time every pass), so that none starves.
+same pairings would run out of time every pass). So no pairing waits
+behind others for ever: its turn comes, pass by pass, as the ones
+before it are written. This is about the order, not about time: with
+very many pairings or very slow checks every first check can come
+before the first write, and a pass can still end with
+`policycheck:deadline` for every pairing (§11.4, "Limits of the
+pass").
 The unit's `TimeoutStartSec=720` is 600 + 60 + 60 seconds: the pass,
 the late writes, and 60 of margin, so that systemd's kill never comes
 before the pass's own end. **If that
@@ -3338,8 +3400,9 @@ that died:** a pass that finds a record without an end sets
 own start, except for a pairing whose policy part already lifts that
 record (above). **When nothing can be written** (a full disk, say): if
 the record's start can't be written, the pass removes `last-pass`, and
-a missing record counts as a marker for every pairing whose part wasn't
-written in the current boot; if a pairing has a result that isn't clear
+a missing record counts as a marker for every pairing, whatever the
+boot, which no part lifts, only a pass (0.1.16); if a pairing has a
+result that isn't clear
 and neither its marker nor its `admin.json` can be written, the pass
 removes that `admin.json`, which already reads as "not checked". It
 logs both. The record and the marker are on disk, not in `/run`, so
@@ -3348,6 +3411,57 @@ old clear stand. While a marker is there the helper reads the policy
 part as "not checked" and asks for a run, also when every code in the
 old part is one that never asks. A finding whose write fails is then
 never lost behind an old clear.
+
+**What the pass does with errors** (0.1.16; chosen; as built).
+- Only "doesn't exist" (ENOENT) for `/etc/vettid-agent` means there are
+  no pairings. Any other error opening or listing it removes no marker
+  and writes no result, and is logged. A failed listing removes the
+  record, whatever it was.
+- **The record's rule** (chosen). A missing `last-pass` counts as a
+  marker for every pairing, whatever the boot, and no part lifts it;
+  only a pass does. Removing it is therefore the strictest state, and it
+  works on a full disk. At a pass's start, before the listing or any
+  lookup, an ended record gets the new start (without an end), and
+  every other one is removed; if the start can't be written, the record
+  is removed too. The pass then lists, sets the marker for every pairing
+  that a record without an end, read before the removal, stands for
+  (for a missing or unreadable one: all of them), and then writes its
+  own start. A pass killed in between leaves no record. A marker that
+  can't be set means the start is not written: the record stays
+  removed.
+- A pairing is gone only when its path is ENOENT or ENOTDIR, or names
+  another device and inode than the one listed. Any other error, and a
+  `lock` that is missing or replaced, keeps the marker, counts the
+  pairing as failed, and is logged.
+- With a full disk and a lock held to the end: when the late round
+  gives up on a pairing whose marker isn't on disk, it removes that
+  pairing's `admin.json`, which reads as "not checked", as above. So
+  does a pairing that is skipped, or whose member changed in place,
+  when its marker can't be set and none is on disk.
+- No wait sleeps past what is left of the lock allowance.
+- `pending-<n>` goes with its pairing at uninstall (AGENT-LINUX-CHECKER
+  §2).
+
+**Limits of the pass** (0.1.16; said plainly).
+- With very many pairings or very slow checks, all first checks come
+  before the first write, so a pass can end with `policycheck:deadline`
+  for every pairing.
+- Measured: a change that the path unit sees while a pass is running
+  starts no second pass after it (the oneshot is "activating" while it
+  runs, so the trigger is not queued), and the pass sees only what it
+  reads after the
+  change. What catches it is the helper's comparison at each run start
+  of the digests D and M, the subgid scan, `nsswitch.conf` and the group
+  sources with the ones the part was written for (C7h), which then asks
+  for a pass; so no clear counts before C7h is in. What that comparison
+  doesn't cover stays uncaught until the next trigger: the package
+  records, netgroups, and the live state behind the manager subject's
+  answer, which the part holds only as the pass last saw them.
+- A stuck lock keeps its pairing at the front.
+- An install during a pass may wait for the next trigger.
+- Deferred to a later change: `pkg_locked` naming the lock file in
+  `detail` (the text of `pkg_locked`, below, says what it will show).
+
 **Who tries again.** The helper requests a new run when it finds the
 policy part "not checked", whatever the code, or a pending marker. It
 makes the request when it checks (a run start, a proxy's opening or a
