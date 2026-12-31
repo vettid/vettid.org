@@ -1,14 +1,22 @@
 ---
 title: AGENT-LINUX-CHECKER
 status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; not built). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
-version: 0.1.10
+version: 0.1.11
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.20) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.21) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.11: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.21: §2
+    and §3.5: the policy check's one path unit `vettid-policycheck.path`
+    is the template `vettid-policycheck-watch@.path` with one instance
+    for each watched path; the elevated `status` detects any inactive
+    `vettid-policycheck-watch@` instance, `vettid-policycheck-req.path`
+    or `vettid-policycheck.timer`, not only a failed unit. §3.6: the
+    timer repeats 24 hours after each start of the service, with no
+    `RandomizedDelaySec=`, and `install` starts it.
   - 0.1.10: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.20
     (design only; nothing new is built): §3.2: the checker's pass asks
     the member's service-manager subject too, through the hop, while
@@ -207,10 +215,11 @@ policy-check path unit watches polkit's own folders and files with
 `PathChanged=`, so `MakeDirectory=` there would make missing ones (a
 `/run/polkit-1/rules.d`, a folder named `polkitd.conf`), root's and
 0700, changing what polkitd reads. That is why the policy-check requests
-have a path unit of their own rather than an entry in
-`vettid-policycheck.path`. (0.1.9) That unit also watches
-`/etc/alternatives`, always, with `PathChanged=`; the same warning
-holds for it (runtime note §2).
+have a path unit of their own rather than an entry in the policy
+check's watches. (0.1.9) Those also watch `/etc/alternatives`, always,
+with `PathChanged=`; (0.1.11) each watched path has its own instance of
+`vettid-policycheck-watch@.path` (`PathChanged=%f`), and the same
+warning holds for the template (runtime note §2).
 
 ## 3. The request and its result
 
@@ -469,14 +478,16 @@ now.
     is not reached; §9 drives a pass that fails at once, in a loop, to
     show it.
 - **The elevated `status`** detects a failed `vettid-checker-<n>.path`,
-  `vettid-policycheck-req.path` or (0.1.9) `vettid-policycheck.path`,
-  which watches nothing once failed, and names the recovery:
+  `vettid-policycheck-req.path` or (0.1.11) any inactive
+  `vettid-policycheck-watch@` instance (0.1.9: `vettid-policycheck.path`),
+  and an inactive `vettid-policycheck.timer`, which watch nothing once
+  failed, and names the recovery:
   `systemctl reset-failed` on that unit, then `systemctl start` on it.
   The helper can't see it (no bus); after three timeouts in a row its
   refusal text points at that `status` (§3.3).
 - No timer serves requests: a check is made only when a request asks for
   one. (0.1.6) The policy check has one timer, which starts its pass
-  once at boot (§3.6); it is not a request.
+  at boot and (0.1.11) daily (§3.6); it is not a request.
 
 ### 3.6 The policy-check oneshot's requests
 
@@ -535,13 +546,16 @@ Both use the same request, with no result waited for:
   `io.systemd.DynamicUser` is visible there to our own uid-0 code and
   to rpm, pacman and `getent` from package files.
 - **At boot** (0.1.6; chosen) a timer, `vettid-policycheck.timer`
-  (`OnBootSec=2min`, `WantedBy=timers.target`, no repeat), starts the
-  same service once. The service has no `[Install]` section: a oneshot
+  (`OnBootSec=2min`, `OnUnitActiveSec=24h` (0.1.11),
+  `WantedBy=timers.target`, no `RandomizedDelaySec=`), starts the
+  same service 2 minutes after boot and again 24 hours after each
+  start of the service, a daily net under the watches (runtime note
+  §2). The service has no `[Install]` section: a oneshot
   wanted by `multi-user.target` keeps the boot "starting" for as long as
   it runs, up to 12 minutes with a stale package lock. A timer keeps the
   unit and its `TimeoutStartSec=720` as they are, and nothing waits for
   the pass. A timer enabled long after boot fires at once, so `install`
-  starts one pass itself.
+  starts one pass itself (0.1.11: and then starts the timer).
 
 **The rate** is at most one request a minute per pairing for the first
 five minutes after the first request, and then at most one in ten

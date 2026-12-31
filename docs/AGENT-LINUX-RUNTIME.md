@@ -1,17 +1,48 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built and called by nothing yet; its caller is the checker oneshot, which asks that subject as one more subject of its pass (§11.4 "C7h", 0.1.20; not built; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
-version: 0.1.20
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built and called by nothing yet; its caller is the checker oneshot, which asks that subject as one more subject of its pass (§11.4 "C7h", 0.1.20; not built; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the daily timer (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent's coming PR, this erratum's code PR, and are the second item of that list
+version: 0.1.21
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.10), the checker oneshot's design note
+  - AGENT-LINUX-CHECKER.md (0.1.11), the checker oneshot's design note
   (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.21: 2026-12-31, erratum, beside the code of vettid/vettid-agent's
+    coming PR (this erratum's code PR): §2: the policy check's one path
+    unit, `vettid-policycheck.path`, becomes the template
+    `vettid-policycheck-watch@.path` with one instance for each watched
+    path, named by `systemd-escape --path` (chosen; not in the spec).
+    Why, measured on Ubuntu 26.04 (systemd 259), AlmaLinux 10.3 (257)
+    and Fedora 45 (262): in one unit a `PathChanged=` on a missing path
+    hid changes to existing watched files (a rename over `/etc/subgid`,
+    an in-place write to it, `sed -i` on `/etc/nsswitch.conf`, a
+    rename over a helper); an instance for each path saw every one on
+    all three, and after 300 `update-alternatives --set` and 1000 link
+    renames none of 44 was inactive. What `install`, `install
+    --upgrade` and the last uninstall do with the instances; the
+    elevated `status` names each inactive watch unit, with the
+    recovery. The timer gains `OnUnitActiveSec=24h`, a daily net under
+    the watches, with no `RandomizedDelaySec=` (chosen; measured: it
+    delays `OnBootSec=` as well, up to its length), and `install`
+    starts it. §11.4 "What the watches don't see": the known fault of
+    the one unit is replaced by "What the split fixed", as measured.
+    "Limits of the pass": a comparison at the end of each run of
+    everything the pass read, a run's results written only if nothing
+    changed, at most two reruns within the one deadline, each needing
+    30 seconds left (chosen), then "not checked" with
+    `policycheck:read_changed` and the pending marker kept; what is
+    covered and what is not (netgroups, the manager subject's live
+    state, what child processes read; a file over 8 MiB is compared by
+    a stat signature, chosen). "Linked action files": the
+    `/etc/alternatives` link counts as watched only if the
+    etc-alternatives instance is enabled and the template has
+    `PathChanged=%f`. "Before `external:policycheck` is lifted": item 2
+    is done in this erratum's code PR.
   - 0.1.20: 2026-12-31, erratum (design only; nothing new is built):
     §11.4 "C7h" (chosen; not in the spec): the checker oneshot asks the
     member's service-manager subject through the hop, as one more
@@ -545,7 +576,7 @@ group.
 | The helper's socket (chosen) | `/run/vettid-runhelper/<n>.sock` | root:`vettid-c-<h>`, 0660, in `/run/vettid-runhelper/` (root, 0755) |
 | Units | `vettid-agent-<n>.socket`, `vettid-agent-<n>.service`, `vettid-runhelper-<n>.socket`, `vettid-runhelper-<n>.service` | in `/etc/systemd/system/` |
 | The rules file (chosen; shared by the pairings, written only on request) | `/etc/polkit-1/rules.d/40-vettid-agent.rules`, written by the elevated `vettid-agent rules-file --write` (§11.4): one list of VettID members, one entry per pairing, and the rule, which applies to the listed members only (the owner's a, GC #16962) | root, 0644; `forget` removes its pairing's entry, and the file once no entry is left |
-| The policy check (chosen; shared by every pairing) | `vettid-policycheck.path` (`PathChanged=` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on `/etc/alternatives`, always (0.1.17, chosen; measured: where it is absent, systemd watches `/etc` but fires only when that path appears), with no watch on link targets elsewhere (§11.4 "Linked action files"; a known fault of this one unit, a watch on a missing path hiding changes beside it, is in §11.4 "What the watches don't see"), and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4, and (0.1.14) on the five userdb folders, `/run/systemd/userdb`, `/var/lib/systemd/home`, `/run/nscd`, `/var/run/nscd`, `/etc/sssd`, `/etc/sssd/conf.d`, `/var/lib/sss/mc` and `/var/lib/sss/pipes` for the group sources, §11.4; systemd watches the nearest existing parent of a folder that is absent) and `vettid-policycheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and (0.1.14) `/var/lib/vettid-policycheck` (root, 0700, made by the tmpfiles file below) writable for the pending marker and the record of the pass, `CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN` (`CAP_DAC_READ_SEARCH` to read polkit's folders where a distribution makes them polkitd's; `CAP_CHOWN` (chosen) because its write of `admin.json` sets the file's group, and nothing narrower does), `ReadWritePaths=-/var/lib/rpm -/usr/lib/sysimage/rpm` only because rpm itself writes its `-shm` and `-wal` files and its `.rpm.lock` and `.keyring.lock` there (the pass opens nothing there for writing; a test shows the main database file unchanged after a pass; the pass first requires the main file to exist there, since a root `rpm -q` in an empty writable folder creates a database and answers "not installed"; a database folder that `rpm -E %{_dbpath}` names other than these two gives `pkg_database` at once, before any `rpm -q`, since rpm's own write would fail there; chosen), `RestrictAddressFamilies=none` (0.1.15: no address family at all, since a group source that would need a socket or the network is refused first, §11.4 "Group sources"), and `TimeoutStartSec=720` for the pass's deadline, and (0.1.15) `InaccessiblePaths=-/run/dbus`, `TemporaryFileSystem=/run/systemd:ro` and `BindReadOnlyPaths=-/run/systemd/userdb` (below; it logs to its standard error, so it binds no journal socket). It has no `[Install]` section (0.1.14, chosen): `vettid-policycheck.timer` (`OnBootSec=2min`, `WantedBy=timers.target`, no repeat) starts it once at boot, so that nothing waits for it; a timer enabled long after boot fires at once, so `install` starts one pass itself. A oneshot wanted by `multi-user.target` keeps the boot "starting" for as long as it runs, up to 12 minutes when a lock is stale; the timer is the simplest form that keeps the unit and its time limit as they are. The unit writes every installed pairing's `admin.json`. AGENT-LINUX-CHECKER §2 and §3.6 add (0.1.7): `ReadWritePaths=/run/vettid-policycheck` and `After=systemd-tmpfiles-setup.service` on the service, which exits 0 whenever it ends by itself (0.1.14: systemd's kill at 720 seconds ends it as failed, and `StartLimitIntervalSec=0` lets its next start come) and has `StartLimitIntervalSec=0`; `vettid-policycheck-req.path` for the helper's requests; and `/etc/tmpfiles.d/vettid-policycheck.conf` and `/etc/tmpfiles.d/vettid-checker.conf` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them |
+| The policy check (chosen; shared by every pairing) | the instances of `vettid-policycheck-watch@.path` (0.1.21; one for each watched path, below; `PathChanged=%f` on the `actions` and `rules.d` folders, and `polkitd.conf`, under each of `/etc/polkit-1`, `/run/polkit-1`, `/usr/local/share/polkit-1` and `/usr/share/polkit-1`, the folders polkitd reads, on the allowed helper programs, on `/etc/alternatives`, always (0.1.17, chosen; measured: where it is absent, systemd watches `/etc` but fires only when that path appears), with no watch on link targets elsewhere (§11.4 "Linked action files"), and on `/etc/subgid` and `/etc/nsswitch.conf` for the subgid scan, §11.4, and (0.1.14) on the five userdb folders, `/run/systemd/userdb`, `/var/lib/systemd/home`, `/run/nscd`, `/var/run/nscd`, `/etc/sssd`, `/etc/sssd/conf.d`, `/var/lib/sss/mc` and `/var/lib/sss/pipes` for the group sources, §11.4; systemd watches the nearest existing parent of a folder that is absent). **One unit for each path** (0.1.21; chosen; not in the spec): `vettid-policycheck-watch@.path` is a template (`[Path]` with `PathChanged=%f`, `Unit=vettid-policycheck.service`, `TriggerLimitIntervalSec=2s` and `TriggerLimitBurst=200`, written out; `[Install]` with `WantedBy=paths.target`; no `MakeDirectory=`), and each watched path is an instance named by `systemd-escape --path` of it, as `vettid-policycheck-watch@etc-subgid.path` for `/etc/subgid`. The one unit of 0.1.20 and before, `vettid-policycheck.path` with a `PathChanged=` for each path, is gone. **Why** (measured on Ubuntu 26.04, systemd 259, AlmaLinux 10.3, systemd 257, and Fedora 45, systemd 262): in one unit a `PathChanged=` on a path that doesn't exist stops changes to existing watched files from being seen, when the missing path's nearest existing folder is the folder of those files or one above it. The one unit missed a rename over `/etc/subgid` (Ubuntu and AlmaLinux), an in-place write to it (Ubuntu and AlmaLinux), `sed -i` on `/etc/nsswitch.conf` (all three) and a rename over a helper that is there (AlmaLinux). One instance for each path saw every one of these on all three, including the paths whose escaped names differ from the plain ones. Splitting off only the paths that may be missing is not enough, since which folder a missing path is watched from changes as paths come and go. After 300 `update-alternatives --set` and 1000 renames of links in `/etc/alternatives` no instance was inactive (0 of 44). `install` writes the template, enables and starts every instance; `install --upgrade` over a build that has the one unit enables and starts the instances first, then removes `vettid-policycheck.path` (stopped, disabled, its file deleted), then starts one pass, so that no change falls between them; the last uninstall removes every instance (also one that a past build left in `paths.target.wants`) and the template. The elevated `status` names each watch unit that is not active (an instance, `vettid-policycheck-req.path` or the timer), with the recovery, `systemctl reset-failed` on it and then `systemctl start` (AGENT-LINUX-CHECKER §3.5). The service, started by the instances, the request watch and the timer, is `vettid-policycheck.service` (`Type=oneshot`, root, the helper's hardening, `After=nss-user-lookup.target sssd.service`, with `ReadWritePaths=/etc/vettid-agent` so it can take each pairing's lock and write its `admin.json`, the package database readable, and (0.1.14) `/var/lib/vettid-policycheck` (root, 0700, made by the tmpfiles file below) writable for the pending marker and the record of the pass, `CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN` (`CAP_DAC_READ_SEARCH` to read polkit's folders where a distribution makes them polkitd's; `CAP_CHOWN` (chosen) because its write of `admin.json` sets the file's group, and nothing narrower does), `ReadWritePaths=-/var/lib/rpm -/usr/lib/sysimage/rpm` only because rpm itself writes its `-shm` and `-wal` files and its `.rpm.lock` and `.keyring.lock` there (the pass opens nothing there for writing; a test shows the main database file unchanged after a pass; the pass first requires the main file to exist there, since a root `rpm -q` in an empty writable folder creates a database and answers "not installed"; a database folder that `rpm -E %{_dbpath}` names other than these two gives `pkg_database` at once, before any `rpm -q`, since rpm's own write would fail there; chosen), `RestrictAddressFamilies=none` (0.1.15: no address family at all, since a group source that would need a socket or the network is refused first, §11.4 "Group sources"), and `TimeoutStartSec=720` for the pass's deadline, and (0.1.15) `InaccessiblePaths=-/run/dbus`, `TemporaryFileSystem=/run/systemd:ro` and `BindReadOnlyPaths=-/run/systemd/userdb` (below; it logs to its standard error, so it binds no journal socket). It has no `[Install]` section (0.1.14, chosen): `vettid-policycheck.timer` (`OnBootSec=2min`, `OnUnitActiveSec=24h`, `WantedBy=timers.target`, no `RandomizedDelaySec=`) starts it 2 minutes after boot, so that nothing waits for it, and again 24 hours after each start of the service (0.1.21; chosen; not in the spec: a daily net under the watches, for a change they don't see, §11.4 "What the watches don't see"); a timer enabled long after boot fires at once, so `install` starts one pass itself, and then starts the timer. There is no `RandomizedDelaySec=` (chosen; not in the spec): measured, that delay applies to `OnBootSec=` as well, so the pass at boot could come up to an hour late, and one computer has no load to spread. A oneshot wanted by `multi-user.target` keeps the boot "starting" for as long as it runs, up to 12 minutes when a lock is stale; the timer is the simplest form that keeps the unit and its time limit as they are. The unit writes every installed pairing's `admin.json`. AGENT-LINUX-CHECKER §2 and §3.6 add (0.1.7): `ReadWritePaths=/run/vettid-policycheck` and `After=systemd-tmpfiles-setup.service` on the service, which exits 0 whenever it ends by itself (0.1.14: systemd's kill at 720 seconds ends it as failed, and `StartLimitIntervalSec=0` lets its next start come) and has `StartLimitIntervalSec=0`; `vettid-policycheck-req.path` for the helper's requests; and `/etc/tmpfiles.d/vettid-policycheck.conf` and `/etc/tmpfiles.d/vettid-checker.conf` | in `/etc/systemd/system/`; the first `install` adds them, the last uninstall removes them (the instances too) |
 | The checker oneshot (chosen principles; 0.1.6, GC #29458) | a `Type=oneshot` unit apart from the policy check above, with the system bus, which asks polkitd and logind the live questions and writes a root-only result for the helper to read (§11.4, "Who asks"). Its unit names, files, request mechanism, folder and the wait's bound are specified in the checker's own design note, AGENT-LINUX-CHECKER (0.1.3), reviewed before its code (AGENT-PLAN §9 rule 6); its unit names keep this section's separate prefixes below | its result is root-only; its units and files are removed by that pairing's uninstall |
 
 - **The units' `/run/systemd`** (0.1.15; chosen, not in the spec). Under
@@ -3375,8 +3406,8 @@ snapd wrote for a snap installed now, as snapd's own records list it;
 chosen, measured in §13), and the install text names it (the README
 says software installed outside the package manager can ship such a
 file). `install` and the elevated `status` make this check, and so does
-a root path unit (`vettid-policycheck.path`, §2, watching every
-folder polkitd reads) that starts a oneshot whenever they change, and
+a root path unit for each watched path (`vettid-policycheck-watch@.path`,
+§2, watching every folder polkitd reads) that starts a oneshot whenever they change, and
 at boot, with no password: so a system update is checked as it happens, and
 only a real new grant refuses (the lead's call, GC #16374). The oneshot
 waits until the package manager's lock (`dpkg`'s two locks, rpm's
@@ -3474,13 +3505,14 @@ target in which `..` follows a name is outside, whatever it leads to:
 its place depends on folders that nothing watches, and one that is
 missing now can be made later. Where the walk stops at a missing
 place, that place must be the one the targets name; otherwise the
-chain is outside. The path unit's file must hold the
-`PathChanged=/etc/alternatives` line (a regular file of root's, not
-writable by group or others) for an alternatives step to count: the
-service, in its sandbox, can't ask systemd what the unit watches, so it
-reads the file, and the elevated `status` will report a
-`vettid-policycheck.path` that isn't active (no code does yet; the file
-says what is meant to be watched, `status` that it is). A link that is swapped
+chain is outside. (0.1.21) The `/etc/alternatives` link counts as
+watched only if the etc-alternatives instance is enabled (the link
+`paths.target.wants/vettid-policycheck-watch@etc-alternatives.path`,
+root's) and the template's file holds the line `PathChanged=%f` (a
+regular file of root's, not writable by group or others): the service,
+in its sandbox, can't ask systemd what the units watch, so it reads
+them, and the elevated `status` reports a watch unit that isn't active
+(§2; the files say what is meant to be watched, `status` that it is). A link that is swapped
 between the look and the read is caught: the alternatives link is read
 again, on descriptors, and must say the same; elsewhere the pass's
 second whole look must agree with the first.
@@ -3515,25 +3547,32 @@ that shows it.
   judges them again by their digests; that comparison also covers a
   replaced parent folder, once C7h is built;
 - an outside `.policy` file with no "yes" that later gains one (above):
-  only the comparison of D at a run's start (C7h) sees it;
-- a known fault of the one path unit (measured on Ubuntu 26.04, systemd
-  259, and AlmaLinux 10.3, systemd 257): a `PathChanged=` on a path
-  that doesn't exist hides changes to existing watched files in the
-  same folder. With `/etc/userdb` absent, a rename over `/etc/subgid`
-  (and on AlmaLinux an in-place write) and `sed -i` on
-  `/etc/nsswitch.conf` start no pass; with helpers absent from
-  `/usr/libexec`, a rename over one that is there (as rpm replaces a
-  file) starts none either. The same lines as one path unit each see
-  every one of these. The next change splits the unit (§2).
+  only the comparison of D at a run's start (C7h) sees it.
 
-**A burst doesn't stop the unit** (measured on the same two systems):
-300 `update-alternatives --set` in 0.1 to 0.25 s and then 1000
-`ln -sfn` in `/etc/alternatives` in 0.25 to 0.8 s left
-`vettid-policycheck.path` active, below its trigger limit of 200 in
-2 s; with the service's `StartLimitIntervalSec=0` it is never refused
-a start. A change made while a pass runs starts no pass after it
-(measured: one start for the whole burst during a 5-second run); the
-next change closes that window.
+**What the split fixed** (0.1.21; measured on Ubuntu 26.04, systemd 259,
+AlmaLinux 10.3, systemd 257, and Fedora 45, systemd 262). In the one
+path unit of 0.1.20 and before, a `PathChanged=` on a path that doesn't
+exist stopped changes to existing watched files from being seen, when
+the missing path's nearest existing folder was their folder or one above
+it. With `/etc/userdb` absent, the one unit missed a rename over
+`/etc/subgid` (Ubuntu and AlmaLinux), an in-place write to it (Ubuntu
+and AlmaLinux) and `sed -i` on `/etc/nsswitch.conf` (all three); with
+helpers absent from `/usr/libexec`, it missed a rename over one that is
+there, as rpm replaces a file (AlmaLinux). One instance of
+`vettid-policycheck-watch@.path` for each path (§2) saw every one of
+these on all three systems, and every path whose escaped name differs
+from the plain one. So no change of a watched path itself is on this
+list for that reason any more.
+
+**A burst doesn't stop the units** (measured on Ubuntu 26.04 and
+AlmaLinux 10.3, and again with the instances): 300 `update-alternatives
+--set` in 0.1 to 0.25 s and then 1000 `ln -sfn` in `/etc/alternatives`
+in 0.25 to 0.8 s left every watch unit active (0 of 44 inactive), each
+below its trigger limit of 200 in 2 s; with the service's
+`StartLimitIntervalSec=0` it is never refused a start. A change made
+while a pass runs starts no pass after it (measured: one start for the
+whole burst during a 5-second run); "Limits of the pass" below says
+what catches it.
 
 **Before `external:policycheck` is lifted** (0.1.17; the order and the
 name C7g2b1 are 0.1.20, chosen; not in the spec). The hold goes when
@@ -3548,11 +3587,12 @@ order:
    enforcing, without them (point 1). The checker oneshot already
    reaches the bus, so no way to the bus is decided first ("The
    caller");
-2. the watch split into one path unit per path (§2), with a change made
-   during a pass caught (a second pass follows it), a daily pass, and
-   an automated root test on Ubuntu, in CI, that shows a replaced
-   helper, a renamed or rewritten watched file and a retargeted
-   alternatives link each start the service;
+2. **done (0.1.21; this erratum's code PR):** the watch split into one
+   path unit per path (§2), with a change made during a pass caught (a
+   rerun, "Limits of the pass"), a daily pass, and an automated root
+   test on Ubuntu, in CI, that shows a replaced helper, a renamed or
+   rewritten watched file and a retargeted alternatives link each
+   start the service;
 3. the time of the helper's own reading of polkit's folders at a run's
    start, measured on the six desktops of §13 against the bound of a
    run's start ("C7h", point 2), and the time of the pass with the
@@ -3969,19 +4009,36 @@ never lost behind an old clear.
 - With very many pairings or very slow checks, all first checks come
   before the first write, so a pass can end with `policycheck:deadline`
   for every pairing.
-- Measured: a change that the path unit sees while a pass is running
-  starts no second pass after it (the oneshot is "activating" while it
-  runs, so the trigger is not queued), and the pass sees only what it
-  reads after the
-  change. What catches it is the helper's comparison at each run start
-  of the digests D and M, the subgid scan, `nsswitch.conf` and the
-  group sources with the ones the part was written for (C7h), which
-  then asks for a pass; so no clear counts before C7h is in. The
-  service-manager subject is not in the part: the checker asks it
-  afresh for each run's request, and a change after that answer is as
-  any later change. What that comparison doesn't cover stays uncaught until the next
-  trigger: the package records and netgroups, which the part holds only
-  as the pass last saw them.
+- Measured: a change that a watch sees while a pass is running starts
+  no second pass after it (the oneshot is "activating" while it runs,
+  so the trigger is not queued), and the pass sees only what it reads
+  after the change. **What catches it** (0.1.21; chosen; not in the
+  spec) is a comparison at the end of each run: every file the pass
+  read (its content, a link's target, a folder's listing, and that a
+  path was absent) is compared with what the pass read. A run writes a
+  pairing's result only if nothing it read has changed by then. If
+  anything differs, the pass runs again, at most twice more, all within
+  its one deadline, and a rerun starts only with 30 seconds of that
+  deadline left (chosen). If something still differs after the last
+  run, or no rerun can start, every pairing's part is written "not
+  checked" with `policycheck:read_changed`, and its pending marker is
+  kept, so that nothing read as it changed stands as a clear. A part
+  with this code is placed in the order of the pass's writes (§11.4, above) as one with
+  `policycheck:deadline` is, and the helper asks for a new pass as for
+  any "not checked" ("Who tries again").
+  - Covered: the digests, polkit's rules and folder listings, the
+    group sources (§11.4 "Group sources"), the package records (dpkg's,
+    rpm's and pacman's), and the targets of the links the pass follows.
+  - Not covered: netgroups, the manager subject's live state (the
+    checker asks it afresh for each run's request, and a change after
+    that answer is as any later change), and what child processes read
+    . A file over 8 MiB, such
+    as an rpm database, is compared by its size, inode and times, not
+    by a hash (chosen).
+  - The helper's comparison at each run start of the digests D and M,
+    the subgid scan, `nsswitch.conf` and the group sources with the
+    ones the part was written for (C7h) stays; it asks for a pass, so
+    no clear counts before C7h is in.
 - A stuck lock keeps its pairing at the front.
 - An install during a pass may wait for the next trigger.
 - (0.1.18) `pkg_locked` names the lock file in `detail` (below).
