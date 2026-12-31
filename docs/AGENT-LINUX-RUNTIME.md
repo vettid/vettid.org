@@ -1,8 +1,8 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
-version: 0.1.18
-date: 2026-12-30
+version: 0.1.19
+date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
@@ -12,6 +12,11 @@ related:
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.19: 2026-12-31, erratum, as the service-manager subject's hop
+    was built (vettid/vettid-agent#226): §11.4: what "active" means for
+    `user@<uid>.service`, a queued start, the time bounds, what the
+    hop's answer says and doesn't, the hop unit's limits, that nothing
+    is killed, and the caller that can't start it yet (open)
   - 0.1.18: 2026-12-30, erratum, as `pkg_locked`'s detail was built
     (vettid/vettid-agent card #37349): §11.4: `pkg_locked` names in
     `detail` the lock file that was seen held, only if it is one of the
@@ -2639,6 +2644,51 @@ calls, GC #16589 and #16598):
   the old authority's helpers read are in no digest, so a change to one
   is not seen until this subject is asked again: a condition on C7g2,
   which builds this subject's stored result;
+  (0.1.19) **The hop as built** (vettid/vettid-agent#226; the bounds,
+  the limits and the cgroup place chosen; not in the spec):
+  - **"Active":** `user@<uid>.service`'s `ActiveState` is `active`.
+    `inactive` or `failed`, or no such unit, means the manager doesn't
+    run, so the subject is not asked and nothing is started. Any other
+    state (`reloading`, `activating`, `deactivating`, an unknown one, or
+    no usable `MainPID`) is "could not check": the manager lives, and
+    the member can hold it in such a state.
+  - **A queued start:** a unit's `ActiveState`, `SubState` and `Job` are
+    read in one call. `inactive` with a job is a start not yet run and is
+    waited for, within the bound; `inactive` without one, or `failed`,
+    has ended. (A busy manager answered `inactive` right after the
+    start, measured on Debian 12.)
+  - **Time:** the hop, from its start to the pid, has 10 s, and its
+    cleanup up to 5 s more. The waiting unit has 5 s to start. Each unit
+    also ends itself: `RuntimeMaxSec=30` on both, and the waiting
+    program ends at 25 s on its own.
+  - **The answer:** the hop writes one line, `pid <n>`, on a pipe that
+    systemd gives it as standard output: at most 32 bytes, in that exact
+    form, read within the bound; anything else is "could not check".
+    The checker then holds that pid through a pidfd and confirms its
+    start time before and after opening it, all four of its uids, that
+    its cgroup is exactly
+    `user.slice/user-<uid>.slice/user@<uid>.service/app.slice/` and the
+    waiting unit's own name, and that it hasn't ended. That says: a
+    live process of the member's in the waiting unit's own place at that
+    moment. It says nothing of its program or of its `NoNewPrivs`, which
+    the question's own confirmations check (above).
+  - **The hop unit's limits:** `TasksMax=64`, `MemoryMax=256M`, an
+    empty `CapabilityBoundingSet`, `NoNewPrivileges=yes` (measured to
+    work with `SELinuxContext=` on Fedora 45, enforcing), and the hop
+    makes itself non-dumpable first, so the member can't attach to it.
+    Descriptors that arrive in any message on the checker's bus
+    connections are closed at once.
+  - **Nothing is killed:** the checker stops the hop unit by name and
+    waits for it to go; it signals no process. The hop stops its waiting
+    unit when the checker goes, on `SIGTERM`, and on any error. A unit
+    the member keeps alive with a drop-in stays the member's own; no
+    root process waits on it.
+  - **Open: the caller.** The policy-check oneshot can't start the hop
+    as its unit is now: that unit has no `AF_UNIX`, no `/run/dbus` and
+    no `CAP_KILL`. The change that wires the hop brings either a small
+    component that may talk to the system bus or a stated change to that
+    hardening, tested under the real unit. Until then the hop is called
+    by nothing, and `policycheck:manager_unbuilt` stays.
 - a process of the member's in no session: the checker's own program
   started as the member in a mode that only waits (§11.5). Forked by
   the checker oneshot, a system service, it is in no session, and is checked to be in the
