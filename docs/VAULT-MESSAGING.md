@@ -15835,7 +15835,8 @@ denylisted when the request or pairing ends without one (§7.4).
   live with anyway): the apps and the reference client ask again after
   each message they handle while their token has under 3 days left, and
   a `too_soon` would be such a message, so they would ask in a loop. The
-  same where nothing can be dropped (below). A device token has no quota (§7.1), so a device's
+  same where nothing can be dropped (below); §8.1's "a response is never
+  silence" makes this its one exception. A device token has no quota (§7.1), so a device's
   refresh is never one after `quota_exceeded`; for a connection both
   bounds are judged by the latest standing token issued to it, as above.
   A device's is judged by the standing token the refresh came under (its
@@ -15862,6 +15863,11 @@ denylisted when the request or pairing ends without one (§7.4).
     next sessions each mint from a stale one, and the third can deny the
     token the device holds while its deposits under it still wait behind
     those refreshes, unhandled.
+  - (relay-key rotation, off today) a device that took a longer token of
+    the old mailbox, with no deposit under it handled yet, loses it when
+    the new mailbox's token enters the registry before the device follows
+    the update: the cap ranks the current mailbox's first. So every client
+    must handle `relay.address.update` before rotation is switched on.
   Within either bound the vault answers a connection `too_soon` (body
   `{allowed_after}`), and the peer asks again after `allowed_after`; a
   device gets no answer (above).
@@ -16951,7 +16957,10 @@ lease and a 14-day TTL (the defaults).
   Until 0.31.0 nothing said what happens then, and the vault as built
   sent nothing, so the device's request timed out (§10.5.2). Every type
   whose answer can grow (lists) SHOULD bound its pages by size, as
-  `message.list` does (§10.5.2).
+  `message.list` does (§10.5.2). (0.101.14) One exception: a device's
+  `relay.token.refresh` inside its bound, or with nothing the cap may
+  drop, gets no answer at all (§7.2), as if its answer were lost; a
+  contact's still gets `too_soon`.
 
 ### 8.2 Dedupe and idempotency
 
@@ -18866,7 +18875,7 @@ an answer to an unknown or expired id is dropped.
 | `hs.confirm` (0.86.0) | — | `{}`, session mode under the new epoch; any message under it confirms as well (§6.3.1) |
 | `relay.token.issued` | — | `{kind: "standing" \| "reconnect", token}` |
 | `device.features` (D→V) | — | `{features: [name]}` (0.85.4): the receiving-side capabilities the device implements (`relay_follow` and (0.86.0) `hs_confirm`; (0.89.0) from the app also `approval_document`, §10.4 "Approval documents", which is **not** sticky: the vault uses the last list), each `[a-z0-9_]{1,32}`, sorted, unique, at most 32; sent after each epoch it activates, and (0.86.0) the same list in the inner `features` of every message it deposits to its vault (§5.3, §10.8). The vault ignores names it does not know, drops and audits a malformed body (`drop.features_malformed`), and keeps the last list per device in the DEK state, written only when it changes (each of `relay_follow` and `hs_confirm` once seen stays, §3.4.1 "The gate") |
-| `relay.token.refresh` (req) | `{}` | `{kind: "standing", token}` |
+| `relay.token.refresh` (req) | `{}` | `{kind: "standing", token}`; (0.101.14) a device's inside its bound: no answer (§7.2, §8.1) |
 | `identity.rotate` | — | `{rotation: <identity.rotate statement, §3.4>, rotations?}` ((0.85.0) `rotations`: the links before `rotation`, §3.4.1 S8) |
 | `relay.address.update` | — | `{relay: {url, mailbox, pk}, token, reconnect_token?, relay_links, rotations?}` ((0.85.0) `relay_links`, named `links` before 0.90.3: the signed relay links `{v, suite, old, new, sig_old, sig_new}`, §3.4.1 rule U; (0.90.0) `rotations`: P's identity links, §3.4.2 RK5; (0.90.3) an empty `rotations` is read as absent: no identity links) |
 | `relay.mailbox.closed` (0.90.0, V→V) | — | `{mailbox, last_msg_id}`: `mailbox`, the id of the sender's ended earlier mailbox; `last_msg_id`, (0.90.2) the largest `msg_id` up to which the sender processed and flushed every message the relay gave it from that mailbox, or `null` when there is none. (0.90.3) Both members are required: `last_msg_id` is present, `null` when no such id exists (for example, when the sender collected nothing, or never processed and flushed the first message it collected); a message without it is malformed. Durable, session mode; not on §3.4.1 S1's list. The receiver acts on it only for a mailbox it knows as an earlier mailbox of the sender's and has followed it away from (§3.4.2 RK14) |
