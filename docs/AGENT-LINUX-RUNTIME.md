@@ -3967,11 +3967,17 @@ write succeeds. Only "doesn't exist" means "no marker": an
 error, or a missing `/var/lib/vettid-policycheck`, counts as one. A
 marker that can't be set: the pass still tries its write, logs it, and
 leaves its record without an end. (0.1.21; chosen; not in the spec) At
-the first pending marker that can't be set, which is before any write
-of the run, in a normal run and in a settled one, the pass also removes
-`last-pass`, as in the rule for a full disk below, so that a clear
-written beside the failed marker doesn't stand, until the last
-comparison, under a record with no end that is of this boot. **A new pass keeps the trace of one
+the first pending marker that can't be set (before the pairing's
+write, or again after its lock is taken), in a normal run and in a
+settled one, the pass also removes `last-pass`, as in the rule for a
+full disk below, so that a clear written beside the failed marker
+doesn't stand, until the last comparison, under a record with no end
+that is of this boot; if that removal fails, the next marker that
+can't be set tries it again. A pairing whose marker can't be set while
+`last-pass` can't be removed either gets no clear in that run, since
+nothing would cover it: its `admin.json` is removed, or kept as it was
+if its marker is already on disk; a result that is not clear is still
+written. **A new pass keeps the trace of one
 that died:** a pass that finds a record without an end sets
 `pending-<n>` for every pairing it lists, synced, before it writes its
 own start, except for a pairing whose policy part already lifts that
@@ -4058,8 +4064,9 @@ never lost behind an old clear.
     again").
   - **The writes** (0.1.21; chosen; not in the spec). The pairings whose
     lock is free are written first, with no wait. The locked ones are
-    tried again round by round under what is left of the lock
-    allowance, and then under the late end. A lock held for the whole
+    tried again round by round under one wait of 30 seconds for all
+    of them together, and then, if the pass's time ran out, under the
+    late end; the 300 seconds below are the package lock's. A lock held for the whole
     wait leaves that pairing failed, with its marker.
   - **Time.** The pass has one lock allowance of 300 seconds, inside its
     600, and one late end of 60 seconds, for all its runs together,
