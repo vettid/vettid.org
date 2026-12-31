@@ -34,11 +34,12 @@ changelog:
     the limit, **one contact or agent takes at most 256 KiB of the
     shared reserve (2 MiB)**: its part (its conversation, marks, kept
     answers and record, as §7.5 measures a contact's quarter) may grow
-    past what it was when the state last reached the limit by at most
-    256 KiB; past that, what the reserve would admit from it is refused
-    or dropped as normal. The mark is set at the sender's first message
-    past the limit, kept in the state (a restart keeps it), dropped with
-    the sender, and all marks go once the state is under the limit
+    past its size at the sender's first message admitted past the limit
+    by at most 256 KiB; past that, what the reserve would admit from it
+    is refused or dropped as normal (a `call.offer` does not ring, as
+    with a full vault). A contact's part now includes its incoming calls'
+    records. The mark is kept in the state (a restart keeps it), dropped
+    with the sender, and all marks go once the state is under the limit
     again; what the sender loses meanwhile (expiry, the member's
     deletions) lowers its part and so gives room back. The member's apps
     and desktops are not limited by it. Before, one contact could use up
@@ -16357,14 +16358,18 @@ The entries:
   2 MiB shared by all senders, and 256 KiB more for the member's own app
   alone, so that no other sender can use up what the member needs,
   inside the headroom. (0.101.15) Of the shared 2 MiB **one contact or
-  agent takes at most 256 KiB**: its part (as its quarter is measured)
-  may grow by at most 256 KiB over what it was when the state last
-  reached the limit. That mark is set at the sender's first message
-  past the limit, kept in the state across a restart, dropped with the
-  sender, and every mark goes once the state is under the limit again;
-  what the sender's part loses meanwhile (expiry, the member's
-  deletions) gives its room back. The member's apps and desktops are not
-  limited by it. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
+  agent takes at most 256 KiB**: its part (as its quarter is measured,
+  its incoming calls' records included, below) may grow by at most 256
+  KiB over its size at the sender's first message admitted past the
+  limit. That mark is kept in the state across a restart, dropped with
+  the sender, and every mark goes once the state is under the limit
+  again; what the sender's part loses meanwhile (expiry, the member's
+  deletions) gives its room back. A message past its share is handled
+  as one past the reserve is today: a `call.offer` is acked and dropped
+  (`drop.full`), so the caller's call does not ring, as with a full
+  vault; no new text for members. Its `connection.removed` and
+  withdrawals still get in (keep, above). The member's apps and
+  desktops are not limited by it. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
   identity rotations and the rest of its upkeep (relay token messages,
   an address change, `connection.approved`, presence); an answer to one
   of the vault's own requests (one whose `re` names a request the vault
@@ -16841,6 +16846,27 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   message is covered by §3.4.2 RK14's other ends.
 - A message the estimate held back comes again after its lease (about
   60 s), not at once.
+- (0.101.15) What counts for a contact's share: its part as its quarter
+  is measured (its conversation, its dedupe marks, the answers kept for
+  it, its record) and its incoming calls' records (about 500 bytes
+  each; the vault keeps at most 200 calls in all, §10.10). The parts
+  §7.5 does not count per contact (the seen and done ids of actions,
+  critical requests and grants, its location shares, its grants) come
+  only from messages that are normal, refused past the limit, so they
+  do not grow past it. Its missed calls' feed items are in the feed's
+  own term. The member's own actions past the limit add nothing to a
+  contact's part that counts, with one exception: its texts and other
+  writes are normal, refused there, and its own outgoing calls are not
+  counted in the contact's part; but marking a message read adds 12
+  bytes to it (`"read":true`), so reading a contact's messages past the
+  limit takes 12 bytes each of that contact's share, about 21,000
+  messages for all of it. Residual, accepted: a member who reads very
+  many of one contact's messages while the vault is full can leave that
+  contact's calls refused until the state is under the limit again. Past its share a contact's
+  `identity.rotate`, `relay.address.update` and the rest of its upkeep
+  are dropped as past the reserve (below): a lost address change leaves
+  the connection unreachable from this vault until a later one gets
+  through, after the member has made room.
 - (0.101.8) With content at L, one contact far below its quarter could
   use up the shared reserve (2 MiB) with what the reserve's doors admit,
   in about 70 minutes; another contact's message that needs the
