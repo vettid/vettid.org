@@ -2662,12 +2662,18 @@ calls, GC #16589 and #16598):
     has ended. (A busy manager answered `inactive` right after the
     start, measured on Debian 12.)
   - **Time:** the hop, from its start to the pid, has 10 s, and its
-    cleanup up to 5 s more. The waiting unit has 5 s to start. Each unit
-    also ends itself: `RuntimeMaxSec=30` on both, and the waiting
-    program ends at 25 s on its own.
+    cleanup up to 5 s more. `TimeoutStartSec` is 10 s on the hop unit
+    and 5 s on the waiting unit, `TimeoutStopSec` 3 s on the hop unit,
+    and `RuntimeMaxSec=30` on both. The hop unit ends itself; the
+    waiting program ends at 25 s on its own, but a member's drop-in can
+    swap that program and lift its limits: the member then keeps a
+    process of their own, and root holds nothing. A hop that is killed
+    leaves its waiting unit for up to 25 s.
   - **The answer:** the hop writes one line, `pid <n>`, on a pipe that
     systemd gives it as standard output: at most 32 bytes, in that exact
     form, read within the bound; anything else is "could not check".
+    Bytes after the first line are never read. A program path that ends
+    in " (deleted)" is refused.
     The checker then holds that pid through a pidfd and confirms its
     start time before and after opening it, all four of its uids, that
     its cgroup is exactly
@@ -2678,8 +2684,11 @@ calls, GC #16589 and #16598):
     the question's own confirmations check (above).
   - **The hop unit's limits:** `TasksMax=64`, `MemoryMax=256M`, an
     empty `CapabilityBoundingSet`, `NoNewPrivileges=yes` (measured to
-    work with `SELinuxContext=` on Fedora 45, enforcing), and the hop
-    makes itself non-dumpable first, so the member can't attach to it.
+    work with `SELinuxContext=` on Fedora 45, enforcing, with an
+    unconfined member; not measured with a confined one), and the hop
+    makes itself non-dumpable first, so the member can't attach to it
+    after that (an attachment made before it stays; harmless, since the
+    hop isn't trusted).
     Descriptors that arrive in any message on the checker's bus
     connections are closed at once.
   - **Nothing is killed:** the checker stops the hop unit by name and
@@ -2688,8 +2697,8 @@ calls, GC #16589 and #16598):
     the member keeps alive with a drop-in stays the member's own; no
     root process waits on it.
   - **Open: the caller.** The policy-check oneshot can't start the hop
-    as its unit is now: that unit has no `AF_UNIX`, no `/run/dbus` and
-    no `CAP_KILL`. The change that wires the hop brings either a small
+    as its unit is now: that unit has no `AF_UNIX` and no `/run/dbus`.
+    The change that wires the hop brings either a small
     component that may talk to the system bus or a stated change to that
     hardening, tested under the real unit. Until then the hop is called
     by nothing, and `policycheck:manager_unbuilt` stays.
