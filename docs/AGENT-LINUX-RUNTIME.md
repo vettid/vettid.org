@@ -1,8 +1,8 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
-version: 0.1.17
-date: 2026-12-29
+version: 0.1.18
+date: 2026-12-30
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
@@ -12,6 +12,16 @@ related:
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.18: 2026-12-30, erratum, as `pkg_locked`'s detail was built
+    (vettid/vettid-agent card #37349): §11.4: `pkg_locked` names in
+    `detail` the lock file that was seen held, only if it is one of the
+    five fixed paths (dpkg's two, rpm's two, pacman's one); the
+    records changing during the read, a clock that can't be read, and a
+    lock whose path is not one of them, give no detail; the lock file is
+    withheld whenever the rule-reach code is present; whoever shows the
+    sentence checks the list. The member's sentence becomes "The package
+    database was locked (`<file>`)" and, without a file, "couldn't be
+    checked", for the owner's approval. It is no longer deferred.
   - 0.1.17: 2026-12-29, erratum, from the policy check's links
     (vettid/vettid-agent card #36816): §2: `vettid-policycheck.path`
     also watches `/etc/alternatives`, always, and has no watch on link
@@ -3193,7 +3203,7 @@ a root path unit (`vettid-policycheck.path`, §2, watching every
 folder polkitd reads) that starts a oneshot whenever they change, and
 at boot, with no password: so a system update is checked as it happens, and
 only a real new grant refuses (the lead's call, GC #16374). The oneshot
-waits until the package manager's lock (`dpkg`'s frontend lock, rpm's
+waits until the package manager's lock (`dpkg`'s two locks, rpm's
 transaction lock, pacman's lock file `db.lck`, whose presence is the
 lock; one that stays for minutes, as a crashed pacman leaves it, keeps
 the result "not checked", and its text names the file) is free and the database is quiet, then checks, and
@@ -3567,8 +3577,7 @@ never lost behind an old clear.
   answer, which the part holds only as the pass last saw them.
 - A stuck lock keeps its pairing at the front.
 - An install during a pass may wait for the next trigger.
-- Deferred to a later change: `pkg_locked` naming the lock file in
-  `detail` (the text of `pkg_locked`, below, says what it will show).
+- (0.1.18) `pkg_locked` names the lock file in `detail` (below).
 
 **Who tries again.** The helper requests a new run when it finds the
 policy part "not checked", whatever the code, or a pending marker. It
@@ -3613,14 +3622,41 @@ records it, as one installed from a local file does with dpkg or rpm.
 
 **Texts of the policy part's codes** (0.1.14, chosen). The text a
 refusal shows for each code, in the connector's words:
-- `pkg_locked`, given also when the records changed during the read:
-"The
-  package manager was busy (`<file>`), so this computer's administrator
+- `pkg_locked`, given also when the records changed during the read
+  and when a package manager's clock couldn't be read: "The package
+  database was locked (`<file>`), so this computer's administrator
   settings could not be checked, and this run or proxy is refused. Try
   again in a few minutes. If it stays, tell your administrator."
-  Without a file: "The package manager was busy, so …", the rest the
-  same. The path is carried in the result's `detail`, and is the lock's
-  own path from the fixed list of §11.4, never a text read from a file;
+  Without a file: "The package database couldn't be checked, so …",
+  the rest the same. (0.1.18; both wordings for the owner's approval,
+  since a lock file can stay behind after its program ended, as
+  pacman's `db.lck` does, and the code also covers the clock and changed
+  records, so "busy" could be untrue.) The path is carried in the
+  result's `detail`, and is the lock's own path from the fixed list of
+  §11.4, never a text read from a file.
+  (0.1.18; the list chosen; not in the spec) The list:
+  `/var/lib/dpkg/lock-frontend`, `/var/lib/dpkg/lock`,
+  `/var/lib/rpm/.rpm.lock`, `/usr/lib/sysimage/rpm/.rpm.lock` and
+  `/var/lib/pacman/db.lck`. The detail is the lock that was seen held,
+  only if it is exactly one of these; when both of dpkg's are held,
+  `lock-frontend` is named. pacman's lock folder comes from its
+  configuration, so a pacman whose database lies elsewhere gives
+  `pkg_locked` with no detail. An rpm database outside the two folders,
+  or reached through a link, ends as `pkg_database` before any lock is
+  looked at (rpm on Debian probably too; not measured). The records
+  changing during the read, and a clock that can't be read, give no
+  detail either. The rule-reach result keeps its place: the lock file
+  is withheld whenever `policycheck:rule_reaches_process` is among the
+  codes, with or without its detail (`pkg_link_outside` comes only from
+  a completed round, so never beside `pkg_locked`).
+  Whoever shows the sentence names a file only if the `detail` is on
+  the list and neither `policycheck:rule_reaches_process` nor
+  `pkg_link_outside` is among the codes. `admin.json` itself accepts
+  any safe text in `detail` beside those two codes, a lock path
+  included, as files written before this version may hold.
+  Not shown yet: the connector has no `pkg_locked` sentence, and the
+  run helper forwards `detail` only for three other codes; both come
+  with the connector's texts;
 - `policycheck:deadline`: "Checking this computer's administrator
   settings took too long, so this run or proxy is refused. Try again in
   a few minutes. If it stays, tell your administrator.";
