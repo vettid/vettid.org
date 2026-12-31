@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.14
+version: 0.101.15
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,21 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.15: draft, 2026-12-31 (card GC #37070). §7.5 "reserve": past
+    the limit, **one contact or agent takes at most 256 KiB of the
+    shared reserve (2 MiB)**: its part (its conversation, marks, kept
+    answers and record, as §7.5 measures a contact's quarter) may grow
+    past what it was when the state last reached the limit by at most
+    256 KiB; past that, what the reserve would admit from it is refused
+    or dropped as normal. The mark is set at the sender's first message
+    past the limit, kept in the state (a restart keeps it), dropped with
+    the sender, and all marks go once the state is under the limit
+    again; what the sender loses meanwhile (expiry, the member's
+    deletions) lowers its part and so gives room back. The member's apps
+    and desktops are not limited by it. Before, one contact could use up
+    the whole 2 MiB in about 70 minutes, and another contact's call was
+    then refused until room was made. Eight senders at their share still
+    take it all; the residual says so. **For vaults.**
   - 0.101.14: erratum, 2026-12-31 (card GC #38530). §7.2, §7.4, §7.5:
     the cap on token records (0.101.3) never revokes **the standing token
     the peer last deposited under**, the one it holds: the vault knows it
@@ -16341,7 +16356,15 @@ The entries:
   a reserve: 256 KiB past its quarter for one sender; past the limit,
   2 MiB shared by all senders, and 256 KiB more for the member's own app
   alone, so that no other sender can use up what the member needs,
-  inside the headroom. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
+  inside the headroom. (0.101.15) Of the shared 2 MiB **one contact or
+  agent takes at most 256 KiB**: its part (as its quarter is measured)
+  may grow by at most 256 KiB over what it was when the state last
+  reached the limit. That mark is set at the sender's first message
+  past the limit, kept in the state across a restart, dropped with the
+  sender, and every mark goes once the state is under the limit again;
+  what the sender's part loses meanwhile (expiry, the member's
+  deletions) gives its room back. The member's apps and desktops are not
+  limited by it. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
   identity rotations and the rest of its upkeep (relay token messages,
   an address change, `connection.approved`, presence); an answer to one
   of the vault's own requests (one whose `re` names a request the vault
@@ -16818,12 +16841,14 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   message is covered by §3.4.2 RK14's other ends.
 - A message the estimate held back comes again after its lease (about
   60 s), not at once.
-- (0.101.8) With content at L, one contact far below its quarter can use
-  up the shared reserve (2 MiB) with what the reserve's doors admit, in
-  about 70 minutes; another contact's message that needs the reserve,
-  a `call.offer` for one, is then refused until room is made. (Before
-  0.101.8 the same held, about four times slower.) A limit per contact
-  past L is left to a card of its own.
+- (0.101.8) With content at L, one contact far below its quarter could
+  use up the shared reserve (2 MiB) with what the reserve's doors admit,
+  in about 70 minutes; another contact's message that needs the
+  reserve, a `call.offer` for one, was then refused until room was
+  made. (0.101.15) One contact or agent now takes at most 256 KiB of it
+  (above). Eight senders at their share still take all of it, and then
+  the others' calls are refused as before; a share does not grow back
+  until the sender's part shrinks or the state is under the limit.
 - A dropped `message.attachment.deliver` leaves its blob at the relay,
   never fetched; it expires there.
 - Some parts a contact causes are not counted in its quarter, only in
@@ -16880,13 +16905,13 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   `owner_check_required` keeps no mark (as every refusal before the
   handler): an app retries it under the same inner `id`, so that a copy
   on its way does not run it a second time.
-- The 2 MiB reserve is shared: one contact sending calls, receipts or
-  its upkeep, or one device or agent sending what the reserve takes, can
-  use all of it while the vault is at its limit (in a few hours at a
-  contact's refill of 60 a minute, after its bucket's 2,000, §7.3). It stays bounded, but then the other senders'
-  calls, receipts, identity rotations, relay upkeep, settings and
-  session requests are refused or dropped until room is made. Card GC
-  #34239 gives each its own share.
+- The 2 MiB reserve is shared: (0.101.15) one contact or agent takes at
+  most 256 KiB of it (above), but one of the member's own desktops
+  sending what the reserve takes can still use all of it while the
+  vault is at its limit, and eight contacts or agents at their share
+  can too. It stays bounded, but then the other senders' calls,
+  receipts, identity rotations, relay upkeep, settings and session
+  requests are refused or dropped until room is made.
 - An answer sent from memory (past the limit, or one that did not fit)
   is not kept: a copy of its request whose answer was lost gets none,
   pairing codes and agents' values included, which before were answered
