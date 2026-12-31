@@ -16859,7 +16859,11 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   own term. The member's own actions past the limit add nothing to a
   contact's part that counts, with one exception: its texts and other
   writes are normal, refused there, and its own outgoing calls are not
-  counted in the contact's part; but marking a message read adds 12
+  counted in the contact's part. Two things it does count there: what
+  the vault sends the contact for the member (its answer to a call, a
+  read receipt) counts while it waits in the outbox, until the contact
+  collects it; and answering a contact's call adds its device and flags
+  to that call's record, about 100 bytes. And marking a message read adds 12
   bytes to it (`"read":true`), so reading a contact's messages past the
   limit takes 12 bytes each of that contact's share, about 21,000
   messages for all of it. Residual, accepted: a member who reads very
@@ -16872,17 +16876,22 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   identity rotation by §3.4.1 S5's resend; the first one after the
   member has made room (or the state is under the limit again) gets
   through. Meanwhile the connection is unreachable from this vault. The
-  resends end only when the contact's standing token for the old key
-  expires, at most 30 days (§7.1); past that the connection needs a new
-  invitation (§6.6 "Limits"), as for any update that misses that long.
+  resends end when the contact's standing token for the old key expires,
+  at most 30 days (§7.1), or is revoked (a definite refusal, §3.4 (b));
+  past that the connection needs a new invitation (§6.6 "Limits"), as
+  for any update that misses that long.
 - (0.101.8) With content at L, one contact far below its quarter could
   use up the shared reserve (2 MiB) with what the reserve's doors admit,
   in about 70 minutes; another contact's message that needs the
   reserve, a `call.offer` for one, was then refused until room was
   made. (0.101.15) One contact or agent now takes at most 256 KiB of it
-  (above). Eight senders at their share still take all of it, and then
-  the others' calls are refused as before; a share does not grow back
-  until the sender's part shrinks or the state is under the limit.
+  (above), its first message past the limit apart. The share caps each
+  sender's growth; it keeps nothing back for another: the 2 MiB is one
+  pool, which the member's desktops draw on too, so fewer than eight
+  contacts at their shares, with large first messages and a desktop, can
+  take all of it, and then another contact's call is refused as before.
+  A share does not grow back until the sender's part shrinks or the
+  state is under the limit.
 - A dropped `message.attachment.deliver` leaves its blob at the relay,
   never fetched; it expires there.
 - Some parts a contact causes are not counted in its quarter, only in
