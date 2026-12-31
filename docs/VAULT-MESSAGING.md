@@ -16358,12 +16358,17 @@ The entries:
   2 MiB shared by all senders, and 256 KiB more for the member's own app
   alone, so that no other sender can use up what the member needs,
   inside the headroom. (0.101.15) Of the shared 2 MiB **one contact or
-  agent takes at most 256 KiB**: its part (as its quarter is measured,
-  its incoming calls' records included, below) may grow by at most 256
-  KiB over its size as last measured at the sender's first message
-  admitted past the limit; that first message is admitted within the
-  shared reserve whatever its size (a large one's estimate can pass the
-  share by itself). That mark is kept in the state across a restart, dropped with
+  agent takes at most 256 KiB**: its content (its part as its quarter is
+  measured, its incoming calls' records included, but not its audit
+  rows, not the vault's own work or withdrawals on their way to it, and
+  of a contact's record only what passes its reservation, below) may
+  grow by at most 256 KiB over what it was as last measured at the
+  sender's first message admitted past the limit. That first message is
+  admitted within the shared reserve whatever its size, and so is a later
+  one whose estimate alone passes what is left, while nothing of the
+  sender's was taken since the last write and its measured growth is
+  below the share (a large `call.offer` or `identity.rotate`): the share
+  is passed by one message at most. That mark is kept in the state across a restart, dropped with
   the sender, and every mark goes once the state is under the limit
   again; what the sender's part loses meanwhile (expiry, the member's
   deletions) gives its room back. A message past its share is handled
@@ -16848,10 +16853,16 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   message is covered by §3.4.2 RK14's other ends.
 - A message the estimate held back comes again after its lease (about
   60 s), not at once.
-- (0.101.15) What counts for a contact's share: its part as its quarter
-  is measured (its conversation, its dedupe marks, the answers kept for
-  it, its record) and its incoming calls' records (about 500 bytes
-  each; the vault keeps at most 200 calls in all, §10.10). The parts
+- (0.101.15) What counts for a contact's share: its content, that is its
+  part as its quarter is measured (its conversation, its dedupe marks,
+  the answers kept for it, what waits in the outbox for it as content,
+  and of its record what passes its reservation) and its incoming
+  calls' records (about 500 bytes each; the vault keeps at most 200 calls
+  in all, §10.10); not its audit rows (an account of their own), nor the
+  vault's own work or the member's withdrawals on their way to it. Its
+  incoming calls now count in its quarter too: up to about 100 KB less
+  for its texts. Two connections of one person, and a contact paired
+  again, each have a share of their own. The parts
   §7.5 does not count per contact (the seen and done ids of actions,
   critical requests and grants, its location shares, its grants) come
   only from messages that are normal, refused past the limit, so they
@@ -16870,12 +16881,18 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   many of one contact's messages while the vault is full can leave that
   contact's calls refused until the state is under the limit again. Past its share a contact's
   `identity.rotate`, `relay.address.update` and the rest of its upkeep
-  are dropped as past the reserve (below). They are not lost for good:
-  the contact sends its address change again at each of its unlocks, at
-  most one an hour, until this vault answers it (§3.4 (b)), and its
-  identity rotation by §3.4.1 S5's resend; the first one after the
-  member has made room (or the state is under the limit again) gets
-  through. Meanwhile the connection is unreachable from this vault. The
+  are dropped as past the reserve (below), and it gets no keep or
+  take-back marks past it. The address change is not lost for good: the
+  contact sends it again at each of its unlocks, at most one an hour,
+  until this vault answers it (§3.4 (b)), and the first one after room
+  is made gets through. An identity rotation is resent only by §3.4.1
+  S5: at most 3 times, at most hourly, when this vault's messages show it
+  still stale; three drops end those resends. The contact's next rekey
+  carries the same links (S8), and its answer is taken in the contact's
+  reservation (§7.5), not in this reserve, so it gets through then. "Room is made" means the state is under the
+  limit again or the contact's own content is smaller: the member's
+  deleting elsewhere while the state stays past the limit does not
+  give the contact its share back. Meanwhile the connection is unreachable from this vault. The
   resends end when the contact's standing token for the old key expires,
   at most 30 days (§7.1), or is revoked (a definite refusal, §3.4 (b));
   past that the connection needs a new invitation (§6.6 "Limits"), as
