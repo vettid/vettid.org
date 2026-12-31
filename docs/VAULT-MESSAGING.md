@@ -31,20 +31,29 @@ related:
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
   - 0.101.12: draft, 2026-12-31 (card GC #37409; the owner's decision
-    GC #37671, repeating GC #37565). §3.4.1 "Order of processing": during Q's own rotation the
-    order is kept per sender (the contact or device a message's relay
-    `sender` key belongs to), and a held message is released at the
-    latest 8 minutes (`HoldForOrderMax`) after the start of the collect
-    that brought it, with every earlier held message of its sender, in
-    order. The limit releases messages only: collected-to,
-    `HandledThrough`, the drain point and every other consumer of §12.2's
-    proof still wait for the proof. A residual names what the owner
-    accepted: an old copy's message released by the limit while P's
-    update stays unproven counts as P's. A `call.offer` held past its
-    `exp` is a missed call (§10.10), not a silent drop. Rule T's deferral
+    GC #37671, repeating GC #37565). §3.4.1 "Order of processing": during
+    Q's own rotation the order is kept per sender (the contact or device
+    a message's relay `sender` key belongs to), and a held message is
+    released at the latest 8 minutes (`HoldForOrderMax`) after the start
+    of the collect that brought it, with every earlier held message of
+    its sender; at a message under a key Q knows for no one, with every
+    earlier held message. Nobody gains time by it: every sender waits for
+    the same proof as under one order. What goes together is processed
+    in (`deposited_at`, `msg_id`) order. Q checks the limit before each
+    collect and ends its waits for it, so a release is at most one collect
+    step late; a lock or restart starts the 8 minutes again. The limit
+    releases messages only: collected-to, `HandledThrough`, the drain
+    point and every other consumer of §12.2's proof still wait for the
+    proof. A residual names what the owner accepted: an old copy's
+    message released by the limit while P's update stays unproven counts
+    as P's; a take-back released ahead leaves its mark (§8.4). A
+    `call.offer` alive at its collect and expired when released, which
+    passes every check of an offer that rings, is a missed call (§10.10),
+    counted toward the unanswered-call limits. Rule T's deferral
     (§3.4.1 "Outcomes") no longer names its own "while another mailbox
-    has not been collected past it": the hold for order keeps such a
-    message back first. §8.2's table and §8.5 follow. **For vaults.**
+    has not been collected past it", and its visibility timeouts count
+    from its first judgment, after the release. §8.2's table and §8.5
+    follow. **For vaults.**
   - 0.101.11: draft, 2026-12-30 (card GC #37557; review of
     vettid-desktop#182). §3.4.1 gains "A device or agent and its vault's
     links": a device follows the links of its vault's rekey when it
@@ -6975,26 +6984,67 @@ these rules hold against anyone but the relay and its host (§13.5).
   90-second freshness window of RELAY-PROTOCOL §4.1; a mailbox answered `mailbox_unknown`
   leaves the set, and so does (0.90.2) a vault's own old mailbox whose
   collects §3.4.2 RK14 step 1 has ended.
-- (0.101.10, the owner's decision GC #37565) **Per sender, and at most 8
-  minutes.** The order is kept per sender. A message's sender is the
-  contact or device its relay `sender` key belongs to (any key Q has on
-  record for it, current or earlier); a key Q knows for no one is a
-  sender of its own. Messages of one sender are processed in
-  (`deposited_at`, `msg_id`) order; messages of different senders in any
-  order among themselves (no rule of this specification depends on the
-  order between two senders). A held message is released once every
-  other mailbox of the set is collected past its `deposited_at` (above),
-  or at the latest once 8 minutes (`HoldForOrderMax`) have passed since
-  the start, by Q's clock, of the collect that brought it (an adopted
-  message keeps its start, the earlier of two copies). A message the
-  limit releases takes with it, in order, every message of its sender
-  held before it, so no later message of that sender is processed ahead
-  of it; it releases no other sender's message. 8 minutes is below
-  `EphemeralDedupe` (10 minutes, §8.2), so a held ephemeral message the
-  limit releases is still handled, not refused. The limit releases
-  messages only: collected-to, `HandledThrough` (below), the drain point
-  and every other consumer of §12.2's proof still wait for the proof.
-  What a release by the limit can let through is a residual (below).
+- (0.101.12, the owner's decision GC #37671, repeating GC #37565) **Per
+  sender, and at most 8 minutes.** The order is kept per sender. A
+  message's sender is the contact or device its relay `sender` key
+  belongs to (any key Q has on record for it, current or earlier); a key
+  Q knows for no one is a sender of its own. A held message is released
+  once every other mailbox of the set is collected past its
+  `deposited_at` (above), or, once 8 minutes (`HoldForOrderMax`) have
+  passed since the start, by Q's clock, of the collect that brought it
+  (an adopted message keeps its start, the earlier of two copies), at
+  Q's next check of the limit (below), in one unlocked session.
+  - **Nobody gains time by it.** Q cannot know that a sender has nothing
+    earlier in a mailbox not yet collected past, so every sender's
+    message waits for the same proof as it would under one order for
+    all. What "per sender" decides is only which held messages the limit
+    releases.
+  - **What the limit releases.** A message the limit releases takes
+    with it every message of its sender held before it, so no later
+    message of that sender is processed ahead of an earlier one; it
+    releases no other sender's message. One exception: when the limit
+    reaches a message under a key Q knows for no one (judged then, when
+    the limit acts: a release before it may have made the key known),
+    every held message before it in (`deposited_at`, `msg_id`) order goes
+    too, whoever sent it, since it may be the first under a key that one
+    of them introduces (a `relay.address.update` under its sender's
+    earlier key, say). A message with no `deposited_at` is ordered by the
+    start of its collect, as for the hold itself. A known sender's
+    messages released this way count as released by the limit: that
+    sender's later messages stay held. So anyone who can deposit under an
+    unknown key (a new contact's first message, say) can release every
+    sender's earlier held messages early; they still go in order.
+  - **One order for what goes together.** Everything released at one
+    time, by the proof or by the limit, is processed in
+    (`deposited_at`, `msg_id`) order, whoever sent it.
+  - **When the limit acts.** Q checks the limit before every step of
+    its collect loop that can take time: before the work done ahead of a
+    collect (the relay key's step, the outbox, a hand-off), before each
+    mailbox's collect in a round, and before a housekeeping round. Every
+    wait between collects (an idle pause, the wait after a failed
+    collect, a relay's `retry_after`, Run's own) ends for it at the
+    earliest limit among the messages held; that release is processed
+    without a collect, and the next collect still waits until the wait
+    would have ended. So a release by the limit is late by at most the
+    longest single step between two checks: one collect attempt (at most
+    60 s, the HTTP client's limit; a WebSocket batch waits at most 25 s)
+    or one housekeeping round (at most 60 s), and the batch in process
+    at that moment. A release of more than `MaxBatch` (32) messages is
+    processed over several batches, in order. In the ordinary case that
+    is about 9 minutes from the collect's start, below `EphemeralDedupe`
+    (10 minutes, §8.2), so a held ephemeral message the limit releases
+    is handled, not refused, unless its release and processing take
+    longer than 10 minutes in all (a long batch, a large release; §8.2).
+  - **A lock or a restart** loses the start: held messages are not
+    acked, so they are collected again after the unlock, and their 8
+    minutes begin again at that collect. Unlocked sessions each shorter
+    than 8 minutes and the proof release none of them. A held
+    `call.offer` collected again after an unlock is judged at its new
+    collect (§10.10), as an offer to a locked callee is.
+  - The limit releases messages only: collected-to, `HandledThrough`
+    (below), the drain point and every other consumer of §12.2's proof
+    still wait for the proof. What a release by the limit can let through
+    is a residual (below).
 - **What a hold does to `exp`, to silence and to gaps** (0.100.19: as built in
   vettid/vettid-vault#414 and #416).
   The hold above can last longer than a message's life. The 90 s
@@ -7010,10 +7060,10 @@ these rules hold against anyone but the relay and its host (§13.5).
   only on a batch that proves its mailbox drained (§12.2), so: after a
   start or an unlock nothing is released before each mailbox's first such
   batch (about 90 to 115 s), and while collects of one mailbox keep
-  getting no answer nothing is released by the proof. (0.101.10) The
+  getting no answer nothing is released by the proof. (0.101.12) The
   8-minute limit above ends every such wait for a message. A call offer
-  lives 45 s: one held past its `exp` is a missed call (§10.10), not a
-  silent drop.
+  lives 45 s: one alive at the start of its collect and past its `exp`
+  when released is a missed call (§10.10), not a silent drop.
   (Relay-key rotation is off in every build today, and the enclave
   refuses it, so no release holds anything yet.) Rules follow, from
   the owner's decisions of GC #30403, #30426 and #30845.
@@ -7044,13 +7094,15 @@ these rules hold against anyone but the relay and its host (§13.5).
     message that is not ephemeral and is held past its `exp` is refused.
     A rotation's hold can last 90 s or more, so a held `call.offer`
     (`exp` 45 s) or a short `connection.authenticate.challenge` can expire
-    and is dropped with only a `stale_or_future` audit: no ring and no
-    missed-call entry. (0.101.10) A held `call.offer` past its `exp` is
-    then recorded as a missed call (§10.10). The outcome, no ring and no missed call, is the
-    same before #414, with #414 (where it arrived dead) and with #416.
-    It is a
-    limitation of the hold, not a promise either way; it matters only once
-    rotation is on.
+    and is dropped with only a `stale_or_future` audit. For a challenge
+    that is all: no ask. Before 0.101.12 a `call.offer` had the same
+    outcome, no ring and no missed call (before #414, with #414, where it
+    arrived dead, and with #416). (0.101.12) A `call.offer` alive at the
+    start of its collect and expired when the hold releases it still
+    rings nothing, but is recorded as a missed call (§10.10 "Ring
+    timer"); one already expired at its collect is dropped as before. It
+    is a limitation of the hold, not a promise either way; it matters only
+    once rotation is on.
   - **The handled-through time** (`Session.HandledThrough`): the time by
     which everything the vault had in its mailboxes has been handled. It
     is the session's time, or during a rotation the earliest of the start
@@ -7061,7 +7113,7 @@ these rules hold against anyone but the relay and its host (§13.5).
     whose relay asked to wait, or whose collects fail, holds it back until
     it is collected again; a mailbox with no such collect yet holds it
     before every real message, so no silence is judged by it until the
-    mailbox has one (§10.10's 12 h end is separate). (0.101.10) The
+    mailbox has one (§10.10's 12 h end is separate). (0.101.12) The
     8-minute limit does not move it: a message the limit releases is
     handled, but `HandledThrough` still waits for the proof, so a
     keep-alive still in a mailbox never makes a live call `failed`. Work that judges a
@@ -7097,12 +7149,18 @@ these rules hold against anyone but the relay and its host (§13.5).
   only for a token rule T says to defer, for at most two of the relay's
   visibility timeouts (RELAY-PROTOCOL §6.3) after Q first saw it (that
   time is stored by `msg_id`, so a restart does not reset it), and for
-  at most 8 messages per peer and reason at once. (0.101.10) During Q's
+  at most 8 messages per peer and reason at once. (0.101.12) During Q's
   own rotation the hold for order ("Order of processing") keeps such a
   message back first, until every other mailbox is collected past it or
   for at most 8 minutes; rule T judges it only once the hold has released
   it, so "while another mailbox has not been collected past it", named
-  here before, is the hold's and not a deferral of its own. Past either
+  here before, is the hold's and not a deferral of its own, and "first
+  saw" is that first judgment, after the release: the two visibility
+  timeouts are not spent in the first hold. A deferred copy is
+  redelivered and may be held again from its new collect, and its
+  timeouts can run out in that hold: its token is then ignored, and
+  only P's resend recovers (liveness only, as for any deferral past its
+  bound). Past either
   bound it is processed, and rule T ignores its token (0.90.6; "refused"
   before). (0.90.6) A reading of this release ((0.97.1) settled,
   §3.4.2 RK16): Q does not read the relay's `visibility_timeout_seconds` and takes 60 seconds
@@ -8108,18 +8166,22 @@ each recipient Q).
   key Q knows (I4).
 - Until Q follows P's update, P's earlier key is current for Q, so an old
   copy's deposits then count as P's, as before any rotation.
-- (0.101.10, accepted by the owner, GC #37565) During Q's own rotation a
+- (0.101.12, accepted by the owner, GC #37671) During Q's own rotation a
   message the 8-minute limit releases ("Order of processing") is
   processed before whatever Q's other mailboxes may still hold from its
   sender. If an old copy of P deposits while P's update, in another
-  mailbox of Q, stays unproven for more than 8 minutes (that mailbox's
-  collects keep failing or getting no answer), the copy's messages count
+  mailbox of Q, stays unproven for more than 8 minutes after the start
+  of the collect of the message whose limit released the copy's (its
+  own, a later one of its sender's, or one under an unknown key; that
+  mailbox's collects keep failing or getting no answer), the copy's messages count
   as P's, as in the bullet above, and stay P's once the update is
   processed: nothing is undone, and the member is told only as rule C
   and "Epochs after an `ik` link" tell. A relay that holds back only the
   update could already cause this; what the limit adds is an honest
   failure longer than 8 minutes. A take-back the limit releases ahead of
-  what it names is a §8.4 reordering like any other (§7.5).
+  what it names leaves its take-back mark (§8.4 "A take-back before what
+  it takes back"; the mark's lifetime includes the hold), so what it
+  names arrives already taken back.
 - A copy taken after R's first write holds R's new keys (a pending relay
   key, the new `ik`, and the signed relay links made in that write, kept
   even if the key is later discarded, for example by a `credential.rotate`
@@ -16798,7 +16860,7 @@ reference implementation does.
 | `behind_held` | a later message of the same sender, waiting behind one held for room, in order (a withdrawal too) | 90 s from the held one's latest hold, or until it is decided; (0.101.9) a copy of it held again (a redelivery, or a copy from another mailbox) renews the 90 s, each copy held on its own mailbox's clock, so the wait lasts at most as long as that mailbox's own limit, plus 90 s; past the limit too, behind one held before it | that sender | with `held_for_room` |
 | `hold_room` | a device's or an agent's request to be held for the member (§7.5), with no room for the hold in this write | the next write | the member's own devices and agents | "A mailbox held open" |
 | `rule_t` | a `relay.token.issued` for a mailbox not yet known (§3.4.1 rule T) | two of the relay's visibility timeouts (each at least 60 s) | that connection | "A mailbox held open" (its 8 are the deferrals kept at one time, not one after another) |
-| (held for order) | a message a collector of several mailboxes holds for their order (§3.4.1) | the other mailboxes' collected-to times, each moved by a batch that proves its mailbox drained, asked for at most a minute after it is wanted (§12.2), S9, a `retry_after` of at most an hour, RK14's stop; (0.101.10) at most 8 minutes from the start of its collect, then released in its sender's order | the relay | the relay's doing; 8 minutes at most for each message |
+| (held for order) | a message a collector of several mailboxes holds for their order (§3.4.1) | the other mailboxes' collected-to times, each moved by a batch that proves its mailbox drained, asked for at most a minute after it is wanted (§12.2), S9, a `retry_after` of at most an hour, RK14's stop; (0.101.12) releasable 8 minutes from the start of its collect, in one unlocked session, then released at Q's next check with its sender's earlier held messages (§3.4.1) | the relay | the relay's doing; about 9 minutes at most for each message, in one unlocked session |
 | (a cut batch) | a batch cut off by a lock, a crash or a failed write | the lock or the fault | the member, the host | no clock runs while locked |
 | (a lost ack) | a message whose ack the relay did not get | the next lease, then dropped as a copy of its `msg_id` when the `msg_id` mark remains (§8.2 layer 1) | the relay | the relay's doing |
 
@@ -17859,7 +17921,9 @@ message's outcome"), only when it changes something.
       answered;
     - a `call.offer` with that `call_id` that passes §10.10's checks
       that drop an offer with no missed call (its `exp`, a repeated
-      `call_id`, the shares, calls off) and the hold rings no device and
+      `call_id`, the shares, calls off; (0.101.12) a held offer alive at
+      the start of its collect passes the `exp` check, §10.10 "Ring
+      timer") and the hold rings no device and
       is answered nothing: it is recorded ended (`hangup`) and is one
       missed call (feed `call.missed`, counted toward the
       unanswered-call limit), as when the caller ends a call that
@@ -17991,10 +18055,10 @@ after it was collected. `EphemeralDedupe` is 10 minutes (`vault/inbound.go`).
   start of the collect that brought it is refused: audited
   `stale_or_future`, acked after the flush, not handled. Another copy
   handled before it may be forgotten by now, so it would be handled
-  twice. (0.101.10) The hold releases every message at most 8 minutes
-  after the start of its collect (§3.4.1), so this refusal is left for a
-  release that takes longer than 2 minutes, a slow batch or a lock in
-  between.
+  twice. (0.101.12) The hold releases every message by about 9
+  minutes after the start of its collect (§3.4.1 "Per sender, and at
+  most 8 minutes"), so this refusal is left for a batch in process that
+  takes longer than the rest; a lock in between starts the hold again.
 - **Rotation on:** an ephemeral message's mark is kept until
   `EphemeralDedupe` past its handling or past its `exp`, whichever is
   later (`ephemeralKeep`). The `exp` counts at most `ephemeralExpKeep`
@@ -23036,12 +23100,21 @@ itself.
 - An offer that expired while the vault was locked is dropped before
   this feature sees it (§8.4), as today: no missed call. Not changed in
   C2.
-- (0.101.10) An offer that expired while held for order (§3.4.1, a
-  rotation's collector of several mailboxes) rings no device. The vault
-  records a missed call (feed `call.missed`), not counted toward the
-  connection's unanswered-call limits, and sends the caller nothing: the
-  caller times out as with a locked callee. Its `call_id` is kept as a
-  duplicate's, as for any offer.
+- (0.101.12) An offer held for order (§3.4.1, a rotation's collector of
+  several mailboxes) that was alive at the start of the collect that
+  brought it and has expired when the hold releases it rings no device.
+  It is judged as an offer that would ring, and only if it passes every
+  check such an offer must pass (the peer's key, both signatures, not
+  blocked, not suspended, calls not turned off, not a repeated
+  `call_id`, glare) is it recorded. One that a take-back mark names is
+  recorded as §8.4 says (ended `hangup`, one missed call); any other:
+  ended (`timeout`) and one missed call (feed
+  `call.missed`), counted toward the connection's unanswered-call limits
+  ("Permission and limits") as any missed call from the contact is; the
+  missed calls merge as any do. The vault sends the caller nothing: the
+  caller times out as with a locked callee. An offer already expired at
+  the start of its collect is dropped as in the bullet above, with no
+  missed call.
 
 **Liveness (C2; CALLS-PLAN V3, decision D12).** A vault learns that the
 device of an active call is gone.
