@@ -25734,7 +25734,13 @@ item's settings allow for its task:
         stay in the settings but have no effect and are not shown (in no
         answer that carries the item's ways), and runs go back to the rule
         before 0.101.0; a `leash.item.set` while off keeps them as they
-        are.
+        are. A program pin recorded while off (a new version of git
+        approved) drops that entry's transfer pins, which rested on the
+        old one and were not shown: once transfers are on again, each place
+        is approved anew (`git_unrecorded`). It is a change of the
+        settings like any other (`leash.item.changed`); `user` stays, since
+        every approval shows it. Off and on again without a new version
+        keeps the pins.
       - **16 pins.** A transfer that would add a pin to an entry that has
         16 shows `git_pins_full` in place of `git_unrecorded`: it runs
         once and records nothing.
