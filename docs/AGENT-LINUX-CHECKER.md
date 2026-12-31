@@ -12,11 +12,16 @@ changelog:
   - 0.1.11: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.21: §2
     and §3.5: the policy check's one path unit `vettid-policycheck.path`
     is the template `vettid-policycheck-watch@.path` with one instance
-    for each watched path; the elevated `status` detects any inactive
+    for each watched path; the elevated `status` names each
     `vettid-policycheck-watch@` instance, `vettid-policycheck-req.path`
-    or `vettid-policycheck.timer`, not only a failed unit. §3.6: the
-    timer repeats 24 hours after each start of the service, with no
-    `RandomizedDelaySec=`, and `install` starts it.
+    and `vettid-policycheck.timer` that is not active or not enabled,
+    with the recovery, then `systemctl start
+    vettid-policycheck.service`, and a failed lookup is said while the
+    others still run. It does not look at `vettid-checker-<n>.path`:
+    that check, which 0.1.9 and earlier said it made, is not built.
+    §3.6: the timer repeats 24 hours of running time after each start
+    of the service (its clock stops while the computer sleeps), with
+    no `RandomizedDelaySec=`, and `install` starts it.
   - 0.1.10: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.20
     (design only; nothing new is built): §3.2: the checker's pass asks
     the member's service-manager subject too, through the hop, while
@@ -477,17 +482,26 @@ now.
     by each pass and each pass at least a process start long, that rate
     is not reached; §9 drives a pass that fails at once, in a loop, to
     show it.
-- **The elevated `status`** detects a failed `vettid-checker-<n>.path`,
-  `vettid-policycheck-req.path` or (0.1.11) any inactive
-  `vettid-policycheck-watch@` instance (0.1.9: `vettid-policycheck.path`),
-  and an inactive `vettid-policycheck.timer`, which watch nothing once
-  failed, and names the recovery:
-  `systemctl reset-failed` on that unit, then `systemctl start` on it.
+- **The elevated `status`** (0.1.11, as built) asks of the policy check's
+  watch units, each instance of `vettid-policycheck-watch@.path`,
+  `vettid-policycheck-req.path` and `vettid-policycheck.timer`, whether
+  it is active and whether it is enabled. A unit that is not active
+  watches nothing once failed, and `status` names the recovery:
+  `systemctl reset-failed` on that unit and then `systemctl start` on
+  it, the name in single quotes, since an escaped name holds
+  backslashes, and then `systemctl start vettid-policycheck.service`,
+  since a change made while a watch was down started no check. A unit
+  that is not enabled gets `systemctl enable`. A lookup that fails is
+  said and the others still run. **Not built:** its check of a failed
+  `vettid-checker-<n>.path` (the per-pairing path unit), which this
+  section said it made, and (0.1.9) of `vettid-policycheck.path`,
+  which is gone.
   The helper can't see it (no bus); after three timeouts in a row its
   refusal text points at that `status` (§3.3).
 - No timer serves requests: a check is made only when a request asks for
   one. (0.1.6) The policy check has one timer, which starts its pass
-  at boot and (0.1.11) daily (§3.6); it is not a request.
+  2 minutes after boot and (0.1.11) again after 24 hours of running
+  time (§3.6); it is not a request.
 
 ### 3.6 The policy-check oneshot's requests
 
@@ -548,9 +562,9 @@ Both use the same request, with no result waited for:
 - **At boot** (0.1.6; chosen) a timer, `vettid-policycheck.timer`
   (`OnBootSec=2min`, `OnUnitActiveSec=24h` (0.1.11),
   `WantedBy=timers.target`, no `RandomizedDelaySec=`), starts the
-  same service 2 minutes after boot and again 24 hours after each
-  start of the service, a daily net under the watches (runtime note
-  §2). The service has no `[Install]` section: a oneshot
+  same service 2 minutes after boot and again 24 hours of running time
+  after each start of the service (the timer's clock stops while the
+  computer sleeps), a net under the watches (runtime note §2). The service has no `[Install]` section: a oneshot
   wanted by `multi-user.target` keeps the boot "starting" for as long as
   it runs, up to 12 minutes with a stale package lock. A timer keeps the
   unit and its `TimeoutStartSec=720` as they are, and nothing waits for
