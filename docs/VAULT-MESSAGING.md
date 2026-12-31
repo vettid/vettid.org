@@ -25724,9 +25724,20 @@ item's settings allow for its task:
         two first transfers waiting side by side, approved one after the
         other, are both run, and both their pins are recorded.
       - **Off until the owner switches it on.** Transfers are a vault
-        option, off in every build until the owner decides: while it is
-        off, `git` in a run and transfer pins in `leash.item.set` are
-        `bad_request`, and no approval carries `git_transfer`.
+        option, off in every build until the owner decides. While it is
+        off, `git` in a run and a git entry's `user` and transfer pins in
+        `leash.item.set` are `bad_request`, so the whole feature is either
+        there or not, and no approval carries `git_transfer`. The rule
+        that a run of a git entry without `git` always asks comes with the
+        option, not before: off, a run of git is judged as before 0.101.0.
+        Switched off again after use, a stored `user` and transfer pins
+        stay in the settings but have no effect and are not shown (in no
+        answer that carries the item's ways), and runs go back to the rule
+        before 0.101.0; a `leash.item.set` while off keeps them as they
+        are.
+      - **16 pins.** A transfer that would add a pin to an entry that has
+        16 shows `git_pins_full` in place of `git_unrecorded`: it runs
+        once and records nothing.
     - **The app** shows every transfer's approval with the agent, the
       item, fetch or push, the URL in full, the host on its own, the
       branch and the user, in the NEW texts below. In the item's
