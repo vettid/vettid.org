@@ -16864,9 +16864,15 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   many of one contact's messages while the vault is full can leave that
   contact's calls refused until the state is under the limit again. Past its share a contact's
   `identity.rotate`, `relay.address.update` and the rest of its upkeep
-  are dropped as past the reserve (below): a lost address change leaves
-  the connection unreachable from this vault until a later one gets
-  through, after the member has made room.
+  are dropped as past the reserve (below). They are not lost for good:
+  the contact sends its address change again at each of its unlocks, at
+  most one an hour, until this vault answers it (§3.4 (b)), and its
+  identity rotation by §3.4.1 S5's resend; the first one after the
+  member has made room (or the state is under the limit again) gets
+  through. Meanwhile the connection is unreachable from this vault. The
+  resends end only when the contact's standing token for the old key
+  expires, at most 30 days (§7.1); past that the connection needs a new
+  invitation (§6.6 "Limits"), as for any update that misses that long.
 - (0.101.8) With content at L, one contact far below its quarter could
   use up the shared reserve (2 MiB) with what the reserve's doors admit,
   in about 70 minutes; another contact's message that needs the
