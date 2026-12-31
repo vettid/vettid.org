@@ -311,7 +311,13 @@ an optional pair
 (C6b, #159: only on a clear result, and only when the checker read both;
 the parser refuses one without the other, and either on another result;
 a clear without them is valid, and the helper then refuses any
-`(sd-pam)` thread).
+`(sd-pam)` thread)
+and (0.1.20, C7h, design, not built) in every answer to a run's
+request, the effective kind of the member's display session (active
+and local, inactive and local, any, or none) and the member's group
+set from the database, which the helper compares with the ones stored
+with the policy part (runtime note §11.4 "C7h", point 2; the fields'
+names and form are chosen when it is built).
 The codes are those of the runtime note's §7 `admin` message; no
 rule's or file's text is written. The runtime note leaves the checker's
 own not-checked codes to the code PR; as built they are all
