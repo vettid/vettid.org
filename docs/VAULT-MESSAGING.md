@@ -16883,14 +16883,14 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   only from messages that are normal, refused past the limit, so they
   do not grow past it. Its missed calls' feed items are in the feed's
   own term. The member's own actions past the limit add nothing to a
-  contact's part that counts, with one exception: its texts and other
-  writes are normal, refused there, and its own outgoing calls are not
-  counted in the contact's part. Two things it does count there: what
-  the vault sends the contact for the member (its answer to a call, a
-  read receipt) counts while it waits in the outbox, until the contact
-  collects it; and answering a contact's call adds its device and flags
-  to that call's record, about 100 bytes. And marking a message read adds 12
-  bytes to it (`"read":true`), so reading a contact's messages past the
+  contact's part that counts, with three exceptions: its texts and
+  other writes are normal, refused there, and its own outgoing calls are
+  not counted in the contact's part, but (1) what the vault sends the
+  contact for the member (its answer to a call, a read receipt) counts
+  while it waits in the outbox, until it is deposited at the relay; (2)
+  answering a contact's call adds its device and flags to that call's
+  record, about 100 bytes; and (3) marking a message read adds 12 bytes
+  to it (`"read":true`), so reading a contact's messages past the
   limit takes 12 bytes each of that contact's share, about 21,000
   messages for all of it. Residual, accepted: a member who reads very
   many of one contact's messages while the vault is full can leave that
