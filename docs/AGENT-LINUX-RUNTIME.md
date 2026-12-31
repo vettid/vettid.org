@@ -2689,8 +2689,11 @@ calls, GC #16589 and #16598):
     makes itself non-dumpable first, so the member can't attach to it
     after that (an attachment made before it stays; harmless, since the
     hop isn't trusted).
-    Descriptors that arrive in any message on the checker's bus
-    connections are closed at once.
+    The two calls that send a descriptor (the hop's start, with its
+    standard output, and polkitd's question, with the subject's pidfd)
+    each use a connection of their own that lives for that call; every
+    other connection doesn't negotiate descriptor passing, which it
+    doesn't need.
   - **Nothing is killed:** the checker stops the hop unit by name and
     waits for it to go; it signals no process. The hop stops its waiting
     unit when the checker goes, on `SIGTERM`, and on any error. A unit
