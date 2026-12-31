@@ -39,12 +39,11 @@ changelog:
     desktop whose vault stayed locked through a few hours of its hourly
     refreshes near its token's end had that token revoked by the third,
     and a desktop treats `token_revoked` as final until it is paired
-    again. With four records protected, a peer's refresh is answered
-    `too_soon`; a path that must mint (a re-mint, a handshake's token,
-    rule U's answer) goes one over the cap, audited `issued_over_cap`,
-    until a record is no longer protected. **A device's refresh** near
-    its token's end is bounded as a connection's, one an hour, judged by
-    the token it came under, and not in that token's last hour. A
+    again. At most three records are protected at once, so a mint
+    through the cap ends at four. **A device's refresh** (an agent's
+    too) near its token's end is bounded: one an hour, one in 10
+    minutes in the token's last hour and after its end, judged by the
+    token it came under, with its own count apart from rule U's. A
     record's `exp` is the minted token's own. **For vaults.**
   - 0.101.13: erratum, 2026-12-31 (card GC #37409; review of
     vettid-vault#453). §10.10 "Ringing": for an offer collected during
@@ -15818,18 +15817,34 @@ denylisted when the request or pairing ends without one (§7.4).
   above). **A refresh after `quota_exceeded` gets at most one fresh
   standing token in 24 hours** from a connection; (0.33.1) **every
   other refresh from it, near a token's end, at most one an hour**.
-  (0.101.14) **A device's refresh near its token's end is bounded the
-  same way, one an hour.** A device token has no quota (§7.1), so a
-  device's refresh is never one after `quota_exceeded`; for a
-  connection both bounds are judged by the latest standing token
-  issued to it, as above. A device's is judged by the standing token
-  the refresh came under (its collect `jti`), so that a fresh token it
-  has not collected yet does not lift the bound; with no `jti`, or one
-  that is not a standing token issued to it, by the one it holds (below),
-  else the latest issued. It is bounded while that token has less than
-  3 days left and more than an hour: in its last hour a refresh whose
-  answer was lost is answered again, so the bound never keeps the
-  device past its token's end.
+  (0.101.14) **A device's refresh near its token's end is bounded
+  too** (an agent's as well): one an hour while that token has more
+  than an hour left, and **one in 10 minutes in its last hour and
+  after its end**, counted when the vault handles them. So refreshes
+  that piled up while the vault was locked bring one fresh token a
+  batch, and a refresh whose answer was lost is answered again before
+  the token ends. A device token has no quota (§7.1), so a device's
+  refresh is never one after `quota_exceeded`; for a connection both
+  bounds are judged by the latest standing token issued to it, as
+  above. A device's is judged by the standing token the refresh came
+  under (its collect `jti`), so that a fresh token it has not collected
+  yet does not lift the bound; a `jti` the vault no longer has (its
+  record pruned once the token ended) as a token past its end; with no
+  `jti`, or one of another kind or peer, by the token it holds (below),
+  else the latest issued. Not bounded while that token has 3 days or
+  more left. Its count is its own, apart from the hourly bound on
+  rule U's answer to its update (below), which a refresh does not hold
+  back. **Why a fresh token on its way is not dropped:** the cap spares
+  the newest re-mint (the latest fresh token) and the token the device
+  holds, so with the bound a fresh token is dropped only once two newer
+  ones exist and the device has deposited under none of them; a device
+  that collects its answers keeps the one that expires latest (the apps,
+  desktops and agents take a fresh token only when it expires later than
+  the one they hold), which is protected. Residual: a
+  device that collects the oldest of three fresh tokens alone and
+  deposits under it before collecting the two newer ones already in its
+  mailbox has that deposit refused; it takes 20 minutes or more of
+  refreshes under the older token after the first answer.
   Within either bound the vault answers `too_soon` (body
   `{allowed_after}`), and the peer asks again after `allowed_after`.
   (0.101.3, §7.5) **The vault keeps at most 4 token records a peer and
@@ -15848,13 +15863,19 @@ denylisted when the request or pairing ends without one (§7.4).
   device. The next oldest goes instead. "Oldest" is by each record's
   `exp`, which is the minted token's own (its issue second plus its
   lifetime), as the peer ranks its tokens. With four protected, a peer's
-  refresh is answered `too_soon` (below); a path that must mint (the
+  refresh is answered `too_soon` (below). No path gets there: an open
+  handshake's tokens enter the registry only at its activation, when it
+  is no longer open, so at most three records are protected at once
+  (the newest handshake's, the newest re-mint, the one the peer holds;
+  one record may be several of them), and a mint through the cap always
+  ends at four. Should all four be protected all the same (a state an
+  earlier release could have stored), a path that must mint (the
   re-mints at unlock, a handshake's tokens, rule U's answer) mints one
-  over the cap, audited `issued_over_cap`, and the records come back to
-  the cap at a later mint once one is no longer protected (the open
-  handshake ends, the peer deposits under a newer token); nothing that
-  is protected is denied for it. A denial the queue has not taken
-  (§7.5: no room) is
+  over, audited `issued_over_cap`, and nothing protected is denied. The
+  records that enter without the cap (a handshake's at activation, a
+  relay-key rotation's at its second write, §3.4.1) can still take a
+  peer past four until its next mint, as before 0.101.14. A denial the
+  queue has not taken (§7.5: no room) is
   owed: the token's record keeps a mark, is not pruned, and housekeeping
   queues the denial again; an open token, which has no record, gets one
   for its denial, and a relay key's denial is kept in a list of its own
@@ -16014,7 +16035,7 @@ The actions for each event are applied in one flush, in the order listed:
 | Device unlinked | End its access session and drop its held and pending requests (§6.8). (0.88.13, owner decision 2026-11-11) End its call in progress, `unavailable`, the peer vault and the owner devices told (§10.10); so for an app a transfer or a recovery replaces. Send `device.unlinked` (best effort). Denylist `sub`. Remove the device from the unlock keys. Delete its wake reference. |
 | Agent revoked | As for device unlinked, plus revoke all of the agent's LEASH grants |
 | Invite or pairing cancelled or expired | Denylist the open token's `jti`. DELETE the claim. |
-| (0.101.3) A token record past the cap (§7.2, §7.5) | Denylist the `jti` of the oldest live record of that peer and kind that is not protected: never an open handshake's, the newest handshake's or the newest re-mint (§6.3.1), (0.101.14) nor the standing token the peer holds (the one it last deposited under, §7.2). With all four protected, none: a peer's refresh is answered `too_soon`, another path mints one over the cap (`issued_over_cap`). |
+| (0.101.3) A token record past the cap (§7.2, §7.5) | Denylist the `jti` of the oldest live record of that peer and kind that is not protected: never an open handshake's, the newest handshake's or the newest re-mint (§6.3.1), (0.101.14) nor the standing token the peer holds (the one it last deposited under, §7.2). At most three are protected at once (§7.2), so one is always found. |
 | (0.88.2) Standing token refreshed after `quota_exceeded` (§7.2) | Denylist the `jti` of the standing tokens the fresh one replaces (no newer than the one the refresh came under, by its collect `jti`; owner decision a, option A; (0.88.11) newer: a later `exp`, then for the same `exp` a later place in the registry, §7.2), except a token a still-open handshake with the connection carried, the standing token of the newest token-carrying handshake with it, and the newest standing token re-minted at a confirmation (§6.3.1 "Revocation by the issuer", "The prompt to adopt"). A refresh near a token's end denylists nothing. |
 | Connection request or pairing ended without activation (declined, rejected, expired, aborted; 0.10.3) | If the vault's member declined (or blocked) a connection request whose handshake has given it the epoch and the peer's request token, send `connection.declined` first (0.10.5, §6.4), sealed under the epoch and queued on that token; the queued deposit keeps its own copy of the token, so deleting the held tokens below does not cancel it, and the tokens denylisted below are the vault's own, not the one it deposits with. Likewise, if the owner rejected a pairing or transfer after its `hs.fin`, send `device.pair.rejected` first, on the new device's token (0.10.5, §6.7); (0.88.0) for a transfer, after its `hs.resp`, send its outcome first (`device.pair.rejected` or `device.transfer.ended`, §6.7.1 "The transfer's outcome"), as a queued deposit kept until delivered. Denylist the `jti` of every token the vault issued to the peer in the request: the request token and, if its member approved, the standing and reconnect tokens of its `connection.approved` (0.10.4). Delete the tokens held for the peer and the handshake state. |
 
@@ -16612,9 +16633,9 @@ Only the cap denies: to make room, those that ended go first, then
 those denied once the relay has confirmed the denial, then the oldest
 not protected; never one §6.3.1 protects (an open handshake's, the
 newest handshake's, the newest re-mint), (0.101.14) nor the standing
-token the peer holds (the one it last deposited under, §7.2). With all
-four protected, a path that must mint goes one over, audited
-`issued_over_cap` (§7.2). A revocation the relay has not
+token the peer holds (the one it last deposited under, §7.2). At most
+three are protected at once, so a mint through the cap ends at four
+(§7.2). A revocation the relay has not
 taken is owed: its record keeps a mark and is not pruned until it is
 taken (an open token gets a record for it; a relay key's denial a list
 of its own).
