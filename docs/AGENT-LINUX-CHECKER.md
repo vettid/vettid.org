@@ -13,7 +13,11 @@ changelog:
     (design only; nothing new is built): §3.2: the checker's pass asks
     the member's service-manager subject too, through the hop, while
     `user@<uid>.service` is active, and its codes; the answer carries
-    nothing more for it; `policycheck:manager_unbuilt` is gone.
+    nothing more for it; `policycheck:manager_unbuilt` is gone. A state
+    of the unit other than `active`, `inactive` and `failed` is "not
+    checked"; its state and `MainPID` are read at the pass's start and
+    after its last question; the confirmations are made in each round;
+    the answer is written before the hop is cleaned up.
     §3.6: two cases of requests, not three. §4: the measured time of
     the service-manager subject, in two sessions and three, with the
     figure for a Fedora 44 desktop calculated, not measured. §7: what
@@ -270,10 +274,16 @@ fast answers well under it (§4):
    of the pass, since all are for the same member. (0.1.10, design, not
    built) The member's service-manager subject is one of the subjects
    asked, through the hop, only while `user@<uid>.service` is active
-   (runtime note §11.4 "C7h"); with no manager running it is not asked
-   and the member isn't refused for it, and a hop that fails, or a
-   confirmation of its process that differs, makes it not checked with
-   `checker:hop_subject`. (0.1.3) For a clear
+   (runtime note §11.4 "C7h"). Its state is `inactive` or `failed`, or
+   there is no such unit: it is not asked and the member isn't refused
+   for it. Any state other than these and `active` is "not checked".
+   State and `MainPID` are read at the pass's start and after its last
+   question, whether or not this subject was asked, and a difference
+   is "not checked" (a restart looks unchanged in the state alone). A
+   hop that fails, or a confirmation of its process that differs (made
+   before this subject's first question and after its last, in each
+   round; a repeated round starts a new hop), makes it not checked with
+   `checker:hop_subject`, new with C7h and named when built. (0.1.3) For a clear
    answer, before step 4, it scans polkit's rules and then the groups
    the member's threads hold (the runtime note §11.4: the scope, the
    root-uid rule, the subset rule under a `None` rules scan); a finding
@@ -298,6 +308,9 @@ fast answers well under it (§4):
    budget allows, and otherwise answers "not checked".
 5. **Answer.** For each listed request the checker writes the result as
    `tmp/res-<id>`, then `rename`s it to `res/<id>`, and removes `req/<id>`.
+   (0.1.10, design) This comes before the hop is cleaned up, which takes
+   up to 5 seconds: a manager that stalls costs a pass up to 5 of its
+   20.
 6. **Clean up.** It removes any `res/` entry whose `made` (below) is
    more than 60 seconds old on `CLOCK_BOOTTIME` (the result of a helper
    that gave up or died), and any `tmp/` entry whose `ctime` is more
@@ -340,7 +353,8 @@ own not-checked codes to the code PR; as built they are all
   `polkit_identity`, `polkit_route`, `logind`, `logind_changed`,
   `session_process`, `nosession`, `conditions` and `budget`;
 - (0.1.10, design) the service-manager subject's: `hop_subject`, any
-  failure of that subject alone, with the hop's own code where there is
+  failure of that subject alone (new with C7h; no built code has it
+  yet), with the hop's own code where there is
   one (as the code names them: `hop`, `hop_time`, `hop_pid`; a code for
   no pid or two pids is named when it is built);
 - (0.1.5) the rules scan's: `rule_reaches_process` (a rules file that
@@ -636,12 +650,20 @@ point 4).
 | Fedora 45 | 3 | 1.70 / 1.73 s | 2.29 / 2.32 s | 1964 to 2455 |
 
 One more subject is about 490 questions and about 0.6 s on these VMs.
-On a machine like the Fedora 44 desktop above (5.9 ms a question, p99
-13.9 s with two sessions) the same 490 questions come to about 3 s
-more, so about 16.8 s; with three sessions (p99 13.5 s there) about
-16.4 s. **Both figures are calculated, not measured.** The rule that
-decided (chosen; not in the spec): p99 at most 17 s with two sessions,
-and within the 20 s with three.
+On a machine like the Fedora 44 desktop above (5.9 ms a question on
+average; p99 13.9 s with two sessions, which is 1557 questions, so about
+8.9 ms each at that p99) the same 490 questions come to about 2.9 s more
+at the mean and about 4.4 s more at that p99's own rate: p99 about 16.8
+to 18.3 s with two sessions; with three sessions (p99 13.5 s for 2076
+questions there) about 16.4 to 16.7 s. **These figures are calculated,
+not measured.** The rule that was set (chosen; not in the spec): p99 at
+most 17 s with two sessions, and within the 20 s with three. A desktop
+like this may be over the 17 s with two sessions; it is within the 20 s
+budget, and a pass that is too slow is refused (not checked), never
+clear. The rule was a guide, and the runtime note's (c) stands, since
+both supported hosts measured add 0.6 s. The pass with this subject is
+to be measured on the slowest supported desktop (runtime note §11.4,
+"Before `external:policycheck` is lifted", item 3).
 
 The other figures, as built:
 - the waiting child (§6) ends on its own after 25 s, the budget plus 5 s,
@@ -668,7 +690,9 @@ another, so the bound holds only while a pass is well under half of it.
 The measurement checks this: on Fedora 44 a pass is about half the
 wait at p50 (10.3 s) and over half at p99 (13.9 s), so there a request that arrives during a
 pass's step 3 can time out, and is refused as not checked with the text
-to try again.
+to try again. With the service-manager subject a pass is over half the
+wait at p50 too (about 13.2 s, calculated: 10.3 s and 490 questions at
+5.9 ms) and 16.8 to 18.3 s at p99, so there it is more likely still.
 
 ## 5. polkitd's load signal
 
@@ -877,8 +901,10 @@ on systemd 255 and 259), then reads each session's `Class` property on
   logged in". Measured on both machines: `GetUser` for a uid with no
   session and no linger fails with "User ID … is not logged in or
   lingering", the same answer, so no second call is needed. **With
-  none, the checker asks polkit about the no-session subject only, and
-  a clear answer is the asker's clear answer** (runtime note §11.4).
+  none, the checker asks polkit about the no-session subject, and about
+  the service-manager subject too while `user@<uid>.service` is active
+  (0.1.10; runtime note §11.4 "C7h"), and a clear answer is the asker's
+  clear answer** (runtime note §11.4).
   (0.1.3) Since C6 (#148) the pass gives that clear once the held-groups
   scan finds nothing; the helper then makes its own scan (which may
   answer `groups_differ`), and adds `external:policycheck` to an answer

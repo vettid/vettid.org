@@ -30,9 +30,11 @@ changelog:
     checker answers when the subject can't be asked (no manager
     running: not asked, not refused; a hop that fails, or a changed
     confirmation: "not checked" with `checker:hop_subject`; a manager
-    that starts or stops during the pass: "not checked"); `install` and
-    the elevated `status` start no hop and put a request to the checker
-    oneshot. How the waiting process is found without a reply from the
+    that starts, stops or restarts during the pass, or is in a state
+    other than `active`, `inactive` and `failed`, such as `reloading`:
+    "not checked"); `install` leaves the subject to the first run, and
+    the elevated `status` starts no hop and puts a request to the
+    checker oneshot. How the waiting process is found without a reply from the
     hop (the checker names the unit, root polls its `cgroup.procs` and
     needs exactly one pid; no descriptor is passed with the hop's
     start; measured on Fedora 45 and AlmaLinux 10.3, enforcing, with
@@ -40,8 +42,9 @@ changelog:
     what each run's start compares of the stored policy part (D and M,
     where `boot_id` decides whether M is compared, the subgid scan, the
     group sources, the allowed helpers' files and the agent's build);
-    when each confirmation of the waiting process is made (before the
-    question and again after it); a checker that ends from outside is
+    when each confirmation of the waiting process is made (before this
+    subject's first question and after its last, in each round, and a
+    repeated round starts a new hop); a checker that ends from outside is
     refused as a timeout, and nothing is stored; what the hop does
     without the pipe when its checker is killed; the pidfd checks to
     rerun from the checker's unit; and what must be in before
@@ -2508,8 +2511,10 @@ that needs it is refused (fail closed).
     the design note), not read from `/run/systemd/users/<uid>`, which
     logind marks "private data, do not parse" and which a member with no
     session may lack. **If logind answers that the member has none**, the
-    checker asks polkit about the no-session subject only, as the merged
-    spec does, and a clear answer from polkit is the asker's clear answer
+    checker asks polkit about the no-session subject, and about the
+    service-manager subject too while `user@<uid>.service` is active
+    ("C7h"), as the merged spec asked the first only, and a clear answer
+    from polkit is the asker's clear answer
     (a clear result once the holds below lift; this build holds it).
     logind's answer that the member is
     not logged in (`GetUser`'s `NoSuchUser`, "not logged in or
@@ -2627,10 +2632,13 @@ calls, GC #16589 and #16598):
   "C7h"), which asks it as one more subject of its pass, afresh for
   every pass and so for every run's request, and only while
   `user@<uid>.service` is already active (read over the system bus;
-  never started for this). `install` and the elevated `status` don't
-  start the hop or ask this subject themselves: where they show or need
-  the member's answer, they put a request to the checker oneshot, as the
-  run helper does (chosen; not in the spec). The hop runs outside the
+  never started for this). `install` leaves this subject to the first
+  run: it decides before the pairing's `service.json`, folders and
+  units exist, so no request can be put to the checker, and it doesn't
+  ask the manager subject (chosen; not in the spec). The elevated
+  `status`, which runs after `install`, doesn't start the hop either:
+  where it shows the member's answer, it puts a request to the checker
+  oneshot, as the run helper does (chosen; not in the spec). The hop runs outside the
   caller's sandbox, and starting it needs the system bus, which the
   checker oneshot reaches as its unit is ("The caller", below).
   The route is a `StartTransientUnit`
@@ -2646,10 +2654,12 @@ calls, GC #16589 and #16598):
   SELinux it takes the SELinux context of the member's manager: the user
   bus refused a system service's on Fedora 44, though not on Fedora 45,
   with an unconfined or a confined (`user_u`) manager (measured). A
-  hop that fails, times out or is blocked is "could not check". It reports
+  hop that fails, times out or is blocked is "not checked" with
+  `checker:hop_subject`. It reports
   the waiting unit's pid back to the checker, which asks polkitd only
-  after confirming that pid itself, held through a pidfd, before the
-  question and after it (afterwards, too, that the process still lives,
+  after confirming that pid itself, held through a pidfd, before
+  this subject's first question and after its last, in each round
+  ("C7h" below; afterwards, too, that the process still lives,
   by the pidfd, and that the member's display session is the one it was
   before): its cgroup is the waiting unit's own, under
   `user@<uid>.service`, all four of its uids are the member's, and its
@@ -2680,23 +2690,41 @@ calls, GC #16589 and #16598):
   spec). It is asked afresh by each pass, so nothing of it is stored,
   and no policy change has an answer of it to clear. What the checker
   answers:
-  - `user@<uid>.service` is not active (no manager runs): there is no
-    process of that kind to judge, so the subject is not asked, nothing
-    is started, and the member is not refused for it. The answer
-    stands as to this subject for the run's start, like any later
-    change ("Limits of the pass");
+  - `user@<uid>.service` is `inactive` or `failed`, or there is no such
+    unit (no manager runs): the subject is not asked, nothing is
+    started, and the member is not refused for it. Why that is safe: a
+    manager started later is judged by the display session's kind, or
+    with `allow_any` when the member is signed in nowhere, and both of
+    those subjects are asked in this pass (measured: with the member
+    lingering, every action, among them a test action granted to each
+    kind alone, gave the manager's process the same answer as the
+    session subject with one session, and as the no-session subject
+    with none; on Fedora 45, polkit 127 and systemd 262, Ubuntu 26.04,
+    polkit 127 and systemd 259, and Debian 12, polkit 122 and systemd
+    252, asked by pid there). A rule that tells the manager's unit
+    apart, or reads `no_new_privileges`, is refused by the scan
+    ("`subject.system_unit` and `subject.no_new_privileges`"). What
+    remains is a kept authorization and a later change, as for a later
+    sign-in ("Limits of the pass");
+  - the unit is in any other state than these and `active` (it is
+    `reloading` during a `daemon-reload`, which the member can cause,
+    or `activating` or `deactivating`): "not checked" with
+    `checker:hop_subject`, and nothing is started;
   - the manager is active but the hop fails, times out, finds no pid or
     more than one in the waiting unit's cgroup, or any confirmation
     before or after the question differs: this subject is "not
-    checked" with `checker:hop_subject` (the code the checker already
-    has for any failure of this subject alone) and the hop's own code
+    checked" with `checker:hop_subject` (new with C7h: no built code
+    has it yet; its name is final when built) and the hop's own code
     where there is one (as built: `checker:hop`, `checker:hop_time`,
     `checker:hop_pid`; the code for no pid or two pids is named when
     built), so the run is refused (fail closed). One attempt per pass;
-  - the manager starts or stops during the pass: the state of
-    `user@<uid>.service` is read again after the question, and a change
-    is "not checked" with `checker:hop_subject`, as a change of the
-    member's sessions during the pass is (`checker:logind_changed`).
+  - the manager starts, stops or restarts during the pass: the state
+    and `MainPID` of `user@<uid>.service` are read at the pass's start
+    and after its last question, whether or not this subject was asked,
+    and a difference is "not checked" with `checker:hop_subject`, as a
+    change of the member's sessions during the pass is
+    (`checker:logind_changed`). The pid is read too because a restart
+    looks unchanged in the state alone.
 
   The helper asks polkitd nothing, so at a run start the answer for this
   subject is the checker's, made for that run's request. No schedule of
@@ -2709,14 +2737,15 @@ calls, GC #16589 and #16598):
     `inactive` or `failed`, or no such unit, means the manager doesn't
     run, so the subject is not asked and nothing is started. Any other
     state (`reloading`, `activating`, `deactivating`, an unknown one, or
-    no usable `MainPID`) is "could not check": the manager lives, and
-    the member can hold it in such a state.
+    no usable `MainPID`) is "not checked" with `checker:hop_subject`:
+    the manager lives, and the member can hold it in such a state.
   - **A queued start:** a unit's `ActiveState`, `SubState` and `Job` are
     read in one call. For the hop unit and the waiting unit, `inactive`
     with a job is a start not yet run and is waited for, within the
     bound; `inactive` without one, or `failed`, has ended. For
     `user@<uid>.service`, `inactive` or `failed` is "not asked" even with
-    a job queued, and a state that can't be read is "could not check". (A busy manager answered `inactive` right after the
+    a job queued, and a state that can't be read is "not checked" with
+    `checker:hop_subject`. (A busy manager answered `inactive` right after the
     start, measured on Debian 12.)
   - **Time:** the hop, from its start to the pid, has 10 s, and its
     cleanup up to 5 s more. `TimeoutStartSec` is 10 s on the hop unit
@@ -3526,8 +3555,13 @@ order:
    alternatives link each start the service;
 3. the time of the helper's own reading of polkit's folders at a run's
    start, measured on the six desktops of §13 against the bound of a
-   run's start ("C7h", point 2);
-4. points 2 and 5 of **C7h**, last: its comparison at each run's start
+   run's start ("C7h", point 2), and the time of the pass with the
+   manager subject on the slowest supported desktop, against the 20 s
+   of its budget (the figure for Fedora 44 is calculated; "C7h");
+4. the policy-check oneshot's `admin.json` half (its checks and its
+   writer, C7d onward), which builds the stored policy part that the
+   run start compares in item 5;
+5. points 2 and 5 of **C7h**, last: its comparison at each run's start
    (of D and M, the subgid scan, `nsswitch.conf`, the group sources,
    the allowed helper programs' files and the agent's own build), as
    "Limits of the pass" below already requires, and the helper's act on
@@ -3539,7 +3573,9 @@ service-manager subject through the hop, as one more subject of each
 pass (C7g2b1), the run helper compares at each run's start what the
 stored policy part was judged on, and the helper acts on "not checked".
 The only caller of the hop is the checker oneshot ("The caller");
-`install` and the elevated `status` start no hop.
+`install` leaves this subject to the first run (it decides before the
+pairing's files and units exist, so it can put no request to the
+checker), and the elevated `status` starts no hop.
 
 **Why the checker oneshot asks it** (measured; the rule is chosen; not
 in the spec). The checker oneshot already has the system bus,
@@ -3557,11 +3593,18 @@ One more subject is about 490 questions to polkitd and about 0.6 s on
 these VMs. The test's unit ran as `unconfined_t` on Fedora; the real
 unit is not measured (point 1 says why it needs no passed pipe; point 4
 reruns the checks from it). On a machine like the Fedora 44 desktop of
-CHECKER §4 (5.9 ms a question, p99 13.9 s with two sessions), the same
-490 questions come to about 3 s more, about 16.8 s; with three sessions
-(p99 13.5 s there) about 16.4 s. **Both figures are calculated, not
-measured.** The rule that decided: p99 at most 17 s with two sessions,
-and within the 20 s of the pass's budget with three.
+CHECKER §4 (5.9 ms a question on average; p99 13.9 s with two sessions,
+which is 1557 questions, so about 8.9 ms each at that p99), the same
+490 questions come to about 2.9 s more at the mean and about 4.4 s more
+at that p99's own rate. So p99 is about 16.8 to 18.3 s with two
+sessions; with three sessions (p99 13.5 s for 2076 questions there)
+about 16.4 to 16.7 s. **These figures are calculated, not measured.**
+The rule set was p99 at most 17 s with two sessions, so a Fedora 44
+desktop with two sessions may be over it; it is within the 20 s of the
+pass's budget, and a pass that is too slow is refused (not checked),
+never clear. The rule was a guide (chosen); (c) stands, since both
+supported hosts measured add 0.6 s. Item 3 of the list above measures
+the pass with this subject on the slowest supported desktop.
 
 1. **The waiting process is found without a reply from the hop.**
    - The checker chooses the waiting unit's name,
@@ -3583,16 +3626,25 @@ and within the 20 s of the pass's budget with three.
      bound is "could not check".
    - Then the confirmations of "The hop as built" apply, through a
      pidfd, at two moments (chosen):
-     - **before the question:** the start time before and after
-       opening the pidfd, all four uids, the exact cgroup, that it is
-       alive, `NoNewPrivs` 0, no session, and the display session and
-       its kind;
-     - **after the question, through the same pidfd:** all of them
-       again. Any difference is "could not check".
+     - **before this subject's first question:** the start time
+       before and after opening the pidfd, all four uids, the exact
+       cgroup, that it is alive, `NoNewPrivs` 0, no session, and the
+       display session and its kind;
+     - **after its last question, through the same pidfd:** all of
+       them again. Any difference is "not checked" with
+       `checker:hop_subject`.
+     These are made in each round of the pass. **A repeated round**
+     (the member's sessions changed during one, CHECKER §3.2) starts a
+     new hop, ends the earlier one, and confirms that process anew
+     (chosen; not in the spec).
      The second moment is needed because the pid can show in
      `cgroup.procs` before the waiting program is executed, and its
-     `NoNewPrivs` can change at that moment (not measured here; point
-     4 reruns the checks from a unit).
+     `NoNewPrivs` can change at that moment. **Measured** on systemd
+     262: the first pid shows in `cgroup.procs` before the program is
+     executed, with `NoNewPrivs` 0, and then 1 under
+     `NoNewPrivileges=yes`; so the confirmations wait for the program,
+     as the before and after readings already require. Point 4 reruns
+     the checks from a unit.
    - So the hop's start passes no descriptor: no pipe, no
      `StandardOutputFileDescriptor`. The connection of its own that
      negotiates descriptor passing stays only for polkitd's
@@ -3690,7 +3742,14 @@ and within the 20 s of the pass's budget with three.
    itself, the hop then sees its waiting unit gone at its next look
    (once a second) and ends, and `RuntimeMaxSec=30` ends either. So
    both can stay up to about 30 seconds; the 10 seconds of the hop's
-   unit are only its start bound.
+   unit are only its start bound. A killed checker also leaves its
+   request, so the path unit starts another pass, and each pass leaves
+   its two units for up to 30 seconds, until the helper gives up at
+   22 seconds (CHECKER §4). That is safe: the run is refused, never
+   clear. **The result comes before the hop's cleanup:** the checker
+   writes it first and then stops the hop, which takes up to 5
+   seconds, so a manager that stalls costs a pass up to 5 of its 20
+   seconds.
 4. **The pidfd checks to rerun from a unit** when C7g2b1 is built, on
    Fedora 45, AlmaLinux 10 and Ubuntu 26.04 (each with the checker
    oneshot's real unit, enforcing where SELinux is on):
@@ -3700,7 +3759,10 @@ and within the 20 s of the pass's budget with three.
    - the cgroup line is exactly the waiting unit's place;
    - the pidfd shows the process alive, and dead once it ended;
    - `NoNewPrivs` reads 0 for the waiting process, at the first read
-     after the pid shows and after the question;
+     after the pid shows and after this subject's last question;
+   - the hop starts from the real unit as it does from a root shell:
+     its capabilities, `NoNewPrivileges`, `PrivateNetwork` and the
+     manager's SELinux context;
    - the process is in no session, and the display session read before
      and after is the same one;
    - no AVC, and the sandbox of the unit lets all of these through;
@@ -4357,10 +4419,11 @@ scan stays the helper's too):
   probe thread below; the checker oneshot makes the same scan for its own
   answers;
 - the checker oneshot asks polkitd and logind over the system bus, and
-  starts §11.4's no-session subject, its own waiting child (the subject
-  in the member's service manager is asked, as before, by `install`, the
-  elevated `status` and the policy-check oneshot, §11.4). **The helper
-  does neither**;
+  starts §11.4's no-session subject, its own waiting child, and has the
+  member's service manager start the waiting unit of the manager
+  subject through the hop (§11.4 "C7h"; the policy-check oneshot,
+  `install` and the elevated `status` do not ask that subject).
+  **The helper does neither**;
 - it requests a check at each run start and proxy opening, and waits for
   the result made for that request (§11.4, "Who asks"; the owner's
   decision, GC #29775; the time is in the checker's design note, §4). It does not start either oneshot over
@@ -5085,12 +5148,14 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     `.policy` file or a rule changed while the member is signed out is
     seen at the next run's request once the manager runs, with no
     elevated `status` and no stored answer; with `user@<uid>.service`
-    not active the subject is not asked and the run is not refused for
-    it; with it active, a hop that fails or times out, no pid or two
+    `inactive` or `failed`, or absent, the subject is not asked and the
+    run is not refused for it; with it active, a hop that fails or times out, no pid or two
     pids in the waiting unit's cgroup, or a confirmation that differs
     gives "not checked" with `checker:hop_subject`; a manager that
-    starts or stops during the pass gives "not checked"; `install` and
-    the elevated `status` start no hop;
+    starts, stops or restarts during the pass, or is in any state other
+    than `active`, `inactive` and `failed` (`reloading`, say), gives
+    "not checked"; `install` leaves the subject to the first run and the
+    elevated `status` starts no hop;
   - a member taken out of `wheel` or `sudo` while signed in is "could
     not check: sign out and in again" (measured on one desktop with a
     caller on the bus, to show polkitd judges the held groups there);
