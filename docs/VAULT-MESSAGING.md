@@ -7032,14 +7032,18 @@ these rules hold against anyone but the relay and its host (§13.5).
     counts for no other release as an earlier held message, and later
     messages under the same key wait behind it. It ends in one of two
     ways: its key becomes known, and it goes at once, in order, as a
-    message of that sender whose limit has passed; or the proof comes,
-    and it is judged as usual, refusal included. A second message under
+    message of that sender whose limit has passed; or the proof comes
+    (every mailbox of the set, its own included; the exceptions for a
+    handed-off message and a sole mailbox do not release a message kept
+    back), and it is judged as usual, refusal included. A second message under
     the same unknown key acts once with its own limit, as the exception
     says, and is then kept back too. Its room and its lease are those of
     any held message; an ephemeral one kept back past `EphemeralDedupe`
     is refused as §8.2 says.
-  - **A copy.** The same deposit at the relay, redelivered or adopted by
-    a new collector, keeps the start of its first collect. A second
+  - **A copy.** The same deposit at the relay, redelivered while still
+    held or adopted by a new collector, keeps the start of its first
+    collect; one left open after its release starts a new hold (as rule T
+    says for a deferred one). A second
     deposit in another mailbox is a message of its own until §8.2 knows
     it by its inner id. A release writes no mark and acks nothing by
     itself; what is not processed yet stays unacked across a lock.
@@ -7098,7 +7102,7 @@ these rules hold against anyone but the relay and its host (§13.5).
   refuses it, so no release holds anything yet.) Rules follow, from
   the owner's decisions of GC #30403, #30426 and #30845.
   - **Only a held ephemeral message has its `exp` judged at the start of
-    its collect**, by the vault's clock (`multiCollector.releasedGot`,
+    its collect** (and (0.101.12) a held `call.offer`, §10.10), by the vault's clock (`multiCollector.releasedGot`,
     `Inner.CheckTimeExpAt`): a type registered ephemeral (§8.5:
     `call.ice`, `call.ringing`, `call.keepalive`, `presence.ping`,
     `presence.pong`, `location.update`; `vault.locking` and
@@ -17979,7 +17983,8 @@ message's outcome"), only when it changes something.
       call); when the offer's `call_id` is lower, the member's call is
       not ended and keeps ringing, and the offer is the one missed
       call. An offer past its `exp` is judged by that first (§10.10,
-      §3.4.1), so it is never two missed calls.
+      §3.4.1; (0.101.12) a held one at its first collect's start), so it
+      is never two missed calls.
 
     The member is told nothing else: nothing of it was ever live. What
     is the same as if the two had come in order: nothing of it is live
@@ -18123,7 +18128,8 @@ after it was collected. `EphemeralDedupe` is 10 minutes (`vault/inbound.go`).
 - A held ephemeral message's `exp` is judged at the start of its collect
   (#416, §3.4.1); its `ts`, the 10 minute check above and the mark's
   deadlines use the batch's time, one reading of the clock for the batch.
-  Only ephemeral types get this; no other held message does.
+  Only ephemeral types get this; no other held message does, except
+  (0.101.12) a `call.offer` (§10.10).
 
 ### 8.6 Retries
 
@@ -23151,14 +23157,16 @@ itself.
   C2.
 - (0.101.12) An offer held for order (§3.4.1, a rotation's collector of
   several mailboxes) that was alive at the start of its first collect and
-  has expired when it is handled. The `call_id` check comes first (a
+  has expired when it is handled rings no device. The `call_id` check comes first (a
   repeated one is dropped as any is). Then it is judged as an offer that
   would ring, and only if it passes every check such an offer must pass
   (the peer's key, both signatures, not blocked, not suspended, calls
   not turned off) is it recorded: ended and one missed call (feed
   `call.missed`, merged as missed calls are), ended `hangup` if a
-  take-back mark names it (§8.4), otherwise `timeout`. A connection past
-  its unanswered-call limit drops it as it drops any offer then. It is
+  take-back mark names it (§8.4), otherwise `timeout`; in a held vault
+  §3.6.3 applies (`unavailable`). Past the unanswered-call limit it is
+  recorded as any offer then (`unavailable`, `drop.call_rate`), but not
+  counted. It is
   **not** counted toward the unanswered-call limits, as the hold's
   missed calls are not (§3.6.3, "Permission and limits"): three honest
   tries in one outage would otherwise silence the next live call. It
@@ -23167,7 +23175,8 @@ itself.
   ringing call to that contact has the lower `call_id`, the offer is
   dropped, `drop.call_glare`, no record and no missed call; otherwise
   the member's call is not ended and keeps ringing). It rings nothing,
-  allocates nothing, wakes nothing and sends the caller nothing: the
+  allocates nothing, causes no call wake (its feed item wakes as any
+  missed call's does) and sends the caller nothing: the
   caller times out as with a locked callee. An offer already expired at
   the start of its first collect is dropped as in the bullet above, with
   no missed call.
