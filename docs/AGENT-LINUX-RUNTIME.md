@@ -1,37 +1,53 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built and called by nothing (§11.4 "Open: the caller"); the design of its caller, of the run-start comparison and of the helper's act on "not checked" is §11.4 "C7h" (0.1.20; not built); what must be in before `external:policycheck` is lifted, in order, is the list in §11.4 "Before `external:policycheck` is lifted". The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built and called by nothing yet; its caller is the checker oneshot, which asks that subject as one more subject of its pass (§11.4 "C7h", 0.1.20; not built; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
 version: 0.1.20
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.9), the checker oneshot's design note
+  - AGENT-LINUX-CHECKER.md (0.1.10), the checker oneshot's design note
   (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
   - 0.1.20: 2026-12-31, erratum (design only; nothing new is built):
-    §11.4 "C7h" (chosen; not in the spec): how the policy-check
-    oneshot, `install` and the elevated `status` find the waiting
-    process without a reply from the hop (the checker names the unit,
-    root polls its `cgroup.procs` and needs exactly one pid; no
-    descriptor is passed with the hop's start; measured on Fedora 45
-    and AlmaLinux 10.3, enforcing, with the measured hosts and caller
-    named); what each run's start compares of the stored policy part,
-    and where each part of it comes from (the member's display
-    session's kind and group set from the checker's answer to the
-    run's request; the `.pkla` folders digested; no `boot_id`
-    comparison); when each confirmation of the waiting process is made
-    (before the question and again after it); a checker that ends from
-    outside during polkitd's question is "could not check", and a pass
-    that dies keeps its record without an end; what the hop does
+    §11.4 "C7h" (chosen; not in the spec): the checker oneshot asks the
+    member's service-manager subject through the hop, as one more
+    subject of each pass, so that it is asked afresh for every run's
+    request. Measured with the real checker as root: one more subject
+    is about 490 questions and about 0.6 s a pass on Fedora 45 and
+    Ubuntu 26.04 (AGENT-LINUX-CHECKER 0.1.10, §4); the figure for a
+    Fedora 44 desktop is calculated, not measured. Gone with it: the
+    policy-check oneshot's question to this subject, its code
+    `policycheck:manager_unbuilt` and the exempt case of "Who tries
+    again", the step that stored its answer in `admin.json` (C7g2b2),
+    the stored kind and group set and their comparison at a run's
+    start, the `.pkla` digest, and the two ways to the bus (a second
+    root program, or a change to the policy-check oneshot's hardening),
+    since the checker oneshot reaches the bus as it is. What the
+    checker answers when the subject can't be asked (no manager
+    running: not asked, not refused; a hop that fails, or a changed
+    confirmation: "not checked" with `checker:hop_subject`; a manager
+    that starts or stops during the pass: "not checked"); `install` and
+    the elevated `status` start no hop and put a request to the checker
+    oneshot. How the waiting process is found without a reply from the
+    hop (the checker names the unit, root polls its `cgroup.procs` and
+    needs exactly one pid; no descriptor is passed with the hop's
+    start; measured on Fedora 45 and AlmaLinux 10.3, enforcing, with
+    the measured hosts named); what the checker's unit needs for it;
+    what each run's start compares of the stored policy part (D and M,
+    where `boot_id` decides whether M is compared, the subgid scan, the
+    group sources, the allowed helpers' files and the agent's build);
+    when each confirmation of the waiting process is made (before the
+    question and again after it); a checker that ends from outside is
+    refused as a timeout, and nothing is stored; what the hop does
     without the pipe when its checker is killed; the pidfd checks to
-    rerun from a unit; and what must be in before
-    `external:policycheck` is lifted, in order, the caller's way to
-    the system bus first. "Open: the caller" points to it and keeps its
-    measured facts.
+    rerun from the checker's unit; and what must be in before
+    `external:policycheck` is lifted, in order, the list in "Before
+    `external:policycheck` is lifted". "Open: the caller" is now "The
+    caller", closed.
   - 0.1.19: 2026-12-31, erratum, as the service-manager subject's hop
     was built (vettid/vettid-agent#226): §11.4: what "active" means for
     `user@<uid>.service`, a queued start, the time bounds, what the
@@ -2423,7 +2439,8 @@ check, the digests, the subgid scan and the member's service-manager
 subject, whose result
 goes in `admin.json` as before. **The checker oneshot** is a new unit of
 its own: it asks polkitd and logind the live questions for the subjects
-of a session and of no session, and has the bus. "The oneshot" alone, in
+of a session, of no session and (0.1.20, "C7h") of the member's service
+manager, and has the bus. "The oneshot" alone, in
 older sentences, means the policy-check oneshot.
 
 **What the checker's design must meet** (chosen, except the wait, which is
@@ -2545,14 +2562,14 @@ on an installed machine today.
 **This build lets no run start.** The checker's pass turned any clear
 into not checked with `checker:groups_unchecked` until the held-groups
 scan landed in it (lifted by C6, #148), and the helper still turns a clear into
-`external:policycheck` until the `admin.json` half lands (AGENT-LINUX-
-CHECKER §3.2; an admin answer stays admin). So no production run
+`external:policycheck` until the list in §11.4 "Before
+`external:policycheck` is lifted" is done (AGENT-LINUX-CHECKER §3.2; an
+admin answer stays admin). So no production run
 on Linux can start for now, and the release gate (§11.3) holds every
 release. Lifting the helper's hold is a change that needs its own review. The
 texts differ: the connector's "not available in this build" is given
 only for a build hold (`checker:groups_unchecked`,
-`external:policycheck`, `policycheck:manager_unbuilt`,
-`external:polkit`, `checker:no_bus`); other not-checked codes
+`external:policycheck`, `external:polkit`, `checker:no_bus`); other not-checked codes
 (`checker:timeout`, `checker:folders`, `checker:budget`, and so on) get
 the connector's other texts (some share its default retry text), and an admin answer is `member_is_admin`. Since
 `install` doesn't install the checker's units yet (C4's installer
@@ -2561,16 +2578,16 @@ checker today and sees `checker:timeout` (`checker:timeouts` after
 three in a row), or `checker:folders` if its folders are missing, before
 it can see the hold.
 
-(0.1.14) **Two codes for the policy check that isn't built.**
+(0.1.14, 0.1.20) **The code for the policy check that isn't built.**
 `external:policycheck` is the run helper's own hold: it turns a clear
-answer into not checked while the `admin.json` half is unbuilt, and goes
-when that half lands. `policycheck:manager_unbuilt` is a code the
-policy-check oneshot writes in the policy part of `admin.json`, once
-that half is built, while the member's service-manager subject is not
-(C7g2): the part can't be clear without it. The first is the helper's
-and not in the file; the second is in the file and goes when C7g2
-lands. Both are build holds, so both get the connector's "not available
-in this build" text.
+answer into not checked while the list in "Before
+`external:policycheck` is lifted" (below) is not done, and goes when it
+is. It is not written in `admin.json`, and it is a build hold, so it
+gets the connector's "not available in this build" text. (0.1.20)
+`policycheck:manager_unbuilt`, a second code that the policy-check
+oneshot was to write until the service-manager subject was built, is
+gone: that subject is the checker oneshot's ("C7h", below), so the
+policy part has nothing to wait for.
 
 **The subjects** (chosen), so that whichever way the member signs in is
 covered. Each is a process (`unix-process`), never a `unix-session`
@@ -2606,12 +2623,17 @@ calls, GC #16589 and #16598):
   lingers, but a rule can tell it apart (`subject.system_unit`, and
   `subject.no_new_privileges`, which is the unit's `NoNewPrivileges`
   property, not the process's flag; polkit 124 and later), so it is
-  asked too. The intended callers are `install`, the elevated `status`
-  and the policy-check oneshot, and only while `user@<uid>.service` is
-  already active (read over the system bus; never started for this).
-  The hop runs outside the caller's sandbox, but starting it needs the
-  system bus, which the oneshot can't reach as its unit is now (below,
-  "Open: the caller"). The route is a `StartTransientUnit`
+  asked too. The caller is the checker oneshot (0.1.20; chosen; not in the spec;
+  "C7h"), which asks it as one more subject of its pass, afresh for
+  every pass and so for every run's request, and only while
+  `user@<uid>.service` is already active (read over the system bus;
+  never started for this). `install` and the elevated `status` don't
+  start the hop or ask this subject themselves: where they show or need
+  the member's answer, they put a request to the checker oneshot, as the
+  run helper does (chosen; not in the spec). The hop runs outside the
+  caller's sandbox, and starting it needs the system bus, which the
+  checker oneshot reaches as its unit is ("The caller", below).
+  The route is a `StartTransientUnit`
   call on the system bus for a system service with `User=<member>` and
   no `PAMName` (so no session is opened and no PAM stack runs), which
   runs the checker in a mode that connects to `/run/user/<uid>/bus` and
@@ -2653,28 +2675,34 @@ calls, GC #16589 and #16598):
   `CAP_DAC_OVERRIDE` in a root process that talks to a manager the
   member controls (measured: another uid's
   `/proc/<pid>/exe`, and the manager's private socket), more risk than
-  they take away. When a policy change is seen while this subject
-  can't be asked, its stored result is cleared, so it reads "not
-  checked" until it is asked again; so that nothing waits on an elevated
-  `status`, the helper requests a new check (not by `StartUnit`; how it
-  is requested is the checker's design note's, §11.4 "Who asks"), when this subject reads "not
-  checked" and `user@<uid>.service` is active, judged at a run start, a
-  proxy's opening or a `check`. The helper reads "active" without the
-  bus, from the cgroup folder of `user@<uid>.service`, as §9 does.
-  (0.1.14) The requests follow the rule for every "not checked" policy
-  part ("How the package records are read", "Who tries again"): after
-  five minutes they slow to one in ten minutes, counted from the end of
-  the last pass, and the text says to run the elevated `status`, as for
-  a digest mismatch; none is made while the subject reads
-  `policycheck:manager_unbuilt`, or while `user@<uid>.service` isn't
-  active.
-  The helper asks polkitd nothing, so at a run start this subject's
-  last result in `admin.json` stands. (0.1.14) The `.pkla` files that
-  the old authority's helpers read are in no digest, so a change to one
-  is not seen until this subject is asked again: a condition on C7g2,
-  which builds this subject's stored result; (0.1.20, design) C7h
-  digests them, so a change to one is seen at a run's start (§11.4
-  "C7h", point 2);
+  they take away.
+  **When this subject can't be asked** (0.1.20; chosen; not in the
+  spec). It is asked afresh by each pass, so nothing of it is stored,
+  and no policy change has an answer of it to clear. What the checker
+  answers:
+  - `user@<uid>.service` is not active (no manager runs): there is no
+    process of that kind to judge, so the subject is not asked, nothing
+    is started, and the member is not refused for it. The answer
+    stands as to this subject for the run's start, like any later
+    change ("Limits of the pass");
+  - the manager is active but the hop fails, times out, finds no pid or
+    more than one in the waiting unit's cgroup, or any confirmation
+    before or after the question differs: this subject is "not
+    checked" with `checker:hop_subject` (the code the checker already
+    has for any failure of this subject alone) and the hop's own code
+    where there is one (as built: `checker:hop`, `checker:hop_time`,
+    `checker:hop_pid`; the code for no pid or two pids is named when
+    built), so the run is refused (fail closed). One attempt per pass;
+  - the manager starts or stops during the pass: the state of
+    `user@<uid>.service` is read again after the question, and a change
+    is "not checked" with `checker:hop_subject`, as a change of the
+    member's sessions during the pass is (`checker:logind_changed`).
+
+  The helper asks polkitd nothing, so at a run start the answer for this
+  subject is the checker's, made for that run's request. No schedule of
+  requests is needed for it: every run's request asks again. The
+  `.pkla` files that the old authority's helpers read are seen the same
+  way, at the next request.
   (0.1.19) **The hop as built** (vettid/vettid-agent#226; the bounds,
   the limits and the cgroup place chosen; not in the spec):
   - **"Active":** `user@<uid>.service`'s `ActiveState` is `active`.
@@ -2746,15 +2774,17 @@ calls, GC #16589 and #16598):
     (point 3 of "C7h"). A unit
     the member keeps alive with a drop-in stays the member's own; no
     root process waits on it.
-  - **Open: the caller.** The policy-check oneshot can't start the hop
-    as its unit is now: that unit has no `AF_UNIX` and no `/run/dbus`.
-    The change that wires the hop brings either a small
-    component that may talk to the system bus or a stated change to that
-    hardening, tested under the real unit; this stays open and is not
-    solved by C7h. The two ways, what each opens up and the
-    recommendation are the first item of "Before
-    `external:policycheck` is lifted" (below). Until then the hop is called
-    by nothing, and `policycheck:manager_unbuilt` stays.
+  - **The caller** (0.1.20; chosen; not in the spec; it was open). The
+    caller is the checker oneshot, one for each pairing, which asks this
+    subject through the hop as one more subject of its pass ("C7h").
+    It reaches the system bus as its unit is (AGENT-LINUX-CHECKER §7:
+    no `InaccessiblePaths=` on `/run/dbus`, and `AF_UNIX`), so this
+    needs no new program and no change to any unit's hardening for the
+    bus. Two other ways were considered and not taken: a separate small
+    root oneshot for this question alone, and dropping the hiding of
+    `/run/dbus` and allowing `AF_UNIX` in the policy-check oneshot,
+    which parses files that a member or a package can shape. What the
+    checker's unit needs besides the bus is in "C7h", point 1.
     On Fedora 45, enforcing, the start was refused from a caller in a
     service domain (`unconfined_service_t`): the bus may not write to
     the pipe passed with it (measured). C7h removes that pipe: the
@@ -2843,9 +2873,8 @@ checker oneshot and `policycheck:rule_reaches_process` in `admin.json`
 found is a grant. **Who does it:** each asker scans between its two
 readings of the policy digest: digest, then the questions and the scan
 in either order (the code asks first and scans only a clear answer),
-then digest: the checker oneshot for the session and no-session subjects
-in each pass (CHECKER §3.2), and the policy-check oneshot, `install`
-and the elevated `status` for the service manager's subject. A change
+then digest: the checker oneshot for the session, no-session and
+service-manager subjects in each pass (CHECKER §3.2). A change
 between the two readings discards the answers, so a rule
 added between the scan and the questions is caught. **The file's name
 and line** travel in the result's `detail`, and in the
@@ -3478,69 +3507,64 @@ a start. A change made while a pass runs starts no pass after it
 next change closes that window.
 
 **Before `external:policycheck` is lifted** (0.1.17; the order and the
-names C7g2b1 and C7g2b2 are 0.1.20, chosen; not in the spec). In this
+name C7g2b1 are 0.1.20, chosen; not in the spec). The hold goes when
+every item is done, not when the `admin.json` half alone lands. In this
 order:
-1. **The caller's way to the system bus**, decided, reviewed and tested
-   under the real unit before the code of C7g2b1 is written, which
-   needs it ("Open: the caller"). There are two ways. (a) A small
-   component that may talk to the bus: a separate root oneshot, used
-   only for the manager subject's question, started by a request as the
-   checker oneshot is (by a path unit on a root-only folder). It takes
-   only a member uid and a request id, written by root, and writes one
-   answer. Its sandbox: `AF_UNIX` only, `/run/dbus` reachable,
-   `PrivateNetwork=yes`, `ProtectSystem=strict` with only its answer
-   folder writable, `NoNewPrivileges=yes`, the host's cgroup and PID
-   namespaces with `ProtectControlGroups=yes` (not `private`) so that
-   it can read `cgroup.procs` and open pidfds, and capabilities only as
-   measured to be needed. What it opens up: one more root process that
-   reaches systemd and polkitd over the bus as uid 0 (systemd lets
-   uid 0 through without polkit), so its code is security-critical; but
-   it parses no file that a member or a package can shape (rules,
-   `.policy` files, group sources, package databases), and its input is
-   root's. (b) A change to the policy-check oneshot's hardening: drop
-   `InaccessiblePaths=-/run/dbus` and allow `AF_UNIX`. What it opens
-   up: the whole pass, which parses many files that a member or a
-   package can shape, would run where it can reach systemd as uid 0
-   over the bus, so a mistake in any of those parsers reaches the bus;
-   and `AF_UNIX` brings back the userdb sockets in `/run/systemd` that
-   0.1.15's `RestrictAddressFamilies=none` closed (§11.4 "Group
-   sources"). Recommendation (chosen; not in the spec): (a). It is a
-   security choice and is reviewed before its code is written.
-2. **C7g2b1:** the manager subject's question (C7g2, built on C7g2a's
-   hop), together with points 1, 3 and 4 of "C7h" below: the waiting
-   process found without a reply from the hop, a checker that ends
-   from outside, and the pidfd checks rerun from a unit. It can't work
-   on Fedora, enforcing, without them (below, point 1);
-3. **C7g2b2:** storing it in `admin.json` with its rules: "not checked"
-   when the question fails, the stored part removed, so that it reads
-   "not checked", when the pass can't tell (as for a policy change seen
-   while the subject can't be asked, above), and the kind it was judged
-   by stored;
-4. the watch split into one path unit per path (§2), with a change made
+1. **C7g2b1:** the checker oneshot asks the member's service-manager
+   subject through the hop (C7g2a) as one more subject of its pass,
+   together with points 1, 3 and 4 of "C7h" below: the waiting process
+   found without a reply from the hop, a checker that ends from
+   outside, and the pidfd checks rerun from the checker's real unit on
+   Fedora 45, AlmaLinux 10 and Ubuntu 26.04. It can't work on Fedora,
+   enforcing, without them (point 1). The checker oneshot already
+   reaches the bus, so no way to the bus is decided first ("The
+   caller");
+2. the watch split into one path unit per path (§2), with a change made
    during a pass caught (a second pass follows it), a daily pass, and
    an automated root test on Ubuntu, in CI, that shows a replaced
    helper, a renamed or rewritten watched file and a retargeted
    alternatives link each start the service;
-5. the time of the helper's own reading of polkit's folders at a run's
+3. the time of the helper's own reading of polkit's folders at a run's
    start, measured on the six desktops of §13 against the bound of a
    run's start ("C7h", point 2);
-6. points 2 and 5 of **C7h**, last: its comparison at each run's start
+4. points 2 and 5 of **C7h**, last: its comparison at each run's start
    (of D and M, the subgid scan, `nsswitch.conf`, the group sources,
-   the `.pkla` folders, and the manager subject's kind and the member's
-   group set), as "Limits of the pass" below already requires, and the
-   helper's act on "not checked".
+   the allowed helper programs' files and the agent's own build), as
+   "Limits of the pass" below already requires, and the helper's act on
+   "not checked".
 
 **C7h** (0.1.20; design, not built; chosen; not in the spec unless
-said). The step that wires the service-manager subject's hop into a
-real caller, compares at each run's start what the stored policy part
-was judged on, and has the run helper act on "not checked". Callers
-are the policy-check oneshot, `install` and the elevated `status`
-("The subjects"). How the caller reaches the system bus is still open
-("Open: the caller"); the first item of the list above gives the two
-ways and the recommendation.
+said). The step in which the checker oneshot asks the member's
+service-manager subject through the hop, as one more subject of each
+pass (C7g2b1), the run helper compares at each run's start what the
+stored policy part was judged on, and the helper acts on "not checked".
+The only caller of the hop is the checker oneshot ("The caller");
+`install` and the elevated `status` start no hop.
+
+**Why the checker oneshot asks it** (measured; the rule is chosen; not
+in the spec). The checker oneshot already has the system bus,
+`AF_UNIX`, the host's `/proc`, the load check, and D and M, and it
+answers afresh for every run's request. Asking this subject there
+needs no new root program and stores nothing for this subject, so
+no run is refused for a sign-in since the last pass. Its price is
+time. **Measured** with the real checker as root, the member in N sessions, 50 passes with and 50
+without the subject and its hop, alternating, the budget of 20 seconds
+never reached and every pass clear (the table is AGENT-LINUX-CHECKER
+§4): Fedora 45 with two sessions, p50 / p99 1.30 / 1.33 s without and
+1.89 / 1.90 s with; Ubuntu 26.04 with two, 1.29 / 1.39 s and
+1.88 / 1.98 s; Fedora 45 with three, 1.70 / 1.73 s and 2.29 / 2.32 s.
+One more subject is about 490 questions to polkitd and about 0.6 s on
+these VMs. The test's unit ran as `unconfined_t` on Fedora; the real
+unit is not measured (point 1 says why it needs no passed pipe; point 4
+reruns the checks from it). On a machine like the Fedora 44 desktop of
+CHECKER §4 (5.9 ms a question, p99 13.9 s with two sessions), the same
+490 questions come to about 3 s more, about 16.8 s; with three sessions
+(p99 13.5 s there) about 16.4 s. **Both figures are calculated, not
+measured.** The rule that decided: p99 at most 17 s with two sessions,
+and within the 20 s of the pass's budget with three.
 
 1. **The waiting process is found without a reply from the hop.**
-   - The caller chooses the waiting unit's name,
+   - The checker chooses the waiting unit's name,
      `vettid-checker-wait-<id>.service`, with a random id, and gives it
      to the hop. The hop has the member's manager start that unit.
    - Root then reads `/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/app.slice/<name>/cgroup.procs`
@@ -3562,7 +3586,7 @@ ways and the recommendation.
      - **before the question:** the start time before and after
        opening the pidfd, all four uids, the exact cgroup, that it is
        alive, `NoNewPrivs` 0, no session, and the display session and
-       its kind (point 2);
+       its kind;
      - **after the question, through the same pidfd:** all of them
        again. Any difference is "could not check".
      The second moment is needed because the pid can show in
@@ -3573,12 +3597,12 @@ ways and the recommendation.
      `StandardOutputFileDescriptor`. The connection of its own that
      negotiates descriptor passing stays only for polkitd's
      `CheckAuthorization` with a pidfd.
-   - **Measured** on these two hosts only, with this caller: Fedora 45
-     (selinux-policy 45.35) and AlmaLinux 10.3 (selinux-policy
-     42.1.27), enforcing, from a unit in `unconfined_service_t`: the
-     pid was visible in 8 to 14 ms on Fedora and 4 to 9 ms on
-     AlmaLinux, five runs each. Reading `cgroup.procs` there needed no
-     extra rule, and no AVC was logged.
+   - **Measured** on these two hosts only: Fedora 45 (selinux-policy
+     45.35) and AlmaLinux 10.3 (selinux-policy 42.1.27), enforcing,
+     from a unit in `unconfined_service_t`: the pid was visible in 8
+     to 14 ms on Fedora and 4 to 9 ms on AlmaLinux, five runs each.
+     Reading `cgroup.procs` there needed no extra rule, and no AVC was
+     logged.
    - **Why the passed pipe is dropped (measured):** dbus-broker
      (`system_dbusd_t`) is denied `write` on a `fifo_file` labeled with
      the creator's domain (`unconfined_service_t`), and
@@ -3599,13 +3623,17 @@ ways and the recommendation.
        session scope in (measured), but the member's own manager can
        move processes for the member. Either way the member can only
        refuse the check, which they already can.
-   - **Limits.** A confined SELinux domain of our own for the caller
-     would need read on `cgroup_t` (not measured). The caller's unit
-     has the host's cgroup and PID namespaces, with
-     `ProtectControlGroups=yes` and not `private`, so that
-     `/sys/fs/cgroup` shows the member's cgroups, read-only, and the
-     pid is the host's (chosen). The pidfd confirmations haven't been
-     rerun from a unit: point 4.
+   - **What the checker's unit needs** (chosen; point 4 tests it). It
+     reads `cgroup.procs` under `/sys/fs/cgroup`, so it has the host's
+     cgroup and PID namespaces and no `ProtectControlGroups=private`:
+     its unit (AGENT-LINUX-CHECKER §7) sets none of these today, and
+     the default (`no`) shows the member's cgroups, so its text gets no
+     new line for this (`ProtectControlGroups=yes`, read-only, would
+     also do). It opens pidfds and reads the member's `/proc/<pid>`
+     files, and starts the hop's transient unit over the bus from root
+     with the capability set it has. A confined SELinux domain of our
+     own for the checker would need read on `cgroup_t` (not measured).
+     The pidfd confirmations haven't been rerun from the unit: point 4.
 2. **What is compared at a run's start.** The stored policy part was
    judged on the following, and the helper compares each with the
    present state; a difference makes the part "not checked", and the
@@ -3613,58 +3641,48 @@ ways and the recommendation.
    after the checker's answer to the run's request, right before the
    run starts, and at a proxy's opening and a `check`:
    - D and M, as AGENT-LINUX-CHECKER §5.2 defines them, with the
-     stored ones. The part's `boot_id` is not compared: a part from an
-     earlier boot stands as any old part does, and no run is refused
-     for being the first after a boot ("Who asks"). `M` holds the
-     inodes and times of `/run/polkit-1`'s entries, which a boot
-     renews, so a part written in an earlier boot is compared by D
-     alone until the next pass stores M again (chosen);
-   - the `.pkla` folders (`/etc/polkit-1/localauthority` and
-     `/var/lib/polkit-1/localauthority`), digested as D does its inputs
-     (path, type, and for a file the SHA-256 of its content), stored by
-     the pass and compared with the stored digest;
+     stored ones. The part's `boot_id` decides whether M is compared,
+     and no run is refused for being the first after a boot ("Who
+     asks"). `M` holds the inodes and times of `/run/polkit-1`'s
+     entries, which a boot renews, so a part written in an earlier boot
+     is compared by D alone until the next pass stores M again
+     (chosen). D alone misses a changed mode of an entry; the rule
+     stays, since the member can't write these inputs, polkitd reads
+     them again at boot, and D covers the content;
    - the stored digests of `/etc/subgid` and `nsswitch.conf`, and the
      local `/etc/group` against the member's subgid ranges, as the
      paragraph on the subgid scan says; the scan itself is not made;
    - the group sources' digest ("Group sources");
    - the content and link targets of each allowed helper program's
-     file, and the agent's own build ("What an old clear stands for");
-   - the kind of the member's display session and the member's group
-     set from the database, both from the checker oneshot's fresh
-     answer to this run's request: the helper has no bus and an empty
-     `/run/systemd`, so it can't read them itself. The kinds are as in
-     "Which actions refuse": active and local, inactive and local, any
-     (a session that isn't local), or none. They are compared with the
-     ones stored with the manager subject's answer by C7g2b2. A
-     different kind or group set is a difference. No stored kind (an
-     older record, or the manager was down) while `user@<uid>.service`
-     is active is a difference too. The comparison holds for the run's
-     start only.
+     file, and the agent's own build ("What an old clear stands for").
+
+   The kinds of the member's sessions and the service-manager subject
+   are not in the part: the checker oneshot's answer to this run's
+   request is made afresh, and the helper's own held-groups scan is
+   made at the run's start. What the answer says holds for the run's
+   start only ("Limits of the pass").
 
    **Is the comparison of polkit's folders cheap?** It reads the
    folders' entries (up to eight folders: `actions` and `rules.d` under
-   each of the four, and `polkitd.conf`, and the two `.pkla` folders)
-   and a SHA-256 of each file, then compares D and M with the stored
-   values. A stock desktop holds a few hundred small `.policy`
-   files and a few `.rules` files. The checker's digest is bounded at 1
-   second (AGENT-LINUX-CHECKER §5.2). The time of the helper's own
-   reading is to be measured, on the six desktops of §13, against the
-   bound of a run's start (§11.3), before C7h is built. If it doesn't
-   fit, that is a question for the owner, not a choice made here.
+   each of the four, and `polkitd.conf`) and a SHA-256 of each file,
+   then compares D and M with the stored values. A stock desktop holds
+   a few hundred small `.policy` files and a few `.rules` files. The
+   checker's digest is bounded at 1 second (AGENT-LINUX-CHECKER §5.2).
+   The time of the helper's own reading is to be measured, on the six
+   desktops of §13, against the bound of a run's start (§11.3), before
+   C7h is built. If it doesn't fit, that is a question for the owner,
+   not a choice made here.
 3. **The checker ended from outside.** The two calls that send a
    descriptor are now one: polkitd's question with the subject's
-   pidfd. If the program ends during it (killed, or by its unit's
-   limits), the result is "could not check", never "clear". A pass
-   that lives and gets an error stores "not checked". A pass that dies
-   stores nothing: its record stays without an end, and counts as a
-   pending marker after 720 seconds (the unit's `TimeoutStartSec`),
-   after a boot, or at the next pass ("The pass's record and the
-   pending marker"). The rule that exists stays: no marker is set
-   before each question, as that would refuse runs during every
-   healthy pass. Until the record counts, the old part stands under
-   point 2's comparisons ("What an old clear stands for"). A pass
-   doesn't repeat an attempt that was killed; the two agreeing checks
-   and the new question after a digest change stay. **The hop's ends.**
+   pidfd. If the checker ends during it (killed, or by its unit's
+   limits), it writes no result, and the helper's wait ends as
+   `checker:timeout` (AGENT-LINUX-CHECKER §4): the run is refused,
+   never clear. A pass that lives and gets an error answers "not
+   checked". Nothing of this subject is stored, so no record or marker
+   is involved (those are the policy-check pass's, "The pass's record
+   and the pending marker"). A pass doesn't repeat an attempt that was
+   killed; the two agreeing checks and the new question after a digest
+   change stay (CHECKER §3.2, steps 3 and 4). **The hop's ends.**
    Without the pipe the hop no longer notices that the checker is
    gone. For a normal end, the checker stops the hop by name, and the
    hop stops its waiting unit. For a killed checker both units stay
@@ -3673,9 +3691,9 @@ ways and the recommendation.
    (once a second) and ends, and `RuntimeMaxSec=30` ends either. So
    both can stay up to about 30 seconds; the 10 seconds of the hop's
    unit are only its start bound.
-4. **The pidfd checks to rerun from a unit** when C7h is built, on
-   Fedora 45, AlmaLinux 10 and Ubuntu 26.04 (each with the caller's
-   real unit, enforcing where SELinux is on):
+4. **The pidfd checks to rerun from a unit** when C7g2b1 is built, on
+   Fedora 45, AlmaLinux 10 and Ubuntu 26.04 (each with the checker
+   oneshot's real unit, enforcing where SELinux is on):
    - the pid of `cgroup.procs` opens as a pidfd, and its start time is
      the same before and after;
    - all four uids read as the member's;
@@ -3685,11 +3703,13 @@ ways and the recommendation.
      after the pid shows and after the question;
    - the process is in no session, and the display session read before
      and after is the same one;
-   - no AVC, and the sandbox of the unit lets all of these through.
+   - no AVC, and the sandbox of the unit lets all of these through;
+   - a pass with the subject stays within the budget, as the table of
+     CHECKER §4 says for the VMs.
 5. **What the helper does with "not checked".** It requests a pass as
    "Who tries again" says, and refuses the run with the text of its
    code; an `external:policycheck` hold stays until the list above is
-   in.
+   done.
 
 **How the package records are read.** The package manager used is the
 one whose database owns polkitd's own program; none, or more than one,
@@ -3811,14 +3831,12 @@ temporary file and `rename`, so it is the old file or the new one,
 never part of either. **What an old clear stands for.** It holds for what was
 checked, and only so far as the helper can tell. *Compared at each run
 start and proxy's opening* (a difference makes it "not checked"): D and
-M, the `.pkla` folders, `/etc/subgid`, `nsswitch.conf` and the group
+M, `/etc/subgid`, `nsswitch.conf` and the group
 sources' digest (§11.4, "Group sources"), the content of each allowed
 helper program's file and its link targets (not a package digest: the
-helper runs no package manager), the agent's own build (chosen: a
-stricter list in a new build must not inherit an old clear), and the
-manager subject's session kind and the member's group set, from the
-checker's answer to the run's request, for the run's start only
-(§11.4, "C7h", point 2). *Only as last seen:* the package records and
+helper runs no package manager), and the agent's own build (chosen: a
+stricter list in a new build must not inherit an old clear). *Only as
+last seen:* the package records and
 netgroups (`isInNetGroup` is still allowed, and the group sources say
 nothing about them). It still holds for the same files, since the two
 checks that wrote it agreed on them. **The pass's record and the pending
@@ -3894,12 +3912,12 @@ never lost behind an old clear.
   runs, so the trigger is not queued), and the pass sees only what it
   reads after the
   change. What catches it is the helper's comparison at each run start
-  of the digests D and M, the `.pkla` folders, the subgid scan,
-  `nsswitch.conf` and the group sources with the ones the part was
-  written for, and of the manager subject's session kind and the
-  member's group set with the checker's answer to the run's request
-  (C7h), which then asks for a pass; so no clear counts before C7h is
-  in. What that comparison doesn't cover stays uncaught until the next
+  of the digests D and M, the subgid scan, `nsswitch.conf` and the
+  group sources with the ones the part was written for (C7h), which
+  then asks for a pass; so no clear counts before C7h is in. The
+  service-manager subject is not in the part: the checker asks it
+  afresh for each run's request, and a change after that answer is as
+  any later change. What that comparison doesn't cover stays uncaught until the next
   trigger: the package records and netgroups, which the part holds only
   as the pass last saw them.
 - A stuck lock keeps its pairing at the front.
@@ -3909,11 +3927,10 @@ never lost behind an old clear.
 **Who tries again.** The helper requests a new run when it finds the
 policy part "not checked", whatever the code, or a pending marker. It
 makes the request when it checks (a run start, a proxy's opening or a
-`check`), not by a timer. It makes none only if every code in the part
-is one that no run can change now: `policycheck:manager_unbuilt`, or
-the manager subject's own code while `user@<uid>.service` isn't active.
-A digest mismatch always asks. This case takes in the manager subject's
-own "not checked", which no longer needs a case of its own. The
+`check`), not by a timer. No code exempts a part, and a digest
+mismatch asks too (0.1.20: the member's service-manager subject is
+asked by the checker oneshot at each run, so the part has no code of
+its own for it). The
 schedule is at most one request a minute for the first five minutes
 after the first one, then at most one in ten minutes, so a reason that
 lasts doesn't cost a pass every minute
@@ -3993,8 +4010,8 @@ refusal shows for each code, in the connector's words:
   in a minute. Tell your administrator.";
 - a group source that isn't the local group file: the two texts of
   "Group sources" above;
-- `external:policycheck` and `policycheck:manager_unbuilt`: the
-  connector's "not available in this build" text (above).
+- `external:policycheck`: the connector's "not available in this build"
+  text (above).
 
 A distribution with none of `dpkg`,
 `rpm` and `pacman` is not supported by the separate-account mode (§1,
@@ -4447,12 +4464,11 @@ terminal where no agent runs.
   (typing the password once to do it) is not seen until the next run
   start, proxy opening or elevated `status`; until then the service
   applies the last result. A grant in polkit's rules or actions is
-  different: for the checker's answers (the member's sessions and the
-  no-session subject), the next run start's own check asks polkitd under
-  the policy it has then loaded (§11.4, "Who asks"), so the grant is
-  seen at that run. The service-manager subject's result in `admin.json`
-  is the policy-check oneshot's, refreshed on the watched changes, and
-  still stands at a run start. Asking polkit in the helper itself at
+  different: for the checker's answers (the member's sessions, the
+  no-session subject and, while the member's manager runs, the
+  service-manager subject), the next run start's own check asks polkitd
+  under the policy it has then loaded (§11.4, "Who asks"), so the grant
+  is seen at that run. Asking polkit in the helper itself at
   each run start was an earlier design (0.1.5's text) that was never
   built.
 - **A rule that grants on a group's absence** (`!subject.isInGroup(...)`)
@@ -4496,7 +4512,7 @@ terminal where no agent runs.
   removes `last-pass` or an `admin.json` it can't replace (§11.4), but
   if the disk is read-only, so that even removing fails, an old clear
   can stand for what the run-start comparison doesn't cover (the
-  package records, the manager subject's answer, netgroups) for as long
+  package records, netgroups) for as long
   as the disk stays read-only. What it covers still refuses at the
   next run start.
 - **Processes running as the member's subordinate uids** (a rootless
@@ -5003,13 +5019,13 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
   - `dkms-test` or `akmods-test` with another program or `exec.argv1`
     refuses; a grant over a default of `no` refuses;
   - the subject in the member's service manager, by the route of
-    §11.4 (started from root outside the oneshot's sandbox, which can't
-    reach the system bus as it is; §11.4 "Open: the caller"), opens no
+    §11.4 (started from root by the checker oneshot, which reaches the system
+    bus as its unit is; §11.4 "The caller"), opens no
     session (the probe's
     `systemd-run --user --machine` route does open a transient one) and
     is judged by the display session's kind, on systemd 252 too (whose
     `StartTransientUnit` from root succeeds without `CAP_SYS_ADMIN`,
-    which the oneshot's bounding set lacks: systemd lets uid 0 through
+    which the checker oneshot's bounding set lacks: systemd lets uid 0 through
     itself, with no polkit call; measured on Debian 12); for
     a reported pid outside `user@<uid>.service` or with other uids,
     polkitd isn't asked and the subject is "could not check"; a hop that
@@ -5065,9 +5081,16 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     `ptraceable` the group doesn't count). The test
     also checks that a `status` read failing other than for a process's
     end is "could not check";
-  - a `.policy` file changed while the member is signed out clears the
-    manager subject's result, and the helper asks for the policy-check oneshot again
-    (a request) once the manager runs, with no elevated `status`;
+  - **the manager subject, asked by the checker oneshot** (0.1.20): a
+    `.policy` file or a rule changed while the member is signed out is
+    seen at the next run's request once the manager runs, with no
+    elevated `status` and no stored answer; with `user@<uid>.service`
+    not active the subject is not asked and the run is not refused for
+    it; with it active, a hop that fails or times out, no pid or two
+    pids in the waiting unit's cgroup, or a confirmation that differs
+    gives "not checked" with `checker:hop_subject`; a manager that
+    starts or stops during the pass gives "not checked"; `install` and
+    the elevated `status` start no hop;
   - a member taken out of `wheel` or `sudo` while signed in is "could
     not check: sign out and in again" (measured on one desktop with a
     caller on the bus, to show polkitd judges the held groups there);
@@ -5151,9 +5174,7 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     logged, with no guessed group; one whose `service.json` can't be
     read gets `policycheck:config` and doesn't stop the others;
   - **asking again** (0.1.14): every "not checked" policy part asks for
-    a run, except one whose codes are all `policycheck:manager_unbuilt`
-    or the manager subject's code while `user@<uid>.service` isn't
-    active; a digest mismatch always asks; the first request's time
+    a run, whatever its code; a digest mismatch asks too; the first request's time
     restarts only at a clear or admin part whose digests all match and
     with no pending marker; requests during a pass are answered by one
     more pass; the ten minutes count from the end of the last pass; a
@@ -5273,8 +5294,8 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     seconds leaves nothing half written, and its next start works;
   - **the texts and codes** (0.1.14): each of `pkg_locked`,
     `policycheck:deadline` and `policycheck:config` shows its text;
-    `external:policycheck` and `policycheck:manager_unbuilt` show the
-    "not available in this build" text;
+    `external:policycheck` shows the "not available in this build"
+    text;
   - **boot and names** (0.1.14): with a stale package lock at boot the
     system reaches "running" without waiting for the pass, and the pass
     runs once, 2 minutes after boot (allowing the timer's accuracy and a
