@@ -4022,19 +4022,21 @@ never lost behind an old clear.
   deadline left (chosen). If something still differs after the last
   run, or no rerun can start, every pairing's part is written "not
   checked" with `policycheck:read_changed`, and its pending marker is
-  kept, so that nothing read as it changed stands as a clear. A part
-  with this code is placed in the order of the pass's writes (§11.4, above) as one with
-  `policycheck:deadline` is, and the helper asks for a new pass as for
+  kept, so that nothing read as it changed stands as a clear. Every
+  pairing's result is worked out before the comparison and written only
+  after it; a run held back for a change writes none. A part with this
+  code is placed in the order of the pass's writes (§11.4, above) as
+  one with `policycheck:deadline` is, and the helper asks for a new pass as for
   any "not checked" ("Who tries again").
   - Covered: the digests, polkit's rules and folder listings, the
     group sources (§11.4 "Group sources"), the package records (dpkg's,
     rpm's and pacman's), and the targets of the links the pass follows.
   - Not covered: netgroups, the manager subject's live state (the
     checker asks it afresh for each run's request, and a change after
-    that answer is as any later change), and what child processes read
-    . A file over 8 MiB, such
-    as an rpm database, is compared by its size, inode and times, not
-    by a hash (chosen).
+    that answer is as any later change), what child processes read,
+    and the write's own reads (the pairing's lock, its marker and its
+    `admin.json`; chosen). A file over 8 MiB, such as an rpm database,
+    is compared by its size, inode and times, not by a hash (chosen).
   - The helper's comparison at each run start of the digests D and M,
     the subgid scan, `nsswitch.conf` and the group sources with the
     ones the part was written for (C7h) stays; it asks for a pass, so
