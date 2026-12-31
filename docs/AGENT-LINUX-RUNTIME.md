@@ -21,8 +21,12 @@ changelog:
     (vettid/vettid-agent card #37349): §11.4: `pkg_locked` names in
     `detail` the lock file that was seen held, only if it is one of the
     five fixed paths (dpkg's two, rpm's two, pacman's one); the
-    records changing during the read, and a lock whose path is not one
-    of them, give no detail. It is no longer deferred.
+    records changing during the read, a clock that can't be read, and a
+    lock whose path is not one of them, give no detail; the lock file is
+    withheld whenever the rule-reach code is present; whoever shows the
+    sentence checks the list. The member's sentence becomes "The package
+    database was locked (`<file>`)" and, without a file, "couldn't be
+    checked", for the owner's approval. It is no longer deferred.
   - 0.1.17: 2026-12-29, erratum, from the policy check's links
     (vettid/vettid-agent card #36816): §2: `vettid-policycheck.path`
     also watches `/etc/alternatives`, always, and has no watch on link
@@ -3249,7 +3253,7 @@ a root path unit (`vettid-policycheck.path`, §2, watching every
 folder polkitd reads) that starts a oneshot whenever they change, and
 at boot, with no password: so a system update is checked as it happens, and
 only a real new grant refuses (the lead's call, GC #16374). The oneshot
-waits until the package manager's lock (`dpkg`'s frontend lock, rpm's
+waits until the package manager's lock (`dpkg`'s two locks, rpm's
 transaction lock, pacman's lock file `db.lck`, whose presence is the
 lock; one that stays for minutes, as a crashed pacman leaves it, keeps
 the result "not checked", and its text names the file) is free and the database is quiet, then checks, and
@@ -3668,27 +3672,41 @@ records it, as one installed from a local file does with dpkg or rpm.
 
 **Texts of the policy part's codes** (0.1.14, chosen). The text a
 refusal shows for each code, in the connector's words:
-- `pkg_locked`, given also when the records changed during the read:
-"The
-  package manager was busy (`<file>`), so this computer's administrator
+- `pkg_locked`, given also when the records changed during the read
+  and when a package manager's clock couldn't be read: "The package
+  database was locked (`<file>`), so this computer's administrator
   settings could not be checked, and this run or proxy is refused. Try
   again in a few minutes. If it stays, tell your administrator."
-  Without a file: "The package manager was busy, so …", the rest the
-  same. The path is carried in the result's `detail`, and is the lock's
-  own path from the fixed list of §11.4, never a text read from a file.
+  Without a file: "The package database couldn't be checked, so …",
+  the rest the same. (0.1.18; both wordings for the owner's approval,
+  since a lock file can stay behind after its program ended, as
+  pacman's `db.lck` does, and the code also covers the clock and changed
+  records, so "busy" could be untrue.) The path is carried in the
+  result's `detail`, and is the lock's own path from the fixed list of
+  §11.4, never a text read from a file.
   (0.1.18; the list chosen; not in the spec) The list:
   `/var/lib/dpkg/lock-frontend`, `/var/lib/dpkg/lock`,
   `/var/lib/rpm/.rpm.lock`, `/usr/lib/sysimage/rpm/.rpm.lock` and
   `/var/lib/pacman/db.lck`. The detail is the lock that was seen held,
-  only if it is exactly one of these: rpm's lock path comes from
-  `rpm -E`'s output and pacman's folder from its configuration, so an
-  administrator whose lock lies elsewhere sees `pkg_locked` with no
-  detail (the text without a file). The records changing during the read,
-  and a clock that can't be read, give none either. The rule-reach
-  detail keeps its place: `pkg_locked`'s is written only where the part
-  has no other code's detail (the rule-reach detail first, then
-  `pkg_link_outside`'s place, then the lock file), and `admin.json`
-  accepts a detail that goes with `pkg_locked` only from the list;
+  only if it is exactly one of these; when both of dpkg's are held,
+  `lock-frontend` is named. pacman's lock folder comes from its
+  configuration, so a pacman whose database lies elsewhere gives
+  `pkg_locked` with no detail. An rpm database outside the two folders,
+  or reached through a link, ends as `pkg_database` before any lock is
+  looked at (rpm on Debian probably too; not measured). The records
+  changing during the read, and a clock that can't be read, give no
+  detail either. The rule-reach result keeps its place: the lock file
+  is withheld whenever `policycheck:rule_reaches_process` is among the
+  codes, with or without its detail (`pkg_link_outside` comes only from
+  a completed round, so never beside `pkg_locked`).
+  Whoever shows the sentence names a file only if the `detail` is on
+  the list and neither `policycheck:rule_reaches_process` nor
+  `pkg_link_outside` is among the codes. `admin.json` itself accepts
+  any safe text in `detail` beside those two codes, a lock path
+  included, as files written before this version may hold.
+  Not shown yet: the connector has no `pkg_locked` sentence, and the
+  run helper forwards `detail` only for three other codes; both come
+  with the connector's texts;
 - `policycheck:deadline`: "Checking this computer's administrator
   settings took too long, so this run or proxy is refused. Try again in
   a few minutes. If it stays, tell your administrator.";
