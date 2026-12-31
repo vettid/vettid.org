@@ -2593,8 +2593,9 @@ calls, GC #16589 and #16598):
   call on the system bus for a system service with `User=<member>` and
   no `PAMName` (so no session is opened and no PAM stack runs), which
   runs the checker in a mode that connects to `/run/user/<uid>/bus` and
-  asks the member's manager to start the waiting unit (measured on
-  Fedora 45, Ubuntu 26.04 and Debian 12, signed in and lingering; GC
+  asks the member's manager to start the waiting unit (measured from a
+  root shell, `unconfined_t` on Fedora, on Fedora 45, Ubuntu 26.04 and
+  Debian 12, signed in and lingering; GC
   #36694). That hop unit gets no `ProtectHome=`, no `tmpfs` over `/run`,
   no `PrivateUsers=` and no address-family restriction without
   `AF_UNIX`, since each would hide or block the member's bus; under
@@ -2718,6 +2719,11 @@ calls, GC #16589 and #16598):
     component that may talk to the system bus or a stated change to that
     hardening, tested under the real unit. Until then the hop is called
     by nothing, and `policycheck:manager_unbuilt` stays.
+    On Fedora 45, enforcing, the start was refused from a caller in a
+    service domain (`unconfined_service_t`): the bus may not write to
+    the pipe passed with it. That component needs a policy rule or
+    another reply channel (measured). Until this is solved, the subject
+    ends as "could not check" on such a system.
 - a process of the member's in no session: the checker's own program
   started as the member in a mode that only waits (§11.5). Forked by
   the checker oneshot, a system service, it is in no session, and is checked to be in the
