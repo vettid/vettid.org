@@ -1,6 +1,6 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, gone when the `admin.json` half lands; `policycheck:manager_unbuilt` is a code the policy part itself carries until the service manager's subject is built (C7g2); both are build holds. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built and called by nothing (§11.4 "Open: the caller"). The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
 version: 0.1.19
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
@@ -2584,10 +2584,12 @@ calls, GC #16589 and #16598):
   lingers, but a rule can tell it apart (`subject.system_unit`, and
   `subject.no_new_privileges`, which is the unit's `NoNewPrivileges`
   property, not the process's flag; polkit 124 and later), so it is
-  asked too. Only `install`, the elevated `status` and the policy-check oneshot ask it,
-  and only while `user@<uid>.service` is already active (read over the
-  system bus; never started for this). The route works under their
-  sandbox because the hop happens outside it: a `StartTransientUnit`
+  asked too. The intended callers are `install`, the elevated `status`
+  and the policy-check oneshot, and only while `user@<uid>.service` is
+  already active (read over the system bus; never started for this).
+  The hop runs outside the caller's sandbox, but starting it needs the
+  system bus, which the oneshot can't reach as its unit is now (below,
+  "Open: the caller"). The route is a `StartTransientUnit`
   call on the system bus for a system service with `User=<member>` and
   no `PAMName` (so no session is opened and no PAM stack runs), which
   runs the checker in a mode that connects to `/run/user/<uid>/bus` and
@@ -2657,9 +2659,11 @@ calls, GC #16589 and #16598):
     no usable `MainPID`) is "could not check": the manager lives, and
     the member can hold it in such a state.
   - **A queued start:** a unit's `ActiveState`, `SubState` and `Job` are
-    read in one call. `inactive` with a job is a start not yet run and is
-    waited for, within the bound; `inactive` without one, or `failed`,
-    has ended. (A busy manager answered `inactive` right after the
+    read in one call. For the hop unit and the waiting unit, `inactive`
+    with a job is a start not yet run and is waited for, within the
+    bound; `inactive` without one, or `failed`, has ended. For
+    `user@<uid>.service`, `inactive` or `failed` is "not asked" even with
+    a job queued, and a state that can't be read is "could not check". (A busy manager answered `inactive` right after the
     start, measured on Debian 12.)
   - **Time:** the hop, from its start to the pid, has 10 s, and its
     cleanup up to 5 s more. `TimeoutStartSec` is 10 s on the hop unit
@@ -2670,32 +2674,41 @@ calls, GC #16589 and #16598):
     process of their own, and root holds nothing. A hop that is killed
     leaves its waiting unit for up to 25 s.
   - **The answer:** the hop writes one line, `pid <n>`, on a pipe that
-    systemd gives it as standard output: at most 32 bytes, in that exact
-    form, read within the bound; anything else is "could not check".
-    Bytes after the first line are never read. A program path that ends
-    in " (deleted)" is refused.
+    systemd gives it as standard output: at most 32 bytes, the number
+    decimal with no leading zero and from 2 to 2^22, read within the
+    bound; anything else is "could not check". Bytes that come with the
+    line make it "could not check"; after an accepted line nothing more
+    is read.
     The checker then holds that pid through a pidfd and confirms its
     start time before and after opening it, all four of its uids, that
     its cgroup is exactly
     `user.slice/user-<uid>.slice/user@<uid>.service/app.slice/` and the
     waiting unit's own name, and that it hasn't ended. That says: a
     live process of the member's in the waiting unit's own place at that
-    moment. It says nothing of its program or of its `NoNewPrivs`, which
-    the question's own confirmations check (above).
+    moment (the place measured on Ubuntu 26.04, Fedora 45 and Debian
+    12). It says nothing of its `NoNewPrivs`, which the question's own
+    confirmations check (above), nor of its program, capabilities, unit
+    properties or drop-ins, which nothing checks (0.1.13). Also "could
+    not check": a waiting unit outside `app.slice`, a process with no
+    `0::` cgroup line, a manager whose SELinux context can't be read,
+    and uid 0. The checker's own program path, which the hop unit runs,
+    is refused if it ends in " (deleted)".
   - **The hop unit's limits:** `TasksMax=64`, `MemoryMax=256M`, an
     empty `CapabilityBoundingSet`, `NoNewPrivileges=yes` (measured to
     work with `SELinuxContext=` on Fedora 45, enforcing, with an
     unconfined member; not measured with a confined one), and the hop
-    makes itself non-dumpable first, so the member can't attach to it
-    after that (an attachment made before it stays; harmless, since the
+    makes itself non-dumpable first, and ends if that fails, so the
+    member can't attach to it after that (an attachment made before it stays; harmless, since the
     hop isn't trusted).
     The two calls that send a descriptor (the hop's start, with its
     standard output, and polkitd's question, with the subject's pidfd)
     each use a connection of their own that lives for that call; every
     other connection doesn't negotiate descriptor passing, which it
     doesn't need.
-  - **Nothing is killed:** the checker stops the hop unit by name and
-    waits for it to go; it signals no process. The hop stops its waiting
+  - **Nothing is killed by the checker:** it stops the hop unit by name
+    and waits for it to go, a bounded wait that can end without knowing;
+    it signals nothing itself. systemd ends the hop with `SIGTERM`, then
+    `SIGKILL` after 3 s. The hop stops its waiting
     unit when the checker goes, on `SIGTERM`, and on any error. A unit
     the member keeps alive with a drop-in stays the member's own; no
     root process waits on it.
@@ -4738,7 +4751,9 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
   - `dkms-test` or `akmods-test` with another program or `exec.argv1`
     refuses; a grant over a default of `no` refuses;
   - the subject in the member's service manager, by the route of
-    §11.4 under the oneshot's hardening, opens no session (the probe's
+    §11.4 (started from root outside the oneshot's sandbox, which can't
+    reach the system bus as it is; §11.4 "Open: the caller"), opens no
+    session (the probe's
     `systemd-run --user --machine` route does open a transient one) and
     is judged by the display session's kind, on systemd 252 too (whose
     `StartTransientUnit` from root succeeds without `CAP_SYS_ADMIN`,
