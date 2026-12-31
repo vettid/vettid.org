@@ -3554,10 +3554,9 @@ are the policy-check oneshot, `install` and the elevated `status`
    fit, that is a question for the owner, not a choice made here.
 3. **The checker ended from outside.** The two calls that send a
    descriptor are now one: polkitd's question with the subject's
-   pidfd. During it a message with descriptors can still arrive. If the
-   program ends there (killed, or by its unit's limits), the result is
-   "could not check", never "clear", and the caller doesn't repeat the
-   attempt in a loop: one attempt per pass. An end at any other moment of
+   pidfd. If the program ends during it (killed, or by its unit's
+   limits), the result is "could not check", never "clear", and the
+   caller doesn't repeat the attempt in a loop: one attempt per pass. An end at any other moment of
    the pass is the same: nothing of root's stays, because the hop unit
    ends by its own limits (10 seconds; `RuntimeMaxSec=30`), and the
    stored result isn't written, so the old part stands as "What an old
