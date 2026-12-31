@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.12
+version: 0.101.13
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,21 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.13: erratum, 2026-12-31 (card GC #37409; review of
+    vettid-vault#453). §10.10 "Ringing": for an offer collected during
+    the vault's own rotation (§3.4.1) the 90 s bound on its `exp` is
+    counted from the start of its first collect, where its `exp` is
+    judged (0.101.12; the earliest start for a copy, a new collect after
+    a lock or restart), and the longest long-poll wait (25 s, §12.2) is
+    added to it. That collect can start up to 25 s before the offer
+    reaches the relay, so an honest offer from a caller whose clock is
+    30 s ahead was refused: no ring and no missed call. A collect attempt
+    longer than its poll (up to 60 s) can still refuse one: accepted. What
+    stays: the offer's own `exp` still ends it (ringing, or "Ring
+    timer"'s missed call), and any other offer keeps the 90 s from its
+    handling. §8.4: the take-back marks name 115 s for such an offer; the
+    hold's 10 minutes cover it, so `call.end`'s 16 min 30 s stay.
+    **For vaults.**
   - 0.101.12: draft, 2026-12-31 (card GC #37409; the owner's decision
     GC #37671, repeating GC #37565; review fixes GC #38304). §3.4.1
     "Order of processing": during Q's own rotation the order is kept per
@@ -17910,12 +17925,21 @@ message's outcome"), only when it changes something.
 
   16 days is the `ts` window for durable types (above). A challenge
   lives at most 24 hours past its arrival and an offer at most 90 s
-  (2 × 45 s, §10.10), each never past its `exp`. To each come the 5
+  (2 × 45 s, §10.10; (0.101.13) 115 s for one collected during the
+  vault's own rotation, counted from its collect's start, §10.10
+  "Ringing"), each never past its `exp`. To each come the 5
   minutes a sender's clock may be ahead and (0.101.12) 10 minutes for
   the hold for order: its limit is 8 minutes (§3.4.1, the owner's
   decision GC #37671), but a release by the limit can come a step and a
   batch later, and `EphemeralDedupe`'s 10 minutes (§8.2) is the bound
-  the hold is built to stay below. A share whose `ts` is 5 minutes ahead
+  the hold is built to stay below. (0.101.13) An offer collected during
+  the rotation may live up to 115 s from its collect's start, and a poll
+  can return at once, so nearly 115 s after its arrival. Those 25 s more
+  come out of the hold's 10 minutes, not on top of them: the offer is
+  handled ordinarily within about 9 minutes of that same collect's start
+  (§3.4.1 "When the limit acts"), and 9 minutes plus 25 s is still inside
+  the 10. So the mark's 16 min 30 s stay; past them the fallback below
+  applies, as before. A share whose `ts` is 5 minutes ahead
   and that is held that long is still inside its window when a 16-day
   mark would have run out. (Until 0.101.12: 8 minutes, so 13 in all.)
   That covers the ordinary case; past it, or when the mark was evicted,
@@ -23043,10 +23067,23 @@ new one on the other device.
     and it gives up at 30 s as above. A device removed or suspended
     during the wait is answered nothing either, and nothing is placed.
 - **Ringing.** The callee's vault drops an offer without `exp` or with an
-  `exp` more than 90 s ahead, and treats a repeated `call_id` as a
-  duplicate. A **held** vault (§3.6.3, 0.13.0) rings no device and does
-  not answer, not even `busy`: the caller times out as with a locked
-  callee, and the callee's vault records a missed call. A call ringing
+  `exp` more than 90 s ahead ((0.101.13) of its handling; for one
+  collected during the rotation, below), and treats a repeated `call_id`
+  as a duplicate. (0.101.13) For an offer collected during the vault's own
+  rotation (§3.4.1: by a collector of several mailboxes, also one it
+  releases at once) "ahead" is counted from the start of its first
+  collect, where its `exp` is judged (the earliest start for a copy
+  redelivered or adopted, §3.4.1 "A copy"; a new collect after a lock or
+  restart, "A lock or a restart"), and the bound is 90 s plus the
+  longest long-poll wait (25 s, §12.2): that collect can start up to that
+  long before the offer reaches the relay. A collect attempt can take
+  longer than its poll (up to 60 s, §3.4.1 "When the limit acts"), and an
+  honest offer can then still be refused: accepted, not covered. Its
+  `exp` still ends it, and any other offer keeps the 90 s from its
+  handling. A **held** vault (§3.6.3, 0.13.0)
+  rings no device and does not answer, not even `busy`: the caller
+  times out as with a locked callee, and the callee's vault records a
+  missed call. A call ringing
   when the hold begins stops ringing on the devices
   (`call.end{unavailable}` to them only); a call answered before the
   deadline continues until it ends, its `call.keepalive` passing the hold
