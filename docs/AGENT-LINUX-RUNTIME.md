@@ -1,17 +1,36 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers. Not built, for later cards: a clear policy part is unreachable while every part is seeded with `external:policycheck`; the agent's own build is not recorded; rule reach is not recorded in the policy part; an allowed helper that is absent gets no record; and the snapd exception. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list
-version: 0.1.22
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"). Not built, for later cards: rule reach is not recorded in the policy part; an allowed helper that is absent gets no record; and the snapd exception. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list
+version: 0.1.23
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.12), the checker oneshot's design note
+  - AGENT-LINUX-CHECKER.md (0.1.13), the checker oneshot's design note
   (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.23: 2026-12-31, erratum, with vettid/vettid-agent#230: §11.4
+    "When the policy part is clear" (new; chosen; not in the spec): the
+    seven conditions for a clear policy part, that a part that fails
+    one is not checked and names why, and that the format refuses a
+    clear part whose rules verdict isn't `none` or that has no build;
+    the `build` field (at most 128 printable ASCII bytes, `<version>/
+    <commit>` with `/modified` or `/devstack`, compared between the two
+    package rounds, an old file replaced once); the four codes
+    `policycheck:rules`, `policycheck:scan`, `policycheck:digests` and
+    `policycheck:build` and when each is written. The seed is gone: the
+    policy part is no longer seeded with `external:policycheck`, and
+    0.1.22's "as the build stands" sentences about the seed and about
+    `policycheck:manager_unbuilt` are withdrawn (the constant is gone
+    from the code). The status line: a clear policy part and the
+    agent's build are built; rule reach, absent helpers and the snapd
+    exception are not. "Before `external:policycheck` is lifted": item 4
+    is built in part, and a new item 5, open, for the rules scan of a
+    stock Ubuntu 26.04 desktop, which is `undecided`, so that the part
+    is never clear there (the item after it is now 6).
   - 0.1.22: 2026-12-31, erratum, so that the text says what
     vettid/vettid-agent builds on main (#229 and earlier; no new design
     except the absent helper): the status line and "Not built" at the
@@ -2626,11 +2645,12 @@ boot stamps, the digests and the scan of `/etc/subgid` and
 rounds, the `.policy` files' yes-defaults, each allowed helper's digest
 and link steps, the rules verdict bound to D and M, and the rewrite of
 the policy part alone under the pairing's lock, with the record of the
-pass and the pending markers. Not built, for later cards: a clear
-policy part is unreachable while every part is seeded with
-`external:policycheck`; the agent's own build is not recorded; rule
-reach is not recorded in the policy part; an allowed helper that is
-absent gets no record; and the snapd exception. So a production
+pass and the pending markers; and (0.1.23, vettid/vettid-agent#230) a
+policy part that can be clear, with each condition tested, and the
+agent's own build recorded in it ("When the policy part is clear", below).
+Not built, for later cards: rule reach is not recorded in the policy
+part; an allowed helper that is absent gets no record; and the snapd
+exception. So a production
 helper's request meets no checker on an installed machine today.
 
 **This build lets no run start.** The checker's pass turned any clear
@@ -2656,17 +2676,15 @@ it can see the hold.
 `external:policycheck` is the run helper's own hold: it turns a clear
 answer into not checked while the list in "Before
 `external:policycheck` is lifted" (below) is not done, and goes when it
-is. In the design it is not written in `admin.json`, and it is a build
-hold, so it gets the connector's "not available in this build" text.
-**As the build stands (0.1.22),** the policy-check oneshot seeds every
-policy part with it, so until the card that removes the seed every
-policy part carries it and `admin.json` is only admin or not checked.
+is. It is not written in `admin.json`, and it is a build hold, so it
+gets the connector's "not available in this build" text. (0.1.23: the
+policy part is no longer seeded with it, vettid/vettid-agent#230, so
+`admin.json` can be clear; 0.1.22 described the seed as present.)
 (0.1.20) `policycheck:manager_unbuilt`, a second code that the
 policy-check oneshot was to write until the service-manager subject was
-built, is gone from the design: that subject is the checker oneshot's
-("C7h", below), so the policy part has nothing to wait for. The
-constant stays in the code, written by nothing, until the card that
-removes it.
+built, is gone: that subject is the checker oneshot's ("C7h", below), so
+the policy part has nothing to wait for (0.1.23: the constant is gone
+from the code too).
 
 **The subjects** (chosen), so that whichever way the member signs in is
 covered. Each is a process (`unix-process`), never a `unix-session`
@@ -3309,7 +3327,7 @@ user namespace (a rootless container's process) fewer groups are
 accepted, and so (0.1.22: the overlap check is built, in the scan's
 `subgidFewer` and in `DecideSubgid`, but nothing reads `admin.json` in
 a production run yet, so as the build stands any group beyond the
-database's is `checker:groups_differ`, subgids included, until item 5
+database's is `checker:groups_differ`, subgids included, until item 6
 of "Before `external:policycheck` is lifted" is built) are gids inside
 the member's own `/etc/subgid` ranges
 (a rootless container whose image gives its root supplementary groups,
@@ -3657,14 +3675,23 @@ order:
    run's start ("C7h", point 2), and the time of the pass with the
    manager subject on the slowest supported desktop, against the 20 s
    of its budget (the figure for Fedora 44 is calculated; "C7h");
-4. **built in part (0.1.22; vettid/vettid-agent#229 and earlier):**
+4. **built in part (0.1.22; vettid/vettid-agent#229 and earlier; 0.1.23: #230):**
    the policy-check oneshot's `admin.json` half (its checks and its
    writer, C7d onward), which builds the stored policy part that the
-   run start compares in item 5. What is built is in the status line;
-   what remains, as later cards, is the removal of the seed
-   `external:policycheck`, the agent's own build, rule reach, the
-   record of an absent helper, and the snapd exception;
-5. points 2 and 5 of **C7h**, last: its comparison at each run's start
+   run start compares in item 6. What is built is in the status line
+   (the seed is gone and the agent's build is recorded, #230); what
+   remains, as later cards, is rule reach, the record of an absent
+   helper, and the snapd exception;
+5. **the rules scan of a stock desktop** (0.1.23; open). On a stock
+   Ubuntu 26.04 desktop the scan of `/usr/share/polkit-1/rules.d` is
+   `undecided` (`polkitscan:parse`; found with the real pass
+   on Ubuntu 26.04, vettid/vettid-agent#230), so the policy part is never clear there
+   (`policycheck:rules`). Before the hold is lifted: find the file and
+   the construct that the grammar can't read on each of §13's six
+   desktops, and then the narrowest answer for each (that file's
+   digest in the table, or one closed form in the grammar), with no
+   general widening of the grammar;
+6. points 2 and 5 of **C7h**, last: its comparison at each run's start
    (of D and M, the subgid scan, `nsswitch.conf`, the group sources,
    the allowed helper programs' files, each recorded present or
    `absent` (a helper with no record is "not checked", never taken as
@@ -4196,6 +4223,54 @@ flags a changed time alone); a `backup=` file (configuration pacman
 keeps across upgrades) whose digest differs still counts as changed. A
 package built locally (`makepkg`, the AUR) counts as owned, as pacman
 records it, as one installed from a local file does with dpkg or rpm.
+
+**When the policy part is clear** (0.1.23; as vettid/vettid-agent#230
+built it; the codes and the form of the build chosen; not in the spec).
+The policy part is no longer seeded with `external:policycheck`: the
+policy-check oneshot leaves the part open and finishes it in one place,
+and the run helper's own hold stands as before. A policy part is clear
+only if every one of these holds:
+1. no not-checked code is in it: nothing the pass could not read, no
+   package check that wasn't made (the lock, the package manager, the
+   database, a folder), and no file that couldn't be judged;
+2. no admin reason is in it;
+3. the rules verdict is `none`: polkit's rules were scanned and none
+   matters (`found` and `undecided` are not clear), read between two
+   readings of D that agreed on D and M, with D and M both in the part;
+4. the subgid scan is clean, bound to the digests of `/etc/subgid` and
+   `nsswitch.conf` in the part;
+5. D, M and the digests of `/etc/subgid`, `nsswitch.conf` and the group
+   sources are all in the part;
+6. the agent's build is recorded;
+7. the round it comes from did not end early (a pass that ran out of
+   time writes `policycheck:deadline`, as above).
+A clear part holds no `detail`. A part that fails any of them is not
+checked, **and always names why**: when nothing else in it does
+(condition 1), the first of conditions 3 to 5 that failed adds its
+code, and the build adds its own whenever it isn't recorded. A rules
+verdict without D and M, or a scan without its digests, is made
+undecided first. The format refuses a clear part whose rules verdict
+isn't `none`, and a clear part with no `build`.
+- **The build** is the field `build` of the policy part: at most 128
+  bytes of printable ASCII (a space is allowed), made from
+  `<version>/<commit>`, with `/modified` after it for a tree with
+  uncommitted changes and `/devstack` for a build that is never a
+  release; empty for one that isn't printable ASCII, so that the part
+  is then not clear. It is compared between the two package rounds
+  with the rest of the part, so a round that read another build
+  disagrees. A file with no `build` (one an earlier build wrote) is
+  read as before and is replaced once, by the next pass's part.
+- **The four codes** (chosen; not in the spec, which has the part "not
+  checked" and no code for these). `policycheck:rules` is written when
+  polkit's rules were found to matter, or their scan is undecided (not
+  read, or what it read changed), or D or M is missing.
+  `policycheck:scan` is written when the subgid scan isn't clean,
+  which includes a missing digest of `/etc/subgid` or `nsswitch.conf`.
+  `policycheck:digests` is written when the group sources' digest is
+  missing. `policycheck:build` is written when the build isn't
+  recorded. No member text is set for them yet: nothing reads the
+  policy part at a run's start until item 6 of "Before
+  `external:policycheck` is lifted", which sets their texts.
 
 **Texts of the policy part's codes** (0.1.14, chosen). The text a
 refusal shows for each code, in the connector's words:
