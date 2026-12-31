@@ -32,20 +32,25 @@ related:
 changelog:
   - 0.101.15: draft, 2026-12-31 (card GC #37070). §7.5 "reserve": past
     the limit, **one contact or agent takes at most 256 KiB of the
-    shared reserve (2 MiB)**: its part (its conversation, marks, kept
-    answers and record, as §7.5 measures a contact's quarter) may grow
-    past its size as measured at the sender's first message admitted
-    past the limit (admitted whatever its size) by at most 256 KiB; past that, what the reserve would admit from it
-    is refused or dropped as normal (a `call.offer` does not ring, as
-    with a full vault). A contact's part now includes its incoming calls'
-    records. The mark is kept in the state (a restart keeps it), dropped
+    shared reserve (2 MiB)**: its content (its part as §7.5 measures a
+    contact's quarter, its incoming calls' records now included, but not
+    its audit rows, the vault's own work or withdrawals on their way to
+    it, its queued answers, nor what its reservation holds of its record)
+    may grow by at most 256 KiB over what it was as measured at the
+    sender's first message admitted past the limit. That first message
+    gets in whatever its size, and so does one later message whose
+    estimate alone passes what is left while nothing of the sender's was
+    taken since the last write: the share is passed by one message at
+    most. Past it, what the reserve would admit from it is refused or
+    dropped as normal (a `call.offer` does not ring, as with a full
+    vault). The mark is kept in the state (a restart keeps it), dropped
     with the sender, and all marks go once the state is under the limit
     again; what the sender loses meanwhile (expiry, the member's
-    deletions) lowers its part and so gives room back. The member's apps
-    and desktops are not limited by it. Before, one contact could use up
-    the whole 2 MiB in about 70 minutes, and another contact's call was
-    then refused until room was made. Eight senders at their share still
-    take it all; the residual says so. **For vaults.**
+    deletions) gives room back. The member's apps and desktops are not
+    limited by it. Before, one contact could use up the whole 2 MiB in
+    about 70 minutes, and another contact's call was then refused until
+    room was made. The share keeps nothing back for another: the 2 MiB
+    stays one pool (residuals). **For vaults.**
   - 0.101.14: erratum, 2026-12-31 (card GC #38530). §7.2, §7.4, §7.5:
     the cap on token records (0.101.3) never revokes **the standing token
     the peer last deposited under**, the one it holds: the vault knows it
@@ -16871,10 +16876,12 @@ unlock's own write fits; this is audited `state_marks_dropped`.
 - (0.101.15) What counts for a contact's share: its content, that is its
   part as its quarter is measured (its conversation, its dedupe marks,
   the answers kept for it, what waits in the outbox for it as content,
-  and of its record what passes its reservation) and its incoming
+  and of its record what its reservation does not hold: its name and
+  profile, its epoch history, its older links and its kept ids) and its incoming
   calls' records (about 500 bytes each; the vault keeps at most 200 calls
   in all, §10.10); not its audit rows (an account of their own), nor the
-  vault's own work or the member's withdrawals on their way to it. Its
+  vault's own work or the member's withdrawals on their way to it, nor
+  its queued answers and `hs.confirm` (in its reservation). Its
   incoming calls now count in its quarter too: up to about 100 KB less
   for its texts. Two connections of one person, and a contact paired
   again, each have a share of their own. The parts
