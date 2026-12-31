@@ -37,7 +37,9 @@ changelog:
     released at the latest 8 minutes (`HoldForOrderMax`) after the start
     of the collect that brought it, with every earlier held message of
     its sender; at a message under a key Q knows for no one, with every
-    earlier held message. Nobody gains time by it: every sender waits for
+    earlier held message, after which that message, if its key is still
+    unknown and it is no handshake message, stays held for the proof
+    instead of being refused `foreign_sender`. Nobody gains time by it: every sender waits for
     the same proof as under one order. What goes together is processed
     in (`deposited_at`, `msg_id`) order. Q checks the limit before each
     collect and ends its waits for it, so a release is at most one collect
@@ -46,7 +48,10 @@ changelog:
     point and every other consumer of §12.2's proof still wait for the
     proof. A residual names what the owner accepted: an old copy's
     message released by the limit while P's update stays unproven counts
-    as P's; a take-back released ahead leaves its mark (§8.4). A
+    as P's; a take-back released ahead leaves its mark (§8.4), and the
+    marks' margin for the hold is 10 minutes, not 8 (so 15 in all:
+    16 days 15 min, 24 h 15 min, `call.end` 16 min 30 s; a challenge
+    received stays known 15 minutes after its end, not 13). A
     `call.offer` alive at its collect and expired when released, which
     passes every check of an offer that rings, is a missed call (§10.10),
     counted toward the unanswered-call limits. Rule T's deferral
@@ -7009,7 +7014,18 @@ these rules hold against anyone but the relay and its host (§13.5).
     too, whoever sent it, since it may be the first under a key that one
     of them introduces (a `relay.address.update` under its sender's
     earlier key, say). A message with no `deposited_at` is ordered by the
-    start of its collect, as for the hold itself. A known sender's
+    start of its collect, as for the hold itself. Once those have gone,
+    first, in order, the message is judged again: if its key is known now,
+    or it is a handshake message that may come under a key Q does not
+    know, it is processed. Otherwise, while another mailbox of the set is
+    not collected past it, it is **not** refused `foreign_sender`: it
+    stays held, now without the 8 minutes, until every other mailbox is
+    collected past it (or leaves the set), and is then judged as usual,
+    refusal included. Its room and its lease are those of any held
+    message; a later message under the same key waits behind it, as one
+    of its sender's; a message held on like this, or a copy of it,
+    releases nothing a second time. An ephemeral message held on past
+    `EphemeralDedupe` is refused as §8.2 says: that is the limit of this. A known sender's
     messages released this way count as released by the limit: that
     sender's later messages stay held. So anyone who can deposit under an
     unknown key (a new contact's first message, say) can release every
@@ -7037,8 +7053,9 @@ these rules hold against anyone but the relay and its host (§13.5).
     longer than 10 minutes in all (a long batch, a large release; §8.2).
   - **A lock or a restart** loses the start: held messages are not
     acked, so they are collected again after the unlock, and their 8
-    minutes begin again at that collect. Unlocked sessions each shorter
-    than 8 minutes and the proof release none of them. A held
+    minutes begin again at that collect. If every unlocked session is
+    shorter than both the 8 minutes and the wait for the proof, nothing is
+    released. A held
     `call.offer` collected again after an unlock is judged at its new
     collect (§10.10), as an offer to a locked callee is.
   - The limit releases messages only: collected-to, `HandledThrough`
@@ -8170,15 +8187,18 @@ each recipient Q).
   message the 8-minute limit releases ("Order of processing") is
   processed before whatever Q's other mailboxes may still hold from its
   sender. If an old copy of P deposits while P's update, in another
-  mailbox of Q, stays unproven for more than 8 minutes after the start
-  of the collect of the message whose limit released the copy's (its
-  own, a later one of its sender's, or one under an unknown key; that
-  mailbox's collects keep failing or getting no answer), the copy's messages count
-  as P's, as in the bullet above, and stay P's once the update is
+  mailbox of Q, stays unproven (that mailbox's collects keep failing or
+  getting no answer) until the limit releases the copy's messages, they
+  count as P's, as in the bullet above, and stay P's once the update is
   processed: nothing is undone, and the member is told only as rule C
   and "Epochs after an `ik` link" tell. A relay that holds back only the
   update could already cause this; what the limit adds is an honest
-  failure longer than 8 minutes. A take-back the limit releases ahead of
+  failure longer than 8 minutes. The limit that releases a copy's message
+  is not always its own: a later message of the same sender takes it
+  along at that message's limit, and so does a message under an unknown
+  key, at its own, so a copy's message can go after less than 8 minutes
+  of its own hold. What counts is that some held message's 8 minutes
+  passed while the update stayed unproven. A take-back the limit releases ahead of
   what it names leaves its take-back mark (§8.4 "A take-back before what
   it takes back"; the mark's lifetime includes the hold), so what it
   names arrives already taken back.
@@ -17860,19 +17880,22 @@ message's outcome"), only when it changes something.
 
   | Take-back | Names | What it takes back | Mark lives |
   |---|---|---|---|
-  | `data.revoked` | `grant_id` | a grant in `data.shared`, `data.decided` or an action's `action.result` | 16 days 13 min |
-  | `location.stopped` | `share_id` | `location.shared` | 16 days 13 min |
-  | `intro.closed` | `intro_id` | `intro.offer` | 16 days 13 min |
-  | `connection.authenticate.withdraw` | `request_id` | `connection.authenticate.challenge` | 24 h 13 min |
-  | a contact's `call.end` (not `not_encrypted`, which only a callee sends) | `call_id` | `call.offer` | 14 min 30 s |
+  | `data.revoked` | `grant_id` | a grant in `data.shared`, `data.decided` or an action's `action.result` | 16 days 15 min |
+  | `location.stopped` | `share_id` | `location.shared` | 16 days 15 min |
+  | `intro.closed` | `intro_id` | `intro.offer` | 16 days 15 min |
+  | `connection.authenticate.withdraw` | `request_id` | `connection.authenticate.challenge` | 24 h 15 min |
+  | a contact's `call.end` (not `not_encrypted`, which only a callee sends) | `call_id` | `call.offer` | 16 min 30 s |
 
   16 days is the `ts` window for durable types (above). A challenge
   lives at most 24 hours past its arrival and an offer at most 90 s
   (2 × 45 s, §10.10), each never past its `exp`. To each come the 5
-  minutes a sender's clock may be ahead and the hold for order's 8
-  minutes (§3.4.1, the owner's decision GC #37671): a share whose `ts`
-  is 5 minutes ahead and that is held 8 minutes is still inside its
-  window when a 16-day mark would have run out. Past that, what the
+  minutes a sender's clock may be ahead and (0.101.12) 10 minutes for
+  the hold for order: its limit is 8 minutes (§3.4.1, the owner's
+  decision GC #37671), but a release by the limit can come a step and a
+  batch later, and `EphemeralDedupe`'s 10 minutes (§8.2) is the bound
+  the hold is built to stay below. A share whose `ts` is 5 minutes ahead
+  and that is held that long is still inside its window when a 16-day
+  mark would have run out. (Until 0.101.12: 8 minutes, so 13 in all.) Past that, what the
   mark names can no longer come alive, so the mark is not needed. Every
   id a take-back names is a ULID; a take-back naming anything else
   leaves no mark.
@@ -17888,7 +17911,7 @@ message's outcome"), only when it changes something.
     - a grant received from a contact or given to one, in any state;
     - a location share of either side, running, or ended until its own
       end time (judged by the time, not by the last cleanup);
-    - a challenge received: open, or for 13 minutes after it ended or
+    - a challenge received: open, or for 15 minutes after it ended or
       was dropped (signed, denied, withdrawn, expired, suppressed by
       §10.4.1, past its limits, dropped for its approval document, or
       held for order and handled past its `exp`), judged by the time;
@@ -19428,7 +19451,7 @@ vault signs a fresh challenge with the member's **credential key**
     back"): the challenge, when it comes, opens no ask and is not
     answered. Until 0.101.10 the vault did not remember it, for two
     reasons, and neither holds against the mark: the state is bounded
-    (at most 32 marks of this type a contact, each living 24 h 13 min,
+    (at most 32 marks of this type a contact, each living 24 h 15 min,
     in the contact's room, §8.4), and nothing is sent back for a
     `withdraw`, known or not, so the mark shows the challenger nothing
     about whether the id was known. Before 0.101.10 the challenge stayed
