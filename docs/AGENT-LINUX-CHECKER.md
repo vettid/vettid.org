@@ -1,14 +1,24 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; built, vettid/vettid-agent#228). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
-version: 0.1.11
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; built, vettid/vettid-agent#228). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. A pass made for a run's request from when the vault holds it (§3.1, 0.1.12) is design only
+version: 0.1.12
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.21) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.22) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.12: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.22
+    (design only; nothing new is built): §3.1: a request may carry the
+    id of a run's request, and then the pass is made for that request
+    from when the vault holds it for approval, not from the start (the runtime note's
+    §11.4 "The pass made at the request"); the promise of a fresh pass
+    for each request holds for the other requests, a proxy's opening
+    and the helper's `startupCheck` among them. §3.5: the limits on such
+    passes. §4: what the early pass gains, measured on Fedora 44 (about
+    16 s with pkla-compat), Ubuntu 26.04 and AlmaLinux 10.3 (under
+    3 s), and the wait, which stays 22 seconds from the start's request.
   - 0.1.11: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.21: §2
     and §3.5: the policy check's one path unit `vettid-policycheck.path`
     is the template `vettid-policycheck-watch@.path` with one instance
@@ -147,7 +157,9 @@ of the run helper and into a **checker oneshot**, a unit of its own with
 the system bus (§11.4, "Who asks", the lead's option c, GC #29458). At
 each run start and each proxy opening the helper requests a check and
 **waits for the result made for that request** (§4 gives the time), then
-refuses as "not checked" (the owner's decision, GC #29775). The runtime
+refuses as "not checked" (the owner's decision, GC #29775). (0.1.12: a
+run's request may be answered from a pass made when the run's request
+was held for approval, §3.1.) The runtime
 note fixes those principles and leaves the rest to this note:
 
 | Owed (§11.4 "Set in the checker's design note", §11.5) | Here |
@@ -242,6 +254,26 @@ helper:
 
 The path unit starts the service. The helper never calls `StartUnit`,
 and never uses the bus (runtime note §11.4).
+
+**A pass made for the request, from when the vault holds it** (0.1.12; design,
+not built; chosen; not in the spec; the runtime note's §11.4 "The pass
+made at the request" has the rules). The request of a run may carry one
+more field, `"run"`, which the connector's tool sends to the helper when
+the vault says it holds the run's request for approval, so that the
+pass is made while the member approves. Its value is the SHA-256 of
+the vault's request id (a ULID), cut to its first 32 hex digits
+(chosen). The file is then exactly
+`{"v":1,"id":"<id>","run":"<run id>"}`, with the same checks; a request
+with no `run` is as above. The checker keeps the early result and what
+the pass read under `state/`, and when the helper's request for the
+start carries the same `run`, it compares what the result depended on
+and answers the start's request from it if nothing changed, with the
+start's `id` in the result; otherwise it makes a fresh pass. So **a pass
+is made for each request, from when the vault holds it**, and the answer may be
+as old as the runtime note allows (360 seconds). The requests of a
+proxy's opening (`check`, `TypeCheck`) and of the helper's
+`startupCheck` carry no `run` and get a fresh pass, as before. A result
+is never used for another request.
 
 **The member and the boot are the checker's, not the request's.** The
 request carries only its id. The checker reads the member's uid from
@@ -466,6 +498,14 @@ now.
   refused at once as "not checked" ("try again"), without a request
   (chosen; not in the spec: the runtime note's §7 accepts `check` while
   both slots are busy, and places no limit on how many).
+- (0.1.12, design) **An early pass** (§3.1) is limited for each member:
+  one at a time and one waiting, at most one started a minute, and only
+  for a request the vault holds for approval (at most 8 per device,
+  VAULT-MESSAGING §6.8); one more
+  asks nothing and its start makes a fresh pass. A request that is
+  refused, expired or withdrawn before its pass starts is removed from
+  `req/`; one whose pass has begun runs on within its budget, and its
+  result is never used (the runtime note §11.4, point 9).
 - **The checker** runs one pass at a time: a start job for a
   `Type=oneshot` unit that is already starting merges with it. A pass
   serves every request waiting at its step 2, so the number of passes is
@@ -629,6 +669,22 @@ The pass's work is:
   member's service-manager subject, and its questions;
 - forking the no-session subject;
 - one `CheckAuthorization` per action and subject.
+
+**What an early pass gains** (0.1.12; measured 2026-12-31). On Fedora
+44 (polkit 127) with pkla-compat and the member in 3 sessions, a pass
+asks 2615 questions and takes about 16 s (16.0 to 16.8 s over runs,
+worst about 17.5 s; 2 of 70 cold passes hit the 20 s budget; the first
+pass after boot 18.9 to 19.9 s); with
+`49-polkit-pkla-compat.rules` moved aside, 3.4 s with identical answers,
+the rule spawning `pkla-check-authorization` for every question at
+about 4.6 ms. Several questions outstanding at once gained nothing. On
+Ubuntu 26.04 (2430 questions) the pass took about 2.3 s, and on
+AlmaLinux 10.3 (polkit 125, enforcing; two sessions and the subject,
+564 questions) p50 0.69 s and worst 0.73 s. The wait stays 22 seconds,
+counted from the helper's request for the start: when the early pass
+has ended and nothing it depended on has changed, the answer comes
+after the comparison alone; when it has not ended, after the rest of
+the pass.
 
 0.1.0 said that the code PR measures the pass, and that if the 99th
 percentile is over 2 seconds, the figures are revisited before merge,
