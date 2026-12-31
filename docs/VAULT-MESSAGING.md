@@ -34,8 +34,8 @@ changelog:
     the limit, **one contact or agent takes at most 256 KiB of the
     shared reserve (2 MiB)**: its part (its conversation, marks, kept
     answers and record, as §7.5 measures a contact's quarter) may grow
-    past its size at the sender's first message admitted past the limit
-    by at most 256 KiB; past that, what the reserve would admit from it
+    past its size as measured at the sender's first message admitted
+    past the limit (admitted whatever its size) by at most 256 KiB; past that, what the reserve would admit from it
     is refused or dropped as normal (a `call.offer` does not ring, as
     with a full vault). A contact's part now includes its incoming calls'
     records. The mark is kept in the state (a restart keeps it), dropped
@@ -16360,8 +16360,10 @@ The entries:
   inside the headroom. (0.101.15) Of the shared 2 MiB **one contact or
   agent takes at most 256 KiB**: its part (as its quarter is measured,
   its incoming calls' records included, below) may grow by at most 256
-  KiB over its size at the sender's first message admitted past the
-  limit. That mark is kept in the state across a restart, dropped with
+  KiB over its size as last measured at the sender's first message
+  admitted past the limit; that first message is admitted within the
+  shared reserve whatever its size (a large one's estimate can pass the
+  share by itself). That mark is kept in the state across a restart, dropped with
   the sender, and every mark goes once the state is under the limit
   again; what the sender's part loses meanwhile (expiry, the member's
   deletions) gives its room back. A message past its share is handled
