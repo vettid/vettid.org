@@ -15,10 +15,13 @@ changelog:
     where no rules file can reach the process, with the guard for
     temporary authorizations and gating actions, the keys read again
     after the last question as one more failure of `sameSessions`
-    (`checker:logind_changed`), and which scan is today's (after the
-    questions) and which is proposed (before). §4: the times of that,
-    measured with a test build on Fedora 44, Ubuntu 26.04 and AlmaLinux
-    10.3, and today's limit on Fedora with 5 sessions.
+    (`checker:logind_changed`), uncertain subjects asked themselves,
+    and which scan is today's (after the questions) and which is
+    proposed (before). Step 4 and §6: a policy change discards
+    everything, an administrator too; a dropped try for the sessions
+    leaves a later clear try not checked if it found one. §4: the times
+    of that, measured with a test build on Fedora 44, Ubuntu 26.04 and
+    AlmaLinux 10.3, and today's limit on Fedora with 5 sessions.
   - 0.1.13: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.23: the
     status line: a clear policy part and the agent's build are built, and so is the record of rule reach
     (vettid/vettid-agent#230); absent helpers and the snapd exception
@@ -354,11 +357,18 @@ fast answers well under it (§4):
    scans before the questions, between the two readings of the policy
    digest. The keys are read again after the last question, and a change
    is one more failure of `sameSessions`: the same three attempts, the
-   same `checker:logind_changed`, the one deadline (the runtime note's
+   same `checker:logind_changed`, the one deadline; a subject whose key
+   is not certain is asked itself and belongs to no kind, and a logind
+   property that can't be read is `checker:logind` (the runtime note's
    §11.4 "One polkit question for each kind of subject").
 4. **Repeat §5's check.** If polkitd or its policy changed during step
-   3, the answers are discarded: the pass goes back to step 1 if its
-   budget allows, and otherwise answers "not checked".
+   3, everything read under the old policy is discarded, an administrator
+   answer too, because the new policy is what counts: the pass goes back
+   to step 1 if its budget allows, and otherwise answers "not checked".
+   (0.1.14, design) This is not the rule for the member's sessions
+   changing during a try (§6): there a try that found an administrator
+   leaves a later clear try "not checked" with `checker:logind_changed`,
+   since the administrator may be a fact about a moment that is gone.
 5. **Answer.** For each listed request the checker writes the result as
    `tmp/res-<id>`, then `rename`s it to `res/<id>`, and removes `req/<id>`.
    (0.1.10; built, vettid/vettid-agent#228) This comes before the hop is cleaned up, which takes
@@ -1007,6 +1017,13 @@ on systemd 255 and 259), then reads each session's `Class` property on
   discarded: the pass asks again within its budget or answers "not
   checked". A pass that saw "none" before and a session after is
   discarded the same way. Nothing is compared between passes.
+  (0.1.14, design) A dropped try that found an administrator is not
+  forgotten: a later try that ends clear ends "not checked" with
+  `checker:logind_changed`, and one that finds an administrator is
+  admin; a dropped try's not-checked codes go with it. For a changed
+  display session `checker:logind_changed` replaces the built
+  `hop_subject`. A session that is switched to during a try is why: it
+  was judged as inactive while polkitd answered for an active one.
   polkitd's identity is compared before and after too, with the rules
   of §5.2 for one that can't be read.
 - **The no-session subject (the waiting child) is checked to be in the
