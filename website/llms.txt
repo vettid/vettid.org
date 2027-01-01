@@ -1,6 +1,6 @@
 # VettID
 
-> Secure. Private. Trusted. VettID is a non-custodial identity and communications platform. Each member's identity, secrets, connections and AI agent access are guarded in a personal vault that only the member controls; the vault runs inside a hardware-isolated AWS Nitro Enclave, and VettID's infrastructure only sees encrypted data.
+> Secure. Private. Trusted. VettID is the app for a member's private trust network: the people, organizations, services and AI agents they have vetted. It is non-custodial. Each member's identity, secrets, connections and AI agent access are guarded in a personal vault that only the member controls; the vault runs inside a hardware-isolated AWS Nitro Enclave, and VettID's infrastructure only sees encrypted data.
 
 Status, as the site states it today:
 
@@ -15,7 +15,7 @@ Status, as the site states it today:
 
 - [Home](https://vettid.org/): What VettID is built for (people, organizations, AI agents), what VettID can and can never see, and where things stand
 - [Build on VettID](https://vettid.org/build): For businesses (Service Vaults), developers (the Agent Connector), the desktop client, and Web3 key custody, each with its status
-- [Use Cases](https://vettid.org/use-cases): Ten use cases, each compared with how the internet works today
+- [Use Cases](https://vettid.org/use-cases): Ten use cases, grouped by who is in the member's network, each compared with how the internet works today
 - [Why VettID](https://vettid.org/why): The mission and position: privacy as a right, identity and anonymity as different tools, and how that shapes the architecture
 - [About](https://vettid.org/about): Who builds VettID (founder and architect Al Liebl) and where things stand
 - [Get the VettID app](https://vettid.org/download/): Where the Android app will be published, signed by VettID. No build is published yet; an F-Droid listing is planned, and there is no Google Play version
