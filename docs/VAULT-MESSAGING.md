@@ -16902,7 +16902,8 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   calls' records (about 500 bytes each; the vault keeps at most 200 calls
   in all, §10.10); not its audit rows (an account of their own), nor the
   vault's own work or the member's withdrawals on their way to it, nor
-  its queued answers and `hs.confirm` (in its reservation). Its
+  its queued answers and `hs.confirm` (in its reservation), nor its links
+  held in the link term, nor an agent's record (in the copies' account). Its
   incoming calls now count in its quarter too: up to about 100 KB less
   for its texts. Two connections of one person, and a contact paired
   again, each have a share of their own. The parts
