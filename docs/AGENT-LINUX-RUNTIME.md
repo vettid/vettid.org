@@ -18,7 +18,8 @@ changelog:
     rules stands with whatever verdict it has; no rules file can reach
     the process), that a part that fails one is not checked and names
     why, the stamps a clear part holds, and that the format refuses a
-    clear part over a scan that wasn't completed, with no build or
+    clear part whose rules verdict and reason aren't on a closed list,
+    with no build or
     without both stamps; the `build` field (at most 128 printable ASCII
     bytes, `<version>/<commit>` with `/devstack`; none for an unknown
     commit or a modified tree, so the part is not clear; named only in
@@ -4241,13 +4242,24 @@ only if every one of these holds:
 2. no admin reason is in it;
 3. the scan of polkit's rules was completed and is bound to D and M,
    both in the part, read between two readings that agreed on D and M.
-   A completed scan stands with whatever verdict it has (`none`,
-   `found` or `undecided`, with the scan's own reason), recorded as it
-   is, because the run start gives the exact group rule for `found` and
-   `undecided` ("Rules that reach the process" and the group scan). A
-   scan that was not read, has no digest, whose files changed, that was
-   canceled or never set, or that failed itself (`polkitscan:internal`)
-   is not completed;
+   A completed scan stands with its verdict as recorded, because the
+   run start gives the exact group rule for `found` and `undecided`
+   ("Rules that reach the process" and the group scan), but only with
+   one of these pairs of verdict and reason (a closed list: a reason
+   not on it, a new one included, is not clear until it is added):
+   `none`, recorded with no reason; `found` with `absence_grant` or
+   `early_return`; or `undecided` with a reason about the content of a
+   file that was read in full (`parse`, `unterminated`, `template`,
+   `regex`, `escape`, `html_comment`, `unicode`, `unknown_token`,
+   `unknown_call`, `eval`, `alias`, `loop`, `helper`, `computed`,
+   `group_name`, `neg_group`, `nonyes_group`, `admin_group`,
+   `return_newline`, `deep`). A reason about a file or folder that
+   wasn't read or trusted (`gone`, `untrusted`, `too_large`,
+   `too_many`, `not_regular`, `symlink`, `read`, `hidden_name`,
+   `encoding`) is not on it; such a file is also refused by condition 4.
+   A scan that was not read, has no digest, whose files changed, that
+   was canceled or never set, or that failed itself
+   (`polkitscan:internal`) is not completed, and is not clear either;
 4. no rules file can reach the process: the code
    `policycheck:rule_reaches_process`, with `<path>:<line>` as its
    `detail`, is not in the part. It comes from the same scan, so it is
@@ -4270,8 +4282,8 @@ accepted only under `none`, with matching digests. **The stamps.** A clear part 
 `written_boottime` greater than 0, since the run start decides by the
 boot's id whether M is compared. When the writer can't make them, the
 part is written not checked with `policycheck:stamp` instead. **The
-format** refuses a clear part over a scan that wasn't completed, a clear
-part with no `build`, and a clear part without both stamps.
+format** refuses a clear part whose rules verdict and reason aren't on
+condition 3's list, a clear part with no `build`, and a clear part without both stamps.
 - **The build** is the field `build` of the policy part: at most 128
   bytes of printable ASCII (a space is allowed), made from
   `<version>/<commit>`, with `/devstack` after it for a build that is
@@ -4284,13 +4296,14 @@ part with no `build`, and a clear part without both stamps.
   parts for the deadline, a `service.json` that can't be read, a
   disagreement between the two rounds and a read that changed hold none.
   It is compared between the two package rounds with the rest of the
-  part, so a round that read another build disagrees. A file with no
-  `build` (one an earlier build wrote) is read as before and is replaced
+  part, so a round that read another build disagrees. An `admin.json`
+  with no `build` (one an earlier build wrote) is refused as not in the
+  format, its other parts are read as not checked, and it is replaced
   once, by the next pass's part.
 - **The five codes** (chosen; not in the spec, which has the part "not
   checked" and no code for these). `policycheck:rules` is written when
-  the scan of polkit's rules was not completed (condition 3), or D or M
-  is missing. `policycheck:scan` is written when the subgid scan isn't
+  the scan of polkit's rules was not completed, or its verdict and
+  reason aren't on condition 3's list, or D or M is missing. `policycheck:scan` is written when the subgid scan isn't
   clean, which includes a missing digest of `/etc/subgid` or
   `nsswitch.conf`. `policycheck:digests` is written when the group
   sources' digest is missing. `policycheck:stamp` is written when the
