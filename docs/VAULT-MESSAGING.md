@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.15
-date: 2026-12-31
+version: 0.101.17
+date: 2027-01-01
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,26 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.17: draft, 2027-01-01 (card GC #38899; vettid-desktop#191).
+    §8.6: **a refused access token is not final for a desktop while a
+    newer one may wait in its mailbox.** Before, a desktop took one
+    `token_revoked` from its own vault for the end of its pairing, also
+    when the vault had only replaced that token. Now it marks the token
+    refused and reads its mailbox, at most 4 batches at once. With a
+    newer token the refused message goes once more; the device is refused
+    if that one is refused too, or if it holds none once the mailbox is
+    read to its end (RELAY-PROTOCOL §6.3 "A short batch", with its wait
+    after a start or a failed collect). Until then what the member sends
+    fails as not reachable, and the device isn't refused. A token that comes later clears the
+    refusal: the member's waiting messages have ended by then and are
+    reported, a waiting `hs.resp` and the newest tokens for the vault go
+    out. The vault's rekey `hs.init` and its last `relay.token.refresh`
+    request stay unacked while the held token is refused, since the vault
+    doesn't send the same one again. §7.2: a desktop whose held token is
+    marked also takes one with an earlier `exp`.
+    `device.unlinked` stays final, and a removed device gains nothing.
+    Nothing changes for vaults, for the relay or on the wire. **For
+    desktops; for agents with their own card; not for phones.**
   - 0.101.15: draft, 2026-12-31 (card GC #37070). §7.5 "reserve": past
     the limit, **one contact or agent takes at most 256 KiB of the
     shared reserve (2 MiB)**: its content (its part as §7.5 measures a
@@ -15873,6 +15893,7 @@ denylisted when the request or pairing ends without one (§7.4).
   ones exist and the vault has handled no deposit under any of them; a
   device that collects its answers keeps the one that expires latest (the
   apps, desktops and agents take a fresh token only when it expires later
+  (0.101.17: except a desktop whose held token is marked refused, §8.6)
   than the one they hold, and keep the first of two with the same `exp`),
   which is protected. Residuals:
   - a device that collects the oldest of three fresh tokens alone and
@@ -18403,7 +18424,7 @@ How each error is handled:
 | Error | Handling |
 |---|---|
 | `token_expired` | Refresh the token, or reconnect (§6.6); (0.88.2) not while §6.3.1 "No reconnect while carried tokens wait" holds. |
-| `token_revoked` | Terminal. Stop sending to that mailbox (0.83.0: for a retried open-token `hs.init`, see `token_used`). (0.88.2, owner decision a, GC 01M6SRQ1B7NM0Q00G0CEGHFES8) **Between two vaults**, for a deposit to a connection with a held standing token (for a carried one, below and §6.3.1 "A carried token refused"): the answer ends **that token only**, not the connection. The vault drops the token and never uses it again; the entry waits in the outbox for a valid token. If the vault holds no other valid standing token for the peer, it is in the "no valid standing token" case: a pending rekey is abandoned (§6.3.1), and the vault reconnects (§6.6), bounded by §3.4.1 "The reconnect bound"; a reconnect's own `hs.init` answered `token_revoked` is a failed try there. Honest pairs reach this when a peer revokes a token in flight (S5 at its rotation, H5, an abandoned pending epoch), so it is not a sign of an end. It revives no revoked token, and a copy gains nothing by it: the reconnect needs the reconnect token and is authenticated as any other. (0.88.2) A **carried** token (one an `hs.init` or `hs.resp` carried and the vault has not adopted, §6.3.1 "A handshake's tokens are adopted at confirmation") answered `token_revoked` is handled by §6.3.1 "A carried token refused": the refused `hs.resp`, `hs.fin` or `hs.confirm` entry is dropped, the handshake's carried tokens are discarded, and that handshake ends; the refusal alone does not make the "no valid standing token" case. Toward a device's own vault, and S9's relay-key case, as before. (0.90.0) Between two vaults, during S1 toward the peer, a `token_revoked` on a reconnect token issued for an earlier relay key of the vault's is §3.4.2 RK9's: no failed try, no S9, and no "no reconnect token" judgment until RK13's cap. (0.90.4) Except in RK9's case, between two vaults, a reconnect's own `hs.init` answered `token_revoked` is one failed try at once (§3.4.1 "The reconnect bound") and drops that reconnect token if it is still the held one, recording its `jti` until its `exp` so that it is refused if offered again (§7.1 "The holder's checks"), audited `reconnect_token_revoked`. Holding no reconnect token, the next start finds the connection `stale` by the reconnect bound unless a new reconnect token arrives first. |
+| `token_revoked` | Terminal. Stop sending to that mailbox (0.83.0: for a retried open-token `hs.init`, see `token_used`). (0.88.2, owner decision a, GC 01M6SRQ1B7NM0Q00G0CEGHFES8) **Between two vaults**, for a deposit to a connection with a held standing token (for a carried one, below and §6.3.1 "A carried token refused"): the answer ends **that token only**, not the connection. The vault drops the token and never uses it again; the entry waits in the outbox for a valid token. If the vault holds no other valid standing token for the peer, it is in the "no valid standing token" case: a pending rekey is abandoned (§6.3.1), and the vault reconnects (§6.6), bounded by §3.4.1 "The reconnect bound"; a reconnect's own `hs.init` answered `token_revoked` is a failed try there. Honest pairs reach this when a peer revokes a token in flight (S5 at its rotation, H5, an abandoned pending epoch), so it is not a sign of an end. It revives no revoked token, and a copy gains nothing by it: the reconnect needs the reconnect token and is authenticated as any other. (0.88.2) A **carried** token (one an `hs.init` or `hs.resp` carried and the vault has not adopted, §6.3.1 "A handshake's tokens are adopted at confirmation") answered `token_revoked` is handled by §6.3.1 "A carried token refused": the refused `hs.resp`, `hs.fin` or `hs.confirm` entry is dropped, the handshake's carried tokens are discarded, and that handshake ends; the refusal alone does not make the "no valid standing token" case. Toward a device's own vault ("An owner device refused by its own vault", below; (0.101.17) for a desktop also "A refused token is not final while a newer one may wait"), and S9's relay-key case, as before. (0.90.0) Between two vaults, during S1 toward the peer, a `token_revoked` on a reconnect token issued for an earlier relay key of the vault's is §3.4.2 RK9's: no failed try, no S9, and no "no reconnect token" judgment until RK13's cap. (0.90.4) Except in RK9's case, between two vaults, a reconnect's own `hs.init` answered `token_revoked` is one failed try at once (§3.4.1 "The reconnect bound") and drops that reconnect token if it is still the held one, recording its `jti` until its `exp` so that it is refused if offered again (§7.1 "The holder's checks"), audited `reconnect_token_revoked`. Holding no reconnect token, the next start finds the connection `stale` by the reconnect bound unless a new reconnect token arrives first. |
 | `token_invalid` (0.90.4) | Between two vaults, a reconnect's own `hs.init` answered `token_invalid` is one failed try at once (§3.4.1 "The reconnect bound") and drops that reconnect token if it is still the held one, audited `reconnect_token_invalid`; kept, it would stay held until its `exp`, up to a year, since only a token with a later `exp` replaces it (§7.1). Holding no reconnect token, the next start finds the connection `stale` by the reconnect bound unless a new reconnect token arrives first. Any other deposit answered `token_invalid` is refused, as before. |
 | `token_used` | The open token is already spent. Restart first contact; except that (0.83.0) when the client retried its own `hs.init` with that token after a lost or failed answer, `token_used` and `token_revoked` both mean the first attempt may have been delivered: it waits for `hs.resp` until the token's `exp` plus 60 s, and restarts first contact only then. For a pairing or transfer this is at most the link's 10 minutes; a vault's accepted connection request stays `waiting` (§6.4) until then, and its member can decline it. |
 | `mailbox_unknown` | Re-resolve the address, or mark the connection `stale`. (0.88.7) The connection's waiting durable messages end as §8.3 "Not delivered" says (`drop.undelivered_mailbox_unknown`). (0.90.0) A vault that implements §3.4.2 holds a durable deposit to a connection refused `mailbox_unknown` instead, without `stale`, until it follows the peer to a newer mailbox (an update it does not follow keeps the hold), for at most 60 days from the first refusal (§3.4.2 RK14); a handshake message so refused ends as a refused carried token; a reconnect `hs.init` refused so is ended at once (RK10). |
@@ -18443,7 +18464,100 @@ one `device.list` at each start and foreground, and it shows that
 section's waiting notice instead of the erase offer (there is no "Delete
 now", owner decision 2026-10-15).
 
-**A refused answer does not block the mailbox.** A device SHOULD ack a
+**A refused token is not final while a newer one may wait** (0.101.17;
+card GC #38899; for desktops, and for agents once their client has it; a
+phone gets its tokens at each unlock and keeps the rule above). A
+`token_revoked` names a token, not the device: the vault's cap (§7.2) can
+have revoked the held one while a newer one already waits in the
+device's mailbox. Such a device counts as refused by its vault, in the
+rule above, only when step 3 or 4 says so. When a deposit to its own vault's
+mailbox answers `token_revoked`, it runs a **round**:
+
+1. **The token is marked refused,** stored by its `jti`, until the token's
+   `exp` and for as long as it is the held one. The device deposits nothing
+   more under it and doesn't take it again while the mark is kept. At most
+   16 marks are kept (chosen): past that the one whose token ends first
+   goes, never the held one's.
+2. **It reads its own mailbox** at once (`wait=0`), handling each batch as
+   always, until one of these holds after a batch:
+   - `device.unlinked` came, in this batch or before: the pairing ends as
+     before, whatever token stands beside it;
+   - it holds a token that isn't marked: step 3, at once, also when the
+     batch was full or had been collected before the refusal;
+   - the mailbox is read to its end (step 4);
+   - it has read 4 batches (chosen), a collect failed, or a batch brought
+     nothing and still proves nothing: the round stays open.
+   A batch is full with 32 messages (the most one collect asks for), or
+   when the relay's own answer behind it was full.
+3. **With another token** the refused message goes once more, with the
+   same inner `id`, so the vault handles it once (§8.2), and for an outbox
+   entry as the same sealed envelope; after a read it is not sent past its
+   `exp`. While the held token is marked, the device takes any valid
+   standing token of its vault that isn't marked, from a
+   `relay.token.issued` or an answer to its own refresh, also one with an
+   earlier `exp`; once it has taken one, §7.2's rule (only a later `exp`)
+   holds again. This is the round's **one more try**: if the relay refuses
+   that token too before it took a deposit under it, the device is refused
+   at once, without another read.
+4. **With none, once the mailbox is read to its end,** the device is
+   refused. That takes a batch that isn't full, from a collect the relay
+   answered and that started after the refusal, and the wait of
+   RELAY-PROTOCOL §6.3 "A short batch" since the device's start and since
+   its last collect that failed, got no answer or brought a batch that
+   couldn't be stored. A message handed out in any of these, the newer
+   token too, can still be hidden by its lease. A device whose collects fail more often than that wait
+   keeps the round open: nothing is lost, and `device.unlinked` still
+   ends the pairing. One limit stays: a client that keeps a long-poll open
+   beside this read can have the newer token on its way in that one. It is
+   then refused for the moment between the two answers and its own waiting
+   messages end, until the long-poll brings the token.
+
+**While a round is open** nothing goes to the vault: outbox entries wait,
+and a message from memory fails to its sender as if the vault could not be
+reached. The next deposit or collect goes on from step 2, with `wait=0`; a
+waiting request pauses about a second between two such reads. Marks and the
+held token survive a restart, and a round left open goes on after it. Which
+token is the one more try is kept in memory only: after a restart, or when
+a still newer token took its place, or when it was taken while the device
+was refused already, its refusal starts a round of its own. Each round
+needs a token not refused before, so there is no loop.
+
+**What a read brings** is kept before the next one starts and is given on
+in order; a waiting request looks for its answer there before it collects
+again.
+
+**Refused,** the member's own waiting messages end unsent, or as "may have
+been sent", and are reported; a later token doesn't send them. A waiting
+`hs.resp`, and for the vault the newest `relay.token.issued` and the newest
+`relay.token.refresh` answer, stay in the outbox, since the vault doesn't
+ask for the same one again. The device goes on collecting, and a token that
+it takes then, as in step 3, clears the refusal; what stayed goes out after
+that, unless it is older than 16 days (§8.4) or past its `exp` by then. A refused device whose batch comes back full reads on at once,
+up to 4 batches, so that what is kept (next) doesn't hide a token behind it.
+
+**While the held token is marked or the device is refused,** and no
+`device.unlinked` came, two requests of the vault are left unacked and not
+recorded as seen, since an answer couldn't go out and the vault doesn't send
+the same one again: every rekey `hs.init`, and of its `relay.token.refresh`
+requests the one delivered last (the others are acked, never that one). The
+relay hands them out again after their lease, and they are answered once a
+token has cleared the refusal. If a kept `hs.init` ends at the relay first
+(14 days), the vault gives that rekey up after 16 days and starts a new
+one.
+
+A refusal stored by a version before this rule names no token. It is
+lifted at the next start, unless `device.unlinked` came, and the next
+deposit decides.
+
+**What a removed device gains by this: nothing.** Its removal puts its
+relay key on the vault's denylist (§7.4 "Device unlinked"); once the relay
+has that, it refuses every deposit of the device, whatever the token. The
+most it can do is one more refused deposit for each token it still finds.
+It learns of its removal from `device.unlinked`, or in step 4, once its
+mailbox is read to its end.
+
+**A refused answer does not block the mailbox.** (0.101.17: except the two
+requests just named, for a device with that rule.) A device SHOULD ack a
 vault message (§8.3) once it has processed it, even when the deposit of
 its answer is refused (`token_revoked` or another terminal error): it
 records the refusal instead of leaving the message unacked. Otherwise the
