@@ -18512,11 +18512,13 @@ mailbox answers `token_revoked`, it runs a **round**:
    answered and that started after the refusal, and the wait of
    RELAY-PROTOCOL §6.3 "A short batch" since the device's start and since
    its last collect that failed, got no answer or brought a batch that
-   couldn't be stored; and no earlier collect is still out. A message
-   handed out in any of these, the newer token too, can still be hidden by
-   its lease. A device whose collects fail more often than that wait
+   couldn't be stored. A message handed out in any of these, the newer
+   token too, can still be hidden by its lease. A device whose collects fail more often than that wait
    keeps the round open: nothing is lost, and `device.unlinked` still
-   ends the pairing.
+   ends the pairing. One limit stays: a client that keeps a long-poll open
+   beside this read can have the newer token on its way in that one. It is
+   then refused for the moment between the two answers and its own waiting
+   messages end, until the long-poll brings the token.
 
 **While a round is open** nothing goes to the vault: outbox entries wait,
 and a message from memory fails to its sender as if the vault could not be
