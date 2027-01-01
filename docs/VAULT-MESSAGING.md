@@ -16030,8 +16030,9 @@ denylisted when the request or pairing ends without one (§7.4).
     deposit and its record puts them on the list at its next unlock. An
     update made again names the tokens it then carries, together with
     its new payload, never without it; one that may have reached the
-    relay before puts them on the list at once. One ended before any
-    deposit puts none. The tokens of a handshake go on it when it is
+    relay before puts them on the list at once. An update sent again
+    mints its token again when the one it carried was denied meanwhile.
+    One ended before any deposit puts none. The tokens of a handshake go on it when it is
     activated, which is when the peer takes them, a new connection's
     among them. A refresh's answer, the standing tokens an app or a new
     device gets in an answer, and the tokens of a copy sent from
@@ -16059,14 +16060,20 @@ denylisted when the request or pairing ends without one (§7.4).
   - **Residuals.** A peer that stands on a token older than the last 3
     sent may get `token_revoked` at its next deposit, once a mint has
     chosen it to make room; a desktop or an agent
-    then finds the newest in its mailbox (§8.6).
+    then finds the newest in its mailbox (§8.6). An update sent again
+    can still carry a denied token whose record the vault no longer
+    keeps (the relay has confirmed the denial, and a later mint removed
+    the record); to be closed before rotation is switched on.
   - **A desktop's or an agent's own refresh** isn't left unanswered
     because tokens sent fill every place: when nothing else may go, the
     cap drops the oldest standing token on that device's list that is
     newer than the one it holds, never the newest on the list, nor one
-    §6.3.1 protects. So a device whose answers were
+    §6.3.1 protects, nor the one an address update still out carries
+    (until its recipient's record ends). It drops nothing unless that
+    makes room. So a device whose answers were
     lost gets another with each refresh the limits above allow, and
-    isn't left without one when the token it holds ends. If the dropped
+    isn't left without one when the token it holds ends. While such an
+    update is out it may get none until a protected record ends. If the dropped
     one was still in its mailbox, the device finds the newest there
     (§8.6). **A phone** needs no exception, and has no such round: each
     unlock gives it a fresh standing token in the unlock's own result,
