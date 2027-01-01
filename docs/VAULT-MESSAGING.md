@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.14
+version: 0.101.15
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,27 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.15: draft, 2026-12-31 (card GC #37070). §7.5 "reserve": past
+    the limit, **one contact or agent takes at most 256 KiB of the
+    shared reserve (2 MiB)**: its content (its part as §7.5 measures a
+    contact's quarter, its incoming calls' records now included, but not
+    its audit rows, the vault's own work or withdrawals on their way to
+    it, its queued answers, nor what its reservation holds of its record)
+    may grow by at most 256 KiB over what it was as measured at the
+    sender's first message admitted past the limit. That first message
+    gets in whatever its size, and so does one later message whose
+    estimate alone passes what is left while nothing of the sender's was
+    taken since the last write: the share is passed by one message at
+    most. Past it, what the reserve would admit from it is refused or
+    dropped as normal (a `call.offer` does not ring, as with a full
+    vault). The mark is kept in the state (a restart keeps it), dropped
+    with the sender, and all marks go once the state is under the limit
+    again; what the sender loses meanwhile (expiry, the member's
+    deletions) gives room back. The member's apps and desktops are not
+    limited by it. Before, one contact could use up the whole 2 MiB in
+    about 70 minutes, and another contact's call was then refused until
+    room was made. The share keeps nothing back for another: the 2 MiB
+    stays one pool (residuals). **For vaults.**
   - 0.101.14: erratum, 2026-12-31 (card GC #38530). §7.2, §7.4, §7.5:
     the cap on token records (0.101.3) never revokes **the standing token
     the peer last deposited under**, the one it holds: the vault knows it
@@ -16377,7 +16398,26 @@ The entries:
   a reserve: 256 KiB past its quarter for one sender; past the limit,
   2 MiB shared by all senders, and 256 KiB more for the member's own app
   alone, so that no other sender can use up what the member needs,
-  inside the headroom. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
+  inside the headroom. (0.101.15) Of the shared 2 MiB **one contact or
+  agent takes at most 256 KiB**: its content (its part as its quarter is
+  measured, its incoming calls' records included, but not its audit
+  rows, not the vault's own work or withdrawals on their way to it, and
+  of a contact's record only what passes its reservation, below) may
+  grow by at most 256 KiB over what it was as last measured at the
+  sender's first message admitted past the limit. That first message is
+  admitted within the shared reserve whatever its size, and so is a later
+  one whose estimate alone passes what is left, while nothing of the
+  sender's was taken since the last write and its measured growth is
+  below the share (a large `call.offer` or `identity.rotate`): the share
+  is passed by one message at most. That mark is kept in the state across a restart, dropped with
+  the sender, and every mark goes once the state is under the limit
+  again; what the sender's part loses meanwhile (expiry, the member's
+  deletions) gives its room back. A message past its share is handled
+  as one past the reserve is today: a `call.offer` is acked and dropped
+  (`drop.full`), so the caller's call does not ring, as with a full
+  vault; no new text for members. Its `connection.removed` and
+  withdrawals still get in (keep, above). The member's apps and
+  desktops are not limited by it. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
   identity rotations and the rest of its upkeep (relay token messages,
   an address change, `connection.approved`, presence); an answer to one
   of the vault's own requests (one whose `re` names a request the vault
@@ -16854,12 +16894,65 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   message is covered by §3.4.2 RK14's other ends.
 - A message the estimate held back comes again after its lease (about
   60 s), not at once.
-- (0.101.8) With content at L, one contact far below its quarter can use
-  up the shared reserve (2 MiB) with what the reserve's doors admit, in
-  about 70 minutes; another contact's message that needs the reserve,
-  a `call.offer` for one, is then refused until room is made. (Before
-  0.101.8 the same held, about four times slower.) A limit per contact
-  past L is left to a card of its own.
+- (0.101.15) What counts for a contact's share: its content, that is its
+  part as its quarter is measured (its conversation, its dedupe marks,
+  the answers kept for it, what waits in the outbox for it as content,
+  and of its record what its reservation does not hold: its name and
+  profile, its epoch history, its older links and its kept ids) and its incoming
+  calls' records (about 500 bytes each; the vault keeps at most 200 calls
+  in all, §10.10); not its audit rows (an account of their own), nor the
+  vault's own work or the member's withdrawals on their way to it, nor
+  its queued answers and `hs.confirm` (in its reservation), nor its links
+  held in the link term, nor an agent's record (in the copies' account). Its
+  incoming calls now count in its quarter too: up to about 100 KB less
+  for its texts. Two connections of one person, and a contact paired
+  again, each have a share of their own. The parts
+  §7.5 does not count per contact (the seen and done ids of actions,
+  critical requests and grants, its location shares, its grants) come
+  only from messages that are normal, refused past the limit, so they
+  do not grow past it. Its missed calls' feed items are in the feed's
+  own term. The member's own actions past the limit add nothing to a
+  contact's part that counts, with three exceptions: its texts and
+  other writes are normal, refused there, and its own outgoing calls are
+  not counted in the contact's part, but (1) what the vault sends the
+  contact for the member (its answer to a call, a read receipt) counts
+  while it waits in the outbox, until it is deposited at the relay; (2)
+  answering a contact's call adds its device and flags to that call's
+  record, about 100 bytes; and (3) marking a message read adds 12 bytes
+  to it (`"read":true`), so reading a contact's messages past the
+  limit takes 12 bytes each of that contact's share, about 21,000
+  messages for all of it. Residual, accepted: a member who reads very
+  many of one contact's messages while the vault is full can leave that
+  contact's calls refused until the state is under the limit again. Past its share a contact's
+  `identity.rotate`, `relay.address.update` and the rest of its upkeep
+  are dropped as past the reserve (below), and it gets no keep or
+  take-back marks past it. The address change is not lost for good: the
+  contact sends it again at each of its unlocks, at most one an hour,
+  until this vault answers it (§3.4 (b)), and the first one after room
+  is made gets through. An identity rotation is resent only by §3.4.1
+  S5: at most 3 times, at most hourly, when this vault's messages show it
+  still stale; three drops end those resends. The contact's next rekey
+  carries the same links (S8), and its answer is taken in the contact's
+  reservation (§7.5), not in this reserve, so it gets through then. "Room is made" means the state is under the
+  limit again or the contact's own content is smaller: the member's
+  deleting elsewhere while the state stays past the limit does not
+  give the contact its share back. Meanwhile the connection is unreachable from this vault. The
+  resends end when the contact's standing token for the old key expires,
+  at most 30 days (§7.1), or is revoked (a definite refusal, §3.4 (b));
+  past that the connection needs a new invitation (§6.6 "Limits"), as
+  for any update that misses that long.
+- (0.101.8) With content at L, one contact far below its quarter could
+  use up the shared reserve (2 MiB) with what the reserve's doors admit,
+  in about 70 minutes; another contact's message that needs the
+  reserve, a `call.offer` for one, was then refused until room was
+  made. (0.101.15) One contact or agent now takes at most 256 KiB of it
+  (above), its first message past the limit apart. The share caps each
+  sender's growth; it keeps nothing back for another: the 2 MiB is one
+  pool, which the member's desktops draw on too, so fewer than eight
+  contacts at their shares, with large first messages and a desktop, can
+  take all of it, and then another contact's call is refused as before.
+  A share does not grow back until the sender's part shrinks or the
+  state is under the limit.
 - A dropped `message.attachment.deliver` leaves its blob at the relay,
   never fetched; it expires there.
 - Some parts a contact causes are not counted in its quarter, only in
@@ -16916,13 +17009,13 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   `owner_check_required` keeps no mark (as every refusal before the
   handler): an app retries it under the same inner `id`, so that a copy
   on its way does not run it a second time.
-- The 2 MiB reserve is shared: one contact sending calls, receipts or
-  its upkeep, or one device or agent sending what the reserve takes, can
-  use all of it while the vault is at its limit (in a few hours at a
-  contact's refill of 60 a minute, after its bucket's 2,000, §7.3). It stays bounded, but then the other senders'
-  calls, receipts, identity rotations, relay upkeep, settings and
-  session requests are refused or dropped until room is made. Card GC
-  #34239 gives each its own share.
+- The 2 MiB reserve is shared: (0.101.15) one contact or agent takes at
+  most 256 KiB of it (above), but one of the member's own desktops
+  sending what the reserve takes can still use all of it while the
+  vault is at its limit, and eight contacts or agents at their share
+  can too. It stays bounded, but then the other senders' calls,
+  receipts, identity rotations, relay upkeep, settings and session
+  requests are refused or dropped until room is made.
 - An answer sent from memory (past the limit, or one that did not fit)
   is not kept: a copy of its request whose answer was lost gets none,
   pairing codes and agents' values included, which before were answered
