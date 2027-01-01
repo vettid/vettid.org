@@ -1,37 +1,66 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Not built: the policy-check oneshot's `admin.json` half. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list. A pass made when the vault holds a run's request for approval, so that it is done when the approval comes, and used at the start only under conditions (§11.4 "The pass made at the request", 0.1.22), is design only; the Linux tool that sends `item.run` (AGENT-PLAN A3.8b) is not built
-version: 0.1.22
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"). Not built, for later cards: an allowed helper that is absent gets no record, and the snapd exception. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list
+version: 0.1.23
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.12), the checker oneshot's design note
+  - AGENT-LINUX-CHECKER.md (0.1.13), the checker oneshot's design note
   (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
-  - 0.1.22: 2026-12-31, erratum (design only; nothing new is built):
-    §11.4 "The pass made at the request" (chosen; not in the spec): the
-    connector asks for a pass when the vault says it holds a run's
-    request for the member's approval, with the request's id, and the start uses its answer if it
-    is of this boot and at most 360 seconds old (the vault's hold of 5
-    minutes and a margin of 60 seconds), nothing it read or asked has
-    changed, and every rules file is in a closed list; otherwise a
-    fresh pass. What voids a result (the read log, a gap in the
-    watching, a suspend, polkitd), how each of users, groups,
-    sessions, units, polkit's files and the `.pkla` files is seen and
-    what isn't yet, the limits on early passes, what the start still
-    checks, the gain measured on Fedora 44 (about 16 s a pass with
-    pkla-compat, 3.4 s without) and on Ubuntu 26.04 and AlmaLinux 10.3
-    (under 3 s), the gap of a waiting text, what the Linux tool of
-    A3.8b and the code card need, and the tests. Pointers where
-    "a fresh check per run" was promised: "A fresh check per run", "The
-    helper uses a result only if it was made for that request", the
-    `.pkla` sentence of the service-manager subject, the checker's
-    principles and the sentence on what a result of the manager
-    subject holds.
+  - 0.1.23: 2026-12-31, erratum, with vettid/vettid-agent#230: §11.4
+    "When the policy part is clear" (new; chosen; not in the spec): the
+    eight conditions for a clear policy part (a completed scan of the
+    rules stands with whatever verdict it has; no rules file can reach
+    the process), that a part that fails one is not checked and names
+    why, the stamps a clear part holds, and that the format refuses a
+    clear part whose rules verdict and reason aren't on a closed list,
+    with no build or
+    without both stamps; the `build` field (at most 128 printable ASCII
+    bytes, `<version>/<commit>` with `/devstack`; none for an unknown
+    commit or a modified tree, so the part is not clear; named only in
+    the parts that come through the package check; compared between the
+    two package rounds; an old file replaced once); the five codes
+    `policycheck:rules`, `policycheck:scan`, `policycheck:digests`,
+    `policycheck:stamp` and `policycheck:build` and when each is
+    written. The seed is gone: the
+    policy part is no longer seeded with `external:policycheck`, and
+    0.1.22's "as the build stands" sentences about the seed and about
+    `policycheck:manager_unbuilt` are withdrawn (the constant is gone
+    from the code). The status line: a clear policy part and the
+    agent's build are built, and so is the record of rule reach; absent
+    helpers and the snapd exception are not. "Before
+    `external:policycheck` is lifted": item 4 is built in part, and a
+    new item 5, open, for the rules scan over the six desktops (a
+    completed `undecided` is recorded as it is and the part is clear; a
+    test is left); the item after it is now 6.
+  - 0.1.22: 2026-12-31, erratum, so that the text says what
+    vettid/vettid-agent builds on main (#229 and earlier; no new design
+    except the absent helper): the status line and "Not built" at the
+    front of §11.4 list the `admin.json` half as built (D and M, the
+    boot stamps, the subgid and `nsswitch.conf` digests and scan, the
+    group sources' digest, the package check's two rounds, the
+    `.policy` yes-defaults, each helper's digest and link steps, the
+    rules verdict bound to D and M, the policy part rewritten alone
+    under the lock with the record and the markers) and name what
+    remains for later cards (a clear policy part is unreachable, the
+    agent's build, rule reach, absent helpers, the snapd exception).
+    `external:policycheck` is seeded into every policy part by the
+    build, so `admin.json` is only admin or not checked until the seed
+    goes; `policycheck:manager_unbuilt` stays in the code until a card
+    removes it; the service-manager subject is the checker oneshot's,
+    built in #228, so item 1 of "Before `external:policycheck` is
+    lifted" is done and C7h's points 1, 3 and 4 are built; the subgid
+    overlap check is built but nothing reads `admin.json` in
+    production; the policy part's rule reach is not built. **An
+    allowed helper that is absent gets a record that says `absent`**
+    (chosen; not in the spec; not built): recorded absent and still
+    absent is unchanged, recorded absent and now there is a change, no
+    record is "not checked". Arch is not measured for the pass's time.
   - 0.1.21: 2026-12-31, erratum, beside the code of
     vettid/vettid-agent#229: §2: the policy check's one path
     unit, `vettid-policycheck.path`, becomes the template
@@ -2493,9 +2522,10 @@ that needs no bus, the held-groups scan of §11.4 included (below).
 **Two oneshots, named apart.** In §11.4 and §11.5, **the policy-check
 oneshot** is the shared unit of §2 (`vettid-policycheck.service`,
 started by its watch units and the request watch, and by its timer, 2 minutes after boot and again after 24 hours of running time): the package
-check, the digests, the subgid scan and the member's service-manager
-subject, whose result
-goes in `admin.json` as before. **The checker oneshot** is a new unit of
+check, the digests and the subgid scan, whose result
+goes in `admin.json` as before. (0.1.22) The member's service-manager
+subject is not its: it is the checker oneshot's since 0.1.20, and the
+checker oneshot's call of the hop is built (vettid/vettid-agent#228). **The checker oneshot** is a new unit of
 its own: it asks polkitd and logind the live questions for the subjects
 of a session, of no session and (0.1.20, "C7h") of the member's service
 manager, and has the bus. "The oneshot" alone, in
@@ -2550,13 +2580,8 @@ that needs it is refused (fail closed).
   in the checker's design note, §4). On a timeout
   it refuses as "not checked", with the text to try again. No cached
   result is used, so there is no maximum age, no clock to read, and no
-  comparison of the member's sessions between runs. (0.1.22: with one
-  exception, a pass made at the request and used at the start only
-  under the rules of "The pass made at the request", below.)
-- **The helper uses a result only if it was made for that request**
-  (0.1.22: the checker may answer the start's request from a pass made
-  at the run's own request, "The pass made at the request", below; the
-  helper reads the answer as it reads any other):
+  comparison of the member's sessions between runs.
+- **The helper uses a result only if it was made for that request**:
   - the request's id (a nonce) is echoed in the result (the mechanism is
     owed), so an old result, or one made for another request, is
     rejected;
@@ -2620,9 +2645,19 @@ does not call yet (Linux `install` is a stub): the checker's units (C4,
 (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are
 hidden and no Varlink socket is judged), and the shared policy-check
 units with a oneshot that only empties its request folder (C7a, #154).
-Not built: the `admin.json` half (the policy-check oneshot's checks and
-writer, C7d onward). So a production helper's request meets no checker
-on an installed machine today.
+Built since (0.1.22; vettid/vettid-agent#229 and earlier): the policy-check
+oneshot's `admin.json` half, C7d onward: the policy part's D and M, the
+boot stamps, the digests and the scan of `/etc/subgid` and
+`nsswitch.conf`, the group sources' digest, the package check's two
+rounds, the `.policy` files' yes-defaults, each allowed helper's digest
+and link steps, the rules verdict bound to D and M, and the rewrite of
+the policy part alone under the pairing's lock, with the record of the
+pass and the pending markers; and (0.1.23, vettid/vettid-agent#230) a
+policy part that can be clear, with each condition tested, and the
+agent's own build recorded in it, and rule reach recorded there ("When
+the policy part is clear", below). Not built, for later cards: an
+allowed helper that is absent gets no record, and the snapd exception. So a production
+helper's request meets no checker on an installed machine today.
 
 **This build lets no run start.** The checker's pass turned any clear
 into not checked with `checker:groups_unchecked` until the held-groups
@@ -2648,11 +2683,14 @@ it can see the hold.
 answer into not checked while the list in "Before
 `external:policycheck` is lifted" (below) is not done, and goes when it
 is. It is not written in `admin.json`, and it is a build hold, so it
-gets the connector's "not available in this build" text. (0.1.20)
-`policycheck:manager_unbuilt`, a second code that the policy-check
-oneshot was to write until the service-manager subject was built, is
-gone: that subject is the checker oneshot's ("C7h", below), so the
-policy part has nothing to wait for.
+gets the connector's "not available in this build" text. (0.1.23: the
+policy part is no longer seeded with it, vettid/vettid-agent#230, so
+`admin.json` can be clear; 0.1.22 described the seed as present.)
+(0.1.20) `policycheck:manager_unbuilt`, a second code that the
+policy-check oneshot was to write until the service-manager subject was
+built, is gone: that subject is the checker oneshot's ("C7h", below), so
+the policy part has nothing to wait for (0.1.23: the constant is gone
+from the code too).
 
 **The subjects** (chosen), so that whichever way the member signs in is
 covered. Each is a process (`unix-process`), never a `unix-session`
@@ -2790,9 +2828,7 @@ calls, GC #16589 and #16598):
   subject is the checker's, made for that run's request. No schedule of
   requests is needed for it: every run's request asks again. The
   `.pkla` files that the old authority's helpers read are seen the same
-  way, at the next request (0.1.22: not so for a result reused from a
-  pass made at the request, which needs them read and watched, "The
-  pass made at the request", point 5).
+  way, at the next request.
   (0.1.19) **The hop as built** (vettid/vettid-agent#226; the bounds,
   the limits and the cgroup place chosen; not in the spec):
   - **"Active":** `user@<uid>.service`'s `ActiveState` is `active`.
@@ -2965,7 +3001,12 @@ found is a grant. **Who does it:** each asker scans between its two
 readings of the policy digest: digest, then the questions and the scan
 in either order (the code asks first and scans only a clear answer),
 then digest: the checker oneshot for the session, no-session and
-service-manager subjects in each pass (CHECKER §3.2). A change
+service-manager subjects in each pass (CHECKER §3.2). (0.1.23) The
+policy-check oneshot records the same scan for the policy part,
+bound to D and M: the rules verdict as the scan gives it, and, when a
+rules file can reach the process, `policycheck:rule_reaches_process`
+with `<path>:<line>` as the `detail` (vettid/vettid-agent#230; "When the
+policy part is clear"). A change
 between the two readings discards the answers, so a rule
 added between the scan and the questions is caught. **The file's name
 and line** travel in the result's `detail`, and in the
@@ -3289,9 +3330,11 @@ built), the policy-check oneshot records the rules scan's verdict in
 the subset rule only when that verdict is `None` and the digests still
 match, else exact. Outside the first
 user namespace (a rootless container's process) fewer groups are
-accepted, and so (design; not built: as built, any group beyond the
-database's is `checker:groups_differ`, subgids included, until the
-overlap check below is built with the `admin.json` half) are gids inside
+accepted, and so (0.1.22: the overlap check is built, in the scan's
+`subgidFewer` and in `DecideSubgid`, but nothing reads `admin.json` in
+a production run yet, so as the build stands any group beyond the
+database's is `checker:groups_differ`, subgids included, until item 6
+of "Before `external:policycheck` is lifted" is built) are gids inside
 the member's own `/etc/subgid` ranges
 (a rootless container whose image gives its root supplementary groups,
 which map to the member's subgids; the owner's a, GC #16829), while any
@@ -3513,6 +3556,15 @@ action, when polkit grants it to the member without a password, "could
 not check", so it isn't allowed (the lead's condition, GC
 #16589).
 
+(0.1.22; chosen; not in the spec; not built) **A helper that isn't
+there.** An allowed helper that is absent gets a record, with the
+status `absent`, in the policy part, so that "never recorded" is never
+taken for "absent". At a run's start: recorded absent and still absent
+is unchanged; recorded absent and now there is a change, so "not
+checked" until a new pass; no record at all for the helper is "not
+checked". As the build stands (0.1.22) the package check records
+nothing for a helper that is absent, which is the card for it.
+
 **Linked action files** (0.1.17; chosen; not in the spec). A linked
 `.policy` file counts only if every step on the way to the final file
 lies directly in a folder a watch unit watches: a polkit `actions`
@@ -3609,7 +3661,7 @@ what catches it.
 name C7g2b1 are 0.1.20, chosen; not in the spec). The hold goes when
 every item is done, not when the `admin.json` half alone lands. In this
 order:
-1. **C7g2b1:** the checker oneshot asks the member's service-manager
+1. **done (0.1.20's C7g2b1; vettid/vettid-agent#228):** the checker oneshot asks the member's service-manager
    subject through the hop (C7g2a) as one more subject of its pass,
    together with points 1, 3 and 4 of "C7h" below: the waiting process
    found without a reply from the hop, a checker that ends from
@@ -3625,21 +3677,39 @@ order:
    rewritten watched file and a retargeted alternatives link each
    start the service;
 3. the time of the helper's own reading of polkit's folders at a run's
-   start, measured on the six desktops of §13 against the bound of a
+   start, measured on the six desktops of §13 (Arch is not measured; CHECKER §4) against the bound of a
    run's start ("C7h", point 2), and the time of the pass with the
    manager subject on the slowest supported desktop, against the 20 s
    of its budget (the figure for Fedora 44 is calculated; "C7h");
-4. the policy-check oneshot's `admin.json` half (its checks and its
+4. **built in part (0.1.22; vettid/vettid-agent#229 and earlier; 0.1.23: #230):**
+   the policy-check oneshot's `admin.json` half (its checks and its
    writer, C7d onward), which builds the stored policy part that the
-   run start compares in item 5;
-5. points 2 and 5 of **C7h**, last: its comparison at each run's start
+   run start compares in item 6. What is built is in the status line
+   (the seed is gone and the agent's build is recorded, #230); what
+   remains, as later cards, is the record of an absent helper and the
+   snapd exception (rule reach is built, #230);
+5. **the rules scan over §13's six desktops** (0.1.23; open). With a
+   real pass (vettid/vettid-agent#230), on Ubuntu 26.04 and Fedora 44
+   the scan of the stock rules completes with `undecided`
+   (`polkitscan:parse`; both ship `20-gnome-initial-setup.rules`),
+   which a clear part records as it is, and the part is clear; on
+   Fedora 45, AlmaLinux 10, Debian 13 and Ubuntu 24.04 the verdict is
+   `none` and the part is clear. What is left: a test that every stock
+   rules file of the six desktops gives a completed verdict, and that
+   one changed token still doesn't decide clear wrongly;
+6. points 2 and 5 of **C7h**, last: its comparison at each run's start
    (of D and M, the subgid scan, `nsswitch.conf`, the group sources,
-   the allowed helper programs' files and the agent's own build), as
+   the allowed helper programs' files, each recorded present or
+   `absent` (a helper with no record is "not checked", never taken as
+   absent; "Every allowed helper program"), and the agent's own
+   build), as
    "Limits of the pass" below already requires, and the helper's act on
    "not checked".
 
-**C7h** (0.1.20; design, not built; chosen; not in the spec unless
-said). The step in which the checker oneshot asks the member's
+**C7h** (0.1.20; the checker oneshot's call of the hop, with points 1,
+3 and 4 below, is built in vettid/vettid-agent#228 (0.1.22); the run
+start's comparison and the helper's act on "not checked" (points 2 and
+5) are design, not built; chosen; not in the spec unless said). The step in which the checker oneshot asks the member's
 service-manager subject through the hop, as one more subject of each
 pass (C7g2b1), the run helper compares at each run's start what the
 stored policy part was judged on, and the helper acts on "not checked".
@@ -3781,10 +3851,9 @@ the pass with this subject on the slowest supported desktop.
 
    The kinds of the member's sessions and the service-manager subject
    are not in the part: the checker oneshot's answer to this run's
-   request is made afresh (0.1.22: or reused under "The pass made at the request"),
-   and the helper's own held-groups scan is made at the run's start.
-   What the answer says holds for the run's start only ("Limits of the
-   pass").
+   request is made afresh, and the helper's own held-groups scan is
+   made at the run's start. What the answer says holds for the run's
+   start only ("Limits of the pass").
 
    **Is the comparison of polkit's folders cheap?** It reads the
    folders' entries (up to eight folders: `actions` and `rules.d` under
@@ -3844,257 +3913,6 @@ the pass with this subject on the slowest supported desktop.
    "Who tries again" says, and refuses the run with the text of its
    code; an `external:policycheck` hold stays until the list above is
    done.
-
-**The pass made at the request** (0.1.22; design, not built; every
-choice in it is chosen; not in the spec). Today the helper asks for a
-pass only when a run starts, after the approval ("Who asks"), so the
-member waits for it. On Fedora 44 that wait is long (point 7). This
-design makes the pass while the member approves, and uses its answer at
-the start only if what it depended on has not changed.
-
-1. **When the pass is made.** The Linux tool that sends `item.run`
-   (AGENT-PLAN A3.8b; not built, so the hook belongs to it) asks for an
-   early pass when the vault says it holds the run's request for the
-   member's approval (`approval.waiting{approval_id, request_id, exp}`,
-   VAULT-MESSAGING §6.8), not when the request is sent, and keeps the
-   run request's id. A request that the vault answers at once, with no
-   approval on the phone, gets no early pass; its start gets a fresh
-   pass, as today. The request that reaches the checker carries the
-   id's form of point 11 (CHECKER §3.1). At the start the
-   tool passes the same id, and the helper's request for the start
-   carries it too: the checker answers from the early result if it
-   holds under points 2 to 5, and otherwise makes a fresh pass, as
-   today. **No pass serves another request**: a result is used only
-   for the run whose id it carries, never for another run, a proxy's
-   opening (`check`, `TypeCheck`) or the helper's `startupCheck`, and
-   those keep a fresh pass for each request, as today. **What is given
-   up:** the answer may be as old as point 2 allows, up to the vault's
-   hold, where "A fresh check per run" had no maximum age and no clock.
-2. **Age.** The result is of this boot, and its `made` time on
-   `CLOCK_BOOTTIME` (so a suspend counts, as it does for the helper's
-   wait) is at most 360 seconds old at the start: the vault's hold of
-   5 minutes (VAULT-MESSAGING §6.8) and a margin of 60 seconds. The
-   margin covers the time a request spends on the way to the vault and
-   the start on the way back, which the hold doesn't count. The 60
-   seconds are the figure of the unit's late end (above), not
-   measured.
-3. **Nothing it depended on has changed.** The checker keeps, with the
-   result, what the pass read (the 0.1.21 read log: paths, link
-   targets, listings, owners, groups, modes and the content digests)
-   and what it asked, and compares them again when the start's request
-   comes, before it answers. Any difference, or any of the following,
-   voids the result and the start gets a fresh pass:
-   - a read of the log, compared as at a run's end ("Limits of the
-     pass"): this sees a change whether or not a watch saw it, so a
-     queue overflow or a lost watch can't hide one;
-   - a gap in the watching: a watch instance (§2), the request watch
-     or the timer that is not active, or whose
-     `ActiveEnterTimestampMonotonic` differs from the pass's start
-     (a failure and recovery, or a restart of the checker's units); a
-     start of `vettid-policycheck.service` since the pass began (a
-     watch fired, or one was started otherwise); a pending marker;
-   - a suspend and a resume: `CLOCK_BOOTTIME` minus `CLOCK_MONOTONIC`
-     differs from its value at the pass's start;
-   - polkitd: its `MainPID` or its `ActiveEnterTimestampMonotonic`
-     differs (a restart), or the Authority's `BackendVersion` does.
-4. **Users, groups, sessions, units and polkit's files: what is seen,
-   and how.**
-   - Group and user files (`/etc/group`, `/etc/passwd`), the userdb
-     folders, `nsswitch.conf`, sssd's and nscd's folders (§11.4 "Group
-     sources"): in the read log, so a change is seen by the comparison
-     at the start. `/etc/group` and `/etc/passwd` have no watch today
-     (§2 lists the watched paths); the comparison sees them and a
-     watch doesn't. The reuse therefore rests on the comparison, not on
-     the watches, which are a second net.
-   - Netgroups: not in the log ("Limits of the pass"). A rules file
-     that tests `isInNetGroup` refuses the reuse (point 5).
-   - logind sessions: the pass's subjects come from the sessions, and
-     the log doesn't cover them. At the start the checker asks logind
-     again, for the member's sessions and each one's class, active
-     state and local or remote kind (the kinds of call the pass makes,
-     CHECKER §4), and compares: a session added, removed, changed
-     between active and inactive, or between local and remote voids the
-     result. **Not built; until it is, no result is reused.** The cost
-     of these calls is not measured: the code card measures it, on the
-     six desktops of §13 with the member in 3 sessions, and if they are
-     not cheap, bounds them (a limit on the time of the comparison,
-     past which the result is voided and the start gets a fresh pass).
-   - The member's service manager: `user@<uid>.service`'s state and
-     `MainPID` compared again, as CHECKER §3.2 does at the pass's start
-     and after its last question.
-   - Installed units: the checker's own unit files and the pairing's
-     `service.json` are in the read log; the states of the watch units
-     and the timer are compared as in point 3.
-   - polkit's own files and version: the rules, actions and
-     `polkitd.conf` folders and files are in the log and watched; the
-     `BackendVersion` and the polkitd process are compared as in point
-     3.
-   - The `.pkla` files of the old authority: see point 5.
-5. **A closed list of rules files.** The result is reused only if
-   every rules file polkitd may load, in the four `rules.d` folders of
-   the scan ("Rules that reach the process"), is one of:
-   - a file that the strict grammar of the rules scan (C7b, #155 and
-     #157) parses to its end and that reads nothing but its arguments:
-     `action.id`, `subject.user`, `subject.local`, `subject.active`,
-     `subject.system_unit` and `subject.isInGroup`; the grammar has
-     no clock, no chance, no `polkit.spawn` and no file read;
-   - a stock file listed by its digest for this property (new, below),
-     which may also read `action.lookup`, a field of the request's own
-     details, which the grammar doesn't parse;
-   - the unchanged pkla-compat rules file (Fedora's
-     `49-polkit-pkla-compat.rules`, package `polkit-pkla-compat`),
-     listed by its digest, under the conditions below.
-   Any file that spawns otherwise, reads the time, or can't be read
-   with certainty (unreadable, a link where it isn't allowed, too large,
-   not valid UTF-8, an untrusted owner or mode, a name that begins with
-   `.` or `#`, a text that isn't one of these) refuses the reuse. **What
-   exists:** the strict parse, the digest table and the file-level
-   checks, which the scan already makes for "Rules that reach the
-   process". **What doesn't:** the narrower answer (no
-   `isInNetGroup`, which the grammar reads), the new property of the
-   table, and entries read through for it. Measured on Fedora 44,
-   Ubuntu 26.04 and AlmaLinux 10.3 (2026-12-31): no rules file uses
-   `polkit.spawnSync`, `Date`, a file read, `getenv`, `require` or
-   `new`; only Fedora's pkla rule spawns; many files use
-   `subject.isInGroup` and some `action.lookup`, `subject.active`,
-   `subject.local`, `subject.system_unit`, `subject.user` and
-   `action.id`.
-   **The pkla-compat rule** spawns `/usr/bin/pkla-admin-identities`
-   and, for each question, `/usr/bin/pkla-check-authorization` with the
-   user, `local`, `active` and the action. The reuse needs: the two
-   programs read as an allowed helper program is (content and link
-   target, owned by the package); the `.pkla` files read by the pass
-   (the 0.1.20 text left them to the next request, and today the pass
-   reads none); `/etc/polkit-1/localauthority` and
-   `/var/lib/polkit-1/localauthority`, with the subfolders present, and
-   `/etc/polkit-1/localauthority.conf.d` where it is present, in the
-   read log and each folder watched (a `PathChanged=` sees only the
-   entries of its own folder, so a subfolder is its own watch). None
-   of this is built; until it is, a computer with the pkla rule has no
-   reuse, which is the case that gains.
-6. **The first run after a boot or a change.** A start that finds no
-   result it can use (none was asked, the pass ended "not checked" or
-   past its budget, the result is older than 360 seconds, or anything
-   in points 3 to 5 voids it) takes the full pass after the approval.
-   The person sees the same wait as today: up to the 22 seconds of
-   CHECKER §4, then "not checked". The first pass after a boot is the
-   slowest (point 7).
-7. **What it gains.** Measured on Fedora 44 (polkit 127, Duktape;
-   2026-12-31): a pass with the member in 3 sessions and the
-   service-manager subject asks 2615 questions and takes about 16 s
-   (16.0 to 16.8 s over runs, worst about 17.5 s) against the budget of
-   20 s; 2 of 70 cold passes hit the budget, and the first pass after
-   boot took 18.9 to 19.9 s. The cause is
-   `/etc/polkit-1/rules.d/49-polkit-pkla-compat.rules`: it spawns
-   `pkla-check-authorization` for every question, and polkitd forks and
-   executes it and waits about 4.6 ms each time. With that rule moved
-   aside (on the VM only) the pass took 3.4 s with identical answers;
-   several questions outstanding at once gained nothing, since polkitd
-   answers one at a time, in order. With the early pass, those 16 s run
-   while the member approves, and the start waits only for what is left
-   of the pass. **That is so only once the `.pkla` reader and its
-   watches (point 11) exist:** the Fedora 44 pass is slow because of
-   the pkla rule, and a host with that rule gets no reuse until the
-   reader is there, so today the gain there is none. On Ubuntu 26.04 (polkit 127; 2430 questions in about
-   2.3 s) and AlmaLinux 10.3 (polkit 125, SELinux enforcing; two
-   sessions and the subject, 564 questions, p50 0.69 s, worst 0.73 s)
-   the pass is under 3 s anyway, so the gain there is small. The time a
-   person takes to approve is not measured; its bound is the vault's
-   hold of 5 minutes, and the tool's call returns `pending` after 20 s
-   (AGENT-PLAN AG9).
-8. **A quick approval.** If the start comes before the early pass has
-   ended, the start's request waits for it: the pass serves the
-   request when it ends, and the helper's wait is the same 22 seconds
-   from its own request (CHECKER §4). **A gap:** no text says that the
-   computer's check is running after the approval. AGENT-PLAN §11 has
-   "Waiting for your approval on your phone. Check again with
-   leash.check_status." for the approval, and "Your vault has not answered yet. Check again
-   with leash.check_status." for a request in flight; none speaks of
-   this wait, and none is invented here. It is the owner's to say
-   whether one is wanted.
-9. **Load from requests nobody approved.** An agent can start a pass
-   by asking, so (chosen; not in the spec) a pass is made only for a
-   request that a person is being asked about: the vault holds at most
-   8 requests per device, each for at most 5 minutes (VAULT-MESSAGING
-   §6.8), and answers a further one `limit`, so no more than those can
-   have an early pass at once. In addition:
-   - at most one early pass runs at a time for each member, and one more
-     waits (the helper's two run slots; AGENT-PLAN §4.9); a further
-     early request gets none, and its start makes a fresh pass;
-   - at most one early pass is started for a member a minute, the
-     shape of the policy-check request's schedule (CHECKER §3.6). So
-     with Fedora 44's pass of about 16 s (point 7), polkitd is busy for
-     such a member at most 16 s in every 60 (about 27%), and only while
-     requests are held for approval, where the bound of 8 and the
-     5-minute hold already stand;
-   - a request that is refused, expired or withdrawn before its pass
-     starts is taken out of `req/`; one whose pass has begun is not
-     stopped (its budget of 20 s bounds it) and its result is never
-     used: the tool tells the helper that the run ended, and the result
-     is removed.
-10. **What the start still checks itself, after the approval.** The
-    promise rests on these, made when the start's request is served:
-    - the result is for this run's id, this member and this boot (as
-      today), and it is at most 360 seconds old;
-    - the boot, the service (`service.json`, the same member) and the
-      rules files are the same as at the pass: the read log compared,
-      and the closed list of point 5 held;
-    - no watch fired and none was lost: every watch active with the
-      timestamps of point 3, no start of the policy-check service since
-      the pass began, no pending marker;
-    - the sessions, the service manager, polkitd and the clock of
-      point 3.
-    The helper reads the answer as it does today: it carries the
-    start's request id, the member and the boot, and its `made` time is
-    the time of this check, with the pass's own time beside it.
-11. **Not built, and what the code card needs.** In this order of
-    first things:
-    - **the `.pkla` reader and its watches** (point 5): the pass
-      reads the `.pkla` files, their folders are in the read log and
-      each is watched, and the two helper programs are held as an
-      allowed helper program is. **It is a precondition of the reuse
-      on Fedora**: until it exists, a host whose rules include the
-      pkla-compat rule gets no reuse and so no gain, which is the host
-      that gains (point 7);
-    - the Linux tool that sends `item.run` (A3.8b): it asks for the
-      early pass with the request's id when the vault says it holds the
-      request (`approval.waiting`), passes the id to the start, and
-      tells the helper when the run ends without a start;
-    - a helper message for the early pass, and the request's optional
-      field `"run"` (CHECKER §3.1). Its value is the SHA-256 of the
-      vault's request id, cut to its first 32 hex digits (chosen): the
-      vault's request id is a ULID of 26 characters (VAULT-MESSAGING
-      §5.3's `id`), which doesn't fit the form `^[0-9a-f]{32}$` of a
-      request's name;
-    - in the checker: a pass made for an early request, whose result
-      and log are kept in its state folder; the comparison at the
-      start; the new asks of logind and systemd; the limits of point 9;
-    - in the rules scan: the narrower answer and the new property;
-    - the `.pkla` reader, its folders in the log, and their watches;
-    - the removal of results at a run's end and of those older than
-      360 seconds.
-12. **Tests the code PR must have.** One for each cause in points 3 to
-    5 that voids a result (a changed watched file, a changed group
-    file, a session added, removed, made inactive and made remote; a
-    watch stopped, restarted and failed; a polkitd restart and a
-    version change; a suspend, with a fake clock; a pending marker; a
-    start of the policy-check service; a result of 361 seconds; a
-    changed boot or `service.json`; a rules file that spawns, reads the
-    time or tests a netgroup; a changed `.pkla` file and folder); a
-    result for one run never used for another run, a proxy's opening or
-    a `startupCheck`; the limits of point 9, and a withdrawn request;
-    a start that comes before the early pass ends and waits for the
-    rest within 22 seconds; a table over the readers, as for the log.
-    **On Fedora 44** it must show, with the pkla rule and 3 sessions,
-    that the early pass runs while the approval is waited for, how long
-    the start waits after an approval at 5, 20 and 60 seconds, and that
-    an edit of a `.pkla` file voids the result. **On AlmaLinux 10**,
-    enforcing, that the checker's unit can ask logind and systemd for
-    the comparison with no AVC, that the five rules files of
-    `/usr/share/polkit-1/rules.d` (`50-default`, fwupd's, NetworkManager's,
-    `sssd-pcsc`'s and `sssd-realmd`'s) are judged by the
-    closed list (which of them pass is to be shown, not assumed), and
-    that every answer is the same as a fresh pass's.
 
 **How the package records are read.** The package manager used is the
 one whose database owns polkitd's own program; none, or more than one,
@@ -4361,8 +4179,7 @@ never lost behind an old clear.
       its size, inode, times, owner and mode, not by a hash (chosen);
     - what is not noted: the answers of `getent` and netgroups, what
       child processes read, the manager subject's live state (the
-      checker asks it afresh for each run's request, except for a result
-      reused under "The pass made at the request", and a change after
+      checker asks it afresh for each run's request, and a change after
       that answer is as any later change), and the write's own reads
       (the pairing's lock, its marker and its `admin.json`; chosen).
   - The helper's comparison at each run start of the digests D and M,
@@ -4412,6 +4229,89 @@ flags a changed time alone); a `backup=` file (configuration pacman
 keeps across upgrades) whose digest differs still counts as changed. A
 package built locally (`makepkg`, the AUR) counts as owned, as pacman
 records it, as one installed from a local file does with dpkg or rpm.
+
+**When the policy part is clear** (0.1.23; as vettid/vettid-agent#230
+built it; the codes and the form of the build chosen; not in the spec).
+The policy part is no longer seeded with `external:policycheck`: the
+policy-check oneshot leaves the part open and finishes it in one place,
+and the run helper's own hold stands as before. A policy part is clear
+only if every one of these holds:
+1. no not-checked code is in it: nothing the pass could not read, no
+   package check that wasn't made (the lock, the package manager, the
+   database, a folder), and no file that couldn't be judged;
+2. no admin reason is in it;
+3. the scan of polkit's rules was completed and is bound to D and M,
+   both in the part, read between two readings that agreed on D and M.
+   A completed scan stands with its verdict as recorded, because the
+   run start gives the exact group rule for `found` and `undecided`
+   ("Rules that reach the process" and the group scan), but only with
+   one of these pairs of verdict and reason (a closed list: a reason
+   not on it, a new one included, is not clear until it is added):
+   `none`, recorded with no reason; `found` with `absence_grant` or
+   `early_return`; or `undecided` with a reason about the content of a
+   file that was read in full (`parse`, `unterminated`, `template`,
+   `regex`, `escape`, `html_comment`, `unicode`, `unknown_token`,
+   `unknown_call`, `eval`, `alias`, `loop`, `helper`, `computed`,
+   `group_name`, `neg_group`, `nonyes_group`, `admin_group`,
+   `return_newline`, `deep`). A reason about a file or folder that
+   wasn't read or trusted (`gone`, `untrusted`, `too_large`,
+   `too_many`, `not_regular`, `symlink`, `read`, `hidden_name`,
+   `encoding`) is not on it; such a file is also refused by condition 4.
+   A scan that was not read, has no digest, whose files changed, that
+   was canceled or never set, or that failed itself
+   (`polkitscan:internal`) is not completed, and is not clear either;
+4. no rules file can reach the process: the code
+   `policycheck:rule_reaches_process`, with `<path>:<line>` as its
+   `detail`, is not in the part. It comes from the same scan, so it is
+   bound to D and M; a rules file that is untrusted, gone, unreadable,
+   too large, not regular or a link is one of them;
+5. the subgid scan is clean, bound to the digests of `/etc/subgid` and
+   `nsswitch.conf` in the part;
+6. D, M and the digests of `/etc/subgid`, `nsswitch.conf` and the group
+   sources are all in the part;
+7. the agent's build is recorded;
+8. the round it comes from did not end early (a pass that ran out of
+   time writes `policycheck:deadline`, as above).
+A clear part holds no `detail`. A part that fails any of them is not
+checked, **and always names why**: when nothing else in it does
+(condition 1), the first of conditions 3, 5 and 6 that failed adds its
+code, and the build adds its own whenever it isn't recorded. A rules
+verdict without D and M, or a scan without its digests, is made
+undecided first. The reader's rule stays, as the subset rule says: fewer groups are
+accepted only under `none`, with matching digests. **The stamps.** A clear part holds `boot_id` and
+`written_boottime` greater than 0, since the run start decides by the
+boot's id whether M is compared. When the writer can't make them, the
+part is written not checked with `policycheck:stamp` instead. **The
+format** refuses a clear part whose rules verdict and reason aren't on
+condition 3's list, a clear part with no `build`, and a clear part without both stamps.
+- **The build** is the field `build` of the policy part: at most 128
+  bytes of printable ASCII (a space is allowed), made from
+  `<version>/<commit>`, with `/devstack` after it for a build that is
+  never a release. A build whose commit is unknown, or whose tree has
+  uncommitted changes, can be two different programs under one name, so
+  it gets no text, and a text over 128 bytes or one that isn't printable
+  ASCII is left empty too: the part is then never clear
+  (`policycheck:build`); a stamped release is not affected. The build
+  is named only in the parts that come through the package check: the
+  parts for the deadline, a `service.json` that can't be read, a
+  disagreement between the two rounds and a read that changed hold none.
+  It is compared between the two package rounds with the rest of the
+  part, so a round that read another build disagrees. An `admin.json`
+  with no `build` (one an earlier build wrote) is refused as not in the
+  format, its other parts are read as not checked, and it is replaced
+  once, by the next pass's part.
+- **The five codes** (chosen; not in the spec, which has the part "not
+  checked" and no code for these). `policycheck:rules` is written when
+  the scan of polkit's rules was not completed, or its verdict and
+  reason aren't on condition 3's list, or D or M is missing. `policycheck:scan` is written when the subgid scan isn't
+  clean, which includes a missing digest of `/etc/subgid` or
+  `nsswitch.conf`. `policycheck:digests` is written when the group
+  sources' digest is missing. `policycheck:stamp` is written when the
+  boot's id or the time couldn't be read as the part was written.
+  `policycheck:build` is written when the build isn't recorded. No
+  member text is set for them yet: nothing reads the policy part at a
+  run's start until item 6 of "Before `external:policycheck` is lifted",
+  which sets their texts.
 
 **Texts of the policy part's codes** (0.1.14, chosen). The text a
 refusal shows for each code, in the connector's words:
@@ -5102,8 +5002,7 @@ owner's go:
    - the per-element `openat` walk with its `st_dev` limit (§7);
    - the `/proc` scan with pidfd kills in place of `kill(-1)` (§9 step 2);
    - the checker oneshot's principles: no bus in the helper, a fresh
-     check requested at each run start and proxy opening (0.1.22: a run's
-     may be answered from a pass made at its request, §11.4), the run
+     check requested at each run start and proxy opening, the run
      waiting for the result made for that request (the wait is the
      owner's, GC #29775, its time in the checker's design note §4; the
      per-run request is chosen), the
