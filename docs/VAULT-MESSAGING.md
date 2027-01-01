@@ -35,12 +35,18 @@ changelog:
     newer one may wait in its mailbox.** Before, a desktop took one
     `token_revoked` from its own vault for the end of its pairing, also
     when the vault had only replaced that token. Now it marks the token
-    refused, reads its mailbox to the end (at most 4 batches at once),
-    and sends the refused message once more under a newer token; it is
-    refused only if it holds none after a completed read, or if that
-    one is refused too. A token that comes later clears the refusal. The
-    vault's `hs.init` and its `relay.token.refresh` request stay unacked
-    while the held token is refused, since the vault sends neither again.
+    refused and reads its mailbox, at most 4 batches at once. With a
+    newer token the refused message goes once more; the device is refused
+    if that one is refused too, or if it holds none once the mailbox is
+    read to its end (RELAY-PROTOCOL §6.3 "A short batch", with its wait
+    after a start or a failed collect). Until then it counts as not
+    reachable, not as refused. A token that comes later clears the
+    refusal: the member's waiting messages have ended by then and are
+    reported, a waiting `hs.resp` and the newest token for the vault go
+    out. The vault's rekey `hs.init` and its last `relay.token.refresh`
+    request stay unacked while the held token is refused, since the vault
+    doesn't send the same one again. §7.2: a desktop whose held token is
+    marked also takes one with an earlier `exp`.
     `device.unlinked` stays final, and a removed device gains nothing.
     Nothing changes for vaults, for the relay or on the wire. **For
     desktops; for agents with their own card; not for phones.**
@@ -15887,6 +15893,7 @@ denylisted when the request or pairing ends without one (§7.4).
   ones exist and the vault has handled no deposit under any of them; a
   device that collects its answers keeps the one that expires latest (the
   apps, desktops and agents take a fresh token only when it expires later
+  (0.101.17: except a desktop whose held token is marked refused, §8.6)
   than the one they hold, and keep the first of two with the same `exp`),
   which is protected. Residuals:
   - a device that collects the oldest of three fresh tokens alone and
@@ -18462,58 +18469,87 @@ card GC #38899; for desktops, and for agents once their client has it; a
 phone gets its tokens at each unlock and keeps the rule above). A
 `token_revoked` names a token, not the device: the vault's cap (§7.2) can
 have revoked the held one while a newer one already waits in the
-device's mailbox. A device that gets `token_revoked` for a deposit to its
-own vault's mailbox:
+device's mailbox. Such a device counts as refused by its vault, in the
+rule above, only when step 3 or 4 says so. When a deposit to its own vault's
+mailbox answers `token_revoked`, it runs a **round**:
 
-1. **Marks that token refused,** stored by its `jti`, until the token's
-   `exp` and for as long as it still holds it (at most 16 are kept, the
-   held one always; chosen). It deposits nothing more under it and never
-   takes it again.
-2. **Reads its own mailbox** at once (`wait=0`), and goes on while a
-   batch comes back full, at most 4 batches (chosen), handling each as
-   always. `device.unlinked` ends the pairing as before, whatever token
-   stands beside it.
-3. **Holds a token not marked now:** the refused message goes once more
-   under it, with the same inner `id`, so the vault handles it once
-   (§8.2), and for an outbox entry as the same sealed envelope; never
-   after its `exp`. While the held token is marked, the device takes any
-   valid standing token from its vault's `relay.token.issued` that is not
-   marked, also one with an earlier `exp`. If that token is refused as
-   well before the relay took a deposit under it, the device is refused
-   (step 4). So each refusal costs at most one more try, and there is no
-   loop.
-4. **Holds none:** the device is refused, as above. Only a read that the
-   relay answered, that started after the refusal, and that reached the
-   end of the mailbox decides this. One that failed, was cut off, or
-   left the mailbox full after the 4th batch decides nothing: the token
-   stays marked, the message is not sent, and the next collect goes on
-   from step 2, also after a restart.
+1. **The token is marked refused,** stored by its `jti`, until the token's
+   `exp` and for as long as it is the held one. The device deposits nothing
+   more under it and doesn't take it again while the mark is kept. At most
+   16 marks are kept (chosen): past that the one whose token ends first
+   goes, never the held one's.
+2. **It reads its own mailbox** at once (`wait=0`), handling each batch as
+   always, until one of these holds after a batch:
+   - `device.unlinked` came, in this batch or before: the pairing ends as
+     before, whatever token stands beside it;
+   - it holds a token that isn't marked: step 3, at once, also when the
+     batch was full or had been collected before the refusal;
+   - the mailbox is read to its end (step 4);
+   - it has read 4 batches (chosen), or a batch brought nothing and still
+     proves nothing: the round stays open.
+   A batch is full with 32 messages (the most one collect asks for), or
+   when the relay's own answer behind it was full.
+3. **With another token** the refused message goes once more, with the
+   same inner `id`, so the vault handles it once (§8.2), and for an outbox
+   entry as the same sealed envelope; after a read it is not sent past its
+   `exp`. While the held token is marked, the device takes any valid
+   standing token of its vault that isn't marked, from a
+   `relay.token.issued` or an answer to its own refresh, also one with an
+   earlier `exp`; once it has taken one, §7.2's rule (only a later `exp`)
+   holds again. This is the round's **one more try**: if the relay refuses
+   that token too before it took a deposit under it, the device is refused
+   at once, without another read.
+4. **With none, once the mailbox is read to its end,** the device is
+   refused. That takes a batch that isn't full, from a collect the relay
+   answered and that started after the refusal, and the wait of
+   RELAY-PROTOCOL §6.3 "A short batch" since the device's start and since
+   its last collect that failed or got no answer: a message handed out
+   then, the newer token too, can still be hidden by its lease.
 
-What such a read brings for the member (events, answers to waiting
-requests) is kept and handled as from any collect.
+**While a round is open** nothing goes to the vault: outbox entries wait,
+and a message from memory fails to its sender as if the vault could not be
+reached. The next deposit or collect goes on from step 2, with `wait=0`; a
+waiting request pauses about a second between two such reads. Marks and the
+held token survive a restart, and a round left open goes on after it. Which
+token is the one more try is kept in memory only: after a restart, or when
+a still newer token took its place, or when it was taken while the device
+was refused already, its refusal starts a round of its own. Each round
+needs a token not refused before, so there is no loop.
 
-**While the held token is marked and no `device.unlinked` came:**
-- the device collects as before, and a token it takes then clears the
-  refusal;
-- an `hs.init` of the vault and its `relay.token.refresh` request are
-  left unacked and not recorded as seen, since the vault sends neither
-  again and an answer could not go out. Both are answered once a token
-  has cleared the refusal. Of several such requests only the newest is
-  kept, the older ones are acked;
-- what is kept must not hide what waits behind it: a refused device whose
-  batch comes back full reads on, as in step 2.
+**What a read brings** is kept before the next one starts and is given on
+in order; a waiting request looks for its answer there before it collects
+again.
+
+**Refused,** the member's own waiting messages end unsent, or as "may have
+been sent", and are reported; a later token doesn't send them. A waiting
+`hs.resp` and the newest standing token for the vault stay in the outbox,
+since their requests are acked already. The device goes on collecting, and
+a token that it takes then, as in step 3, clears the refusal; both go out
+after that. A refused device whose batch comes back full reads on at once,
+up to 4 batches, so that what is kept (next) doesn't hide a token behind it.
+
+**While the held token is marked or the device is refused,** and no
+`device.unlinked` came, two requests of the vault are left unacked and not
+recorded as seen, since an answer couldn't go out and the vault doesn't send
+the same one again: every rekey `hs.init`, and of its `relay.token.refresh`
+requests the one delivered last (the others are acked, never that one). The
+relay hands them out again after their lease, and they are answered once a
+token has cleared the refusal. If a kept `hs.init` ends at the relay first
+(14 days), the vault gives that rekey up after 16 days and starts a new
+one.
 
 A refusal stored by a version before this rule names no token. It is
 lifted at the next start, unless `device.unlinked` came, and the next
 deposit decides.
 
-**What a removed device gains by this: nothing.** Its relay key is on the
-vault's denylist (§7.4 "Device unlinked"), which refuses every deposit of
-it, whatever the token. The most it can do is one more refused deposit
-for each token it still finds.
+**What a removed device gains by this: nothing.** Its removal puts its
+relay key on the vault's denylist (§7.4 "Device unlinked"); once the relay
+has that, it refuses every deposit of the device, whatever the token. The
+most it can do is one more refused deposit for each token it still finds.
+It learns of its removal from `device.unlinked`, or at the latest in step 4.
 
 **A refused answer does not block the mailbox.** (0.101.17: except the two
-messages just named.) A device SHOULD ack a
+requests just named, for a device with that rule.) A device SHOULD ack a
 vault message (§8.3) once it has processed it, even when the deposit of
 its answer is refused (`token_revoked` or another terminal error): it
 records the refusal instead of leaving the message unacked. Otherwise the
