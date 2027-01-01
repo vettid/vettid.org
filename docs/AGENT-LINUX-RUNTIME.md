@@ -18,7 +18,9 @@ changelog:
     part read through one descriptor, at most two views of the marker,
     the record and the part, with a last look after the live reads; an
     unknown boot refused; the ten `external:part_*` codes and their
-    order; one time budget with the helper's own scan). D and M and the
+    order; one time budget with the helper's own scan). §4 "The
+    accounts check": `/etc/passwd` and `/etc/group` must be regular files,
+    not links, wherever the connector reads them. D and M and the
     allowed helper programs' files are not compared yet. "Before
     `external:policycheck` is lifted", item 7: built in part.
   - 0.1.28: 2027-01-01, erratum (measured; nothing new is built): §11.4
@@ -944,6 +946,15 @@ KeyringMode=private
     administrator's group (§11);
   - the runners' uids aren't two distinct uids other than its own;
   - any check of §2's "The accounts kept apart" fails.
+
+  (0.1.29; vettid/vettid-agent#239; chosen; not in the spec) `/etc/passwd`
+  and `/etc/group` are opened without following a link and without
+  waiting on a FIFO, and must be regular files; otherwise the local
+  account databases count as unreadable and runs and proxies are
+  refused. This holds wherever the connector reads them (this check, the
+  helper's at its start, the connector group's gid and a member's home
+  folder). A computer whose `/etc/passwd` or `/etc/group` is a link
+  passed this check before 0.1.29 and is refused now.
 - **Before it sends a secret to the helper**, the service checks the
   helper's socket as a client checks the channel (§3):
   - a socket, not a link, owned by root;
@@ -4116,7 +4127,12 @@ order:
    keeps every pass unended ("If that write fails too");
 7. points 2 and 5 of **C7h**, last (**built in part**, 0.1.29,
    vettid/vettid-agent#239: all but D and M and the helpers' files; "C7h",
-   point 2, "How the run start reads the part"): its comparison at each run's start
+   point 2, "How the run start reads the part"; the connector's
+   "not available in this build" text for every `external:part_*`
+   code matches them by their prefix and is not tied to the hold, so
+   whoever lifts the hold also removes that match, with a test that ties
+   the two; otherwise a real difference would read "not available in
+   this build"): its comparison at each run's start
    (of D and M, the subgid scan, `nsswitch.conf`, the group sources,
    the allowed helper programs' files, each recorded present or
    `absent` (a helper with no record is "not checked", never taken as
