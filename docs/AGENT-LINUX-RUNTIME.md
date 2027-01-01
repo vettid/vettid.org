@@ -1,7 +1,7 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). The snapd exception is withdrawn (§11.4, 0.1.26). The exception for a kept authorization is built (§11.4, vettid/vettid-agent#234). The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list. One polkit question for each kind of subject instead of each subject (§11.4, 0.1.24) is built in vettid/vettid-agent#236 (0.1.26)
-version: 0.1.26
+version: 0.1.27
 date: 2027-01-01
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
@@ -12,6 +12,13 @@ related:
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.27: 2027-01-01, erratum, with vettid/vettid-agent#237 (chosen;
+    not in the spec): §5 "The TPM check": systemd 252 and 253, the
+    minimum of §1, print no `libraries` line, which made every install
+    stop there; on those versions the missing line now means unknown,
+    and any sign of a TPM needs a trial seal that succeeds, else
+    `install` and `pair` stop. The trial seal is made with the TPM alone,
+    after the confirmation.
   - 0.1.26: 2027-01-01, erratum, with vettid/vettid-agent#236: §11.4
     "One polkit question for each kind of subject": a session that is
     gone when its `Seat` is read is the sessions changing (the repeat of
@@ -1053,8 +1060,23 @@ separate-account mode", Linux), reviewed here before code.
     stops `install` with systemd's error. `--no-tpm` stays refused,
     since a TPM is there. The way out is to repair or clear the TPM in
     the firmware, and the text says so (chosen);
-  - output it can't read (an older systemd prints fewer lines) stops
-    `install` with a plain message rather than counting as none.
+  - output it can't read stops `install` with a plain message rather
+    than counting as none;
+  - (0.1.27) **systemd 252 and 253 print no `libraries` line** (their
+    source; measured on Debian 12, systemd 252: `partial`, `-firmware`,
+    `-driver`, `+system`, `+subsystem`, exit 3). On those two versions
+    only, the missing line is allowed and means unknown, not absent:
+    the other four lines, and an exit status that fits them, are still
+    required, and from 254 on a missing line is output it can't read.
+    `-firmware` and `-driver` is none, as above. With any sign of a TPM
+    (`yes`, `+firmware` or `+driver`), `install` always tries a seal with
+    the TPM, also for `yes`; if it fails, `install` stops: never the host
+    key, never `--no-tpm`. Its text names the missing TPM 2.0 libraries
+    as a possible cause and doesn't advise clearing the TPM (chosen; the
+    text is NEW, §12). `pair` decides the same way. The trial seal is
+    made with the TPM alone (`tpm2`), after the person has confirmed
+    the install, so nothing is made before that and a broken host key
+    isn't taken for a broken TPM (chosen).
   - Without one, `install` stops with a plain message unless `--no-tpm`
     is given. With one, `--no-tpm` is refused (the lead's call, §11).
   - The choice is recorded in the configuration. `pair` checks again,
