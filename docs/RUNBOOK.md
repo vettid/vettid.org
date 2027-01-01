@@ -1342,7 +1342,7 @@ The data stack and every other stack are untouched.
    - the first `renew` issued;
    - a scheduled 04:17 UTC run succeeded with outcome `kept`;
    - `renewer-run-failed` and `renewer-schedule-failed` are quiet.
-4. The TURN image's turn-agent has TLS (vettid-calls c32d066 or later; the committed image, f2089a9, has it). The synth cannot check this: a digest names no commit.
+4. The TURN image's turn-agent has TLS (vettid-calls c32d066 or later; the committed image, d40a972, has it). The synth cannot check this: a digest names no commit.
 
 **The deploy** is the owner's go, `--exclusively` as above. It **replaces the instance**, since the boot changes, so the calls being relayed drop:
 
