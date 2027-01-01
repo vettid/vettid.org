@@ -18485,8 +18485,8 @@ mailbox answers `token_revoked`, it runs a **round**:
    - it holds a token that isn't marked: step 3, at once, also when the
      batch was full or had been collected before the refusal;
    - the mailbox is read to its end (step 4);
-   - it has read 4 batches (chosen), or a batch brought nothing and still
-     proves nothing: the round stays open.
+   - it has read 4 batches (chosen), a collect failed, or a batch brought
+     nothing and still proves nothing: the round stays open.
    A batch is full with 32 messages (the most one collect asks for), or
    when the relay's own answer behind it was full.
 3. **With another token** the refused message goes once more, with the
