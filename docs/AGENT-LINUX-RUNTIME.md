@@ -1069,9 +1069,10 @@ separate-account mode", Linux), reviewed here before code.
     the other four lines are still required, with exit 0 for `yes` and
     not 0 otherwise, and from 254 on a missing line is output it can't
     read. `-firmware` and `-driver` is none, as above. `+firmware
-    -driver`, `-system` and `-subsystem` stop as above, each with its
-    own text and without a seal. Otherwise, where there is a sign of a
-    TPM (`yes`, `+driver`, or `+firmware` with every other line a plus),
+    -driver`, `-system`, and `-subsystem` or `-device` with `+firmware
+    +driver`, stop as above, each with its own text and without a seal.
+    Otherwise, where there is a sign of a TPM (`yes`, `+driver -firmware`,
+    or `+firmware +driver` with every other line a plus),
     `install` always tries a seal with the TPM, also for `yes`; if it
     fails, `install` stops: never the host key, never `--no-tpm`. Its
     text names the missing TPM 2.0 libraries as a possible cause and
