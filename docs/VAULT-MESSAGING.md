@@ -16046,8 +16046,10 @@ denylisted when the request or pairing ends without one (§7.4).
     (§8.6). **A phone** needs no exception, and has no such round: each
     unlock gives it a fresh standing token in the unlock's own result,
     over the cap if need be. Its own refresh gets no answer while every
-    place is protected, and drops nothing, so the cap never denies the
-    token it holds.
+    place is protected, and drops nothing. So an app that isn't unlocked
+    and loses several answers in a row gets no more until a place is
+    free (before 0.101.18: one with each refresh), but the cap never
+    denies the token it holds.
   (0.97.1) The hourly bound also limits the vault's answer to an update
   (§3.4.1 rule U), which carries fresh tokens, from a connection or a
   device, as built. The 24-hour bound does not, since an update's
