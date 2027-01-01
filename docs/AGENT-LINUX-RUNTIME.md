@@ -1,7 +1,7 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). Not built, for later cards: the snapd exception, and the exception for a kept authorization (§11.4, vettid/vettid-agent#234). The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list. One polkit question for each kind of subject instead of each subject (§11.4, 0.1.24) is designed, not built; the code is a later card
-version: 0.1.25
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). Not built, for a later card: the snapd exception (§11.4). The exception for a kept authorization is built (§11.4, vettid/vettid-agent#234). The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list. One polkit question for each kind of subject instead of each subject (§11.4, 0.1.24) is built in vettid/vettid-agent#236 (0.1.26)
+version: 0.1.26
 date: 2027-01-01
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
@@ -12,6 +12,18 @@ related:
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.26: 2027-01-01, erratum, with vettid/vettid-agent#236: §11.4
+    "One polkit question for each kind of subject": a session that is
+    gone when its `Seat` is read is the sessions changing (the repeat of
+    point 4), not `checker:logind`; an uncertain subject keeps its
+    session id for the second reading; a two-step implication with a
+    kept authorization held by a subject that isn't its kind's
+    representative is clear by kind and an administrator asking every
+    subject (point 6 and "A limit, on the side of refusing"); what a
+    subject that dies takes with it, a failing second key reading and
+    a slow rules scan, said. The status lines: the kept authorization's
+    exception is built (#234), and one question for each kind is built
+    in #236.
   - 0.1.25: 2027-01-01, erratum, with vettid/vettid-agent#231 (merged) and #234
     (chosen; not in the spec): §11.4 "A kept authorization" gains its
     exception: a kept authorization whose plain yes would refuse the
@@ -2983,7 +2995,7 @@ calls, GC #16589 and #16598):
   terminal's session scope. Its answer is compared as the paragraph on
   comparison says.
 
-**One polkit question for each kind of subject** (0.1.24; design, not
+**One polkit question for each kind of subject** (0.1.24; built in vettid/vettid-agent#236, 0.1.26; design
 built; chosen; not in the spec; the code is a later card). Today the
 checker asks polkitd every action for every subject above, so a pass
 grows with the member's sessions. Where no rules file can reach the
@@ -3062,7 +3074,9 @@ its representative's answers, with the exceptions of points 5 and 6.
    (it must join the guard of point 6); a rules file outside what is read here has every subject
    asked, as today. `subject.session` is point 9's test property.
    The scan is made first, between the two readings of the policy digest
-   (chosen; today's code asks first and scans only a clear answer). The
+   (chosen; today's code asks first and scans only a clear answer). So a
+   slow scan that uses up the budget now ends `late` where asking first
+   could have found an administrator (0.1.26). The
    pass still checks at its end that the member's sessions are the ones
    it began with.
 4. **One repeat, shared.** The pass has one already: `sameSessions`
@@ -3095,6 +3109,12 @@ its representative's answers, with the exceptions of points 5 and 6.
      admin. Three dropped tries give `checker:logind_changed`, as today.
    - **Its not-checked codes** are discarded with it: the last try's
      count, so a process that exits once does not fail the whole pass.
+   - (0.1.26) **A subject that dies during a try** has its answers
+     removed before the try is judged, as asking every subject does: an
+     administrator seen only through the no-session subject is then
+     forgotten, and by kind a subject others copied from takes their
+     answers with it, their own too. The pass then has
+     `checker:nosession`, so it is never clear.
    - **Policy changed during the pass** is another rule, and stays as
      it is (CHECKER §3.2 step 4): everything read under the old policy
      is discarded, an admin answer too, and the pass goes back to
@@ -3111,11 +3131,18 @@ its representative's answers, with the exceptions of points 5 and 6.
    are a subject whose cgroup can't be read; whose session scope or
    `Display` session isn't among the member's sessions listed at the
    attempt's start; a manager subject whose `Display` is missing; and a
-   `user-<uid>.slice` of another uid. **A logind property that can't
-   be read** (`Seat`, the user's `State`, `User.Display`, a session
-   that is gone) is not asked around: the pass is not checked with
-   `checker:logind`, as today. (Polkitd then uses its own fallback for
-   `active`, which the key can't reproduce.)
+   `user-<uid>.slice` of another uid. Such a subject keeps its session
+   id all the same, so a move from one session that isn't listed to
+   another is seen at the second reading (0.1.26). **A logind property
+   that can't be read** (`Seat`, the user's `State`, `User.Display`,
+   the manager subject's included) is not asked around: the pass is
+   not checked with `checker:logind`, as today, also at the second
+   reading, where an administrator already found then becomes "not
+   checked" (0.1.26). (Polkitd then uses its own fallback for
+   `active`, which the key can't reproduce.) (0.1.26) **A session that
+   is gone** when its `Seat` is read, before the questions or after
+   them, is the sessions changing: the repeat of point 4, after the
+   questions through the dropped try's judgment.
 6. **Kept authorizations** ("A kept authorization", below; §11.1
    "Reported, not counted"). From polkit's source, on polkit 127 (with
    Fedora's patches) and 125 (upstream, AlmaLinux 10):
@@ -3149,7 +3176,15 @@ its representative's answers, with the exceptions of points 5 and 6.
    subject that isn't the representative, on an action that gates
    nothing, is not seen. It is a Report under §11.1 either way
    (measured: today's way `auth=true` with the authorization, by kind
-   the challenge; the part was clear both ways). Tests: (a) a grant on an
+   the challenge; the part was clear both ways), with one exception
+   (0.1.26): where that kept action's implier is granted only through
+   another implication (A implies B, B implies C, A granted, B granted
+   only through A, C kept), asking every subject gives an
+   administrator (the limit of "A kept authorization" below), and by
+   kind, with the representative's answer for C, the part is clear,
+   which is polkitd's own answer, since it follows one level of
+   `imply`. So the result depends on which subject represents the
+   kind. A test pins both results. Tests: (a) a grant on an
    action that gates another, held by a non-representative; (b) the
    representative holds a grant on an action.
    **Measured** on Fedora 44 (polkit 127): a test action with
@@ -4992,7 +5027,7 @@ polkit dialog a moment ago) is reported as a caching window, not
 counted; a session subject can return one (measured on Fedora 44, in
 "One polkit question for each kind of subject" above; the other
 distributions, §13). **The exception** (0.1.25; chosen; not in the
-spec; designed, its code is vettid/vettid-agent#234, not yet merged):
+spec; built in vettid/vettid-agent#234):
 polkitd looks in its store of kept authorizations before it follows
 `org.freedesktop.policykit.imply`, so a kept authorization can hide the
 plain yes that another grant implies for the same action. Where the
@@ -5016,7 +5051,13 @@ implied grant may lift is left as it is. **A limit, on the side of
 refusing:** where A implies B and B implies C, A is granted, B is
 granted only through A and C is kept, C is refused as implied by B,
 though polkitd follows one level only; the result is an administrator,
-never a clear, and it ends with the kept authorization. With one
+never a clear, and it ends with the kept authorization, where that
+subject's own answers are judged. (0.1.26) By kind, when the subject
+that holds C isn't its kind's representative, it has the
+representative's answer for C, and the result is clear, which is
+polkitd's answer; asking every subject, it is an administrator. So
+the result depends on the order of the subjects (point 6 of "One
+polkit question for each kind of subject"). With one
 question for each kind of subject, every subject must end up with the
 impliers' answers, its own or its kind's, or the kept one is never
 judged clear.
