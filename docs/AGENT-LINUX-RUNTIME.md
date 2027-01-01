@@ -14,12 +14,13 @@ related:
 changelog:
   - 0.1.28: 2027-01-01, erratum (measured; nothing new is built): §11.4
     "C7h", point 2: the time of the helper's own reading of polkit's
-    folders, measured on the six desktops of §13 (at most 8.6 ms, against
+    folders, measured on seven desktops (at most 8.6 ms, against
     the run start's 10 s), so D and M are compared in full at each run's
     start. "C7h" and "Before `external:policycheck` is lifted", item 3:
     the pass with the service-manager subject, asking by kind, measured on
     Fedora 44, Fedora 45 and Ubuntu 26.04 (p99 at most 12.2 s, against the
-    pass's 20 s), in place of the figure calculated for Fedora 44.
+    pass's 20 s), beside the figures calculated for the earlier pass;
+    item 3 is done.
   - 0.1.27: 2027-01-01, erratum, with vettid/vettid-agent#237 (chosen;
     not in the spec): §5 "The TPM check": systemd 252 and 253, the
     minimum of §1, print no `libraries` line, which made every install
@@ -4077,13 +4078,13 @@ order:
    test on Ubuntu, in CI, that shows a replaced helper, a renamed or
    rewritten watched file and a retargeted alternatives link each
    start the service;
-3. the time of the helper's own reading of polkit's folders at a run's
+3. **done (0.1.28):** the time of the helper's own reading of polkit's folders at a run's
    start, measured on the six desktops of §13 (Arch is not measured; CHECKER §4) against the bound of a
    run's start ("C7h", point 2), and the time of the pass with the
    manager subject on the slowest supported desktop, against the 20 s
-   of its budget ("C7h"). **Measured (0.1.28):** at most 8.6 ms for the
-   reading, and p99 at most 12.2 s for the pass, on Fedora 44 with five
-   sessions;
+   of its budget ("C7h"): at most 8.6 ms for the reading; for the pass,
+   p99 at most 12.2 s (Fedora 44, five sessions), and 10.6 s with two
+   sessions, within the guide of 17 s that "C7h" set;
 4. **built in part (0.1.22; vettid/vettid-agent#229 and earlier; 0.1.23: #230):**
    the policy-check oneshot's `admin.json` half (its checks and its
    writer, C7d onward), which builds the stored policy part that the
@@ -4152,13 +4153,12 @@ desktop with two sessions may be over it; it is within the 20 s of the
 pass's budget, and a pass that is too slow is refused (not checked),
 never clear. The rule was a guide (chosen); (c) stands, since both
 supported hosts measured add 0.6 s. **Measured since (0.1.28), asking
-by kind** (vettid/vettid-agent#236), with the same test in the same
-unit, 50 passes with and 50 without the subject, alternating, every pass
+by kind** (vettid/vettid-agent#236), with the same test (a transient unit with every `[Service]` line of the checker's real unit, `install.CheckerServiceText`, but `Type`, `ExecStart` and `ReadWritePaths`; a test binary, so on Fedora in the default service domain), 50 passes with and 50 without the subject, alternating, every pass
 clear; p50 / p99 with the subject: Fedora 44, the slowest supported
 desktop, 10.01 / 10.60 s with two sessions and 10.12 / 12.16 s with five
 (about 1570 questions either way; 6.56 / 7.06 s and 6.70 / 7.66 s
 without); Fedora 45 with two, 1.47 / 1.48 s; Ubuntu 26.04 with two,
-1.36 / 1.48 s (the table is AGENT-LINUX-CHECKER §4). Asked by kind, the
+1.36 / 1.49 s (the table is AGENT-LINUX-CHECKER §4). Asked by kind, the
 number of sessions hardly changes the cost, and the pass fits its 20 s
 on Fedora 44 with room to spare; the figures calculated above are for
 the earlier pass, which asked each subject.
@@ -4275,13 +4275,16 @@ the earlier pass, which asked each subject.
    folders' entries (up to eight folders: `actions` and `rules.d` under
    each of the four, and `polkitd.conf`) and a SHA-256 of each file,
    then compares D and M with the stored values. A stock desktop holds
-   a few hundred small `.policy` files and a few `.rules` files. The
-   checker's digest is bounded at 1 second (AGENT-LINUX-CHECKER §5.2).
-   **Measured (0.1.28):** the checker's own digest (D and M: the
-   entries of the eight inputs and a SHA-256 of each file), from a test
-   binary run as root, 50 readings cold (the page cache dropped before
-   each) and 50 warm, on the six desktops of §13 (Arch is not measured;
-   CHECKER §4). p50 / worst, in ms:
+   a few dozen small `.policy` files and a few `.rules` files (18 to 91
+   entries in all on the desktops measured below). The checker's digest
+   is bounded at 1 second (AGENT-LINUX-CHECKER §5.2). **Measured
+   (0.1.28):** the checker's own digest, the code the helper is to use
+   for this reading (D and M: the entries of its inputs, the `actions`
+   and `rules.d` folders and `polkitd.conf` under each of the four roots
+   of CHECKER §5.2, and a SHA-256 of each file), from a test binary run
+   as root, 50 readings cold (the page cache dropped before each) and 50
+   warm. The desktops are five of §13's six (Arch is not measured;
+   CHECKER §4) and Fedora 45 and AlmaLinux 10.3. p50 / worst, in ms:
 
    | Desktop | kernel, polkit | entries | cold | warm |
    |---|---|---|---|---|
@@ -4291,10 +4294,12 @@ the earlier pass, which asked each subject.
    | Fedora 45 | 7.2, 127 | 75 | 5.8 / 7.4 | 1.07 / 1.32 |
    | AlmaLinux 10.3 | 6.12, 125 | 18 | 0.91 / 8.6 | 0.27 / 0.44 |
    | Debian 13 | 6.12, 126 | 59 | 3.4 / 4.4 | 0.69 / 0.82 |
+   | Debian 12 | 6.1, 122 | 53 | 3.0 / 4.5 | 0.62 / 0.73 |
 
    With 50 readings, p99 is the worst. These are VMs on an arm64 host
    with a virtio disk; a spinning disk reads more slowly cold, but even
-   a hundred times these stays under the digest's own bound of 1 s. It
+   a hundred times these would stay under the digest's own bound of 1 s
+   (estimated, not measured). It
    fits the bound of a run's start (§11.3) with room to spare, so D and
    M are compared in full at each run's start, with no cached short
    cut.
