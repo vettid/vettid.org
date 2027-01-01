@@ -16031,10 +16031,15 @@ denylisted when the request or pairing ends without one (§7.4).
   - **Residuals.** A peer that stands on a token older than the last 3
     sent may get `token_revoked` at its next deposit, once a mint has
     chosen it to make room; a desktop or an agent
-    then finds the newest in its mailbox (§8.6). A device that asks
-    again and again without collecting gets its first two or three
-    answers; then its places are filled and it gets none until it collects: they wait
-    in its mailbox, live.
+    then finds the newest in its mailbox (§8.6).
+  - **A desktop's or an agent's own refresh** never goes unanswered for
+    want of a place: when nothing else may go, the cap drops the oldest
+    standing token on that device's list that is newer than the one it
+    holds, never the newest on the list. So a device whose answers were
+    lost gets another with each refresh the limits above allow, and
+    isn't left without one when the token it holds ends. If the dropped
+    one was still in its mailbox, the device finds the newest there
+    (§8.6).
   (0.97.1) The hourly bound also limits the vault's answer to an update
   (§3.4.1 rule U), which carries fresh tokens, from a connection or a
   device, as built. The 24-hour bound does not, since an update's
