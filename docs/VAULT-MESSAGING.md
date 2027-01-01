@@ -16001,8 +16001,8 @@ denylisted when the request or pairing ends without one (§7.4).
     new device's standing token and the tokens of a copy sent from
     memory go on it when they are made.
   - **What it spares.** Of each kind the last 3 whose records are live.
-    A token denied or ended, and one of a handshake not activated yet
-    (protected on its own, §6.3.1), takes no place.
+    A token denied or ended takes no place. The tokens of a handshake
+    not activated yet aren't on the list (§6.3.1 protects them).
   - **What releases one.** A deposit under a standing token releases the
     standing tokens older than it, by the order of the held token
     (above): the peer doesn't go back to one, since it ignores an update
@@ -16224,13 +16224,13 @@ bytes; the owner's, 2026-12-27, 1 MiB below the earlier 48 so that the
 audit log has a term of its own and the object keeps room to spare).
 Every byte of the state is in one **account**, each with its own bound;
 L is content's. Above it the object holds the other accounts' fixed
-terms (17,503,616 bytes in all):
+terms (17,520,000 bytes in all):
 
 | Account or term | Bytes |
 |---|---|
 | The shared reserve (2 MiB), a level on content | 2,097,152 |
 | The member's app's own reserve (256 KiB), a level on content | 262,144 |
-| **Copies**: one admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each), and each device's record with its token records (5 KiB a device; 3,883 measured) | 5,338,496 |
+| **Copies**: one admitted message's copies to 16 apps and desktops (a padded inner of 245,760 bytes, sealed, in base64, with its entry's fields: 328,536 each), and each device's record with its token records (6 KiB a device; 5,529 measured at all the caps, 0.101.18) | 5,354,880 |
 | The unlock's own write (256 KiB), a level on content | 262,144 |
 | **Requests**: strangers' pending connection requests (128 at most 8.5 KiB each: at worst 8,281 bytes measured while one waits for `hs.fin`, with what it adds: its queued `hs.resp`, its tokens' records, a feed item, the most features of the longest names; 7,909 as a request). 128 requests' worth for both ways together: the caps allow 128 each way, and a request (made, accepted or answered) or an approval that finds no room in the term is refused below them (`limit`, `storage`), keeping nothing of it | 1,114,112 |
 | **Own work** U (3 MiB): the vault's own handshakes, re-mints and tellings in flight, and its own bookkeeping (its keys, its identity chain, its counters and flags) | 3,145,728 |
@@ -16240,9 +16240,9 @@ terms (17,503,616 bytes in all):
 | **Spare**: one contact's reconnect answer past its reservation (below) | 65,536 |
 | **The audit log**: bounded in bytes, its own oldest entries first | 262,144 |
 | **Links**: a contact's further identity links followed while content is full (below), at most 4 a contact | 524,288 |
-| **Sum** | **17,503,616** |
+| **Sum** | **17,520,000** |
 
-That leaves 321,838 bytes to spare (TestStateLimitFitsMaxObject). The
+That leaves 305,454 bytes to spare (TestStateLimitFitsMaxObject). The
 reserves and the unlock's write are levels on content, not accounts:
 the waiting copies of a large message can use the app's, while the steps
 that always work (keep, below) need none. The vault's code holds the sum
@@ -16274,7 +16274,7 @@ nothing to the state's ceiling: the shared reserve is one of the terms
 of the headroom above L, and the parent's object holds L (47 MiB) and
 all of that headroom (the reserves, the devices' copies, the unlock's
 room, the strangers' requests, the upkeep band U and the margin M) with
-321,838 bytes to spare (VAULT-HOST-PROTOCOL; the parent's test of it).
+305,454 bytes to spare (VAULT-HOST-PROTOCOL; the parent's test of it).
 
 **A contact's reservation.** Each contact holds a fixed reservation in
 content, counted in full from the moment it is added, used or not:
@@ -16285,10 +16285,12 @@ content, counted in full from the moment it is added, used or not:
   (0.101.8) its kept `id`s, §3.4.2 RK14 step 2, each taken at its
   message's door), its
   retired epochs (at most 24, §6.3.1), its epoch records (at most 32,
-  below), its token records (at most 4 of each kind, §7.2), its newest
+  below), its token records (at most 7 live ones of each kind, with the list of
+  tokens sent, §7.2), its newest
   identity link, the 10 compact ones before it and its newest seen link.
-  Measured at all the caps with its times set: 23,385 bytes; the rest is
-  for its bookkeeping marks;
+  Measured with every one of them at its cap and its times set: 26,448
+  bytes (0.101.18). No ordinary contact comes near all the caps at once;
+  what passes the flat 23 KiB is content, as below;
 - its **open answers**, with their replay marks: room for one rekey
   answer (4,608 bytes; 4,324 measured, its record and its `hs.resp`
   queued beside it while the relay has not taken it), one reconnect
@@ -16710,8 +16712,8 @@ followed at once, at the position of the message that carries it
   converts at its first load; an open handshake keeps the links it
   knows in either form.
 - Its **newest** link and the **10 compact ones** before it, and its
-  newest seen link, are in its reservation (within its flat upkeep:
-  23,385 bytes measured with them): an honest contact is followed at any
+  newest seen link, are in its reservation (within its flat upkeep,
+  unless every other part of it is at its cap too, above): an honest contact is followed at any
   fill for 11 rotations, however many of its links arrive in one
   message.
 - Each compact link a newer one pushes out of that place, and each seen
