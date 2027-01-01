@@ -15,18 +15,23 @@ changelog:
   - 0.1.24: 2026-12-31, erratum (design only; nothing new is built):
     §11.4 "One polkit question for each kind of subject" (chosen; not
     in the spec): the checker asks polkitd once for each kind of
-    subject (uid, local, active) and gives every subject of the kind its
-    representative's answers, only where no rules file can reach the
-    process; the key as polkitd builds it; the keys read again after
-    the last question, one retry and then `checker:polkit_check`
-    (never exercised in a real pass, so a unit test must cover it);
-    kept authorizations from polkit's source on 127 and 125, why no
-    guard is needed, and the one cost; the answers compared (0
-    differences) and the times measured on Fedora 44, Ubuntu 26.04 and
-    AlmaLinux 10.3; Fedora's cost is pkla-compat's spawn for each
-    question, and `status` might name the package (open, for the
-    owner). With the 20 s budget today's 5-session pass on Fedora ends
-    not checked; by kind it stays near 10 s.
+    subject and gives every subject of the kind its representative's
+    answers, only where no rules file can reach the process. The kind is
+    the triple (uid, local, active) read directly, never the built
+    `Kind`; a subject whose key is not certain is asked itself; what the
+    scan lets through (group tests, the grant form of `system_unit`, the
+    listed files that read it) and why by kind is right there; one
+    repeat shared with `sameSessions` (3 attempts, `checker:logind_changed`,
+    one deadline), and an administrator found in a dropped try stands;
+    kept authorizations from polkit's source on 127 and 125 with the
+    guard (an answer with a temporary id, and an action that gates
+    another, are asked of every subject) and the one cost that remains;
+    the answers compared (0 differences) and the times, with the extra
+    questions, measured on Fedora 44, Ubuntu 26.04 and AlmaLinux 10.3;
+    Fedora's cost is pkla-compat's spawn for each question, and `status`
+    might name the package (open, for the owner). With the 20 s budget
+    today's 5-session pass on Fedora ends not checked in all 5
+    passes; by kind completes in all 5.
   - 0.1.23: 2026-12-31, erratum, with vettid/vettid-agent#230: §11.4
     "When the policy part is clear" (new; chosen; not in the spec): the
     eight conditions for a clear policy part (a completed scan of the
@@ -2949,60 +2954,113 @@ checker asks polkitd every action for every subject above, so a pass
 grows with the member's sessions. Where no rules file can reach the
 process, the answer can't depend on which subject of a kind is asked, so
 the checker asks once for each kind and gives every subject of the kind
-its representative's answers.
-1. **The kind** is what polkitd builds from a subject (polkit 127's
-   source, confirmed with polkitd's debug log on a test build): the
-   **uid**; **local**, which is that the subject's session has a seat
-   (any seat: a session on `seat1` joins `seat0`'s kind; logind's
-   `Remote` is not it); **active**, which is that the user's logind
-   `State` is `active` (not the session's `Active`: a session that
-   logind calls inactive, of an active user, is active, and an
-   only-inactive user, `State` `online`, gives local true and active
-   false); and the **session**, found from `/proc/<pid>/cgroup`: a
-   `session-N.scope` is that session, `user-<uid>.slice` (the manager
-   subject, in `user@<uid>.service`) is the user's `Display` session,
-   and anything else (the checker's no-session subject) is none, so
-   local false and active false. **Why the kind is enough:** polkitd's
-   implicit answer depends only on (local, active) and the action (local
-   and active gives `implicit_active`, local and not active
-   `implicit_inactive`, else `implicit_any`); `imply` annotations take
-   the same subject to other actions and add no property; the flags
-   are 0 and the details empty.
-2. **The representative** is the subject the checker asks today for the
-   kind: the lowest-pid process in the session scope that isn't the
-   leader (for a session with PAM, its `(sd-pam)` helper), and the
-   manager and no-session subjects as they are; of several subjects of
-   a kind, the first in the order the checker asks them (chosen). A kept
+its representative's answers, with the exceptions of points 5 and 6.
+1. **The key is the triple (uid, local, active)**, read directly from
+   logind as polkitd reads it (polkit 127's source, confirmed with
+   polkitd's debug log on a test build), **never the checker's built
+   `Kind`**: that one folds every session without a seat into one kind
+   and reads the user's `State` only when there is a seat, so with a
+   rule for active subjects and a member signed in over ssh only, the
+   no-session subject would answer for the ssh session. So:
+   - **uid**: the subject's owner;
+   - **local**: the subject's session has a seat (`Session.Seat` isn't
+     empty; any seat, so a session on `seat1` joins `seat0`'s kind;
+     logind's `Remote` is not it);
+   - **active**: the user's logind `State` is `active` (`User.State`),
+     read whatever the seats, and not the session's `Active`: a session
+     that logind calls inactive, of an active user, is active, and an
+     only-inactive user (`State` `online`) gives local true and active
+     false;
+   - **the session** comes from `/proc/<pid>/cgroup`: a
+     `session-N.scope` is that session, `user-<uid>.slice` (the manager
+     subject) is the user's `Display` session, and anything else (the
+     checker's no-session subject) is none, so local false and active
+     false. The session id is compared on the re-read of point 4 but is
+     not part of the key.
+   **Why the triple is enough:** polkitd's implicit answer depends only
+   on (local, active) and the action (local and active gives
+   `implicit_active`, local and not active `implicit_inactive`, else
+   `implicit_any`); `imply` annotations take the same subject to other
+   actions and add no property; the flags are 0 and the details empty.
+2. **The representative** of a kind is its first subject in the order the
+   checker asks them (chosen). A subject is the lowest eligible live
+   process of its session scope that isn't the leader, as the checker
+   asks today (measured: for a session with PAM, its `(sd-pam)`
+   helper); the manager and no-session subjects are as they are. A kept
    grant shows only on that process (point 5).
 3. **The premise: only when no rules file can reach the process**
-   ("Rules that reach the process", the same scan). A rule's `subject`
-   carries more than the kind: `pid`, `seat`, `session`, `system_unit`,
-   `no_new_privileges`, and groups (from `getgrouplist` of the user: the
-   subject of a process on the wire carries no gids), with `isInGroup`
-   and `isInNetGroup`. A rule that reads any of them could answer two
-   subjects of a kind differently, which is what that scan refuses
-   beside a clear answer. So the scan is made first, between the two
-   readings of the policy digest (chosen: today the code asks first and
-   scans only a clear answer), and only if every file is in the grammar
-   or the table for that property is the question asked by kind.
-   Otherwise every subject is asked, as today. The pass still checks at
-   its end that the member's sessions are the ones it began with.
-4. **The keys are read again** after the last question: each subject's
-   uid, session, local and active, read the same way. If any subject's
-   kind changed, the pass asks again once, by kind, from the start; if
-   the kinds change again, it is not checked, with `checker:polkit_check`
-   (chosen). **Real passes never exercised the retry:** the re-read saw
-   no change of kind in any run. A unit test must cover it: kinds that
-   differ once and then agree stay clear; kinds that differ twice are
-   not clear.
-5. **Kept authorizations** ("A kept authorization", below; §11.1
-   "Reported, not counted"). The three answers from polkit's source, on
-   polkit 127 (with Fedora's patches) and 125 (upstream, AlmaLinux 10):
+   ("Rules that reach the process", the same scan), **and every file
+   the scan passes is right for it.** A rule's `subject` carries more
+   than the triple: `pid`, `seat`, `session`, `system_unit`,
+   `no_new_privileges`, and groups (from `getgrouplist` of the user:
+   the subject of a process on the wire carries no gids), with
+   `isInGroup` and `isInNetGroup`. The scan's grammar reads `subject.user`,
+   `local`, `active`, `system_unit` in one form, and the group tests;
+   it refuses `pid`, `no_new_privileges`, and a computed or whole use of
+   `subject`. `subject.uid`, `seat` and `session` are outside the
+   grammar too, and a file that reads them is refused or, if listed,
+   was read not to. What the scan lets through, and why by kind is
+   still right there:
+   - **group tests** (`isInGroup`, `isInNetGroup`) go by the user's
+     name, so every subject of one uid agrees;
+   - **the grant form of `subject.system_unit`** (an `if` with no
+     `else`, comparing with `==` or `===` a string literal that ends in
+     `.service` and doesn't begin with `user@`, returning only `YES`),
+     and the listed files that read `system_unit`, which are Fedora's
+     `org.freedesktop.upower.rules` (`system_unit != "upower.service"`,
+     then `YES` for power actions) and GNOME's `20-gdm.rules`
+     (`134e91ed`; `YES` only for a unit that matches
+     `gnome-headless-session@<user>.service`). The units of the
+     checker's subjects are `session-N.scope`, `user@<uid>.service` and
+     the checker's own service, which match none of these forms or
+     files, so none of them gets a `YES` that another does not.
+   The listed files were read again for this purpose. **A file added to
+   the list, and a form added to the grammar, must be checked for it
+   too**; a rules file outside what is read here has every subject
+   asked, as today. `subject.session` is point 9's test property.
+   The scan is made first, between the two readings of the policy digest
+   (chosen; today's code asks first and scans only a clear answer). The
+   pass still checks at its end that the member's sessions are the ones
+   it began with.
+4. **One repeat, shared.** The pass has one already: `sameSessions`
+   compares the member's sessions after the questions, asks again up to
+   three attempts in all, and then gives `checker:logind_changed`; a
+   changed display session and the manager subject's retry count among
+   those attempts. By kind adds no loop. The keys of point 1 (and the
+   session ids) are read once before the questions, from `ListSessions`
+   at the attempt's start, then for each subject `GetUser(owner)` and
+   `User.Display` (the manager subject only), `GetSession(id)` and
+   `Session.Seat`, and `GetUser(uid)` and `User.State`; and read again
+   after the last question. A key or session id that changed is treated
+   exactly as `sameSessions` failing: the same count of 3, the same code
+   (`checker:logind_changed`), the one deadline. Two whole tries rarely
+   fit in 20 s on Fedora (`checker:budget`).
+   **A dropped try's administrator stands** (in the pass generally, not
+   only by kind): before every try is dropped (sessions changed, a key
+   changed, a process changed, the manager retry), the try is judged;
+   if it found an administrator, its reasons are kept and a later clear
+   try ends admin with them; a try that ended not checked stays not
+   checked. A pass never ends clear after a dropped try that found admin.
+   **Real passes never saw the repeat taken for a key:** the re-read saw
+   no change in any run. Unit tests must cover it: keys that differ once
+   and then agree stay clear; keys that differ three times end
+   `checker:logind_changed`; an administrator found in a dropped try
+   stands.
+5. **A subject whose key is not certain is asked itself.** That is a
+   subject whose cgroup can't be read; whose session scope or the
+   `Display` session isn't among the member's sessions listed at the
+   attempt's start; a manager subject whose `Display` is missing; a
+   `user-<uid>.slice` of another uid; and one whose `Seat` or the user's
+   `State` can't be read (polkitd then uses its own fallback for
+   `active`, which the key can't reproduce).
+6. **Kept authorizations** ("A kept authorization", below; §11.1
+   "Reported, not counted"). From polkit's source, on polkit 127 (with
+   Fedora's patches) and 125 (upstream, AlmaLinux 10):
    - **Where it is looked up.** The store is consulted after any
      implicit answer that isn't `yes`, before the handling of retained
      answers, so a kept grant answers `yes` over `auth_admin`,
-     `auth_self` or `no`. It is stored only after a retained
-     challenge, and it holds after the policy, the rules or the
+     `auth_self` or `no`, and before `imply`. It is stored only after a
+     retained challenge, and it holds after the policy, the rules or the
      subject's kind change. It is matched for each action, and one
      level of `imply`.
    - **Whose it is.** On 127: the same process, or a sibling with the
@@ -3013,69 +3071,90 @@ its representative's answers.
      only session subjects can hold one; the no-session and manager
      subjects are new in each pass and have no terminal.
    - **When it changes.** polkitd emits `Changed` when a grant is added,
-     expires, or is revoked, when its process or bus name vanishes, and
-     at an agent's registration and a reload.
-   **No guard is added** (chosen; not in the spec). A `yes` with
-   `polkit.temporary_authorization_id` is a Report, a caching window,
-   not counted. A representative that holds a grant hides no real
-   `yes` of its kind, because the store is looked up only after a
-   non-`yes` answer. The one cost: a caching window held only by
-   another session of the kind is no longer reported.
-   **Measured** on Fedora 44 (polkit 127, 2 sessions): a test action
-   with `auth_admin_keep` defaults (on the test machine only); the
-   member authenticated once through `pkttyagent` run as the member;
-   polkitd returned the temporary authorization on the checker's
-   session subject of the second session, its lowest-pid process that
-   isn't the leader (for that PAM session, `(sd-pam)`; a grant on the
-   leader never shows, since the checker doesn't ask about the leader).
-   Today's way: that session's answer was `auth=true` with the
-   authorization, a Report, and the part was clear. By kind: it got the
-   active session's answer (the challenge), and was clear; that one
-   answer was the only difference. A stand-in for the connector's rules
-   file was needed, else the active session was admin through
-   PackageKit's offline-update trigger.
-6. **Answers compared,** before (every subject) and after (by kind), with
+     expires or is revoked, when its bus name vanishes, and at an
+     agent's registration and a reload; on 127 it is not sent when a
+     process known by pidfd ends.
+   **The guard.** An answer that carries a temporary authorization id is
+   not the kind's answer and is not shared: that action is asked of
+   every subject of the kind. An action that gates another (the ones the
+   `ExecPathIf` helpers check; today `org.gtk.vfs.file-operations`) is
+   always asked of every subject. So the representative holds no grant
+   that hides a real `yes` (the store is looked up before `imply`: a
+   plain `yes` that the others get through `imply` is seen), and a
+   grant held by a session of the kind on an action that gates another
+   is seen. **The cost that remains:** a kept grant held only by a
+   subject that isn't the representative, on an action that gates
+   nothing, is not seen. It is a Report under §11.1 either way
+   (measured: today's way `auth=true` with the authorization, by kind
+   the challenge; the part was clear both ways). Tests: (a) a grant on an
+   action that gates another, held by a non-representative; (b) the
+   representative holds a grant on an action.
+   **Measured** on Fedora 44 (polkit 127): a test action with
+   `auth_admin_keep` defaults (on the test machine only); the member
+   authenticated once through `pkttyagent` run as the member; polkitd
+   returned the temporary authorization on the checker's session
+   subject of the second session, its lowest-pid process that isn't the
+   leader (for that PAM session, `(sd-pam)`; a grant on the leader never
+   shows). With the guard, a grant on the representative gave 0
+   differences, the action was asked of every subject, and the
+   authorization was seen both ways; the part was clear both ways. A
+   stand-in for the connector's rules file was needed, else the active
+   session was admin through PackageKit's offline-update trigger.
+7. **Answers compared,** before (every subject) and after (by kind), with
    0 differences in every case:
-   - Fedora 44: 1 session (1569 answers a pass, 2 kinds); 3 sessions
-     (active, inactive, and an ssh session; 2615 answers, 3 kinds); 5
-     sessions (with a `seat1` session and a background one; 3661
-     answers, 3 kinds; a budget of 90 s); 3 background sessions (2615,
-     2 kinds); 2 sessions of an only-inactive user (2092, 2 kinds). 131
-     of the 523 actions answer differently between subjects (55 for the
-     only-inactive user);
-   - Ubuntu 26.04: 3 sessions (active, inactive, remote) 2430 answers,
-     3 kinds; only-inactive 1944, 2 kinds;
-   - AlmaLinux 10.3, enforcing: 3 sessions 705 answers, 3 kinds; 48 of
-     141 actions answer differently between subjects.
-7. **Time,** measured with a test build. Fedora 44, 10 warm passes, the
-   keys re-read after the last question, a budget of 90 s so that
+   - Fedora 44: 1 session (2 kinds); 3 sessions (active, inactive and an
+     ssh session; 3 kinds); 5 sessions (with a `seat1` session and a
+     background one; 7 subjects, 3 kinds; 10 passes, a budget of 90 s);
+     3 background sessions (2 kinds); 2 sessions of an only-inactive
+     user (2 kinds). 131 of the 523 actions answer differently between
+     subjects (55 for the only-inactive user);
+   - the ssh-only case: a member signed in over ssh only, and a test rule
+     that answers `YES` for `subject.active` and `NO` otherwise. The ssh
+     session and the manager subject share one key (local false, active
+     true); the no-session subject has its own (false, false). Both ways
+     agree; the built `Kind` would have joined the no-session subject to
+     the ssh session;
+   - Ubuntu 26.04: 3 sessions (active, inactive, remote), 3 kinds;
+     only-inactive 2 kinds;
+   - AlmaLinux 10.3, enforcing: 3 sessions, 3 kinds; 48 of 141 actions
+     answer differently between subjects.
+8. **Time,** measured with a test build that has points 1, 4, 5 and 6.
+   Fedora 44, 10 warm passes on a quiet host, a budget of 90 s so that
    today's 5-session pass completes:
 
    | Sessions | Today, p50 / worst | By kind, p50 / worst | Questions |
    |---|---|---|---|
-   | 1 | 9.72 / 10.12 s | 6.45 / 7.00 s | 1569 to 1046 |
-   | 3 | 16.16 / 17.09 s | 9.72 / 10.18 s | 2615 to 1569 |
-   | 5 | 22.76 / 24.07 s | 9.84 / 10.69 s | 3661 to 1569 |
+   | 1 | 9.87 / 10.77 s | 6.72 / 6.92 s | 1569 to 1047 |
+   | 3 | 16.22 / 16.51 s | 9.70 / 10.38 s | 2615 to 1571 |
+   | 5 | 21.87 / 22.26 s | 9.47 / 9.77 s | 3661 to 1573 |
 
-   Ubuntu 26.04 with 3 sessions: 2.09 s today, 1.27 s by kind; AlmaLinux
-   10.3: 0.79 s and 0.54 s (p50, the default budget). **Today's limit,
-   plainly:** with the real budget of 20 s, today's 5-session pass on
-   Fedora ends not checked (`checker:budget` and `checker:hop_subject`,
-   10 of 10 runs); by kind the pass stays near 10 s, whatever the number
-   of sessions, since its cost follows the kinds present (at most 3
-   seen), not the sessions. The re-read costs nothing measurable.
-8. **The cause of Fedora's cost** is
+   The guard and the extra reads add 1, 2 and 4 questions to the by-kind
+   pass for 1, 3 and 5 sessions; no grant was held, so none was asked
+   again. The re-read and those questions cost nothing measurable.
+   Ubuntu 26.04 with 3 sessions: 2.09 s today, 1.27 s by kind;
+   AlmaLinux 10.3: 0.79 s and 0.54 s (p50, the default budget).
+   **Today's limit, plainly:** with the real budget of 20 s and 5
+   sessions on Fedora (5 passes), today's pass ends not checked
+   (`checker:budget` and `checker:hop_subject`) in all 5, stopping at
+   20.06 s; by kind completes in all 5 (p50 9.63 s, worst 9.71 s), with
+   no not-checked code. (In those runs the answer was admin through
+   PackageKit's trigger, since no connector rules file was installed;
+   with the file, a listed member gets a challenge.) The cost of a pass
+   by kind follows the kinds present (at most 3 seen), not the sessions.
+9. **The cause of Fedora's cost** is
    `/etc/polkit-1/rules.d/49-polkit-pkla-compat.rules` (package
    `polkit-pkla-compat`), which spawns `pkla-check-authorization` for
    each question, about 4.6 ms, while polkitd answers one question at a
    time. (Open; for the owner; not in the spec.) `status` could name
    `polkit-pkla-compat` where no `.pkla` file exists, as a suggestion to
    the member, whose choice it is; it would be a new text.
-9. **Tests the code must have:** the retry of point 4; both ways
-   compared answer by answer on Fedora 44, Ubuntu 26.04 and AlmaLinux
-   10, with sessions that differ in seat, active and remote; a rules
-   file that reads a per-subject property, for which every subject is
-   asked; and the grant of point 5.
+10. **Tests the code must have:** the repeat and the administrator of a
+    dropped try (point 4); both ways compared answer by answer on Fedora
+    44, Ubuntu 26.04 and AlmaLinux 10, with sessions that differ in
+    seat, active and remote; the ssh-only case of point 7; a rules file
+    that reads `subject.session` (a per-subject property), for which
+    every subject is asked; each case of point 5; and both cases of the
+    guard (point 6).
 
 **Rules that reach the process** (0.1.13, the lead's calls, GC #36698
 and #36719). Each subject above is one process, asked so that its

@@ -11,12 +11,14 @@ related:
 changelog:
   - 0.1.14: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.24
     (design only; nothing new is built): §3.2 step 3: the pass may ask
-    polkitd once for each kind of subject, where no rules file can
-    reach the process, with the keys read again after the last
-    question and `polkit_check` when the kinds change twice. §4: the
-    times of that, measured with a test build on Fedora 44, Ubuntu
-    26.04 and AlmaLinux 10.3, and today's limit on Fedora with 5
-    sessions.
+    polkitd once for each kind of subject (the triple, read directly),
+    where no rules file can reach the process, with the guard for
+    temporary authorizations and gating actions, the keys read again
+    after the last question as one more failure of `sameSessions`
+    (`checker:logind_changed`), and which scan is today's (after the
+    questions) and which is proposed (before). §4: the times of that,
+    measured with a test build on Fedora 44, Ubuntu 26.04 and AlmaLinux
+    10.3, and today's limit on Fedora with 5 sessions.
   - 0.1.13: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.23: the
     status line: a clear policy part and the agent's build are built, and so is the record of rule reach
     (vettid/vettid-agent#230); absent helpers and the snapd exception
@@ -343,12 +345,16 @@ fast answers well under it (§4):
    between passes.
    (0.1.14, design, not built; chosen; not in the spec) Where no rules
    file can reach the process, the questions are asked once for each
-   kind of subject (the user, `local` and `active`, as polkitd builds
-   them) and every subject of a kind gets its representative's
-   answers, which takes the rules scan before the questions; each
-   subject's key is read again after the last question, and if a kind
-   changed the pass asks again once, and if it changes again the
-   answer is "not checked" with `polkit_check` (the runtime note's
+   kind of subject (the triple uid, `local`, `active`, read from logind,
+   not the built `Kind`) and every subject of a kind gets its
+   representative's answers, except an action whose answer carries a
+   temporary authorization or that gates another, which is asked of
+   every subject. **Which scan:** today's code asks first and scans
+   after the questions, only for a clear answer; the proposed order
+   scans before the questions, between the two readings of the policy
+   digest. The keys are read again after the last question, and a change
+   is one more failure of `sameSessions`: the same three attempts, the
+   same `checker:logind_changed`, the one deadline (the runtime note's
    §11.4 "One polkit question for each kind of subject").
 4. **Repeat §5's check.** If polkitd or its policy changed during step
    3, the answers are discarded: the pass goes back to step 1 if its
@@ -714,16 +720,19 @@ point 4).
 | Fedora 45 | 3 | 1.70 / 1.73 s | 2.29 / 2.32 s | 1964 to 2455 |
 
 **One question for each kind of subject** (0.1.14, design; measured with
-a test build). On Fedora 44, 10 warm passes with a budget of 90 s, p50 /
-worst: 1 session 9.72 / 10.12 s today and 6.45 / 7.00 s by kind; 3
-sessions 16.16 / 17.09 s and 9.72 / 10.18 s; 5 sessions 22.76 / 24.07 s
-and 9.84 / 10.69 s (questions 1569 to 1046, 2615 to 1569, 3661 to
-1569). Ubuntu 26.04 with 3 sessions: p50 2.09 s and 1.27 s; AlmaLinux
-10.3: 0.79 s and 0.54 s. With the real budget of 20 s, today's
-5-session pass on Fedora ended not checked (`checker:budget` and
-`checker:hop_subject`) in 10 of 10 runs. The cause on Fedora is the
-pkla-compat rules file spawning a helper for each question while polkitd
-answers one at a time (runtime note §11.4).
+a test build that has the guard and the shared repeat). On Fedora 44, 10
+warm passes on a quiet host with a budget of 90 s, p50 / worst: 1
+session 9.87 / 10.77 s today and 6.72 / 6.92 s by kind; 3 sessions
+16.22 / 16.51 s and 9.70 / 10.38 s; 5 sessions 21.87 / 22.26 s and
+9.47 / 9.77 s (questions 1569 to 1047, 2615 to 1571, 3661 to 1573; the
+guard and the extra reads add 1, 2 and 4 questions). Ubuntu 26.04 with
+3 sessions: p50 2.09 s and 1.27 s; AlmaLinux 10.3: 0.79 s and 0.54 s.
+With the real budget of 20 s and 5 sessions, today's pass ended not
+checked (`checker:budget` and `checker:hop_subject`) in all 5 of 5
+passes, at 20.06 s; by kind completed in all 5 (p50 9.63 s, worst 9.71
+s). The cause on Fedora is the pkla-compat rules file spawning a helper
+for each question while polkitd answers one at a time (runtime note
+§11.4).
 
 One more subject is about 490 questions and about 0.6 s on these VMs.
 On a machine like the Fedora 44 desktop above (5.9 ms a question on
