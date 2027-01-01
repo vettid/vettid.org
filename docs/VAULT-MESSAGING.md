@@ -45,7 +45,9 @@ changelog:
     by `exp`. A mint through the cap then leaves at most 7 live records
     of a kind, not 4; §7.5's storage figures are measured again with them.
     In 10,000 random runs of two vaults with relay-key rotation, 64 end
-    not accepted, not 81, and none is worse. Rotation is off today, and
+    not accepted, not 81, and none is worse. A desktop's or an agent's
+    own refresh still gets an answer when such tokens fill every place:
+    the oldest of them goes, never the newest. Rotation is off today, and
     this is one of the changes it needs before it is switched on, not the
     last. **For vaults.**
   - 0.101.17: draft, 2027-01-01 (card GC #38899; vettid-desktop#191).
@@ -15966,7 +15968,8 @@ denylisted when the request or pairing ends without one (§7.4).
   oldest goes first. (The held token's mark itself keeps the later place,
   above: it follows deposits already seen.) With four or more records and all of
   them protected, a peer's
-  refresh is answered `too_soon`, a device's none (below), and a path
+  refresh is answered `too_soon`, a device's gets no answer (a desktop's
+  and an agent's first drops a token on its list, below), and a path
   that must mint (the re-mints at unlock, a handshake's tokens, rule U's
   answer) mints one over, audited `issued_over_cap`; nothing protected
   is denied. An open handshake's tokens enter the registry only at its
@@ -16032,14 +16035,19 @@ denylisted when the request or pairing ends without one (§7.4).
     sent may get `token_revoked` at its next deposit, once a mint has
     chosen it to make room; a desktop or an agent
     then finds the newest in its mailbox (§8.6).
-  - **A desktop's or an agent's own refresh** never goes unanswered for
-    want of a place: when nothing else may go, the cap drops the oldest
-    standing token on that device's list that is newer than the one it
-    holds, never the newest on the list. So a device whose answers were
+  - **A desktop's or an agent's own refresh** isn't left unanswered
+    because tokens sent fill every place: when nothing else may go, the
+    cap drops the oldest standing token on that device's list that is
+    newer than the one it holds, never the newest on the list, nor one
+    §6.3.1 protects. So a device whose answers were
     lost gets another with each refresh the limits above allow, and
     isn't left without one when the token it holds ends. If the dropped
     one was still in its mailbox, the device finds the newest there
-    (§8.6).
+    (§8.6). **A phone** needs no exception, and has no such round: each
+    unlock gives it a fresh standing token in the unlock's own result,
+    over the cap if need be. Its own refresh gets no answer while every
+    place is protected, and drops nothing, so the cap never denies the
+    token it holds.
   (0.97.1) The hourly bound also limits the vault's answer to an update
   (§3.4.1 rule U), which carries fresh tokens, from a connection or a
   device, as built. The 24-hour bound does not, since an update's
@@ -16308,7 +16316,7 @@ content, counted in full from the moment it is added, used or not:
   below), its token records (at most 7 live ones of each kind, with the list of
   tokens sent, §7.2), its newest
   identity link, the 10 compact ones before it and its newest seen link.
-  Measured with every one of them at its cap and its times set: 26,448
+  Measured with every one of them at its cap and its times set: 26,324
   bytes (0.101.18). No ordinary contact comes near all the caps at once;
   what passes the flat 23 KiB is content, as below;
 - its **open answers**, with their replay marks: room for one rekey
