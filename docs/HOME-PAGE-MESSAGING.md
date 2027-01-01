@@ -1,17 +1,27 @@
 ---
 title: HOME-PAGE-MESSAGING
 status: approved (GC plan #32462)
-version: 0.5.0
-date: 2026-12-23
+version: 0.6.0
+date: 2027-01-01
 owner: Al Liebl (Mesmer)
 related:
   - WEBSITE-EXPANSION-PLAN (v0.6.0, the owner's working copy, not in docs/)
   - GC plan #32462
   - GC #32725 (the owner's tweaks), #32736 (decision)
   - GC #32986 (the owner's language pass), #32988 (decision)
+  - GC plan #39693 (the owner's addendum 2), #39701 (decision)
   - vettid.org home page as live on 2026-12-22
   - vettid.org/why
 changelog:
+  - 0.6.0: the owner's addendum 2 (GC plan #39693), with al-billie's
+    four wording changes (GC #39699, decided a in #39701). VettID is
+    positioned as a **private trust network**: lowercase, all three
+    words, never shortened. §4.1 new sub. New §4.2a ("What's a private
+    trust network?"). §4.3 new heading. §4.7 gains a paragraph on
+    organizations and AI agents. §4.11 new title and description.
+    §4.12 new last line. New §4.13 (the rest of /why, /use-cases,
+    /build, /about, footer, llms.txt) with the claims that are not
+    used any more. §6: the "Help in your corner" card is gone.
   - 0.5.0: the owner's language pass (GC #32986), decided in GC #32988
     (a: with al-billie's three accuracy tweaks, #32987; step 2's
     wording, GC #32996). The frame,
@@ -128,9 +138,9 @@ to the owner.
 
 > # AI can fake a voice, a face, a message. It can't fake a connection you've vetted.
 >
-> VettID is an app for connecting privately with the people,
-> organizations, and AI agents you trust. You decide who gets in and
-> what they can see.
+> VettID is the app for your private trust network: the people,
+> organizations, services, and AI agents you've vetted, and nobody
+> else.
 >
 > [ Membership opens soon — join the list ]
 >
@@ -150,8 +160,10 @@ Notes:
 - (0.4.0) No eyebrow above the headline. (0.5.0) The sub says what
   VettID is and who decides; §4.4 explains security.
 - (0.5.0) "Thrive" and "the age of AI" no longer appear in the page
-  copy; the page title keeps "the age of AI". The spine (§2) still
-  guides writers.
+  copy. (0.6.0) The page title drops "the age of AI" too. The spine
+  (§2) still guides writers.
+- (0.6.0) The sub keeps the word "app", so that a first-time visitor
+  learns what VettID is.
 
 ### 4.2 The moment
 
@@ -174,9 +186,24 @@ Notes:
 - "Privacy should not be a luxury" (current intro) is worth keeping. It
   fits best in 4.6.
 
-### 4.3 What you can do with VettID
+### 4.2a What's a private trust network? (0.6.0)
 
-> ## What you can do with VettID
+Placed after §4.2 and before §4.7.
+
+> ## What's a private trust network?
+>
+> A social network is for socializing. A private trust network is for
+> what matters most: hearing only from people you've let in, keeping
+> your secrets safe, and letting AI act for you. You choose every
+> member, decide what each one can see and do, and can remove any of
+> them at any time.
+
+Note: it does not say "knowing who's really calling". A connection's
+own stolen, unlocked phone can still call as them (/security).
+
+### 4.3 What your network does for you
+
+> ## What your network does for you
 >
 > ### Hear only from people you've let in
 >
@@ -346,6 +373,11 @@ member, create your vault, verify and connect), which is dropped.
 >    you confirm.
 >
 > *Nothing happens unless you both choose it.*
+>
+> Organizations and AI agents need your approval too. An AI agent pairs
+> with your vault, and you approve it from your phone. Soon, an
+> organization will be able to ask to connect, and you'll see what it
+> wants before you agree.
 
 Notes:
 
@@ -410,11 +442,11 @@ Notes:
 
 ### 4.11 Page title and description
 
-> **Title:** VettID — Your trusted foundation for the age of AI
+> **Title:** VettID — Your private trust network
 >
 > **Description:** AI can fake a voice, a face, a message. It can't
-> fake a connection you've vetted. Connect privately with the people,
-> organizations, and AI agents you trust.
+> fake a connection you've vetted. VettID is your private trust network
+> of the people, organizations, services, and AI agents you trust.
 
 ### 4.12 /why: add the age of AI
 
@@ -429,8 +461,9 @@ under it, before the existing argument:
 > AI agents will act for you, which only works if they can do the job
 > without holding your keys.
 >
-> None of that is a reason to fear AI. It's a reason to own your
-> foundation.
+> None of that is a reason to fear AI. It's a reason to build a private
+> trust network: the people, organizations, services, and AI agents
+> you've vetted, each seeing only what you allow.
 
 Notes:
 
@@ -438,6 +471,30 @@ Notes:
   revocable credentials for agents stay; this section sets them up.
 - A full pass on /why happens against the page source in the site
   repo, in the same change as the home page.
+
+### 4.13 The other pages (0.6.0)
+
+- **/why:** a paragraph on accounts, apps and guesswork before "The
+  internet asks you to trade your privacy for participation."; "A
+  private trust network is what you build with it." ends the paragraph
+  under the comparison; "Verification runs both ways" and "Connections
+  you can believe" are reworded; the "Help in your corner" card is
+  removed.
+- **/use-cases:** the ten use cases are grouped under People,
+  Organizations and services, AI agents, and Your own vault. Their
+  addresses (#private-connections and so on), texts and status lines
+  stay, except the text of Private Connections.
+- **/build, /about, llms.txt:** the term replaces the older
+  descriptions.
+- **Footer:** © 2026–2027.
+
+Claims that are not used any more, and why:
+
+| Not | Because | Instead |
+|---|---|---|
+| "Both ends prove who they are, every time, automatically" | A connection's own stolen, unlocked phone can still call as them, and a person can confirm the code without comparing it | "Only people you've connected with can reach you" |
+| "No middleman" | The relay carries the traffic; it cannot read it | "Encrypted end to end, so nobody in the middle can read them" |
+| "Who you know stays yours" | VettID could correlate timing between the relay and the vault hosts | "Your contact list stays in your vault, where we can't read it" |
 
 ## 5. What moves off the home page
 
@@ -473,6 +530,8 @@ same change, for example "Help in your corner. … Guidance that answers
 to you alone, because help that reports to someone else isn't help,
 it's surveillance."
 
+(0.6.0) The "Help in your corner" card is removed as well.
+
 Before shipping, search the site repo for "concierge" (pages, page
 titles, descriptions, social cards, website/llms.txt, playbooks) and
 the app store listings and README files.
@@ -497,6 +556,11 @@ GC #32725):
 6. **Hero:** no eyebrow; the new sub (§4.1).
 7. **Cards** labeled People, Organizations and AI agents; the
    Organizations card as in §4.3; the promise line ends the section.
+
+Decided by the owner on 2027-01-01 (GC #39701, on addendum 2):
+
+8. **"Private trust network"** is how VettID is described on the site,
+   in the words of §4.1, §4.2a, §4.11 and §4.13.
 
 Still to confirm before shipping:
 
