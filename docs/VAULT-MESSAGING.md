@@ -15918,7 +15918,7 @@ denylisted when the request or pairing ends without one (§7.4).
   - a device that collects the oldest of four fresh tokens alone
     (0.101.18; three before) and
     deposits under it before collecting the newer ones already in its
-    mailbox has that deposit refused. The unlock's re-mint and rule U's
+    mailbox can have that deposit refused. The unlock's re-mint and rule U's
     answer are fresh tokens with counts of their own, so it can take as
     little as 10 minutes after the first fresh token;
   - refreshes pile up, and a session ends before they are handled: the
@@ -16007,10 +16007,14 @@ denylisted when the request or pairing ends without one (§7.4).
     activated, which is when the peer takes them, a new connection's
     among them. A refresh's answer, the standing tokens an app or a new
     device gets in an answer, and the tokens of a copy sent from
-    memory go on it when they are made. A standing token older than the
-    one the peer holds isn't put on it again.
-  - **What it spares.** Of each kind the last 3 whose records are live.
-    A token denied or ended takes no place. The tokens of a handshake
+    memory go on it when they are made. A token keeps the place it first
+    got: a message tried again doesn't move it. A standing token older
+    than the one the peer holds isn't put on it again, nor one of an
+    earlier mailbox once the peer follows the current key.
+  - **What it spares.** Of each kind the last 3 sent, those of them
+    whose records are still live. A token that lost its place to three
+    newer ones doesn't get it back when one of those ends. A token
+    already denied or ended isn't put on the list. The tokens of a handshake
     not activated yet aren't on the list (§6.3.1 protects them).
   - **What releases one.** A deposit under a standing token releases the
     standing tokens older than it, by the order of the held token
