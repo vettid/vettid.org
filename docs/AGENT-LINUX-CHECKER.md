@@ -1,14 +1,27 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). Not built, for later cards: the snapd exception, and the exception for a kept authorization (AGENT-LINUX-RUNTIME §11.4, vettid/vettid-agent#234). The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; built, vettid/vettid-agent#228). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. One polkit question for each kind of subject (§3.2, 0.1.14) is designed, not built
-version: 0.1.15
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). Built: the exception for a kept authorization (AGENT-LINUX-RUNTIME §11.4, vettid/vettid-agent#234), and one question for each kind of subject (§3.2 step 3, #236). The snapd exception is withdrawn (AGENT-LINUX-RUNTIME 0.1.26). The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; built, vettid/vettid-agent#228). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. One polkit question for each kind of subject (§3.2, 0.1.14) is built (vettid/vettid-agent#236) and measured (0.1.17, §4)
+version: 0.1.17
 date: 2027-01-01
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.25) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.28) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.17: 2027-01-01, erratum beside AGENT-LINUX-RUNTIME 0.1.28
+    (measured; nothing new is built): §4: the pass with the
+    service-manager subject, asking by kind, measured on Fedora 44 with
+    two and five sessions, Fedora 45 and Ubuntu 26.04, in place of the
+    figures calculated for the earlier pass; the pass and the wait. The
+    status line: one question for each kind of subject is built.
+  - 0.1.16: 2027-01-01, erratum beside AGENT-LINUX-RUNTIME 0.1.26: the
+    status line: one question for each kind of subject is built
+    (vettid/vettid-agent#236), and so is the kept authorization's
+    exception (#234); the snapd exception is withdrawn. §3.2 step 3:
+    the rules scan comes first, before the questions. §5 codes:
+    `hop_subject` except a `Display` that can't be read, which is
+    `logind`.
   - 0.1.15: 2027-01-01, erratum beside AGENT-LINUX-RUNTIME 0.1.25: the
     status line: an absent allowed helper is recorded (vettid/vettid-agent#231);
     the snapd exception is not built.
@@ -329,8 +342,13 @@ fast answers well under it (§4):
    hop that fails, or a confirmation of its process that differs (made
    before this subject's first question and after its last, in each
    round; a repeated round starts a new hop), makes it not checked with
-   `checker:hop_subject`, new with C7h and named when built. (0.1.3) For a clear
-   answer, before step 4, it scans polkit's rules and then the groups
+   `checker:hop_subject`, new with C7h and named when built. (0.1.16;
+   built, vettid/vettid-agent#236) polkitd is asked once for each kind
+   of subject where no rules file can reach the process (runtime note
+   §11.4, "One polkit question for each kind of subject"), and the
+   rules scan below is made first, between the two readings of the
+   policy digest, before the questions. (0.1.3) It scans polkit's rules
+   (until 0.1.16 only for a clear answer, before step 4) and then the groups
    the member's threads hold (the runtime note §11.4: the scope, the
    root-uid rule, the subset rule under a `None` rules scan); a finding
    makes the answer not checked with the scan's code. (0.1.5) The same
@@ -422,7 +440,8 @@ own not-checked codes to the code PR; as built they are all
   `hop_subject`, any failure of that subject alone (new with C7h), with
   the hop's own code where there is one (as the code names them: `hop`,
   `hop_time`, `hop_pid` and `hop_pid_count`, for no pid or more than
-  one);
+  one); (0.1.16) its `Display` session that can't be read is `logind`
+  instead, and the subject alone is lost;
 - (0.1.5) the rules scan's: `rule_reaches_process` (a rules file that
   is not our own, not listed for that property and not parsed to its
   end by the strict grammar, or whose name begins with `.` or `#`;
@@ -759,9 +778,31 @@ most 17 s with two sessions, and within the 20 s with three. A desktop
 like this may be over the 17 s with two sessions; it is within the 20 s
 budget, and a pass that is too slow is refused (not checked), never
 clear. The rule was a guide, and the runtime note's (c) stands, since
-both supported hosts measured add 0.6 s. The pass with this subject is
-to be measured on the slowest supported desktop (runtime note §11.4,
-"Before `external:policycheck` is lifted", item 3).
+both supported hosts measured add 0.6 s.
+
+**Measured by kind** (0.1.17; the build of vettid/vettid-agent#236, which
+asks one question for each kind of subject). The same test (a transient unit with every `[Service]` line of the checker's real unit, `install.CheckerServiceText`, but `Type`, `ExecStart` and `ReadWritePaths`; a test binary, so on Fedora in the default service domain), 50 passes with and 50 without the subject, alternating, the
+budget of 20 s; every pass was clear. This is the measurement of the slowest
+supported desktop that the runtime note's §11.4, "Before
+`external:policycheck` is lifted", item 3, asks for, and it replaces the
+figures calculated above, which are for the earlier pass:
+
+| Host | Sessions | Without, p50 / p99 | With, p50 / p99 | Questions per pass (with) |
+|---|---|---|---|---|
+| Fedora 44 (pkla-compat) | 2 | 6.56 / 7.06 s | 10.01 / 10.60 s | 1570 |
+| Fedora 44 (pkla-compat) | 5 | 6.70 / 7.66 s | 10.12 / 12.16 s | 1573 |
+| Fedora 45 (4 vCPU) | 2 | 0.89 / 0.93 s | 1.47 / 1.48 s | 1474 |
+| Ubuntu 26.04 | 2 | 0.87 / 0.95 s | 1.36 / 1.49 s | 1459 |
+
+- Asked by kind, the number of the member's sessions hardly changes the
+  cost (1570 questions with two sessions, 1573 with five).
+- The subject adds about 3.4 s on Fedora 44, where the pkla-compat rules
+  file spawns a helper for each question, and 0.5 to 0.6 s on the
+  others. The Fedora 45 VM has 4 vCPU and no pkla-compat; the others
+  have 2.
+- On the Fedora 44 VM the pass takes about 6.4 ms per question over the
+  whole pass, near the 5.9 ms of one call on the desktop above; with 50
+  passes, p99 is the worst. These are VMs on an arm64 host.
 
 The other figures, as built:
 - the waiting child (§6) ends on its own after 25 s, the budget plus 5 s,
@@ -785,12 +826,14 @@ spend up to 2 seconds of its budget waiting (§5.2). A request that
 arrives during a pass's step 3 waits for that pass to end, then for a
 new one. In the worst case that is a whole pass plus
 another, so the bound holds only while a pass is well under half of it.
-The measurement checks this: on Fedora 44 a pass is about half the
-wait at p50 (10.3 s) and over half at p99 (13.9 s), so there a request that arrives during a
-pass's step 3 can time out, and is refused as not checked with the text
-to try again. With the service-manager subject a pass is over half the
-wait at p50 too (about 13.2 s, calculated: 10.3 s and 490 questions at
-5.9 ms) and 16.8 to 18.3 s at p99, so there it is more likely still.
+The measurement checks this. With the earlier pass, which asked each
+subject, a pass on Fedora 44 was about half the wait at p50 (10.3 s) and
+over half at p99 (13.9 s). Asked by kind, with the service-manager
+subject, a pass on Fedora 44 is just under half the wait (11 s) at p50
+(10.0 s with two sessions, 10.1 s with five) and at p99 with two (10.6
+s), not well under it, and over it at p99 with five (12.2 s). So there a
+request that arrives during a pass's step 3 can still time out, and is
+refused as not checked with the text to try again.
 
 ## 5. polkitd's load signal
 

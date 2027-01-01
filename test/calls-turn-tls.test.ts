@@ -13,7 +13,7 @@ import { CALLS_ISSUER_RELEASES_WITHOUT_TURNS, loadConfig } from '../lib/config';
  * the one without the switch; on, exactly the TLS pieces are added.
  */
 const STAGING = '347272280361';
-const IMAGE = `ghcr.io/vettid/vettid-calls/turn@sha256:${'9d2ad41132e63745a49bd9592529f667e0765848ab1022ce5954c1cb501074d4'}`;
+const IMAGE = `ghcr.io/vettid/vettid-calls/turn@sha256:${'7528fce9599517476f3f7d409d311c0dd4bce7f47029623fa4ab2a3b179f88a7'}`;
 const ACCOUNT = 'https://acme-v02.api.letsencrypt.org/acme/acct/123456789';
 const cfg = (context: Record<string, unknown>) => loadConfig(new cdk.App({ context }).node);
 const of = (json: any, type: string): any[] => Object.values<any>(json.Resources ?? {}).filter((r) => r.Type === type);
@@ -93,7 +93,7 @@ describe('context stagingCallsTurnTls', () => {
     expect(() => cfg({ ...on, stagingCallsAcmeAccount: undefined })).toThrow(/needs the renewer and its account/);
   });
   test('it refuses an issuer release that predates turns:', () => {
-    expect(CALLS_ISSUER_RELEASES_WITHOUT_TURNS).toContain('issuer-2693249221b8'); // the issuer pinned on master today
+    expect(CALLS_ISSUER_RELEASES_WITHOUT_TURNS).toContain('issuer-2693249221b8'); // the issuer pinned on master until 2027-01-01
     // Every release before vettid-calls fe166f3, none taken off.
     expect([...CALLS_ISSUER_RELEASES_WITHOUT_TURNS].sort()).toEqual([
       'issuer-2693249221b8', 'issuer-7d3df8ced815', 'issuer-870bd3871d3c', 'issuer-b73678b3e0bf', 'issuer-ce2aa5287cbb', 'issuer-d9a17c43adf9',

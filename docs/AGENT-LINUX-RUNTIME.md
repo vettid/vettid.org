@@ -1,17 +1,63 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). Not built, for later cards: the snapd exception, and the exception for a kept authorization (§11.4, vettid/vettid-agent#234). The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list. One polkit question for each kind of subject instead of each subject (§11.4, 0.1.24) is designed, not built; the code is a later card
-version: 0.1.25
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is built in part, vettid/vettid-agent#239, 0.1.29: not yet D and M or the helpers' files). The snapd exception is withdrawn (§11.4, 0.1.26). The exception for a kept authorization is built (§11.4, vettid/vettid-agent#234). The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list. One polkit question for each kind of subject instead of each subject (§11.4, 0.1.24) is built in vettid/vettid-agent#236 (0.1.26)
+version: 0.1.29
 date: 2027-01-01
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.15), the checker oneshot's design note
+  - AGENT-LINUX-CHECKER.md (0.1.17), the checker oneshot's design note
   (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.29: 2027-01-01, erratum, with vettid/vettid-agent#239 (chosen;
+    not in the spec): §11.4 "C7h", point 2, "How the run start reads the
+    part": the first part of the run start's comparison is built (the
+    part read through one descriptor, at most two views of the marker,
+    the record and the part, with a last look after the live reads; an
+    unknown boot refused; the ten `external:part_*` codes and their
+    order; one time budget with the helper's own scan). §4 "The
+    accounts check": `/etc/passwd` and `/etc/group` must be regular files,
+    not links, wherever the connector reads them. D and M and the
+    allowed helper programs' files are not compared yet. "Before
+    `external:policycheck` is lifted", item 7: built in part.
+  - 0.1.28: 2027-01-01, erratum (measured; nothing new is built): §11.4
+    "C7h", point 2: the time of the helper's own reading of polkit's
+    folders, measured on seven desktops (at most 8.6 ms, against
+    the run start's 10 s), so D and M are compared in full at each run's
+    start. "C7h" and "Before `external:policycheck` is lifted", item 3:
+    the pass with the service-manager subject, asking by kind, measured on
+    Fedora 44, Fedora 45 and Ubuntu 26.04 (p99 at most 12.2 s, against the
+    pass's 20 s), beside the figures calculated for the earlier pass;
+    item 3 is done.
+  - 0.1.27: 2027-01-01, erratum, with vettid/vettid-agent#237 (chosen;
+    not in the spec): §5 "The TPM check": systemd 252 and 253, the
+    minimum of §1, print no `libraries` line, which made every install
+    stop there; on those versions the missing line now means unknown,
+    and any sign of a TPM needs a trial seal that succeeds, else
+    `install` and `pair` stop. The trial seal is made with the TPM alone,
+    after the confirmation.
+  - 0.1.26: 2027-01-01, erratum, with vettid/vettid-agent#236: §11.4
+    "One polkit question for each kind of subject": a session that is
+    gone when its `Seat` is read is the sessions changing (the repeat of
+    point 4), not `checker:logind`; an uncertain subject keeps its
+    session id for the second reading; a two-step implication with a
+    kept authorization held by a subject that isn't its kind's
+    representative is clear by kind and an administrator asking every
+    subject (point 6 and "A limit, on the side of refusing"); what a
+    subject that dies takes with it, a failing second key reading and
+    a slow rules scan, said; only the no-session and manager subjects
+    dying make a try not checked, a session's subject dying drops the
+    try; a user gone at a key reading is the sessions changing too; the
+    manager subject's `Display` that can't be read loses that subject
+    alone, with `checker:logind`. The snapd exception is withdrawn (the
+    owner's choice, GC #39516): a `.policy` file snapd wrote counts as
+    one no package owns, and the measurement is in §13. The status
+    lines: the kept authorization's exception is built (#234), and one
+    question for each kind is built in #236. AGENT-LINUX-CHECKER 0.1.16
+    beside it.
   - 0.1.25: 2027-01-01, erratum, with vettid/vettid-agent#231 (merged) and #234
     (chosen; not in the spec): §11.4 "A kept authorization" gains its
     exception: a kept authorization whose plain yes would refuse the
@@ -34,7 +80,8 @@ changelog:
     7). §11.6: an active or local session's result changing when the
     member leaves it, the other direction of the inactive one. The
     status lines: an absent helper's record is built; the kept
-    authorization's exception and the snapd exception are not.
+    authorization's exception and the snapd exception are not (0.1.26:
+    the snapd exception is withdrawn).
   - 0.1.24: 2026-12-31, erratum (design only; nothing new is built):
     §11.4 "One polkit question for each kind of subject" (chosen; not
     in the spec): the checker asks polkitd once for each kind of
@@ -899,6 +946,15 @@ KeyringMode=private
     administrator's group (§11);
   - the runners' uids aren't two distinct uids other than its own;
   - any check of §2's "The accounts kept apart" fails.
+
+  (0.1.29; vettid/vettid-agent#239; chosen; not in the spec) `/etc/passwd`
+  and `/etc/group` are opened without following a link and without
+  waiting on a FIFO, and must be regular files; otherwise the local
+  account databases count as unreadable and runs and proxies are
+  refused. This holds wherever the connector reads them (this check, the
+  helper's at its start, the connector group's gid and a member's home
+  folder). A computer whose `/etc/passwd` or `/etc/group` is a link
+  passed this check before 0.1.29 and is refused now.
 - **Before it sends a secret to the helper**, the service checks the
   helper's socket as a client checks the channel (§3):
   - a socket, not a link, owned by root;
@@ -1033,8 +1089,29 @@ separate-account mode", Linux), reviewed here before code.
     stops `install` with systemd's error. `--no-tpm` stays refused,
     since a TPM is there. The way out is to repair or clear the TPM in
     the firmware, and the text says so (chosen);
-  - output it can't read (an older systemd prints fewer lines) stops
-    `install` with a plain message rather than counting as none.
+  - output it can't read stops `install` with a plain message rather
+    than counting as none;
+  - (0.1.27) **systemd 252 and 253 print no `libraries` line** (their
+    source; measured on Debian 12, systemd 252: `partial`, `-firmware`,
+    `-driver`, `+system`, `+subsystem`, exit 3). On those two versions
+    only, the missing line is allowed and means unknown, not absent:
+    the other four lines are still required, with exit 0 for `yes` and
+    not 0 otherwise, and from 254 on a missing line is output it can't
+    read. `-firmware` and `-driver` is none, as above. `+firmware
+    -driver`, `-system`, and `-subsystem` or `-device` with `+firmware
+    +driver`, stop as above, each with its own text and without a seal.
+    Otherwise, where there is a sign of a TPM (`yes`, `+driver -firmware`,
+    or `+firmware +driver` with every other line a plus),
+    `install` always tries a seal with the TPM, also for `yes`; if it
+    fails, `install` stops: never the host key, never `--no-tpm`. Its
+    text names the missing TPM 2.0 libraries as a possible cause and
+    doesn't advise clearing the TPM (chosen; the text is NEW, §12).
+    `pair` decides the same way;
+  - (0.1.27) **every trial seal** (the one for `+driver -firmware`, and
+    the one above) is made with the TPM alone (`tpm2`), and `install`
+    makes it only after the person has confirmed the install, so
+    nothing is made before that and a broken host key isn't taken for a
+    broken TPM (chosen). `pair` makes the same trial.
   - Without one, `install` stops with a plain message unless `--no-tpm`
     is given. With one, `--no-tpm` is refused (the lead's call, §11).
   - The choice is recorded in the configuration. `pair` checks again,
@@ -2711,7 +2788,7 @@ policy part that can be clear, with each condition tested, and the
 agent's own build recorded in it, and rule reach recorded there ("When
 the policy part is clear", below), and (0.1.25, vettid/vettid-agent#231)
 an allowed helper that is absent recorded as `absent` ("A helper that
-isn't there"). Not built, for a later card: the snapd exception. So a production
+isn't there"). (The snapd exception is withdrawn, 0.1.26.) So a production
 helper's request meets no checker on an installed machine today.
 
 **This build lets no run start.** The checker's pass turned any clear
@@ -2983,10 +3060,10 @@ calls, GC #16589 and #16598):
   terminal's session scope. Its answer is compared as the paragraph on
   comparison says.
 
-**One polkit question for each kind of subject** (0.1.24; design, not
-built; chosen; not in the spec; the code is a later card). Today the
-checker asks polkitd every action for every subject above, so a pass
-grows with the member's sessions. Where no rules file can reach the
+**One polkit question for each kind of subject** (0.1.24; built in
+vettid/vettid-agent#236, 0.1.26; chosen; not in the spec). Before it,
+the checker asked polkitd every action for every subject above, so a
+pass grew with the member's sessions. Where no rules file can reach the
 process, the answer can't depend on which subject of a kind is asked, so
 the checker asks once for each kind and gives every subject of the kind
 its representative's answers, with the exceptions of points 5 and 6.
@@ -3060,9 +3137,11 @@ its representative's answers, with the exceptions of points 5 and 6.
    the list, and a form added to the grammar, must be checked for it
    too**, and so must a new rule that reads another action's answer
    (it must join the guard of point 6); a rules file outside what is read here has every subject
-   asked, as today. `subject.session` is point 9's test property.
+   asked, as before. `subject.session` is point 9's test property.
    The scan is made first, between the two readings of the policy digest
-   (chosen; today's code asks first and scans only a clear answer). The
+   (chosen; before #236 the code asked first and scanned only a clear answer). So a
+   slow scan that uses up the budget now ends `late` where asking first
+   could have found an administrator (0.1.26). The
    pass still checks at its end that the member's sessions are the ones
    it began with.
 4. **One repeat, shared.** The pass has one already: `sameSessions`
@@ -3095,6 +3174,16 @@ its representative's answers, with the exceptions of points 5 and 6.
      admin. Three dropped tries give `checker:logind_changed`, as today.
    - **Its not-checked codes** are discarded with it: the last try's
      count, so a process that exits once does not fail the whole pass.
+   - (0.1.26) **The no-session or the manager subject dying during a
+     try** has its answers removed before the try is judged, as asking
+     every subject does: an administrator seen only through it is then
+     forgotten, and by kind a subject others copied from takes their
+     answers with it, their own too. That try then has
+     `checker:nosession` or `checker:hop_subject`, so it is not clear;
+     if the try is repeated for another cause, the next one can be
+     clear, and a right that lasts is seen there. **A session's subject
+     that dies** is its session changing: the try is dropped and judged
+     with its answers, as above.
    - **Policy changed during the pass** is another rule, and stays as
      it is (CHECKER §3.2 step 4): everything read under the old policy
      is discarded, an admin answer too, and the pass goes back to
@@ -3111,11 +3200,23 @@ its representative's answers, with the exceptions of points 5 and 6.
    are a subject whose cgroup can't be read; whose session scope or
    `Display` session isn't among the member's sessions listed at the
    attempt's start; a manager subject whose `Display` is missing; and a
-   `user-<uid>.slice` of another uid. **A logind property that can't
-   be read** (`Seat`, the user's `State`, `User.Display`, a session
-   that is gone) is not asked around: the pass is not checked with
-   `checker:logind`, as today. (Polkitd then uses its own fallback for
-   `active`, which the key can't reproduce.)
+   `user-<uid>.slice` of another uid. Such a subject keeps its session
+   id all the same, so a move from one session that isn't listed to
+   another is seen at the second reading (0.1.26). **A logind property
+   that can't be read at a key reading** (a session's `Seat`, the
+   user's `State`, `User.Display`) is not asked around: the pass is
+   not checked with `checker:logind`, as before, also at the second
+   reading, where an administrator already found then becomes "not
+   checked" (0.1.26). (Polkitd then uses its own fallback for
+   `active`, which the key can't reproduce.) Only the key readings end
+   the pass so (0.1.26): the manager subject's `Display` that can't be
+   read at the manager's own two readings loses that subject alone,
+   with the pass's code `checker:logind`, and an administrator among
+   the other subjects stays one. (0.1.26) **A session or a user that
+   is gone** when its `Seat` or the user's `State` is read at a key
+   reading, before the questions or after them, is the sessions
+   changing: the repeat of point 4, after the questions through the
+   dropped try's judgment.
 6. **Kept authorizations** ("A kept authorization", below; §11.1
    "Reported, not counted"). From polkit's source, on polkit 127 (with
    Fedora's patches) and 125 (upstream, AlmaLinux 10):
@@ -3149,7 +3250,15 @@ its representative's answers, with the exceptions of points 5 and 6.
    subject that isn't the representative, on an action that gates
    nothing, is not seen. It is a Report under §11.1 either way
    (measured: today's way `auth=true` with the authorization, by kind
-   the challenge; the part was clear both ways). Tests: (a) a grant on an
+   the challenge; the part was clear both ways), with one exception
+   (0.1.26): where that kept action's implier is granted only through
+   another implication (A implies B, B implies C, A granted, B granted
+   only through A, C kept), asking every subject gives an
+   administrator (the limit of "A kept authorization" below), and by
+   kind, with the representative's answer for C, the part is clear,
+   which is polkitd's own answer, since it follows one level of
+   `imply`. So the result depends on which subject represents the
+   kind. A test pins both results. Tests: (a) a grant on an
    action that gates another, held by a non-representative; (b) the
    representative holds a grant on an action.
    **Measured** on Fedora 44 (polkit 127): a test action with
@@ -3774,9 +3883,9 @@ never the package manager's verdict, as the paragraph on records says):
 one no
 package owns, or one whose content the
 package manager reports as changed (its digest or size; a changed time
-stamp or mode alone doesn't count), counts likewise (except a file
-snapd wrote for a snap installed now, as snapd's own records list it;
-chosen, measured in §13), and the install text names it (the README
+stamp or mode alone doesn't count), counts likewise, a file snapd wrote
+for a snap included (0.1.26: no exception for it, the owner's choice,
+GC #39516; measured in §13), and the install text names it (the README
 says software installed outside the package manager can ship such a
 file). `install` and the elevated `status` make this check, and so does
 a root path unit for each watched path (`vettid-policycheck-watch@.path`,
@@ -3989,18 +4098,20 @@ order:
    test on Ubuntu, in CI, that shows a replaced helper, a renamed or
    rewritten watched file and a retargeted alternatives link each
    start the service;
-3. the time of the helper's own reading of polkit's folders at a run's
+3. **done (0.1.28):** the time of the helper's own reading of polkit's folders at a run's
    start, measured on the six desktops of §13 (Arch is not measured; CHECKER §4) against the bound of a
    run's start ("C7h", point 2), and the time of the pass with the
    manager subject on the slowest supported desktop, against the 20 s
-   of its budget (the figure for Fedora 44 is calculated; "C7h");
+   of its budget ("C7h"): at most 8.6 ms for the reading; for the pass,
+   p99 at most 12.2 s (Fedora 44, five sessions), and 10.6 s with two
+   sessions, within the guide of 17 s that "C7h" set;
 4. **built in part (0.1.22; vettid/vettid-agent#229 and earlier; 0.1.23: #230):**
    the policy-check oneshot's `admin.json` half (its checks and its
    writer, C7d onward), which builds the stored policy part that the
    run start compares in item 7. What is built is in the status line
    (the seed is gone and the agent's build is recorded, #230; an absent
-   helper is recorded, #231); what remains, as a later card, is the
-   snapd exception (rule reach is built, #230);
+   helper is recorded, #231; rule reach is built, #230). Nothing of it
+   remains: the snapd exception is withdrawn (0.1.26, GC #39516);
 5. **the rules scan over §13's six desktops** (0.1.23; open). With a
    real pass (vettid/vettid-agent#230), on Ubuntu 26.04 and Fedora 44
    the scan of the stock rules completes with `undecided`
@@ -4014,7 +4125,14 @@ order:
    makes each pairing's `lock` file, also in a pairing folder that is
    already there, and its test shows it, since a folder without it
    keeps every pass unended ("If that write fails too");
-7. points 2 and 5 of **C7h**, last: its comparison at each run's start
+7. points 2 and 5 of **C7h**, last (**built in part**, 0.1.29,
+   vettid/vettid-agent#239: all but D and M and the helpers' files; "C7h",
+   point 2, "How the run start reads the part"; the connector's
+   "not available in this build" text for every `external:part_*`
+   code matches them by their prefix and is not tied to the hold, so
+   whoever lifts the hold also removes that match, with a test that ties
+   the two; otherwise a real difference would read "not available in
+   this build"): its comparison at each run's start
    (of D and M, the subgid scan, `nsswitch.conf`, the group sources,
    the allowed helper programs' files, each recorded present or
    `absent` (a helper with no record is "not checked", never taken as
@@ -4061,8 +4179,16 @@ The rule set was p99 at most 17 s with two sessions, so a Fedora 44
 desktop with two sessions may be over it; it is within the 20 s of the
 pass's budget, and a pass that is too slow is refused (not checked),
 never clear. The rule was a guide (chosen); (c) stands, since both
-supported hosts measured add 0.6 s. Item 3 of the list above measures
-the pass with this subject on the slowest supported desktop.
+supported hosts measured add 0.6 s. **Measured since (0.1.28), asking
+by kind** (vettid/vettid-agent#236), with the same test (a transient unit with every `[Service]` line of the checker's real unit, `install.CheckerServiceText`, but `Type`, `ExecStart` and `ReadWritePaths`; a test binary, so on Fedora in the default service domain), 50 passes with and 50 without the subject, alternating, every pass
+clear; p50 / p99 with the subject: Fedora 44, the slowest supported
+desktop, 10.01 / 10.60 s with two sessions and 10.12 / 12.16 s with five
+(about 1570 questions either way; 6.56 / 7.06 s and 6.70 / 7.66 s
+without); Fedora 45 with two, 1.47 / 1.48 s; Ubuntu 26.04 with two,
+1.36 / 1.49 s (the table is AGENT-LINUX-CHECKER §4). Asked by kind, the
+number of sessions hardly changes the cost, and the pass fits its 20 s
+on Fedora 44 with room to spare; the figures calculated above are for
+the earlier pass, which asked each subject.
 
 1. **The waiting process is found without a reply from the hop.**
    - The checker chooses the waiting unit's name,
@@ -4172,16 +4298,89 @@ the pass with this subject on the slowest supported desktop.
    made at the run's start. What the answer says holds for the run's
    start only ("Limits of the pass").
 
+   **How the run start reads the part** (0.1.29; built in part in
+   vettid/vettid-agent#239; chosen; not in the spec). Built: the
+   part's file, its result, its boot, the marker and the record, the
+   build, `/etc/subgid` and `nsswitch.conf` with the local `/etc/group`,
+   and the group sources. Not built yet: D and M, and the allowed helper
+   programs' files; until they are, the hold stays whatever the
+   comparison says.
+   - **One view.** The helper looks at the pending marker and the pass's
+     record, opens `admin.json` through the pairing folder's chain and
+     reads it whole through that one descriptor (owner, group, mode and
+     size checked on it), then looks at the marker and the record again
+     and walks the path once more: the same folder and the same file
+     (device and inode). It keeps the descriptor open while it judges
+     the part, and after the last live read (below) it looks at the
+     marker, the record and the path once more. Any look that differs
+     from the first makes the view unsettled, and the helper reads
+     again, once; a second unsettled view is `external:part_view`. So a
+     pass that finishes during the comparison, also during its last
+     live read, never gives "old part, no marker". A file that is
+     missing or can't be used is its own answer at once: it is replaced
+     by rename, so there is no older or partial one to fall back to.
+   - **The order,** the first difference deciding:
+     1. `external:part_missing`: no `admin.json`;
+     2. `external:part_unread`: a wrong folder chain, not a regular file
+        of the right owner, group and mode, unreadable, or not the
+        canonical bytes;
+     3. `external:part_not_checked`: the part is not clear itself (an
+        admin part too, until its reasons are given);
+     4. `external:part_pending`: the boot id can't be read, or is empty
+        (an unknown boot is never taken for another boot); or a marker
+        stands, or the record doesn't let the part count;
+     5. `external:part_build`: another build, or the helper's own build
+        unknown;
+     6. `external:part_subgid_overlap`, `external:part_subgid_undecided`
+        or `external:part_subgid_not_checked`: the subgid rule as the
+        paragraph on the subgid scan says;
+     7. `external:part_groupsrc`: the group sources' digest differs, or
+        they can't be read as the rule needs;
+     8. `external:part_view`: no settled view twice (above).
+   - **Time.** The helper's own held-groups scan and the comparison
+     share one budget, what is left of the run start's bound when the
+     scan begins. The time is looked at before each live read, and an
+     answer that would be clear after the budget ended is
+     `checker:budget`.
+   - **The account files** (`/etc/group`, and `/etc/passwd` where the
+     subgid rule needs it) are opened without following a link and
+     without waiting on a FIFO, and must be regular files.
+   - **While `external:policycheck` stands,** the connector gives each
+     `external:part_*` code its "not available in this build" text, as
+     it does the hold's, since a retry can't clear the run.
+
    **Is the comparison of polkit's folders cheap?** It reads the
    folders' entries (up to eight folders: `actions` and `rules.d` under
    each of the four, and `polkitd.conf`) and a SHA-256 of each file,
    then compares D and M with the stored values. A stock desktop holds
-   a few hundred small `.policy` files and a few `.rules` files. The
-   checker's digest is bounded at 1 second (AGENT-LINUX-CHECKER §5.2).
-   The time of the helper's own reading is to be measured, on the six
-   desktops of §13, against the bound of a run's start (§11.3), before
-   C7h is built. If it doesn't fit, that is a question for the owner,
-   not a choice made here.
+   a few dozen small `.policy` files and a few `.rules` files (18 to 91
+   entries in all on the desktops measured below). The checker's digest
+   is bounded at 1 second (AGENT-LINUX-CHECKER §5.2). **Measured
+   (0.1.28):** the checker's own digest, the code the helper is to use
+   for this reading (D and M: the entries of its inputs, the `actions`
+   and `rules.d` folders and `polkitd.conf` under each of the four roots
+   of CHECKER §5.2, and a SHA-256 of each file), from a test binary run
+   as root, 50 readings cold (the page cache dropped before each) and 50
+   warm. The desktops are five of §13's six (Arch is not measured;
+   CHECKER §4) and Fedora 45 and AlmaLinux 10.3. p50 / worst, in ms:
+
+   | Desktop | kernel, polkit | entries | cold | warm |
+   |---|---|---|---|---|
+   | Ubuntu 26.04 | 7.0, 127 | 85 | 4.7 / 7.3 | 0.94 / 1.25 |
+   | Ubuntu 24.04 | 6.8, 124 | 70 | 3.7 / 6.2 | 0.62 / 0.76 |
+   | Fedora 44 | 6.19, 127 | 91 | 6.8 / 8.5 | 1.07 / 1.26 |
+   | Fedora 45 | 7.2, 127 | 75 | 5.8 / 7.4 | 1.07 / 1.32 |
+   | AlmaLinux 10.3 | 6.12, 125 | 18 | 0.91 / 8.6 | 0.27 / 0.44 |
+   | Debian 13 | 6.12, 126 | 59 | 3.4 / 4.4 | 0.69 / 0.82 |
+   | Debian 12 | 6.1, 122 | 53 | 3.0 / 4.5 | 0.62 / 0.73 |
+
+   With 50 readings, p99 is the worst. These are VMs on an arm64 host
+   with a virtio disk; a spinning disk reads more slowly cold, but even
+   a hundred times these would stay under the digest's own bound of 1 s
+   (estimated, not measured). It
+   fits the bound of a run's start (§11.3) with room to spare, so D and
+   M are compared in full at each run's start, with no cached short
+   cut.
 3. **The checker ended from outside.** The two calls that send a
    descriptor are now one: polkitd's question with the subject's
    pidfd. If the checker ends during it (killed, or by its unit's
@@ -4992,7 +5191,7 @@ polkit dialog a moment ago) is reported as a caching window, not
 counted; a session subject can return one (measured on Fedora 44, in
 "One polkit question for each kind of subject" above; the other
 distributions, §13). **The exception** (0.1.25; chosen; not in the
-spec; designed, its code is vettid/vettid-agent#234, not yet merged):
+spec; built in vettid/vettid-agent#234):
 polkitd looks in its store of kept authorizations before it follows
 `org.freedesktop.policykit.imply`, so a kept authorization can hide the
 plain yes that another grant implies for the same action. Where the
@@ -5016,7 +5215,13 @@ implied grant may lift is left as it is. **A limit, on the side of
 refusing:** where A implies B and B implies C, A is granted, B is
 granted only through A and C is kept, C is refused as implied by B,
 though polkitd follows one level only; the result is an administrator,
-never a clear, and it ends with the kept authorization. With one
+never a clear, and it ends with the kept authorization, where that
+subject's own answers are judged. (0.1.26) By kind, when the subject
+that holds C isn't its kind's representative, it has the
+representative's answer for C, and the result is clear, which is
+polkitd's answer; asking every subject, it is an administrator. So
+the result depends on the order of the subjects (point 6 of "One
+polkit question for each kind of subject"). With one
 question for each kind of subject, every subject must end up with the
 impliers' answers, its own or its kind's, or the kept one is never
 judged clear.
@@ -5389,6 +5594,9 @@ owner's go:
      too, and the restart rather than a start;
    - reading `has-tpm2`'s lines, and a trial seal for `+driver
      -firmware`; the way out when the TPM is gone or fails to seal;
+   - (0.1.27) on systemd 252 and 253, a missing `libraries` line as
+     unknown, a trial seal for any sign of a TPM, and its text (NEW
+     text); the trial seal with the TPM alone, after the confirmation;
    - rotation only as `pair --restart` in v1;
    - the text for a key that can't be unsealed (NEW text).
 6. For the helper (§6):
@@ -6080,12 +6288,17 @@ runner under `sudo`, with throwaway users and units removed in cleanup.
     the probe's `busctl` couldn't send there; the polkit rules folders'
     owner on
     each distribution; Silverblue's rpm-ostree
-    grants; snapd's policy files on a stock Ubuntu with a snap that
-    uses its polkit interface; the package check's time at `install`; the recorded defaults of the named actions; whether
+    grants; the package check's time at `install`; the recorded defaults of the named actions; whether
     `sudo -V` prints the parsed `Defaults`; whether a session subject
     can return a kept authorization on the other distributions (Fedora
     44's is measured, §11.4); parsing `sudo-rs`, a condition
     for that PR;
+  - (0.1.26) measured, snapd 2.78 on Ubuntu 26.04: no snap of a stock
+    install ships a `.policy` file; snapd writes one only for a snap
+    that uses its polkit interface once an administrator connects that
+    interface by hand, byte for byte the snap's own copy, and only
+    snapd's state records it. The package check counts it as a file no
+    package owns (§11.4), with no exception (GC #39516);
   - a `NOPASSWD` rule added after `install` refuses the next run, and
     every tool and proxy after it, with `member_is_admin`; removing it
     and running the elevated `status` restores the tools;
