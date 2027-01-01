@@ -1066,17 +1066,22 @@ separate-account mode", Linux), reviewed here before code.
     source; measured on Debian 12, systemd 252: `partial`, `-firmware`,
     `-driver`, `+system`, `+subsystem`, exit 3). On those two versions
     only, the missing line is allowed and means unknown, not absent:
-    the other four lines, and an exit status that fits them, are still
-    required, and from 254 on a missing line is output it can't read.
-    `-firmware` and `-driver` is none, as above. With any sign of a TPM
-    (`yes`, `+firmware` or `+driver`), `install` always tries a seal with
-    the TPM, also for `yes`; if it fails, `install` stops: never the host
-    key, never `--no-tpm`. Its text names the missing TPM 2.0 libraries
-    as a possible cause and doesn't advise clearing the TPM (chosen; the
-    text is NEW, §12). `pair` decides the same way. The trial seal is
-    made with the TPM alone (`tpm2`), after the person has confirmed
-    the install, so nothing is made before that and a broken host key
-    isn't taken for a broken TPM (chosen).
+    the other four lines are still required, with exit 0 for `yes` and
+    not 0 otherwise, and from 254 on a missing line is output it can't
+    read. `-firmware` and `-driver` is none, as above. `+firmware
+    -driver`, `-system` and `-subsystem` stop as above, each with its
+    own text and without a seal. Otherwise, where there is a sign of a
+    TPM (`yes`, `+driver`, or `+firmware` with every other line a plus),
+    `install` always tries a seal with the TPM, also for `yes`; if it
+    fails, `install` stops: never the host key, never `--no-tpm`. Its
+    text names the missing TPM 2.0 libraries as a possible cause and
+    doesn't advise clearing the TPM (chosen; the text is NEW, §12).
+    `pair` decides the same way;
+  - (0.1.27) **every trial seal** (the one for `+driver -firmware`, and
+    the one above) is made with the TPM alone (`tpm2`), and `install`
+    makes it only after the person has confirmed the install, so
+    nothing is made before that and a broken host key isn't taken for a
+    broken TPM (chosen). `pair` makes the same trial.
   - Without one, `install` stops with a plain message unless `--no-tpm`
     is given. With one, `--no-tpm` is refused (the lead's call, §11).
   - The choice is recorded in the configuration. `pair` checks again,
