@@ -13,7 +13,7 @@ related:
   - vettid-vault `internal/hostproto`, `enclave/supervisor`, `enclave/egress`, `parent`, docs/V3-NOTES.md "Enclave ↔ parent", docs/SMOKE.md
 changelog:
   - 0.1.18 (proposed, not built): with VAULT-MESSAGING 0.102.0 (card GC
-    #34239). A new object form under `att/`, `att/p<counter>`: a piece of
+    #34239). A new object form under `att/`, `att/p<name>`: a piece of
     a conversation (§7.6 there). No new operation: the store's get, put
     and delete carry it, and P15's sweep of `att/` takes it. Sections:
     §5.2.
@@ -592,7 +592,7 @@ for any other. The enclave uses:
 | `vaults/<vault_id>/header/<pcr0>` | the header sealed to that release (VAULT-MESSAGING §11.10.2) |
 | `vaults/<vault_id>/att/<att_id>` | (0.1.9, release A) an attachment's content, encrypted under its own key, which only the vault's state holds (VAULT-MESSAGING §10.5.1). `att_id` is a ULID written in lower case, as keys allow |
 | `vaults/<vault_id>/att/<att_id>.t` | (0.1.9, release A) the same attachment's thumbnail |
-| `vaults/<vault_id>/att/p<counter>` | (0.1.18, proposed) a piece of a conversation, encrypted under its own key, which only the vault's state holds (VAULT-MESSAGING §7.6). `counter` is decimal, below 10^20, so never an `att_id`. Swept with the rest of `att/` (P15) |
+| `vaults/<vault_id>/att/p<name>` | (0.1.18, proposed) a piece of a conversation, encrypted under its own key, which only the vault's state holds (VAULT-MESSAGING §7.6). `name` is 32 lower-case hex characters, drawn at random, so never an `att_id`. Swept with the rest of `att/` (P15), which also removes them at an erase |
 | `users/<hex SHA-256 of the member's user_guid, labelled>/vault` | which vault the member enrolled; holds only a `vault_id` |
 | `smoke/<run id>/object` | the self-test only, with a parent started for it (§6.5) |
 
