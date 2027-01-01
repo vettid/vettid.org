@@ -1,14 +1,23 @@
 ---
 title: AGENT-LINUX-CHECKER
-status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers. Not built, for later cards: a clear policy part is unreachable while every part is seeded with `external:policycheck`; the agent's own build is not recorded; rule reach is not recorded in the policy part; an allowed helper that is absent gets no record; and the snapd exception. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; built, vettid/vettid-agent#228). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
-version: 0.1.12
+status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"). Not built, for later cards: an allowed helper that is absent gets no record, and the snapd exception. The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; built, vettid/vettid-agent#228). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR
+version: 0.1.13
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.22) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.23) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.13: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.23: the
+    status line: a clear policy part and the agent's build are built, and so is the record of rule reach
+    (vettid/vettid-agent#230); absent helpers and the snapd exception
+    are not. §3.2: the policy part is no longer seeded with
+    `external:policycheck`, and `policycheck:manager_unbuilt` is gone
+    from the code, which 0.1.12 had as present. The new codes
+    `policycheck:rules`, `policycheck:scan`, `policycheck:digests`,
+    `policycheck:stamp` and `policycheck:build` and the conditions of a clear part are in the
+    runtime note's §11.4 "When the policy part is clear".
   - 0.1.12: 2026-12-31, erratum beside AGENT-LINUX-RUNTIME 0.1.22: the
     status line lists the policy-check oneshot's `admin.json` half as
     built and what remains. §3.2: `external:policycheck` is seeded into
@@ -415,15 +424,14 @@ is lifted" is done (not when the `admin.json` half alone lands), a
 result with no admin and no not-checked code becomes not
 checked with `external:policycheck`, in the production build only (the
 `runtest` stand-in has none). Lifting that hold is a change that needs
-its own independent review (AGENT-PLAN §9 rule 6). In the design it is the helper's
+its own independent review (AGENT-PLAN §9 rule 6). It is the helper's
 own and is not written to `admin.json`; the connector gives it its
-"not available in this build" text. (0.1.12) As the build stands, the
-policy-check oneshot seeds every policy part with it, so until the card
-that removes the seed `admin.json` is only admin or not checked. (0.1.10) The second code that 0.1.6
-named, `policycheck:manager_unbuilt`, is gone from the design: the member's
+"not available in this build" text. (0.1.13: the policy part is no
+longer seeded with it, vettid/vettid-agent#230, which 0.1.12 had as
+present.) (0.1.10) The second code that 0.1.6
+named, `policycheck:manager_unbuilt`, is gone: the member's
 service-manager subject is the checker's, asked in each pass (step 3).
-(0.1.12) The constant stays in the code, written by nothing, until the
-card that removes it.
+(0.1.13) The constant is gone from the code too.
 
 ### 3.3 The helper reads it
 
