@@ -7,7 +7,7 @@ import { loadConfig } from '../lib/config';
 import { CALLS_ALLOCATIONS_ALARM, CALLS_ALLOCATIONS_MAX } from '../lib/stacks/calls-server';
 
 /** The calling service's TURN server (CALLING-SERVICE §4.1, §7, §8.2, §10). */
-const DIGEST = '9d2ad41132e63745a49bd9592529f667e0765848ab1022ce5954c1cb501074d4';
+const DIGEST = '7528fce9599517476f3f7d409d311c0dd4bce7f47029623fa4ab2a3b179f88a7';
 const IMAGE = `ghcr.io/vettid/vettid-calls/turn@sha256:${DIGEST}`;
 const of = (json: any, type: string): any[] => Object.values<any>(json.Resources ?? {}).filter((r) => r.Type === type);
 const cfg = (context: Record<string, unknown>) => loadConfig(new cdk.App({ context }).node);

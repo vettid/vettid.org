@@ -1337,12 +1337,12 @@ The data stack and every other stack are untouched.
 
 **Before it**, all of these hold. The synth refuses the switch without the first two; the third and fourth are the operator's checks.
 1. A TURN image, the real issuer, and the renewer with its account (`stagingCallsAcmeAccount`).
-2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed today, and any pin that is not the issuer's archive of one release (`https://github.com/vettid/vettid-calls/releases/download/issuer-<12 hex>/vettid-calls-issuer-linux-arm64.zip`). Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
+2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed until 2027-01-01, and any pin that is not the issuer's archive of one release (`https://github.com/vettid/vettid-calls/releases/download/issuer-<12 hex>/vettid-calls-issuer-linux-arm64.zip`). Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
 3. Steps 1 to 6 are done:
    - the first `renew` issued;
    - a scheduled 04:17 UTC run succeeded with outcome `kept`;
    - `renewer-run-failed` and `renewer-schedule-failed` are quiet.
-4. The TURN image's turn-agent has TLS (vettid-calls c32d066 or later; the committed image, f2089a9, has it). The synth cannot check this: a digest names no commit.
+4. The TURN image's turn-agent has TLS (vettid-calls c32d066 or later; the committed image, d40a972, has it). The synth cannot check this: a digest names no commit.
 
 **The deploy** is the owner's go, `--exclusively` as above. It **replaces the instance**, since the boot changes, so the calls being relayed drop:
 
