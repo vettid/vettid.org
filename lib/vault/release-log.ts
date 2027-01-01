@@ -212,7 +212,7 @@ ${opts.body}
 <footer>
   <div class="battlement-mini"></div>
 ${NAV_FOOTER}
-  <p>&copy; 2026 The VettID Project. Site source available under AGPL-3.0-or-later: see <a href="/terms">Terms</a>.</p>
+  <p>&copy; 2026&ndash;2027 The VettID Project. Site source available under AGPL-3.0-or-later: see <a href="/terms">Terms</a>.</p>
   <p class="footer-privacy">No trackers, no analytics, no third-party resources &mdash; this site loads nothing from anyone but us.</p>
 </footer>
 <script src="/shared/js/nav.js"></script>
