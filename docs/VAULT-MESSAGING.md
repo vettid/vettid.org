@@ -39,10 +39,10 @@ changelog:
     newer token the refused message goes once more; the device is refused
     if that one is refused too, or if it holds none once the mailbox is
     read to its end (RELAY-PROTOCOL §6.3 "A short batch", with its wait
-    after a start or a failed collect). Until then it counts as not
-    reachable, not as refused. A token that comes later clears the
+    after a start or a failed collect). Until then what the member sends
+    fails as not reachable, and the device isn't refused. A token that comes later clears the
     refusal: the member's waiting messages have ended by then and are
-    reported, a waiting `hs.resp` and the newest token for the vault go
+    reported, a waiting `hs.resp` and the newest tokens for the vault go
     out. The vault's rekey `hs.init` and its last `relay.token.refresh`
     request stay unacked while the held token is refused, since the vault
     doesn't send the same one again. §7.2: a desktop whose held token is
@@ -18503,8 +18503,12 @@ mailbox answers `token_revoked`, it runs a **round**:
    refused. That takes a batch that isn't full, from a collect the relay
    answered and that started after the refusal, and the wait of
    RELAY-PROTOCOL §6.3 "A short batch" since the device's start and since
-   its last collect that failed or got no answer: a message handed out
-   then, the newer token too, can still be hidden by its lease.
+   its last collect that failed, got no answer or brought a batch that
+   couldn't be stored; and no earlier collect is still out. A message
+   handed out in any of these, the newer token too, can still be hidden by
+   its lease. A device whose collects fail more often than that wait
+   keeps the round open: nothing is lost, and `device.unlinked` still
+   ends the pairing.
 
 **While a round is open** nothing goes to the vault: outbox entries wait,
 and a message from memory fails to its sender as if the vault could not be
@@ -18522,10 +18526,11 @@ again.
 
 **Refused,** the member's own waiting messages end unsent, or as "may have
 been sent", and are reported; a later token doesn't send them. A waiting
-`hs.resp` and the newest standing token for the vault stay in the outbox,
-since their requests are acked already. The device goes on collecting, and
-a token that it takes then, as in step 3, clears the refusal; both go out
-after that. A refused device whose batch comes back full reads on at once,
+`hs.resp`, and for the vault the newest `relay.token.issued` and the newest
+`relay.token.refresh` answer, stay in the outbox, since the vault doesn't
+ask for the same one again. The device goes on collecting, and a token that
+it takes then, as in step 3, clears the refusal; what stayed goes out after
+that, unless it is older than 16 days (§8.4) or past its `exp` by then. A refused device whose batch comes back full reads on at once,
 up to 4 batches, so that what is kept (next) doesn't hide a token behind it.
 
 **While the held token is marked or the device is refused,** and no
@@ -18546,7 +18551,8 @@ deposit decides.
 relay key on the vault's denylist (§7.4 "Device unlinked"); once the relay
 has that, it refuses every deposit of the device, whatever the token. The
 most it can do is one more refused deposit for each token it still finds.
-It learns of its removal from `device.unlinked`, or at the latest in step 4.
+It learns of its removal from `device.unlinked`, or in step 4, once its
+mailbox is read to its end.
 
 **A refused answer does not block the mailbox.** (0.101.17: except the two
 requests just named, for a device with that rule.) A device SHOULD ack a
