@@ -5469,6 +5469,9 @@ owner's go:
      too, and the restart rather than a start;
    - reading `has-tpm2`'s lines, and a trial seal for `+driver
      -firmware`; the way out when the TPM is gone or fails to seal;
+   - (0.1.27) on systemd 252 and 253, a missing `libraries` line as
+     unknown, a trial seal for any sign of a TPM, and its text (NEW
+     text); the trial seal with the TPM alone, after the confirmation;
    - rotation only as `pair --restart` in v1;
    - the text for a key that can't be unsealed (NEW text).
 6. For the helper (§6):
