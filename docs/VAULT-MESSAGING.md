@@ -42,11 +42,14 @@ changelog:
     transfers touch no piece); no effect of a message stored unless the
     same write names its piece; a pool of 16 random names refilled by every
     stored write, a retry keeping its name; a piece written at most once
-    per state write; only a stored write's drops deleted, 24 hours later;
+    per state write; only a stored write's drops deleted, once it is stored
+    (the bucket keeps their versions 7 days);
     conflicts, failed writes, a refused state write, a crash and a
-    restore; changes to closed pieces queued, with a table of where each
-    comes back from after a lock, and `told_through`; lookups by
-    `message_id` (no refusal for age); an unavailable piece (never empty;
+    restore; a refusal for good locks, a passing fault retries the same
+    bytes; changes to closed pieces queued with a share per class, a table
+    of where each comes back from after a lock, and `told_through` as a
+    time; lookups by
+    `message_id` (no refusal for age, every filter checked); an unavailable piece (never empty;
     `gap: true`, `unavailable`); `through` deletes by `cut`; erase left to
     P15; the first unlock moving bounded runs out of `convs`; §7.5's two
     doors, `piece_drop`'s bound, and what a member with 10, 100 and 500
@@ -17115,7 +17118,7 @@ Writes change its **object** (below), never its `pid`.
 **The index** (in the state, in the messaging feature's part, whose stored
 version becomes 3: an earlier release refuses it rather than misread it).
 Per connection: `n_next`, `cut` (the `n` through which a `through` delete
-has removed its messages, §7.6.5), `told_through` (§7.6.2), and its pieces
+has removed its messages, §7.6.5), `told_through` (a time, §7.6.2), and its pieces
 in `n` order. Per piece:
 - `pid`; `first`, `last`: the `n` of its first and last message; `count`;
   `first_at`, `last_at`: when its first and last message arrived;
@@ -17164,9 +17167,11 @@ taken is decided **before** it is applied (below).
 **Names are reserved in the state before they are used.** The index keeps
 a **pool** of 16 (`piece_burst`, chosen) object names, drawn at random and
 stored before any of them is used. A state write that is stored refills
-the pool to 16, in that same write. Each name is used once: written,
-failed, conflicting or unknown, it is never tried again. The pool is empty
-until the unlock's own write is stored (below).
+the pool to 16, in that same write. **A name is only ever used for one
+sealed object:** a retry puts the same bytes under it (below), and a name
+given up (a foreign object found there, or the piece's change abandoned)
+is never used again. The pool is empty until the unlock's own write is
+stored (below).
 
 **One object per piece per write, named by the next stored write:**
 1. **Write.** A piece that changed gets a new object under the next name of
@@ -17178,12 +17183,17 @@ until the unlock's own write is stored (below).
    previous one on `piece_drop`. A piece's object is never named and on
    `piece_drop` in the same write.
 3. **Drop.** Only an entry that a **stored** state write put on
-   `piece_drop` is deleted, and only **24 hours** after that write (so that
-   §11.14.2's operator restore still finds every object a restored index
-   names). It is deleted conditionally at its version (a missing one counts
-   as deleted; one without a known version is read first), and a later
-   stored write removes it from the list. An entry only in memory is never
-   deleted.
+   `piece_drop` is deleted, **as soon as that write is stored**,
+   conditionally at its version (a missing one counts as deleted; a
+   conflict reads the version and deletes that). A later stored write
+   removes it from the list. An entry only in memory is never deleted.
+   The operator restore still finds the object: the parent deletes
+   without a version id, so on the versioned data bucket the object stays
+   as a noncurrent version, and since a name holds only one object, that
+   version is among its key's 5 newest and is kept **7 days** (VAULT-RELEASES
+   "Data bucket"; `parent/aws.go` `Delete`). A name with no known version
+   (a foreign object found under it) is deleted 24 hours after the write
+   that listed it, read first.
 
 **Before a batch is applied.** A batch takes messages while the pool has a
 name for the piece each would change, in this order: half of the pool (8)
@@ -17196,15 +17206,29 @@ write (which refills it) before applying the batch; that write stores
 nothing new and needs no piece.
 
 **What can go wrong, and where it goes:**
-- *An object's write fails, or its outcome is unknown* (timeout, host
-  error): it is tried again **under the same name**, create-only, after a
-  back-off from 1 second, doubling to a minute. While it waits, the state
-  write waits too (the rule above), and batches take no message that
-  would change that piece. A short store fault costs time, never a name.
+- *An object's write fails with a passing fault, or its outcome is
+  unknown* (timeout, the host's `unavailable`): it is tried again **under
+  the same name with the same sealed bytes**, which the vault keeps until
+  the outcome is known, create-only, after a back-off from 1 second,
+  doubling to a minute. **Nothing changes that piece while its put waits:**
+  queued changes, merges and the first unlock's move of its messages wait
+  too. The state write waits (the rule above), and batches take no message
+  that would change that piece. A short store fault costs time, never a
+  name.
+- *An object's write is refused for good* (the store is full, or refuses
+  the object): it is not retried as a passing fault. The vault locks, as
+  for a refused write it can't get past (§12.3): nothing stored is lost,
+  what wasn't acked comes back from the relay, the host hears of it as of
+  `alarm.state_unsaved`, and at the next unlock no message that needs a
+  new object is taken until an object write succeeds. The member's
+  `through` deletes need no object (§7.6.5), so they still free room.
+- *A lock or `vault.delete`* never waits for a piece write that keeps
+  failing: the lock drops it with the memory it belongs to, and an erase
+  leaves the objects to the sweep.
 - *A create-only write meets an object already there:* the vault reads it
   and compares its SHA-256 with the bytes this write is putting. **The
   same:** it is this write's own earlier attempt, which landed; it is
-  used. **Different** (a leftover, or another instance): **never
+  used, with the version the read returned. **Different** (a leftover, or another instance): **never
   overwritten, never used.** The name goes on `piece_drop` (with no
   version, stored with the next write), and the piece is written under the
   next name. If the object belongs to a live instance, that instance loses
@@ -17242,10 +17266,12 @@ the state change that goes with it; both are stored together, by the rule
 above. **Reads and the vault's judgments see queued changes** as made (a
 page shows a queued `read`, an outcome waiting to be written counts as
 set). Before each state write, housekeeping takes queued pieces with the
-queue's half of the pool: **the member's own changes first** (`read`,
-deletes by id), then the connections in turn, one piece each, then the
-pieces whose `due` has passed, the earliest first. A vault with no batch
-wakes for the earliest `due` in the index.
+queue's half of the pool, **a fixed share for each class**: 3 names for the
+member's own changes (`read`, deletes by id), 3 for the connections' changes
+in turn (one piece each), 2 for the pieces whose `due` has passed, the
+earliest first; a share a class doesn't use goes to the others. As long as
+anything waits, the vault sets its next wake-up for it, also on an idle
+vault with no batch.
 
 | Change | Where it comes back from after a lock (the queue is in memory) | Past the relay's 14 days |
 |---|---|---|
@@ -17253,7 +17279,7 @@ wakes for the earliest `due` in the index.
 | the member's `read`, or a delete by id | the device: its request is answered only once the change is stored; unanswered, it sends it again (both are idempotent) | not applicable |
 | an outcome at its `deadline`, a telling | the index: the piece's `due`, stored | not applicable |
 | the end of an outbox entry (its deposit's result) | the stored outbox: the entry stays until its change is stored, and is deposited again; the contact's dedupe (§8.2) drops the copy | as today |
-| `confirmed_through`'s telling over many messages (§8.3) | the connection's `told_through` in the index: a message with `n` up to it counts as told whatever its piece says, and its piece takes it at its next write | not applicable |
+| `confirmed_through`'s telling over many messages (§8.3) | the connection's `told_through` in the index, **a time**: a message whose current `deadline` is not after it counts as told whatever its piece says (a later `201` that moves a deadline past it makes it untold again, as today), and its piece takes it at its next write | not applicable |
 
 So no change is lost, and none is made twice: a telling counts once, by
 `told_through` or by the message. A relay message whose ack waits on a
@@ -17285,12 +17311,11 @@ first, and stops at the first that does; a message in no piece is
   pieces whose `own` range covers it (usually one). A made-up id costs
   at most those reads;
 - **an incoming `message.deliver`** (§10.5: idempotent by `message_id`):
-  an earlier copy of the same id arrived after the id's time less 5
-  minutes (§8.4's future bound), so only the pieces whose `last_at` is at
-  or after that, whose filter may hold it. An id is never refused for its
-  age: RK14 may deposit a message again 60 days after its first `201`, and
-  a waiting entry may wait longer. An old id checks more filters (in
-  memory) and reads only those that match. A copy found is answered as
+  **all the connection's filters**, always. They are in memory, so the
+  check costs no read unless a filter matches (0.8% a piece). An id is
+  never refused for its age: RK14 may deposit a message again 60 days
+  after its first `201`, a waiting entry may wait longer, and §8.4 bounds
+  the envelope's `ts`, not the `message_id`. A copy found is answered as
   today's duplicate;
 - **a device's request** (`before`, `message.get`, `message.read`,
   `message.delete` of one message): the pieces whose filter may hold it.
@@ -17340,17 +17365,27 @@ not otherwise; a read that passes the checks clears `bad`.
 **Deleting a conversation** (`message.delete` with `through`, §10.5).
 `through` is inclusive: the first message kept has an `n` above it. The
 vault first finds `through` (a lookup by id); if that needs a `bad` piece,
-it answers `unavailable` and changes nothing. Then, in one write, it sets
-the connection's `cut` to that `n`. From that write on, reads leave out
-every message at or below `cut`, whatever piece holds it. It needs no
-object written, so it works with an empty pool. The pieces wholly at or
-below `cut` are then removed as queued changes: at most 256 a write go on
-`piece_drop`, with their attachments erased as their messages' are today
-(§10.5.1), so `attachment_storage` comes down, and their outgoing messages
-deleted locally (their outcomes and tellings go with them, §8.3). The piece
-`cut` falls inside is rewritten without those messages at its next write;
-a `bad` one waits until it reads again. The dedupe marks stay 16 days, as
-today.
+it answers `unavailable` and changes nothing. Then, in one write, it raises
+the connection's `cut` to that `n`. **`cut` only ever rises.** From that
+write on, every lookup, change, page, `due` and attachment read treats a
+message at or below `cut` as gone, whatever piece holds it. It needs no
+object written, so it works with an empty pool.
+- **Pieces wholly at or below `cut`** leave the index without being read,
+  `bad` or not: at most 256 a write, and at most a quarter of
+  `piece_drop`'s room, go on `piece_drop`; the attachments in their `atts`
+  are erased as their messages' are today (§10.5.1), so
+  `attachment_storage` comes down; their `due` goes with them, and their
+  outgoing messages are deleted locally (outcomes and tellings with them,
+  §8.3).
+- **The piece `cut` falls inside** is rewritten without those messages, so
+  the deleted text really goes. It is a queued change that comes back from
+  the index (a piece whose `first` is at or below `cut`) after a lock; a
+  `bad` one waits until it reads again.
+- **During the first unlock's move** (§7.6.6), `through` may name a message
+  still in `convs`, which has no `n` yet. Then in one write everything of
+  the connection already in pieces goes below `cut`, and `convs` loses its
+  messages up to and including `through`.
+The dedupe marks stay 16 days, as today.
 
 **Erasing the vault** (§12.5). Pieces are not deleted one by one: at the
 bounds that would be about 37,000 deletes. Once the state is gone, their
@@ -17367,8 +17402,9 @@ state the earlier release reads.
 versions. The operator can't read the index, so it also brings back, for
 every `att/p` key, the version current at the restored state's write time
 (the bucket's versions carry their times), and deletes the `att/p` keys
-first written after it. The 24 hours of §7.6.2 keep those versions within
-the restore's window. An object it misses makes its piece unavailable
+first written after it. A deleted object's version stays 7 days (§7.6.2),
+so every version the restored index names is still there within the
+restore's window. An object it misses makes its piece unavailable
 (§7.6.4), never silently empty. The restored pool's names are dropped by
 the unlock's own write before any is used (§7.6.2), so nothing conflicts
 and the vault doesn't lock.
@@ -17380,14 +17416,16 @@ holds `convs` writes them out in housekeeping, after the move is confirmed:
 **each state write moves a bounded run of messages, and removes them from
 `convs` in the same write.**
 1. It takes the oldest messages still in `convs`, one connection at a time,
-   oldest connection first, giving each its `n` in today's order (the
-   connection's `n_next` follows), up to 8 pieces' worth, and writes them
-   as pieces under names of the pool.
+   **the largest connection first**, giving each its `n` in today's order
+   (the connection's `n_next` follows), up to 8 pieces' worth, and writes
+   them as pieces under names of the pool.
 2. The write that names those pieces removes the same messages from
-   `convs`. Every write frees more of the state than it adds (a piece's
-   index entry is about 340 bytes for up to 64 KiB of messages), so a full
-   vault can make it: the index's growth is taken out of what the same
-   write removes.
+   `convs`. **A run is moved only if it frees more of the state than its
+   index entries add** (an entry is about 600 bytes with its version, plus
+   1.67 bytes a message), so every write on a full vault makes room. A
+   connection whose messages in `convs` are fewer bytes than that (one
+   short message) waits until the end, when the earlier runs have freed
+   far more than all such connections together need.
 3. Until a connection is written out, its older messages are in pieces and
    its newer ones in `convs`: reads join the two in `n` order, then `convs`.
    A new message for that connection goes to `convs`, after the others,
@@ -17423,27 +17461,40 @@ the store version's real length.
   pieces unavailable can stop merges and make a piece per message; the
   state's door then refuses that connection's messages (`full`), which
   fails closed.
-- **`piece_drop`** is counted in the own-work account (U), bounded at
-  4,096 entries (about 0.4 MiB: §7.5's sum and its test are measured again
-  with it when built). A write that would take it past 4,096 adds no new
-  drop: the changes that would add one wait (queued), while writes that
-  only remove deleted entries are always made, so the bound holds when
-  deletes fail, and a vault whose deletes keep failing stops changing
-  pieces rather than grow the list.
+- **`piece_drop`** is counted in the own-work account (U), bounded in
+  **bytes**: 256 KiB (an entry is at most about 330 bytes with a version at
+  its longest; §7.5's sum and its test are measured again with it when
+  built). Entries are deleted as soon as the write that lists them is
+  stored (§7.6.2), so the list holds only what one write and its deletes
+  are working on. Room for the unlock's 16 old pool names is always kept,
+  and a `through` delete takes at most a quarter of the room per write. A
+  write that would take the list past its bound adds no new drop: the
+  changes that would add one wait (queued), while writes that only remove
+  deleted entries are always made. If deletes keep failing, the list
+  fills, piece changes stop, and new messages are refused `full` with
+  §7.5's notices, the vault audits `piece_drop_full`, and the host hears
+  of it as of `alarm.state_unsaved`.
 
-**What a member can keep.** With a bound of 1 GiB per vault and a quarter
-of it per connection (§7.6.9's recommendation), L at 47 MiB, each
-contact's reservation (47,226 bytes), dedupe marks for 500 messages a day
-(696 bytes each, 16 days: 5.6 MB), and nothing else in content:
+**What a member can keep.** The assumptions, said so that the numbers can
+be judged: a bound of 1 GiB per vault and a quarter of it per connection
+(§7.6.9's recommendation); L at 47 MiB; each contact's reservation at its
+full 47,226 bytes (§7.5, names included); dedupe marks for 500 messages a
+day (696 bytes each, 16 days: 5.6 MB); an index entry of 340 bytes plus a
+store version at its longest (256 bytes), plus 1.67 bytes a message; **no
+attachments, and nothing else in content** (items, feed and the rest lower
+the state's room one for one). A message with no text is already 105 to
+150 bytes serialized, so the averages are 250 and 500 bytes:
 
-| Contacts | Room in the state for the index | Average message 100 bytes | Average message 250 bytes |
+| Contacts | Room in the state for the index | Average message 250 bytes | Average message 500 bytes |
 |---|---|---|---|
-| 10 | 43 MB | 1 GiB (about 10.7 million messages): the pieces' bound | 1 GiB (about 4.3 million): the pieces' bound |
-| 100 | 39 MB | 1 GiB (about 10.7 million): the pieces' bound | 1 GiB (about 4.3 million): the pieces' bound |
-| 500 | 20 MB | about 876 MiB (about 9.2 million): the state's door binds first | 1 GiB (about 4.3 million): the pieces' bound |
+| 10 | 43 MB | 1 GiB, about 4.3 million messages | 1 GiB, about 2.1 million |
+| 100 | 39 MB | 1 GiB, about 4.3 million | 1 GiB, about 2.1 million |
+| 500 | 20 MB | 1 GiB, about 4.3 million (the state would allow about 1.2 GiB) | 1 GiB, about 2.1 million |
 
-Items, feed and other content in the state lower the state's room one for
-one. A member today keeps about 100,000 short messages in all.
+In every row the pieces' bound binds before the state's door. It comes
+close with many contacts and short messages: 500 contacts at 100-byte
+messages would be held by the state at about 740 MiB. A member today keeps
+about 100,000 short messages in all.
 
 #### 7.6.8 Amendments when built
 
@@ -17461,6 +17512,16 @@ When this is built, the sections it touches say so in their own text:
   waits on a queued change to a closed piece is left open (§7.6.2).
 - §8.3: `told_through` (§7.6.2).
 
+**One line each in the text at the build:** a message not taken for lack
+of a name joins §8.2's and RK14's reasons to leave a message open, with
+§7.5's order kept; the queue finds a message again after a split or a
+merge (by `n`, not by `pid`); a delete that conflicts reads the version
+and deletes that; `last_at` for messages moved from `convs` is their
+moving time; a vault made again before the sweep of its earlier self ended
+(new names never meet old ones); a receipt for a message in a `bad` piece
+(acked, audited, §7.6.2); tests at the limits with the encoder's real
+output.
+
 #### 7.6.9 Open, for the owner (member-facing, so not chosen here)
 
 1. **The bound on history in pieces**, per vault and per connection.
@@ -17477,7 +17538,8 @@ When this is built, the sections it touches say so in their own text:
 - **A consistent rollback** of the state and its pieces together is what
   §13.2 already leaves to the devices' minimums; pieces add nothing to it.
 - **What the host learns.** It sees each piece's objects being created and
-  deleted. Pairing a create with the delete 24 hours later, it can follow
+  deleted. Pairing a create with the delete that follows the next write, it
+can follow
   one piece from object to object, and so one conversation's activity over
   time (when it changes, and by how much: Padmé shows a young piece's
   growth more finely than the relay's 512-byte buckets), without knowing
@@ -17493,9 +17555,9 @@ When this is built, the sections it touches say so in their own text:
 - **A put that lands after its name was dropped and deleted** (a slow
   host) leaves an object no index names and no key opens; the sweep takes
   it with the vault.
-- **Old objects.** Bucket versioning keeps a replaced object up to 7 days,
-  and the drop keeps it 24 hours; its key goes with the index entry, so
-  the vault cannot read it after that.
+- **Old objects.** Bucket versioning keeps a replaced or deleted object up
+  to 7 days as a noncurrent version; its key goes with the index entry, so
+  the vault cannot read it.
 - **`message.deliver` idempotency** past §8.2's 16 days comes from §7.6.3's
   search, as the conversation's own search gives it today.
 
