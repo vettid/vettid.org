@@ -1337,7 +1337,7 @@ The data stack and every other stack are untouched.
 
 **Before it**, all of these hold. The synth refuses the switch without the first two; the third and fourth are the operator's checks.
 1. A TURN image, the real issuer, and the renewer with its account (`stagingCallsAcmeAccount`).
-2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed today, and any pin that is not the issuer's archive of one release (`https://github.com/vettid/vettid-calls/releases/download/issuer-<12 hex>/vettid-calls-issuer-linux-arm64.zip`). Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
+2. **An issuer release with `turns:`**: vettid-calls fe166f3 or later. The synth refuses the releases before it, among them `issuer-2693249221b8`, committed until 2027-01-01, and any pin that is not the issuer's archive of one release (`https://github.com/vettid/vettid-calls/releases/download/issuer-<12 hex>/vettid-calls-issuer-linux-arm64.zip`). Move the issuer pin in a deploy of its own first, so that a failure there is not taken for a TLS one.
 3. Steps 1 to 6 are done:
    - the first `renew` issued;
    - a scheduled 04:17 UTC run succeeded with outcome `kept`;
