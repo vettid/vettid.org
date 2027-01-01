@@ -77,7 +77,8 @@ The home page today describes VettID through a concierge metaphor and
 then lists ten features and four audience blocks. It never names the
 visitor's problem or says why now.
 
-This draft changes three things:
+This draft changes three things (0.6.0: the frame is now "private trust
+network", §4.2a; the list below is the first draft's):
 
 1. **Frame.** From "your personal concierge" to "your trusted
    foundation for the age of AI."
@@ -120,8 +121,9 @@ through it.
 |---|---|---|
 | 1 | Hero | Hero |
 | 2 | The moment | "Your Personal Concierge for Digital Life" intro |
+| 2a | What's a private trust network? (§4.2a, 0.6.0) | New |
 | 3 | How you vet a connection (§4.7, 0.5.0) | "How it works" (become a member, create your vault, verify and connect), dropped |
-| 4 | What you can do with VettID (three outcomes) | "What You Can Do" (ten cards) |
+| 4 | What your network does for you (three outcomes) | "What You Can Do" (ten cards) |
 | 5 | Security you can check for yourself | Security + Trust Model (summarized; detail stays on /security) |
 | 6 | What we can and can't see | Same section, kept |
 | 7 | Run for its members | Member Governance, kept and tightened |
@@ -237,8 +239,8 @@ own stolen, unlocked phone can still call as them (/security).
 
 Notes:
 
-- (0.5.0) The heading is "What you can do with VettID" (the owner,
-  GC #32988). The status tags and §4.8 say what is in alpha or in
+- (0.6.0) The heading is "What your network does for you" (addendum 2;
+  0.5.0 had "What you can do with VettID"). The status tags and §4.8 say what is in alpha or in
   build.
 - Calls are named because the hero and the moment lean on faked
   voices. The live page already says "make secure calls".
@@ -375,12 +377,15 @@ member, create your vault, verify and connect), which is dropped.
 > *Nothing happens unless you both choose it.*
 >
 > Organizations and AI agents need your approval too. An AI agent pairs
-> with your vault, and you approve it from your phone. Soon, an
-> organization will be able to ask to connect, and you'll see what it
-> wants before you agree.
+> with your vault, and you approve it from your phone. Soon, you'll be
+> able to connect with organizations too, and nothing connects until
+> you agree.
 
 Notes:
 
+- (0.6.0) The line on organizations doesn't say that the member sees
+  what one wants: today they accept its invitation and see who it is
+  (VAULT-MESSAGING §6.4, "Service connections").
 - The steps follow the handshake (VAULT-MESSAGING §6.4): an
   invitation; the inviter sees the requester's name, the accepter the
   inviter's (the invitation's `hint.name`, if set); each approves; and
