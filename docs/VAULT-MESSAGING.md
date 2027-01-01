@@ -50,6 +50,11 @@ changelog:
     `device.unlinked` stays final, and a removed device gains nothing.
     Nothing changes for vaults, for the relay or on the wire. **For
     desktops; for agents with their own card; not for phones.**
+    Beside it, **for vaults** (card GC #38530; 10,000 random runs of
+    vettid-vault#454): §7.2: of two records with the same `exp` the cap
+    (0.101.14) ranks the earlier place first only for devices and
+    agents; for a contact the later place, as before 0.101.14. Otherwise
+    the cap could revoke the token just sent to a contact in an update.
   - 0.101.15: draft, 2026-12-31 (card GC #37070). §7.5 "reserve": past
     the limit, **one contact or agent takes at most 256 KiB of the
     shared reserve (2 MiB)**: its content (its part as §7.5 measures a
@@ -15933,8 +15938,11 @@ denylisted when the request or pairing ends without one (§7.4).
   records as a peer chooses among them: a record of the vault's current
   mailbox before one of an earlier key, then a later `exp` (the minted
   token's own, its issue second plus its lifetime), then, for the same
-  `exp`, the **earlier** place in the registry is the newer, since a
-  device keeps the first of two tokens with the same `exp`. "The newest
+  `exp`, (0.101.17) by the peer's kind: for a device or an agent the
+  **earlier** place in the registry is the newer, since it keeps the first
+  of two tokens with the same `exp`; for a contact the **later** place, as
+  below (0.88.11), since a contact takes the token of an update (§3.4.2
+  rule U) whatever it holds, and the later one is the one on its way. "The newest
   re-mint" and "the newest handshake's" are newest by that order, and the
   oldest goes first. (The held token's mark itself keeps the later place,
   above: it follows deposits already seen.) With four protected, a peer's
