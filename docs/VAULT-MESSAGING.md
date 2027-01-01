@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.12
-date: 2026-12-31
+version: 0.101.17
+date: 2027-01-01
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,83 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.17: draft, 2027-01-01 (card GC #38899; vettid-desktop#191).
+    §8.6: **a refused access token is not final for a desktop while a
+    newer one may wait in its mailbox.** Before, a desktop took one
+    `token_revoked` from its own vault for the end of its pairing, also
+    when the vault had only replaced that token. Now it marks the token
+    refused and reads its mailbox, at most 4 batches at once. With a
+    newer token the refused message goes once more; the device is refused
+    if that one is refused too, or if it holds none once the mailbox is
+    read to its end (RELAY-PROTOCOL §6.3 "A short batch", with its wait
+    after a start or a failed collect). Until then what the member sends
+    fails as not reachable, and the device isn't refused. A token that comes later clears the
+    refusal: the member's waiting messages have ended by then and are
+    reported, a waiting `hs.resp` and the newest tokens for the vault go
+    out. The vault's rekey `hs.init` and its last `relay.token.refresh`
+    request stay unacked while the held token is refused, since the vault
+    doesn't send the same one again. §7.2: a desktop whose held token is
+    marked also takes one with an earlier `exp`.
+    `device.unlinked` stays final, and a removed device gains nothing.
+    Nothing changes for vaults, for the relay or on the wire. **For
+    desktops; for agents with their own card; not for phones.**
+  - 0.101.15: draft, 2026-12-31 (card GC #37070). §7.5 "reserve": past
+    the limit, **one contact or agent takes at most 256 KiB of the
+    shared reserve (2 MiB)**: its content (its part as §7.5 measures a
+    contact's quarter, its incoming calls' records now included, but not
+    its audit rows, the vault's own work or withdrawals on their way to
+    it, its queued answers, nor what its reservation holds of its record)
+    may grow by at most 256 KiB over what it was as measured at the
+    sender's first message admitted past the limit. That first message
+    gets in whatever its size, and so does one later message whose
+    estimate alone passes what is left while nothing of the sender's was
+    taken since the last write: the share is passed by one message at
+    most. Past it, what the reserve would admit from it is refused or
+    dropped as normal (a `call.offer` does not ring, as with a full
+    vault). The mark is kept in the state (a restart keeps it), dropped
+    with the sender, and all marks go once the state is under the limit
+    again; what the sender loses meanwhile (expiry, the member's
+    deletions) gives room back. The member's apps and desktops are not
+    limited by it. Before, one contact could use up the whole 2 MiB in
+    about 70 minutes, and another contact's call was then refused until
+    room was made. The share keeps nothing back for another: the 2 MiB
+    stays one pool (residuals). **For vaults.**
+  - 0.101.14: erratum, 2026-12-31 (card GC #38530). §7.2, §7.4, §7.5:
+    the cap on token records (0.101.3) never revokes **the standing token
+    the peer last deposited under**, the one it holds: the vault knows it
+    from its deposits' collect `jti`, keeps the newer (its current
+    mailbox's first, then a later `exp`, then a later place in the
+    registry), and a denied or ended one holds nothing. Every peer,
+    contacts and devices. Before, a
+    desktop whose vault stayed locked through a few hours of its hourly
+    refreshes near its token's end had that token revoked by the third,
+    and a desktop treats `token_revoked` as final until it is paired
+    again. The held token ranks the current mailbox's first, then
+    `exp`, then place. At most three records are protected at once, so a
+    mint through the cap ends at four. **A device's refresh** (an
+    agent's too) is bounded: one an hour, one in 10 minutes in the
+    token's last hour and after its end, judged by the token it came
+    under, with its own count apart from rule U's; one inside its bound
+    gets no answer at all (a `too_soon` would make the apps ask in a
+    loop). The cap ranks its records the current mailbox's first, then
+    `exp`, then for the same `exp` the earlier place, as a device
+    chooses. A record's `exp` is the minted token's own. Two residuals
+    are named. **For vaults.**
+  - 0.101.13: erratum, 2026-12-31 (card GC #37409; review of
+    vettid-vault#453). §10.10 "Ringing": for an offer collected during
+    the vault's own rotation (§3.4.1) the 90 s bound on its `exp` is
+    counted from the start of its first collect, where its `exp` is
+    judged (0.101.12; the earliest start for a copy, a new collect after
+    a lock or restart), and the longest long-poll wait (25 s, §12.2) is
+    added to it. That collect can start up to 25 s before the offer
+    reaches the relay, so an honest offer from a caller whose clock is
+    30 s ahead was refused: no ring and no missed call. A collect attempt
+    longer than its poll (up to 60 s) can still refuse one: accepted. What
+    stays: the offer's own `exp` still ends it (ringing, or "Ring
+    timer"'s missed call), and any other offer keeps the 90 s from its
+    handling. §8.4: the take-back marks name 115 s for such an offer; the
+    hold's 10 minutes cover it, so `call.end`'s 16 min 30 s stay.
+    **For vaults.**
   - 0.101.12: draft, 2026-12-31 (card GC #37409; the owner's decision
     GC #37671, repeating GC #37565; review fixes GC #38304). §3.4.1
     "Order of processing": during Q's own rotation the order is kept per
@@ -15787,8 +15864,55 @@ denylisted when the request or pairing ends without one (§7.4).
   above). **A refresh after `quota_exceeded` gets at most one fresh
   standing token in 24 hours** from a connection; (0.33.1) **every
   other refresh from it, near a token's end, at most one an hour**.
-  Within either bound the vault answers `too_soon` (body
-  `{allowed_after}`), and the peer asks again after `allowed_after`.
+  (0.101.14) **A device's refresh is bounded too** (an agent's as
+  well): one an hour while the token it is judged by has more than an
+  hour left, whatever is left (an honest device asks near its token's
+  end, or at a launch), and **one in 10 minutes in that token's last
+  hour and after its end**, counted when the vault handles them. So
+  refreshes that piled up while the vault was locked bring one fresh
+  token a batch, and a refresh whose answer was lost is answered again
+  before the token ends. A device's refresh inside its bound gets **no
+  answer at all**, as if its answer were lost (which every device must
+  live with anyway): the apps and the reference client ask again after
+  each message they handle while their token has under 3 days left, and
+  a `too_soon` would be such a message, so they would ask in a loop. The
+  same where nothing can be dropped (below); §8.1's "a response is never
+  silence" makes this its one exception. A device token has no quota (§7.1), so a device's
+  refresh is never one after `quota_exceeded`; for a connection both
+  bounds are judged by the latest standing token issued to it, as above.
+  A device's is judged by the standing token the refresh came under (its
+  collect `jti`), so that a fresh token it has not collected yet does not
+  lift the bound; a `jti` the vault no longer has (its record pruned once
+  the token ended, or denied and confirmed) as a token past its end; with
+  no `jti`, or one of another kind or peer, by the token it holds
+  (below), else the latest issued. Its count is its own, apart from the
+  hourly bound on rule U's answer to its update (below), which a refresh
+  does not hold back. **Why a fresh token on its way is not dropped:**
+  the cap spares the newest re-mint (the latest fresh token) and the
+  token the device holds, so a fresh token is dropped only once two newer
+  ones exist and the vault has handled no deposit under any of them; a
+  device that collects its answers keeps the one that expires latest (the
+  apps, desktops and agents take a fresh token only when it expires later
+  (0.101.17: except a desktop whose held token is marked refused, §8.6)
+  than the one they hold, and keep the first of two with the same `exp`),
+  which is protected. Residuals:
+  - a device that collects the oldest of three fresh tokens alone and
+    deposits under it before collecting the two newer ones already in its
+    mailbox has that deposit refused. The unlock's re-mint and rule U's
+    answer are fresh tokens with counts of their own, so it can take as
+    little as 10 minutes after the first fresh token;
+  - refreshes pile up, and a session ends before they are handled: the
+    next sessions each mint from a stale one, and the third can deny the
+    token the device holds while its deposits under it still wait behind
+    those refreshes, unhandled.
+  - (relay-key rotation, off today) a device that took a longer token of
+    the old mailbox, with no deposit under it handled yet, loses it when
+    the new mailbox's token enters the registry before the device follows
+    the update: the cap ranks the current mailbox's first. So every client
+    must handle `relay.address.update` before rotation is switched on.
+  Within either bound the vault answers a connection `too_soon` (body
+  `{allowed_after}`), and the peer asks again after `allowed_after`; a
+  device gets no answer (above).
   (0.101.3, §7.5) **The vault keeps at most 4 token records a peer and
   kind, on every path** (a peer's refresh, the vault's own re-mints, a
   handshake's tokens). Only the cap denies: to make room, those that
@@ -15796,12 +15920,45 @@ denylisted when the request or pairing ends without one (§7.4).
   denial (the relay keeps a denial for the longest token lifetime, so it
   outlives the token), then the oldest that no handshake protects; never
   one §6.3.1 protects (an open handshake's, the newest handshake's, the
-  newest re-mint). A denial the queue has not taken (§7.5: no room) is
+  newest re-mint), (0.101.14) nor **the standing token the peer holds**:
+  the one it last deposited under, which the vault knows from each
+  deposit's collect `jti` that opens under the peer's session, keeping
+  the newer by the order above, a token issued by the vault's current
+  mailbox (`iss`) first (after a relay-key change the peer follows the
+  newer key, §3.4.2 RK17), then a later `exp`, then a later place in the
+  registry, so that a late deposit under an older token does not move it
+  back; a deposit under one denied (its denial still waiting for the
+  relay's answer) or ended neither moves it nor holds. Every peer,
+  contact or device. The next oldest goes instead. The cap ranks its
+  records as a peer chooses among them: a record of the vault's current
+  mailbox before one of an earlier key, then a later `exp` (the minted
+  token's own, its issue second plus its lifetime), then, for the same
+  `exp`, the **earlier** place in the registry is the newer, since a
+  device keeps the first of two tokens with the same `exp`. "The newest
+  re-mint" and "the newest handshake's" are newest by that order, and the
+  oldest goes first. (The held token's mark itself keeps the later place,
+  above: it follows deposits already seen.) With four protected, a peer's
+  refresh is answered `too_soon`, a device's none (below). No path gets there: an open
+  handshake's tokens enter the registry only at its activation, when it
+  is no longer open, so at most three records are protected at once
+  (the newest handshake's, the newest re-mint, the one the peer holds;
+  one record may be several of them), and a mint through the cap always
+  ends at four. Should all four be protected all the same (a state an
+  earlier release could have stored), a path that must mint (the
+  re-mints at unlock, a handshake's tokens, rule U's answer) mints one
+  over, audited `issued_over_cap`, and nothing protected is denied. The
+  records that enter without the cap (a handshake's at activation, a
+  relay-key rotation's at its second write, §3.4.1, and the tokens for a
+  recipient's current key, `recipientTokens`) can still take a peer past
+  four until its next mint, as before 0.101.14. Pruned before the count:
+  records that ended, and denied ones whose denial the relay has
+  confirmed. A denial the
+  queue has not taken (§7.5: no room) is
   owed: the token's record keeps a mark, is not pruned, and housekeeping
   queues the denial again; an open token, which has no record, gets one
   for its denial, and a relay key's denial is kept in a list of its own
-  until it is taken. With nothing it may drop, a peer's refresh is answered
-  `too_soon` an hour on.
+  until it is taken. With nothing it may drop, a connection's refresh is
+  answered `too_soon` an hour on, and a device's gets no answer.
   (0.97.1) The hourly bound also limits the vault's answer to an update
   (§3.4.1 rule U), which carries fresh tokens, from a connection or a
   device, as built. The 24-hour bound does not, since an update's
@@ -15956,6 +16113,7 @@ The actions for each event are applied in one flush, in the order listed:
 | Device unlinked | End its access session and drop its held and pending requests (§6.8). (0.88.13, owner decision 2026-11-11) End its call in progress, `unavailable`, the peer vault and the owner devices told (§10.10); so for an app a transfer or a recovery replaces. Send `device.unlinked` (best effort). Denylist `sub`. Remove the device from the unlock keys. Delete its wake reference. |
 | Agent revoked | As for device unlinked, plus revoke all of the agent's LEASH grants |
 | Invite or pairing cancelled or expired | Denylist the open token's `jti`. DELETE the claim. |
+| (0.101.3) A token record past the cap (§7.2, §7.5) | Denylist the `jti` of the oldest live record of that peer and kind that is not protected: never an open handshake's, the newest handshake's or the newest re-mint (§6.3.1), (0.101.14) nor the standing token the peer holds (the one it last deposited under, §7.2). At most three are protected at once (§7.2), so one is found on every path today; with all four protected (a stored state), a path that must mint goes one over (`issued_over_cap`). |
 | (0.88.2) Standing token refreshed after `quota_exceeded` (§7.2) | Denylist the `jti` of the standing tokens the fresh one replaces (no newer than the one the refresh came under, by its collect `jti`; owner decision a, option A; (0.88.11) newer: a later `exp`, then for the same `exp` a later place in the registry, §7.2), except a token a still-open handshake with the connection carried, the standing token of the newest token-carrying handshake with it, and the newest standing token re-minted at a confirmation (§6.3.1 "Revocation by the issuer", "The prompt to adopt"). A refresh near a token's end denylists nothing. |
 | Connection request or pairing ended without activation (declined, rejected, expired, aborted; 0.10.3) | If the vault's member declined (or blocked) a connection request whose handshake has given it the epoch and the peer's request token, send `connection.declined` first (0.10.5, §6.4), sealed under the epoch and queued on that token; the queued deposit keeps its own copy of the token, so deleting the held tokens below does not cancel it, and the tokens denylisted below are the vault's own, not the one it deposits with. Likewise, if the owner rejected a pairing or transfer after its `hs.fin`, send `device.pair.rejected` first, on the new device's token (0.10.5, §6.7); (0.88.0) for a transfer, after its `hs.resp`, send its outcome first (`device.pair.rejected` or `device.transfer.ended`, §6.7.1 "The transfer's outcome"), as a queued deposit kept until delivered. Denylist the `jti` of every token the vault issued to the peer in the request: the request token and, if its member approved, the standing and reconnect tokens of its `connection.approved` (0.10.4). Delete the tokens held for the peer and the handshake state. |
 
@@ -16261,7 +16419,26 @@ The entries:
   a reserve: 256 KiB past its quarter for one sender; past the limit,
   2 MiB shared by all senders, and 256 KiB more for the member's own app
   alone, so that no other sender can use up what the member needs,
-  inside the headroom. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
+  inside the headroom. (0.101.15) Of the shared 2 MiB **one contact or
+  agent takes at most 256 KiB**: its content (its part as its quarter is
+  measured, its incoming calls' records included, but not its audit
+  rows, not the vault's own work or withdrawals on their way to it, and
+  of a contact's record only what passes its reservation, below) may
+  grow by at most 256 KiB over what it was as last measured at the
+  sender's first message admitted past the limit. That first message is
+  admitted within the shared reserve whatever its size, and so is a later
+  one whose estimate alone passes what is left, while nothing of the
+  sender's was taken since the last write and its measured growth is
+  below the share (a large `call.offer` or `identity.rotate`): the share
+  is passed by one message at most. That mark is kept in the state across a restart, dropped with
+  the sender, and every mark goes once the state is under the limit
+  again; what the sender's part loses meanwhile (expiry, the member's
+  deletions) gives its room back. A message past its share is handled
+  as one past the reserve is today: a `call.offer` is acked and dropped
+  (`drop.full`), so the caller's call does not ring, as with a full
+  vault; no new text for members. Its `connection.removed` and
+  withdrawals still get in (keep, above). The member's apps and
+  desktops are not limited by it. Past it, as normal. On it: a connection's calls (durable `call.*`), receipts,
   identity rotations and the rest of its upkeep (relay token messages,
   an address change, `connection.approved`, presence); an answer to one
   of the vault's own requests (one whose `re` names a request the vault
@@ -16552,7 +16729,10 @@ the vault's own re-mints, a handshake's tokens and a peer's refresh.
 Only the cap denies: to make room, those that ended go first, then
 those denied once the relay has confirmed the denial, then the oldest
 not protected; never one §6.3.1 protects (an open handshake's, the
-newest handshake's, the newest re-mint). A revocation the relay has not
+newest handshake's, the newest re-mint), (0.101.14) nor the standing
+token the peer holds (the one it last deposited under, §7.2). At most
+three are protected at once, so a mint through the cap ends at four
+(§7.2). A revocation the relay has not
 taken is owed: its record keeps a mark and is not pruned until it is
 taken (an open token gets a record for it; a relay key's denial a list
 of its own).
@@ -16735,12 +16915,65 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   message is covered by §3.4.2 RK14's other ends.
 - A message the estimate held back comes again after its lease (about
   60 s), not at once.
-- (0.101.8) With content at L, one contact far below its quarter can use
-  up the shared reserve (2 MiB) with what the reserve's doors admit, in
-  about 70 minutes; another contact's message that needs the reserve,
-  a `call.offer` for one, is then refused until room is made. (Before
-  0.101.8 the same held, about four times slower.) A limit per contact
-  past L is left to a card of its own.
+- (0.101.15) What counts for a contact's share: its content, that is its
+  part as its quarter is measured (its conversation, its dedupe marks,
+  the answers kept for it, what waits in the outbox for it as content,
+  and of its record what its reservation does not hold: its name and
+  profile, its epoch history, its older links and its kept ids) and its incoming
+  calls' records (about 500 bytes each; the vault keeps at most 200 calls
+  in all, §10.10); not its audit rows (an account of their own), nor the
+  vault's own work or the member's withdrawals on their way to it, nor
+  its queued answers and `hs.confirm` (in its reservation), nor its links
+  held in the link term, nor an agent's record (in the copies' account). Its
+  incoming calls now count in its quarter too: up to about 100 KB less
+  for its texts. Two connections of one person, and a contact paired
+  again, each have a share of their own. The parts
+  §7.5 does not count per contact (the seen and done ids of actions,
+  critical requests and grants, its location shares, its grants) come
+  only from messages that are normal, refused past the limit, so they
+  do not grow past it. Its missed calls' feed items are in the feed's
+  own term. The member's own actions past the limit add nothing to a
+  contact's part that counts, with three exceptions: its texts and
+  other writes are normal, refused there, and its own outgoing calls are
+  not counted in the contact's part, but (1) what the vault sends the
+  contact for the member (its answer to a call, a read receipt) counts
+  while it waits in the outbox, until it is deposited at the relay; (2)
+  answering a contact's call adds its device and flags to that call's
+  record, about 100 bytes; and (3) marking a message read adds 12 bytes
+  to it (`"read":true`), so reading a contact's messages past the
+  limit takes 12 bytes each of that contact's share, about 21,000
+  messages for all of it. Residual, accepted: a member who reads very
+  many of one contact's messages while the vault is full can leave that
+  contact's calls refused until the state is under the limit again. Past its share a contact's
+  `identity.rotate`, `relay.address.update` and the rest of its upkeep
+  are dropped as past the reserve (below), and it gets no keep or
+  take-back marks past it. The address change is not lost for good: the
+  contact sends it again at each of its unlocks, at most one an hour,
+  until this vault answers it (§3.4 (b)), and the first one after room
+  is made gets through. An identity rotation is resent only by §3.4.1
+  S5: at most 3 times, at most hourly, when this vault's messages show it
+  still stale; three drops end those resends. The contact's next rekey
+  carries the same links (S8), and its answer is taken in the contact's
+  reservation (§7.5), not in this reserve, so it gets through then. "Room is made" means the state is under the
+  limit again or the contact's own content is smaller: the member's
+  deleting elsewhere while the state stays past the limit does not
+  give the contact its share back. Meanwhile the connection is unreachable from this vault. The
+  resends end when the contact's standing token for the old key expires,
+  at most 30 days (§7.1), or is revoked (a definite refusal, §3.4 (b));
+  past that the connection needs a new invitation (§6.6 "Limits"), as
+  for any update that misses that long.
+- (0.101.8) With content at L, one contact far below its quarter could
+  use up the shared reserve (2 MiB) with what the reserve's doors admit,
+  in about 70 minutes; another contact's message that needs the
+  reserve, a `call.offer` for one, was then refused until room was
+  made. (0.101.15) One contact or agent now takes at most 256 KiB of it
+  (above), its first message past the limit apart. The share caps each
+  sender's growth; it keeps nothing back for another: the 2 MiB is one
+  pool, which the member's desktops draw on too, so fewer than eight
+  contacts at their shares, with large first messages and a desktop, can
+  take all of it, and then another contact's call is refused as before.
+  A share does not grow back until the sender's part shrinks or the
+  state is under the limit.
 - A dropped `message.attachment.deliver` leaves its blob at the relay,
   never fetched; it expires there.
 - Some parts a contact causes are not counted in its quarter, only in
@@ -16797,13 +17030,13 @@ unlock's own write fits; this is audited `state_marks_dropped`.
   `owner_check_required` keeps no mark (as every refusal before the
   handler): an app retries it under the same inner `id`, so that a copy
   on its way does not run it a second time.
-- The 2 MiB reserve is shared: one contact sending calls, receipts or
-  its upkeep, or one device or agent sending what the reserve takes, can
-  use all of it while the vault is at its limit (in a few hours at a
-  contact's refill of 60 a minute, after its bucket's 2,000, §7.3). It stays bounded, but then the other senders'
-  calls, receipts, identity rotations, relay upkeep, settings and
-  session requests are refused or dropped until room is made. Card GC
-  #34239 gives each its own share.
+- The 2 MiB reserve is shared: (0.101.15) one contact or agent takes at
+  most 256 KiB of it (above), but one of the member's own desktops
+  sending what the reserve takes can still use all of it while the
+  vault is at its limit, and eight contacts or agents at their share
+  can too. It stays bounded, but then the other senders' calls,
+  receipts, identity rotations, relay upkeep, settings and session
+  requests are refused or dropped until room is made.
 - An answer sent from memory (past the limit, or one that did not fit)
   is not kept: a copy of its request whose answer was lost gets none,
   pairing codes and agents' values included, which before were answered
@@ -16838,7 +17071,10 @@ lease and a 14-day TTL (the defaults).
   Until 0.31.0 nothing said what happens then, and the vault as built
   sent nothing, so the device's request timed out (§10.5.2). Every type
   whose answer can grow (lists) SHOULD bound its pages by size, as
-  `message.list` does (§10.5.2).
+  `message.list` does (§10.5.2). (0.101.14) One exception: a device's
+  `relay.token.refresh` inside its bound, or with nothing the cap may
+  drop, gets no answer at all (§7.2), as if its answer were lost; a
+  contact's still gets `too_soon`.
 
 ### 8.2 Dedupe and idempotency
 
@@ -17910,12 +18146,21 @@ message's outcome"), only when it changes something.
 
   16 days is the `ts` window for durable types (above). A challenge
   lives at most 24 hours past its arrival and an offer at most 90 s
-  (2 × 45 s, §10.10), each never past its `exp`. To each come the 5
+  (2 × 45 s, §10.10; (0.101.13) 115 s for one collected during the
+  vault's own rotation, counted from its collect's start, §10.10
+  "Ringing"), each never past its `exp`. To each come the 5
   minutes a sender's clock may be ahead and (0.101.12) 10 minutes for
   the hold for order: its limit is 8 minutes (§3.4.1, the owner's
   decision GC #37671), but a release by the limit can come a step and a
   batch later, and `EphemeralDedupe`'s 10 minutes (§8.2) is the bound
-  the hold is built to stay below. A share whose `ts` is 5 minutes ahead
+  the hold is built to stay below. (0.101.13) An offer collected during
+  the rotation may live up to 115 s from its collect's start, and a poll
+  can return at once, so nearly 115 s after its arrival. Those 25 s more
+  come out of the hold's 10 minutes, not on top of them: the offer is
+  handled ordinarily within about 9 minutes of that same collect's start
+  (§3.4.1 "When the limit acts"), and 9 minutes plus 25 s is still inside
+  the 10. So the mark's 16 min 30 s stay; past them the fallback below
+  applies, as before. A share whose `ts` is 5 minutes ahead
   and that is held that long is still inside its window when a 16-day
   mark would have run out. (Until 0.101.12: 8 minutes, so 13 in all.)
   That covers the ordinary case; past it, or when the mark was evicted,
@@ -18179,7 +18424,7 @@ How each error is handled:
 | Error | Handling |
 |---|---|
 | `token_expired` | Refresh the token, or reconnect (§6.6); (0.88.2) not while §6.3.1 "No reconnect while carried tokens wait" holds. |
-| `token_revoked` | Terminal. Stop sending to that mailbox (0.83.0: for a retried open-token `hs.init`, see `token_used`). (0.88.2, owner decision a, GC 01M6SRQ1B7NM0Q00G0CEGHFES8) **Between two vaults**, for a deposit to a connection with a held standing token (for a carried one, below and §6.3.1 "A carried token refused"): the answer ends **that token only**, not the connection. The vault drops the token and never uses it again; the entry waits in the outbox for a valid token. If the vault holds no other valid standing token for the peer, it is in the "no valid standing token" case: a pending rekey is abandoned (§6.3.1), and the vault reconnects (§6.6), bounded by §3.4.1 "The reconnect bound"; a reconnect's own `hs.init` answered `token_revoked` is a failed try there. Honest pairs reach this when a peer revokes a token in flight (S5 at its rotation, H5, an abandoned pending epoch), so it is not a sign of an end. It revives no revoked token, and a copy gains nothing by it: the reconnect needs the reconnect token and is authenticated as any other. (0.88.2) A **carried** token (one an `hs.init` or `hs.resp` carried and the vault has not adopted, §6.3.1 "A handshake's tokens are adopted at confirmation") answered `token_revoked` is handled by §6.3.1 "A carried token refused": the refused `hs.resp`, `hs.fin` or `hs.confirm` entry is dropped, the handshake's carried tokens are discarded, and that handshake ends; the refusal alone does not make the "no valid standing token" case. Toward a device's own vault, and S9's relay-key case, as before. (0.90.0) Between two vaults, during S1 toward the peer, a `token_revoked` on a reconnect token issued for an earlier relay key of the vault's is §3.4.2 RK9's: no failed try, no S9, and no "no reconnect token" judgment until RK13's cap. (0.90.4) Except in RK9's case, between two vaults, a reconnect's own `hs.init` answered `token_revoked` is one failed try at once (§3.4.1 "The reconnect bound") and drops that reconnect token if it is still the held one, recording its `jti` until its `exp` so that it is refused if offered again (§7.1 "The holder's checks"), audited `reconnect_token_revoked`. Holding no reconnect token, the next start finds the connection `stale` by the reconnect bound unless a new reconnect token arrives first. |
+| `token_revoked` | Terminal. Stop sending to that mailbox (0.83.0: for a retried open-token `hs.init`, see `token_used`). (0.88.2, owner decision a, GC 01M6SRQ1B7NM0Q00G0CEGHFES8) **Between two vaults**, for a deposit to a connection with a held standing token (for a carried one, below and §6.3.1 "A carried token refused"): the answer ends **that token only**, not the connection. The vault drops the token and never uses it again; the entry waits in the outbox for a valid token. If the vault holds no other valid standing token for the peer, it is in the "no valid standing token" case: a pending rekey is abandoned (§6.3.1), and the vault reconnects (§6.6), bounded by §3.4.1 "The reconnect bound"; a reconnect's own `hs.init` answered `token_revoked` is a failed try there. Honest pairs reach this when a peer revokes a token in flight (S5 at its rotation, H5, an abandoned pending epoch), so it is not a sign of an end. It revives no revoked token, and a copy gains nothing by it: the reconnect needs the reconnect token and is authenticated as any other. (0.88.2) A **carried** token (one an `hs.init` or `hs.resp` carried and the vault has not adopted, §6.3.1 "A handshake's tokens are adopted at confirmation") answered `token_revoked` is handled by §6.3.1 "A carried token refused": the refused `hs.resp`, `hs.fin` or `hs.confirm` entry is dropped, the handshake's carried tokens are discarded, and that handshake ends; the refusal alone does not make the "no valid standing token" case. Toward a device's own vault ("An owner device refused by its own vault", below; (0.101.17) for a desktop also "A refused token is not final while a newer one may wait"), and S9's relay-key case, as before. (0.90.0) Between two vaults, during S1 toward the peer, a `token_revoked` on a reconnect token issued for an earlier relay key of the vault's is §3.4.2 RK9's: no failed try, no S9, and no "no reconnect token" judgment until RK13's cap. (0.90.4) Except in RK9's case, between two vaults, a reconnect's own `hs.init` answered `token_revoked` is one failed try at once (§3.4.1 "The reconnect bound") and drops that reconnect token if it is still the held one, recording its `jti` until its `exp` so that it is refused if offered again (§7.1 "The holder's checks"), audited `reconnect_token_revoked`. Holding no reconnect token, the next start finds the connection `stale` by the reconnect bound unless a new reconnect token arrives first. |
 | `token_invalid` (0.90.4) | Between two vaults, a reconnect's own `hs.init` answered `token_invalid` is one failed try at once (§3.4.1 "The reconnect bound") and drops that reconnect token if it is still the held one, audited `reconnect_token_invalid`; kept, it would stay held until its `exp`, up to a year, since only a token with a later `exp` replaces it (§7.1). Holding no reconnect token, the next start finds the connection `stale` by the reconnect bound unless a new reconnect token arrives first. Any other deposit answered `token_invalid` is refused, as before. |
 | `token_used` | The open token is already spent. Restart first contact; except that (0.83.0) when the client retried its own `hs.init` with that token after a lost or failed answer, `token_used` and `token_revoked` both mean the first attempt may have been delivered: it waits for `hs.resp` until the token's `exp` plus 60 s, and restarts first contact only then. For a pairing or transfer this is at most the link's 10 minutes; a vault's accepted connection request stays `waiting` (§6.4) until then, and its member can decline it. |
 | `mailbox_unknown` | Re-resolve the address, or mark the connection `stale`. (0.88.7) The connection's waiting durable messages end as §8.3 "Not delivered" says (`drop.undelivered_mailbox_unknown`). (0.90.0) A vault that implements §3.4.2 holds a durable deposit to a connection refused `mailbox_unknown` instead, without `stale`, until it follows the peer to a newer mailbox (an update it does not follow keeps the hold), for at most 60 days from the first refusal (§3.4.2 RK14); a handshake message so refused ends as a refused carried token; a reconnect `hs.init` refused so is ended at once (RK10). |
@@ -18219,7 +18464,100 @@ one `device.list` at each start and foreground, and it shows that
 section's waiting notice instead of the erase offer (there is no "Delete
 now", owner decision 2026-10-15).
 
-**A refused answer does not block the mailbox.** A device SHOULD ack a
+**A refused token is not final while a newer one may wait** (0.101.17;
+card GC #38899; for desktops, and for agents once their client has it; a
+phone gets its tokens at each unlock and keeps the rule above). A
+`token_revoked` names a token, not the device: the vault's cap (§7.2) can
+have revoked the held one while a newer one already waits in the
+device's mailbox. Such a device counts as refused by its vault, in the
+rule above, only when step 3 or 4 says so. When a deposit to its own vault's
+mailbox answers `token_revoked`, it runs a **round**:
+
+1. **The token is marked refused,** stored by its `jti`, until the token's
+   `exp` and for as long as it is the held one. The device deposits nothing
+   more under it and doesn't take it again while the mark is kept. At most
+   16 marks are kept (chosen): past that the one whose token ends first
+   goes, never the held one's.
+2. **It reads its own mailbox** at once (`wait=0`), handling each batch as
+   always, until one of these holds after a batch:
+   - `device.unlinked` came, in this batch or before: the pairing ends as
+     before, whatever token stands beside it;
+   - it holds a token that isn't marked: step 3, at once, also when the
+     batch was full or had been collected before the refusal;
+   - the mailbox is read to its end (step 4);
+   - it has read 4 batches (chosen), a collect failed, or a batch brought
+     nothing and still proves nothing: the round stays open.
+   A batch is full with 32 messages (the most one collect asks for), or
+   when the relay's own answer behind it was full.
+3. **With another token** the refused message goes once more, with the
+   same inner `id`, so the vault handles it once (§8.2), and for an outbox
+   entry as the same sealed envelope; after a read it is not sent past its
+   `exp`. While the held token is marked, the device takes any valid
+   standing token of its vault that isn't marked, from a
+   `relay.token.issued` or an answer to its own refresh, also one with an
+   earlier `exp`; once it has taken one, §7.2's rule (only a later `exp`)
+   holds again. This is the round's **one more try**: if the relay refuses
+   that token too before it took a deposit under it, the device is refused
+   at once, without another read.
+4. **With none, once the mailbox is read to its end,** the device is
+   refused. That takes a batch that isn't full, from a collect the relay
+   answered and that started after the refusal, and the wait of
+   RELAY-PROTOCOL §6.3 "A short batch" since the device's start and since
+   its last collect that failed, got no answer or brought a batch that
+   couldn't be stored. A message handed out in any of these, the newer
+   token too, can still be hidden by its lease. A device whose collects fail more often than that wait
+   keeps the round open: nothing is lost, and `device.unlinked` still
+   ends the pairing. One limit stays: a client that keeps a long-poll open
+   beside this read can have the newer token on its way in that one. It is
+   then refused for the moment between the two answers and its own waiting
+   messages end, until the long-poll brings the token.
+
+**While a round is open** nothing goes to the vault: outbox entries wait,
+and a message from memory fails to its sender as if the vault could not be
+reached. The next deposit or collect goes on from step 2, with `wait=0`; a
+waiting request pauses about a second between two such reads. Marks and the
+held token survive a restart, and a round left open goes on after it. Which
+token is the one more try is kept in memory only: after a restart, or when
+a still newer token took its place, or when it was taken while the device
+was refused already, its refusal starts a round of its own. Each round
+needs a token not refused before, so there is no loop.
+
+**What a read brings** is kept before the next one starts and is given on
+in order; a waiting request looks for its answer there before it collects
+again.
+
+**Refused,** the member's own waiting messages end unsent, or as "may have
+been sent", and are reported; a later token doesn't send them. A waiting
+`hs.resp`, and for the vault the newest `relay.token.issued` and the newest
+`relay.token.refresh` answer, stay in the outbox, since the vault doesn't
+ask for the same one again. The device goes on collecting, and a token that
+it takes then, as in step 3, clears the refusal; what stayed goes out after
+that, unless it is older than 16 days (§8.4) or past its `exp` by then. A refused device whose batch comes back full reads on at once,
+up to 4 batches, so that what is kept (next) doesn't hide a token behind it.
+
+**While the held token is marked or the device is refused,** and no
+`device.unlinked` came, two requests of the vault are left unacked and not
+recorded as seen, since an answer couldn't go out and the vault doesn't send
+the same one again: every rekey `hs.init`, and of its `relay.token.refresh`
+requests the one delivered last (the others are acked, never that one). The
+relay hands them out again after their lease, and they are answered once a
+token has cleared the refusal. If a kept `hs.init` ends at the relay first
+(14 days), the vault gives that rekey up after 16 days and starts a new
+one.
+
+A refusal stored by a version before this rule names no token. It is
+lifted at the next start, unless `device.unlinked` came, and the next
+deposit decides.
+
+**What a removed device gains by this: nothing.** Its removal puts its
+relay key on the vault's denylist (§7.4 "Device unlinked"); once the relay
+has that, it refuses every deposit of the device, whatever the token. The
+most it can do is one more refused deposit for each token it still finds.
+It learns of its removal from `device.unlinked`, or in step 4, once its
+mailbox is read to its end.
+
+**A refused answer does not block the mailbox.** (0.101.17: except the two
+requests just named, for a device with that rule.) A device SHOULD ack a
 vault message (§8.3) once it has processed it, even when the deposit of
 its answer is refused (`token_revoked` or another terminal error): it
 records the refusal instead of leaving the message unacked. Otherwise the
@@ -18744,7 +19082,7 @@ an answer to an unknown or expired id is dropped.
 | `hs.confirm` (0.86.0) | — | `{}`, session mode under the new epoch; any message under it confirms as well (§6.3.1) |
 | `relay.token.issued` | — | `{kind: "standing" \| "reconnect", token}` |
 | `device.features` (D→V) | — | `{features: [name]}` (0.85.4): the receiving-side capabilities the device implements (`relay_follow` and (0.86.0) `hs_confirm`; (0.89.0) from the app also `approval_document`, §10.4 "Approval documents", which is **not** sticky: the vault uses the last list), each `[a-z0-9_]{1,32}`, sorted, unique, at most 32; sent after each epoch it activates, and (0.86.0) the same list in the inner `features` of every message it deposits to its vault (§5.3, §10.8). The vault ignores names it does not know, drops and audits a malformed body (`drop.features_malformed`), and keeps the last list per device in the DEK state, written only when it changes (each of `relay_follow` and `hs_confirm` once seen stays, §3.4.1 "The gate") |
-| `relay.token.refresh` (req) | `{}` | `{kind: "standing", token}` |
+| `relay.token.refresh` (req) | `{}` | `{kind: "standing", token}`; (0.101.14) a device's inside its bound: no answer (§7.2, §8.1) |
 | `identity.rotate` | — | `{rotation: <identity.rotate statement, §3.4>, rotations?}` ((0.85.0) `rotations`: the links before `rotation`, §3.4.1 S8) |
 | `relay.address.update` | — | `{relay: {url, mailbox, pk}, token, reconnect_token?, relay_links, rotations?}` ((0.85.0) `relay_links`, named `links` before 0.90.3: the signed relay links `{v, suite, old, new, sig_old, sig_new}`, §3.4.1 rule U; (0.90.0) `rotations`: P's identity links, §3.4.2 RK5; (0.90.3) an empty `rotations` is read as absent: no identity links) |
 | `relay.mailbox.closed` (0.90.0, V→V) | — | `{mailbox, last_msg_id}`: `mailbox`, the id of the sender's ended earlier mailbox; `last_msg_id`, (0.90.2) the largest `msg_id` up to which the sender processed and flushed every message the relay gave it from that mailbox, or `null` when there is none. (0.90.3) Both members are required: `last_msg_id` is present, `null` when no such id exists (for example, when the sender collected nothing, or never processed and flushed the first message it collected); a message without it is malformed. Durable, session mode; not on §3.4.1 S1's list. The receiver acts on it only for a mailbox it knows as an earlier mailbox of the sender's and has followed it away from (§3.4.2 RK14) |
@@ -23043,10 +23381,23 @@ new one on the other device.
     and it gives up at 30 s as above. A device removed or suspended
     during the wait is answered nothing either, and nothing is placed.
 - **Ringing.** The callee's vault drops an offer without `exp` or with an
-  `exp` more than 90 s ahead, and treats a repeated `call_id` as a
-  duplicate. A **held** vault (§3.6.3, 0.13.0) rings no device and does
-  not answer, not even `busy`: the caller times out as with a locked
-  callee, and the callee's vault records a missed call. A call ringing
+  `exp` more than 90 s ahead ((0.101.13) of its handling; for one
+  collected during the rotation, below), and treats a repeated `call_id`
+  as a duplicate. (0.101.13) For an offer collected during the vault's own
+  rotation (§3.4.1: by a collector of several mailboxes, also one it
+  releases at once) "ahead" is counted from the start of its first
+  collect, where its `exp` is judged (the earliest start for a copy
+  redelivered or adopted, §3.4.1 "A copy"; a new collect after a lock or
+  restart, "A lock or a restart"), and the bound is 90 s plus the
+  longest long-poll wait (25 s, §12.2): that collect can start up to that
+  long before the offer reaches the relay. A collect attempt can take
+  longer than its poll (up to 60 s, §3.4.1 "When the limit acts"), and an
+  honest offer can then still be refused: accepted, not covered. Its
+  `exp` still ends it, and any other offer keeps the 90 s from its
+  handling. A **held** vault (§3.6.3, 0.13.0)
+  rings no device and does not answer, not even `busy`: the caller
+  times out as with a locked callee, and the callee's vault records a
+  missed call. A call ringing
   when the hold begins stops ringing on the devices
   (`call.end{unavailable}` to them only); a call answered before the
   deadline continues until it ends, its `call.keepalive` passing the hold
