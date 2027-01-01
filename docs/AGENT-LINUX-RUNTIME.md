@@ -1,17 +1,26 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). The snapd exception is withdrawn (§11.4, 0.1.26). The exception for a kept authorization is built (§11.4, vettid/vettid-agent#234). The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list. One polkit question for each kind of subject instead of each subject (§11.4, 0.1.24) is built in vettid/vettid-agent#236 (0.1.26)
-version: 0.1.27
+version: 0.1.28
 date: 2027-01-01
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.16), the checker oneshot's design note
+  - AGENT-LINUX-CHECKER.md (0.1.17), the checker oneshot's design note
   (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.28: 2027-01-01, erratum (measured; nothing new is built): §11.4
+    "C7h", point 2: the time of the helper's own reading of polkit's
+    folders, measured on seven desktops (at most 8.6 ms, against
+    the run start's 10 s), so D and M are compared in full at each run's
+    start. "C7h" and "Before `external:policycheck` is lifted", item 3:
+    the pass with the service-manager subject, asking by kind, measured on
+    Fedora 44, Fedora 45 and Ubuntu 26.04 (p99 at most 12.2 s, against the
+    pass's 20 s), beside the figures calculated for the earlier pass;
+    item 3 is done.
   - 0.1.27: 2027-01-01, erratum, with vettid/vettid-agent#237 (chosen;
     not in the spec): §5 "The TPM check": systemd 252 and 253, the
     minimum of §1, print no `libraries` line, which made every install
@@ -4069,11 +4078,13 @@ order:
    test on Ubuntu, in CI, that shows a replaced helper, a renamed or
    rewritten watched file and a retargeted alternatives link each
    start the service;
-3. the time of the helper's own reading of polkit's folders at a run's
+3. **done (0.1.28):** the time of the helper's own reading of polkit's folders at a run's
    start, measured on the six desktops of §13 (Arch is not measured; CHECKER §4) against the bound of a
    run's start ("C7h", point 2), and the time of the pass with the
    manager subject on the slowest supported desktop, against the 20 s
-   of its budget (the figure for Fedora 44 is calculated; "C7h");
+   of its budget ("C7h"): at most 8.6 ms for the reading; for the pass,
+   p99 at most 12.2 s (Fedora 44, five sessions), and 10.6 s with two
+   sessions, within the guide of 17 s that "C7h" set;
 4. **built in part (0.1.22; vettid/vettid-agent#229 and earlier; 0.1.23: #230):**
    the policy-check oneshot's `admin.json` half (its checks and its
    writer, C7d onward), which builds the stored policy part that the
@@ -4141,8 +4152,16 @@ The rule set was p99 at most 17 s with two sessions, so a Fedora 44
 desktop with two sessions may be over it; it is within the 20 s of the
 pass's budget, and a pass that is too slow is refused (not checked),
 never clear. The rule was a guide (chosen); (c) stands, since both
-supported hosts measured add 0.6 s. Item 3 of the list above measures
-the pass with this subject on the slowest supported desktop.
+supported hosts measured add 0.6 s. **Measured since (0.1.28), asking
+by kind** (vettid/vettid-agent#236), with the same test (a transient unit with every `[Service]` line of the checker's real unit, `install.CheckerServiceText`, but `Type`, `ExecStart` and `ReadWritePaths`; a test binary, so on Fedora in the default service domain), 50 passes with and 50 without the subject, alternating, every pass
+clear; p50 / p99 with the subject: Fedora 44, the slowest supported
+desktop, 10.01 / 10.60 s with two sessions and 10.12 / 12.16 s with five
+(about 1570 questions either way; 6.56 / 7.06 s and 6.70 / 7.66 s
+without); Fedora 45 with two, 1.47 / 1.48 s; Ubuntu 26.04 with two,
+1.36 / 1.49 s (the table is AGENT-LINUX-CHECKER §4). Asked by kind, the
+number of sessions hardly changes the cost, and the pass fits its 20 s
+on Fedora 44 with room to spare; the figures calculated above are for
+the earlier pass, which asked each subject.
 
 1. **The waiting process is found without a reply from the hop.**
    - The checker chooses the waiting unit's name,
@@ -4256,12 +4275,34 @@ the pass with this subject on the slowest supported desktop.
    folders' entries (up to eight folders: `actions` and `rules.d` under
    each of the four, and `polkitd.conf`) and a SHA-256 of each file,
    then compares D and M with the stored values. A stock desktop holds
-   a few hundred small `.policy` files and a few `.rules` files. The
-   checker's digest is bounded at 1 second (AGENT-LINUX-CHECKER §5.2).
-   The time of the helper's own reading is to be measured, on the six
-   desktops of §13, against the bound of a run's start (§11.3), before
-   C7h is built. If it doesn't fit, that is a question for the owner,
-   not a choice made here.
+   a few dozen small `.policy` files and a few `.rules` files (18 to 91
+   entries in all on the desktops measured below). The checker's digest
+   is bounded at 1 second (AGENT-LINUX-CHECKER §5.2). **Measured
+   (0.1.28):** the checker's own digest, the code the helper is to use
+   for this reading (D and M: the entries of its inputs, the `actions`
+   and `rules.d` folders and `polkitd.conf` under each of the four roots
+   of CHECKER §5.2, and a SHA-256 of each file), from a test binary run
+   as root, 50 readings cold (the page cache dropped before each) and 50
+   warm. The desktops are five of §13's six (Arch is not measured;
+   CHECKER §4) and Fedora 45 and AlmaLinux 10.3. p50 / worst, in ms:
+
+   | Desktop | kernel, polkit | entries | cold | warm |
+   |---|---|---|---|---|
+   | Ubuntu 26.04 | 7.0, 127 | 85 | 4.7 / 7.3 | 0.94 / 1.25 |
+   | Ubuntu 24.04 | 6.8, 124 | 70 | 3.7 / 6.2 | 0.62 / 0.76 |
+   | Fedora 44 | 6.19, 127 | 91 | 6.8 / 8.5 | 1.07 / 1.26 |
+   | Fedora 45 | 7.2, 127 | 75 | 5.8 / 7.4 | 1.07 / 1.32 |
+   | AlmaLinux 10.3 | 6.12, 125 | 18 | 0.91 / 8.6 | 0.27 / 0.44 |
+   | Debian 13 | 6.12, 126 | 59 | 3.4 / 4.4 | 0.69 / 0.82 |
+   | Debian 12 | 6.1, 122 | 53 | 3.0 / 4.5 | 0.62 / 0.73 |
+
+   With 50 readings, p99 is the worst. These are VMs on an arm64 host
+   with a virtio disk; a spinning disk reads more slowly cold, but even
+   a hundred times these would stay under the digest's own bound of 1 s
+   (estimated, not measured). It
+   fits the bound of a run's start (§11.3) with room to spare, so D and
+   M are compared in full at each run's start, with no cached short
+   cut.
 3. **The checker ended from outside.** The two calls that send a
    descriptor are now one: polkitd's question with the subject's
    pidfd. If the checker ends during it (killed, or by its unit's
