@@ -2995,10 +2995,10 @@ calls, GC #16589 and #16598):
   terminal's session scope. Its answer is compared as the paragraph on
   comparison says.
 
-**One polkit question for each kind of subject** (0.1.24; built in vettid/vettid-agent#236, 0.1.26; design
-built; chosen; not in the spec; the code is a later card). Today the
-checker asks polkitd every action for every subject above, so a pass
-grows with the member's sessions. Where no rules file can reach the
+**One polkit question for each kind of subject** (0.1.24; built in
+vettid/vettid-agent#236, 0.1.26; chosen; not in the spec). Before it,
+the checker asked polkitd every action for every subject above, so a
+pass grew with the member's sessions. Where no rules file can reach the
 process, the answer can't depend on which subject of a kind is asked, so
 the checker asks once for each kind and gives every subject of the kind
 its representative's answers, with the exceptions of points 5 and 6.
