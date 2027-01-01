@@ -3059,20 +3059,23 @@ its representative's answers, with the exceptions of points 5 and 6.
      changed, a key changed, a process changed, the manager retry) it
      is judged. If it found an administrator, a later try that ends
      clear ends **not checked with `checker:logind_changed`, never
-     clear**: a session can be inactive at the start, switched to by
-     the member during the try, and then judged as an inactive one's
-     while polkitd gave the active session's `yes`, for an
-     administrator. A later try that itself finds an administrator is
+     clear**. The finding can be false: a session inactive at the
+     start can be switched to by the member during the try, and
+     polkitd's ordinary `yes` for an active session is then judged as
+     an inactive session's, which looks like an administrator's. So it
+     doesn't make the pass admin, but the later clear try isn't taken
+     alone either. A later try that itself finds an administrator is
      admin. Three dropped tries give `checker:logind_changed`, as today.
    - **Its not-checked codes** are discarded with it: the last try's
      count, so a process that exits once does not fail the whole pass.
    - **Policy changed during the pass** is another rule, and stays as
      it is (CHECKER §3.2 step 4): everything read under the old policy
      is discarded, an admin answer too, and the pass goes back to
-     step 1, because the new policy is what counts. The two differ
-     because a dropped try's administrator was read under the policy that
-     still stands and may be wrong only about a session's state, while
-     an answer read under the old policy may be wrong about everything.
+     step 1, because the new policy is what counts. The two differ:
+     a dropped try's administrator was read under the policy that
+     still stands, and only the session's state it was judged by may be
+     wrong, so it is kept as a doubt; an answer read under the old
+     policy may be wrong about anything, so nothing of it is kept.
    **Real passes never saw the repeat taken for a key:** the re-read saw
    no change in any run. Unit tests must cover it (point 10).
 5. **A subject whose key is not certain** is asked itself and judged as
