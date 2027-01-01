@@ -1,17 +1,43 @@
 ---
 title: AGENT-LINUX-RUNTIME
-status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"). Not built, for later cards: an allowed helper that is absent gets no record, and the snapd exception. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list
-version: 0.1.23
+status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"). Not built, for later cards: an allowed helper that is absent gets no record, and the snapd exception. The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list. One polkit question for each kind of subject instead of each subject (§11.4, 0.1.24) is designed, not built; the code is a later card
+version: 0.1.24
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
 related:
-  - AGENT-LINUX-CHECKER.md (0.1.13), the checker oneshot's design note
+  - AGENT-LINUX-CHECKER.md (0.1.14), the checker oneshot's design note
   (§11.4)
   - AGENT-SEPARATE-ACCOUNT.md (0.1.19) §2, §3, §4, §5, §6, §8
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.24: 2026-12-31, erratum (design only; nothing new is built):
+    §11.4 "One polkit question for each kind of subject" (chosen; not
+    in the spec): the checker asks polkitd once for each kind of
+    subject and gives every subject of the kind its representative's
+    answers, only where no rules file can reach the process. The kind is
+    the triple (uid, local, active) read directly, never the built
+    `Kind`; a subject whose key is not certain is asked itself, belongs
+    to no kind and is judged as `Either`, and a logind property that
+    can't be read is `checker:logind`; what the scan lets through (group
+    tests, the grant form of `system_unit`, four files that read it) and
+    why by kind is right there; one repeat shared with `sameSessions`
+    (3 attempts, `checker:logind_changed`, one deadline); a dropped
+    try's administrator leaves a later clear try not checked
+    (`checker:logind_changed`), its not-checked codes are discarded,
+    and a policy change still discards everything; kept authorizations
+    from polkit's source on 127 and 125 with the guard (an answer with a
+    temporary id, and an action that gates another, are asked of every
+    subject) and the one cost that remains; the answers compared (0
+    differences) and the times, with the extra questions, measured on
+    Fedora 44, Ubuntu 26.04 and AlmaLinux 10.3 (the last two times from
+    an earlier build); Fedora's cost is pkla-compat's spawn for each
+    question, and `status` might name the package (open, for the
+    owner). With the 20 s budget today's 5-session pass on Fedora ends
+    not checked in all 5 passes; by kind completes in all 5. The
+    sentence on a change of the member's sessions in the checker's
+    design points to it.
   - 0.1.23: 2026-12-31, erratum, with vettid/vettid-agent#230: §11.4
     "When the policy part is clear" (new; chosen; not in the spec): the
     eight conditions for a clear policy part (a completed scan of the
@@ -2608,9 +2634,11 @@ that needs it is refused (fail closed).
     bus fails, or any other error) is the result "not checked".
   - **A change of the member's sessions during the check** is not
     accepted: the checker reads them from logind before and after
-    asking polkit, and if they differ it discards that answer and asks
-    again (within the run's wait) or returns "not checked". There is no
-    comparison between runs.
+    asking polkit, and if they differ it discards that try and asks
+    again (within the run's wait) or returns "not checked" (0.1.24,
+    design: a dropped try that found an administrator leaves a later
+    clear try not checked, "One polkit question for each kind of
+    subject", point 4). There is no comparison between runs.
 - **Anything else is "not checked"**: a result that is missing,
   unreadable, not for this request, or whose own content is "not
   checked" (polkitd was down when it ran), and a wait that times out.
@@ -2927,6 +2955,250 @@ calls, GC #16589 and #16598):
   Forked by `install` under `sudo` in a terminal, it sits in that
   terminal's session scope. Its answer is compared as the paragraph on
   comparison says.
+
+**One polkit question for each kind of subject** (0.1.24; design, not
+built; chosen; not in the spec; the code is a later card). Today the
+checker asks polkitd every action for every subject above, so a pass
+grows with the member's sessions. Where no rules file can reach the
+process, the answer can't depend on which subject of a kind is asked, so
+the checker asks once for each kind and gives every subject of the kind
+its representative's answers, with the exceptions of points 5 and 6.
+1. **The key is the triple (uid, local, active)**, read directly from
+   logind as polkitd reads it (polkit 127's source, confirmed with
+   polkitd's debug log on a test build), **never the checker's built
+   `Kind`**: that one folds every session without a seat into one kind
+   and reads the user's `State` only when there is a seat, so with a
+   rule for active subjects and a member signed in over ssh only, the
+   no-session subject would answer for the ssh session. So:
+   - **uid**: the subject's owner;
+   - **local**: the subject's session has a seat (`Session.Seat` isn't
+     empty; any seat, so a session on `seat1` joins `seat0`'s kind;
+     logind's `Remote` is not it);
+   - **active**: the user's logind `State` is `active` (`User.State`),
+     read whatever the seats, and not the session's `Active`: a session
+     that logind calls inactive, of an active user, is active, and an
+     only-inactive user (`State` `online`) gives local true and active
+     false;
+   - **the session** comes from `/proc/<pid>/cgroup`: a
+     `session-N.scope` is that session, `user-<uid>.slice` (the manager
+     subject) is the user's `Display` session, and anything else (the
+     checker's no-session subject) is none, so local false and active
+     false. The session id is compared on the re-read of point 4 but is
+     not part of the key.
+   **Why the triple is enough:** polkitd's implicit answer depends only
+   on (local, active) and the action (local and active gives
+   `implicit_active`, local and not active `implicit_inactive`, else
+   `implicit_any`); `imply` annotations take the same subject to other
+   actions and add no property; the flags are 0 and the details empty.
+2. **The representative** of a kind is its first subject in the order the
+   checker asks them (chosen). A subject is the lowest eligible live
+   process of its session scope that isn't the leader, as the checker
+   asks today (measured: for a session with PAM, its `(sd-pam)`
+   helper); the manager and no-session subjects are as they are. A kept
+   grant shows only on that process (point 5).
+3. **The premise: only when no rules file can reach the process**
+   ("Rules that reach the process", the same scan), **and every file
+   the scan passes is right for it.** A rule's `subject` carries more
+   than the triple: `pid`, `seat`, `session`, `system_unit`,
+   `no_new_privileges`, and groups (from `getgrouplist` of the user:
+   the subject of a process on the wire carries no gids), with
+   `isInGroup` and `isInNetGroup`. The scan's grammar reads `subject.user`,
+   `local`, `active`, `system_unit` in one form, and the group tests;
+   it refuses `pid`, `no_new_privileges`, and a computed or whole use of
+   `subject`. `subject.uid`, `seat` and `session` are outside the
+   grammar too, and a file that reads them is refused or, if listed,
+   was read not to. What the scan lets through, and why by kind is
+   still right there:
+   - **group tests** (`isInGroup`, `isInNetGroup`) go by the user's
+     name, so every subject of one uid agrees;
+   - **the grant form of `subject.system_unit`** (an `if` with no
+     `else`, comparing with `==` or `===` a string literal that ends in
+     `.service` and doesn't begin with `user@`, returning only `YES`),
+     and four files of the stock desktops that read `system_unit`: two
+     listed, Fedora's
+     `org.freedesktop.upower.rules` (`system_unit != "upower.service"`,
+     then `YES` for power actions) and GNOME's `20-gdm.rules`
+     (`134e91ed`; `YES` only for a unit that matches
+     `gnome-headless-session@<user>.service`); and two read by the
+     grammar in the grant form, `20-gnome-remote-desktop.rules` (the user
+     `gnome-remote-desktop` and the unit `gnome-remote-desktop.service`
+     give `YES`) and malcontent's `com.endlessm.ParentalControls.rules`
+     (the units `malcontent-timerd.service` and
+     `malcontent-webd.service` give `YES`). All four only grant. The
+     units of the checker's subjects are `session-N.scope`,
+     `user@<uid>.service` and the checker's own service, which equal
+     none of those units, so every subject of a kind gets `NOT_HANDLED`
+     alike from them.
+   The listed files were read again for this purpose. **A file added to
+   the list, and a form added to the grammar, must be checked for it
+   too**, and so must a new rule that reads another action's answer
+   (it must join the guard of point 6); a rules file outside what is read here has every subject
+   asked, as today. `subject.session` is point 9's test property.
+   The scan is made first, between the two readings of the policy digest
+   (chosen; today's code asks first and scans only a clear answer). The
+   pass still checks at its end that the member's sessions are the ones
+   it began with.
+4. **One repeat, shared.** The pass has one already: `sameSessions`
+   compares the member's sessions after the questions, asks again up to
+   three attempts in all, and then gives `checker:logind_changed`; a
+   changed display session and the manager subject's retry count among
+   those attempts. By kind adds no loop. The keys of point 1 (and the
+   session ids) are read once before the questions, from `ListSessions`
+   at the attempt's start, then for each subject `GetUser(owner)` and
+   `User.Display` (the manager subject only), `GetSession(id)` and
+   `Session.Seat`, and `GetUser(uid)` and `User.State`; and read again
+   after the last question. A key or session id that changed is treated
+   exactly as `sameSessions` failing: the same count of 3, the same code
+   (`checker:logind_changed`), the one deadline. **A key that changes
+   and returns between the two readings isn't seen**, as today for the
+   sessions. For a changed display session `checker:logind_changed`
+   replaces the built `hop_subject`. Two whole tries rarely fit in 20 s
+   on Fedora (`checker:budget`).
+   **What a dropped try leaves** (the pass generally, not only by kind):
+   - **An administrator found in it.** Before a try is dropped (sessions
+     changed, a key changed, a process changed, the manager retry) it
+     is judged. If it found an administrator, a later try that ends
+     clear ends **not checked with `checker:logind_changed`, never
+     clear**. The finding can be false: a session inactive at the
+     start can be switched to by the member during the try, and
+     polkitd's ordinary `yes` for an active session is then judged as
+     an inactive session's, which looks like an administrator's. So it
+     doesn't make the pass admin, but the later clear try isn't taken
+     alone either. A later try that itself finds an administrator is
+     admin. Three dropped tries give `checker:logind_changed`, as today.
+   - **Its not-checked codes** are discarded with it: the last try's
+     count, so a process that exits once does not fail the whole pass.
+   - **Policy changed during the pass** is another rule, and stays as
+     it is (CHECKER §3.2 step 4): everything read under the old policy
+     is discarded, an admin answer too, and the pass goes back to
+     step 1, because the new policy is what counts. The two differ:
+     a dropped try's administrator was read under the policy that
+     still stands, and only the session's state it was judged by may be
+     wrong, so it is kept as a doubt; an answer read under the old
+     policy may be wrong about anything, so nothing of it is kept.
+   **Real passes never saw the repeat taken for a key:** the re-read saw
+   no change in any run. Unit tests must cover it (point 10).
+5. **A subject whose key is not certain** is asked itself and judged as
+   `Either`. It belongs to no kind: it gives and takes no answers, and
+   the representative of a kind is its first certain subject. Those
+   are a subject whose cgroup can't be read; whose session scope or
+   `Display` session isn't among the member's sessions listed at the
+   attempt's start; a manager subject whose `Display` is missing; and a
+   `user-<uid>.slice` of another uid. **A logind property that can't
+   be read** (`Seat`, the user's `State`, `User.Display`, a session
+   that is gone) is not asked around: the pass is not checked with
+   `checker:logind`, as today. (Polkitd then uses its own fallback for
+   `active`, which the key can't reproduce.)
+6. **Kept authorizations** ("A kept authorization", below; §11.1
+   "Reported, not counted"). From polkit's source, on polkit 127 (with
+   Fedora's patches) and 125 (upstream, AlmaLinux 10):
+   - **Where it is looked up.** The store is consulted after any
+     implicit answer that isn't `yes`, before the handling of retained
+     answers, so a kept grant answers `yes` over `auth_admin`,
+     `auth_self` or `no`, and before `imply`. It is stored only after a
+     retained challenge, and it holds after the policy, the rules or the
+     subject's kind change. It is matched for each action, and one
+     level of `imply`.
+   - **Whose it is.** On 127: the same process, or a sibling with the
+     same uid, a live parent above pid 1, the same non-zero cgroup id
+     for it and its parent, and the same controlling terminal, whose
+     `/dev/pts` is older than both start times; the session id is not
+     compared. On 125: the same process only. Of the checker's subjects
+     only session subjects can hold one; the no-session and manager
+     subjects are new in each pass and have no terminal.
+   - **When it changes.** polkitd emits `Changed` when a grant is added,
+     expires or is revoked, when its bus name vanishes, and at an
+     agent's registration and a reload; on 127 it is not sent when a
+     process known by pidfd ends.
+   **The guard.** An answer that carries a temporary authorization id is
+   not the kind's answer and is not shared: that action is asked of
+   every subject of the kind. An action that gates another (the ones the
+   `ExecPathIf` helpers check; today `org.gtk.vfs.file-operations`) is
+   always asked of every subject. So the representative holds no grant
+   that hides a real `yes` (the store is looked up before `imply`: a
+   plain `yes` that the others get through `imply` is seen), and a
+   grant held by a session of the kind on an action that gates another
+   is seen. **The cost that remains:** a kept grant held only by a
+   subject that isn't the representative, on an action that gates
+   nothing, is not seen. It is a Report under §11.1 either way
+   (measured: today's way `auth=true` with the authorization, by kind
+   the challenge; the part was clear both ways). Tests: (a) a grant on an
+   action that gates another, held by a non-representative; (b) the
+   representative holds a grant on an action.
+   **Measured** on Fedora 44 (polkit 127): a test action with
+   `auth_admin_keep` defaults (on the test machine only); the member
+   authenticated once through `pkttyagent` run as the member; polkitd
+   returned the temporary authorization on the checker's session
+   subject of the second session, its lowest-pid process that isn't the
+   leader (for that PAM session, `(sd-pam)`; a grant on the leader never
+   shows). With the guard, a grant on the representative gave 0
+   differences, the action was asked of every subject, and the
+   authorization was seen both ways; the part was clear both ways. A
+   stand-in for the connector's rules file was needed, else the active
+   session was admin through PackageKit's offline-update trigger.
+7. **Answers compared,** before (every subject) and after (by kind), with
+   0 differences in every case:
+   - Fedora 44: 1 session (2 kinds); 3 sessions (active, inactive and an
+     ssh session; 3 kinds); 5 sessions (with a `seat1` session and a
+     background one; 7 subjects, 3 kinds; 10 passes, a budget of 90 s);
+     3 background sessions (2 kinds); 2 sessions of an only-inactive
+     user (2 kinds). 131 of the 523 actions answer differently between
+     subjects (55 for the only-inactive user);
+   - the ssh-only case: a member signed in over ssh only, and a test rule
+     that answers `YES` for `subject.active` and `NO` otherwise. The ssh
+     session and the manager subject share one key (local false, active
+     true); the no-session subject has its own (false, false). Both ways
+     agree; the built `Kind` would have joined the no-session subject to
+     the ssh session;
+   - Ubuntu 26.04: 3 sessions (active, inactive, remote), 3 kinds;
+     only-inactive 2 kinds;
+   - AlmaLinux 10.3, enforcing: 3 sessions, 3 kinds; 48 of 141 actions
+     answer differently between subjects.
+8. **Time,** measured with a test build that has points 1, 4, 5 and 6.
+   Fedora 44, 10 warm passes on a quiet host, a budget of 90 s so that
+   today's 5-session pass completes:
+
+   | Sessions | Today, p50 / worst | By kind, p50 / worst | Questions |
+   |---|---|---|---|
+   | 1 | 9.87 / 10.77 s | 6.72 / 6.92 s | 1569 to 1047 |
+   | 3 | 16.22 / 16.51 s | 9.70 / 10.38 s | 2615 to 1571 |
+   | 5 | 21.87 / 22.26 s | 9.47 / 9.77 s | 3661 to 1573 |
+
+   The guard and the extra reads add 1, 2 and 4 questions to the by-kind
+   pass for 1, 3 and 5 sessions; no grant was held, so none was asked
+   again. The re-read and those questions cost nothing measurable.
+   Ubuntu 26.04 with 3 sessions: 2.09 s today, 1.27 s by kind;
+   AlmaLinux 10.3: 0.79 s and 0.54 s (p50, the default budget). **These
+   two times are from the earlier build**, without the guard and the
+   uncertain-key rules; their answer comparisons (point 7) are from the
+   later one.
+   **Today's limit, plainly:** with the real budget of 20 s and 5
+   sessions on Fedora (5 passes), today's pass ends not checked
+   (`checker:budget` and `checker:hop_subject`) in all 5, stopping at
+   20.06 s; by kind completes in all 5 (p50 9.63 s, worst 9.71 s), with
+   no not-checked code. (In those runs the answer was admin through
+   PackageKit's trigger, since no connector rules file was installed;
+   with the file, a listed member gets a challenge.) The cost of a pass
+   by kind follows the kinds present (at most 3 seen), not the sessions.
+9. **The cause of Fedora's cost** is
+   `/etc/polkit-1/rules.d/49-polkit-pkla-compat.rules` (package
+   `polkit-pkla-compat`), which spawns `pkla-check-authorization` for
+   each question, about 4.6 ms, while polkitd answers one question at a
+   time. (Open; for the owner; not in the spec.) `status` could name
+   `polkit-pkla-compat` where no `.pkla` file exists, as a suggestion to
+   the member, whose choice it is; it would be a new text.
+10. **Tests the code must have:** the repeat (point 4): keys that differ
+    once and then agree stay clear, keys that differ three times end
+    `checker:logind_changed`; the administrator of a dropped try and the
+    not-checked codes of a dropped try, each in its orders (admin then
+    clear is not checked with `checker:logind_changed`; not checked
+    then clear is clear; clear then admin is admin); a kind whose first
+    subject is uncertain (the representative is the first certain one);
+    each case of point 5; both ways compared answer by answer on Fedora
+    44, Ubuntu 26.04 and AlmaLinux 10, with sessions that differ in
+    seat, active and remote; the ssh-only case of point 7; a rules file
+    that reads `subject.session` (a per-subject property), for which
+    every subject is asked; and both cases of the guard (point 6).
 
 **Rules that reach the process** (0.1.13, the lead's calls, GC #36698
 and #36719). Each subject above is one process, asked so that its
