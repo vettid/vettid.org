@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.17
+version: 0.101.18
 date: 2027-01-01
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,22 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.18: erratum, 2027-01-01 (card GC #39214; with
+    vettid/vettid-vault#458). §7.2, §7.4, §7.5: the cap on token records
+    (0.101.3) also spares **the tokens the vault sent the peer that it
+    may still hold**: of each kind the last 3 whose message may have
+    reached the relay (a `relay.token.issued`, a `relay.address.update`,
+    a refresh's answer, a handshake's at its activation). Before, after
+    the vault had changed its relay key, the cap could revoke the very
+    token a contact had just taken from an update: its next deposit was
+    refused `token_revoked`. A deposit under a standing token releases
+    the older standing ones, and a peer that follows the vault's current
+    relay key releases those of earlier mailboxes; neither revokes
+    anything. A peer's live records are then at most 7 of a kind, not 4.
+    In 10,000 random runs of two vaults with relay-key rotation, 64 end
+    not accepted, not 81, and none is worse. Rotation is off today, and
+    this is one of the changes it needs before it is switched on, not the
+    last. **For vaults.**
   - 0.101.17: draft, 2027-01-01 (card GC #38899; vettid-desktop#191).
     §8.6: **a refused access token is not final for a desktop while a
     newer one may wait in its mailbox.** Before, a desktop took one
@@ -15888,34 +15904,40 @@ denylisted when the request or pairing ends without one (§7.4).
   (below), else the latest issued. Its count is its own, apart from the
   hourly bound on rule U's answer to its update (below), which a refresh
   does not hold back. **Why a fresh token on its way is not dropped:**
-  the cap spares the newest re-mint (the latest fresh token) and the
-  token the device holds, so a fresh token is dropped only once two newer
-  ones exist and the vault has handled no deposit under any of them; a
+  the cap spares the newest re-mint (the latest fresh token), the
+  token the device holds and (0.101.18) the last 3 sent to it, so a
+  fresh token is dropped only once three newer
+  ones exist (two before 0.101.18) and the vault has handled no deposit under any of them; a
   device that collects its answers keeps the one that expires latest (the
   apps, desktops and agents take a fresh token only when it expires later
   (0.101.17: except a desktop whose held token is marked refused, §8.6)
   than the one they hold, and keep the first of two with the same `exp`),
   which is protected. Residuals:
-  - a device that collects the oldest of three fresh tokens alone and
-    deposits under it before collecting the two newer ones already in its
+  - a device that collects the oldest of four fresh tokens alone
+    (0.101.18; three before) and
+    deposits under it before collecting the newer ones already in its
     mailbox has that deposit refused. The unlock's re-mint and rule U's
     answer are fresh tokens with counts of their own, so it can take as
     little as 10 minutes after the first fresh token;
   - refreshes pile up, and a session ends before they are handled: the
-    next sessions each mint from a stale one, and the third can deny the
+    next sessions each mint from a stale one, and the fourth (0.101.18;
+    the third before) can deny the
     token the device holds while its deposits under it still wait behind
     those refreshes, unhandled.
-  - (relay-key rotation, off today) a device that took a longer token of
-    the old mailbox, with no deposit under it handled yet, loses it when
-    the new mailbox's token enters the registry before the device follows
-    the update: the cap ranks the current mailbox's first. So every client
-    must handle `relay.address.update` before rotation is switched on.
+  - (relay-key rotation, off today; 0.101.18) a device that took a longer
+    token of the old mailbox, with no deposit under it handled yet, keeps
+    it while it is among the last 3 sent ("Tokens sent", below), and loses
+    it past them: the cap ranks the current mailbox's first. So every
+    client must still handle `relay.address.update` before rotation is
+    switched on.
   Within either bound the vault answers a connection `too_soon` (body
   `{allowed_after}`), and the peer asks again after `allowed_after`; a
   device gets no answer (above).
   (0.101.3, §7.5) **The vault keeps at most 4 token records a peer and
   kind, on every path** (a peer's refresh, the vault's own re-mints, a
-  handshake's tokens). Only the cap denies: to make room, those that
+  handshake's tokens), (0.101.18) and past them only tokens it sent the
+  peer that the peer may still hold ("Tokens sent", below): at most 7
+  live ones. Only the cap denies: to make room, those that
   ended go first, then those it denied once the relay has confirmed the
   denial (the relay keeps a denial for the longest token lifetime, so it
   outlives the token), then the oldest that no handshake protects; never
@@ -15929,7 +15951,8 @@ denylisted when the request or pairing ends without one (§7.4).
   registry, so that a late deposit under an older token does not move it
   back; a deposit under one denied (its denial still waiting for the
   relay's answer) or ended neither moves it nor holds. Every peer,
-  contact or device. The next oldest goes instead. The cap ranks its
+  contact or device; (0.101.18) nor **one of the last 3 tokens of its
+  kind sent to the peer** ("Tokens sent", below). The next oldest goes instead. The cap ranks its
   records as a peer chooses among them: a record of the vault's current
   mailbox before one of an earlier key, then a later `exp` (the minted
   token's own, its issue second plus its lifetime), then, for the same
@@ -15937,16 +15960,20 @@ denylisted when the request or pairing ends without one (§7.4).
   device keeps the first of two tokens with the same `exp`. "The newest
   re-mint" and "the newest handshake's" are newest by that order, and the
   oldest goes first. (The held token's mark itself keeps the later place,
-  above: it follows deposits already seen.) With four protected, a peer's
-  refresh is answered `too_soon`, a device's none (below). No path gets there: an open
-  handshake's tokens enter the registry only at its activation, when it
-  is no longer open, so at most three records are protected at once
-  (the newest handshake's, the newest re-mint, the one the peer holds;
-  one record may be several of them), and a mint through the cap always
-  ends at four. Should all four be protected all the same (a state an
-  earlier release could have stored), a path that must mint (the
-  re-mints at unlock, a handshake's tokens, rule U's answer) mints one
-  over, audited `issued_over_cap`, and nothing protected is denied. The
+  above: it follows deposits already seen.) With four or more records and all of
+  them protected, a peer's
+  refresh is answered `too_soon`, a device's none (below), and a path
+  that must mint (the re-mints at unlock, a handshake's tokens, rule U's
+  answer) mints one over, audited `issued_over_cap`; nothing protected
+  is denied. An open handshake's tokens enter the registry only at its
+  activation, when it is no longer open. So besides the tokens sent at
+  most three records are protected at once (the newest handshake's, the
+  newest re-mint, the one the peer holds; one record may be several of
+  them, and each is mostly a token sent, too), and (0.101.18) a peer
+  has at most 7 live records of a kind, whatever it does: what it can
+  bring about (refreshes, rule U's answers) only adds tokens sent, and
+  past 3 the one sent first loses its place. Before 0.101.18 a mint
+  through the cap always ended at four. The
   records that enter without the cap (a handshake's at activation, a
   relay-key rotation's at its second write, §3.4.1, and the tokens for a
   recipient's current key, `recipientTokens`) can still take a peer past
@@ -15959,6 +15986,40 @@ denylisted when the request or pairing ends without one (§7.4).
   for its denial, and a relay key's denial is kept in a list of its own
   until it is taken. With nothing it may drop, a connection's refresh is
   answered `too_soon` an hour on, and a device's gets no answer.
+  (0.101.18) **Tokens sent.** For each peer the vault keeps the list of
+  its own tokens it sent the peer and the peer may hold, in the order
+  sent, stored with the peer's record:
+  - **What goes on it.** The tokens of a `relay.token.issued` or a
+    `relay.address.update` (§3.4.1 rule U), once a deposit of that
+    message may have reached the relay (the relay took it, or its answer
+    never came). The message's outbox entry names the tokens it carries
+    and is stored before any deposit, so a vault that stops between a
+    deposit and its record puts them on the list at its next unlock; an
+    update made again names the tokens it then carries; one ended before
+    any deposit puts none. The tokens of a handshake go on it when it is
+    activated, which is when the peer takes them. A refresh's answer, a
+    new device's standing token and the tokens of a copy sent from
+    memory go on it when they are made.
+  - **What it spares.** Of each kind the last 3 whose records are live.
+    A token denied or ended, and one of a handshake not activated yet
+    (protected on its own, §6.3.1), takes no place.
+  - **What releases one.** A deposit under a standing token releases the
+    standing tokens older than it, by the order of the held token
+    (above): the peer doesn't go back to one, since it ignores an update
+    whose relay links it has all followed and takes a standing token
+    only with a later `exp`. It releases no reconnect token. And the
+    peer following the vault's current relay key (§3.4.1 S2 at it)
+    releases every token of an earlier mailbox. A release denies
+    nothing: it only ends the protection.
+  - **What it doesn't stop.** Every revocation made on purpose: of a
+    removed peer, of a relay key left behind, rule U's of passed
+    reconnect tokens, an abandoned handshake's.
+  - **Residuals.** A peer that stands on a token older than the last 3
+    sent gets `token_revoked` at its next deposit; a desktop or an agent
+    then finds the newest in its mailbox (§8.6). A device that asks
+    again and again without collecting gets its first two or three
+    answers; then its places are filled and it gets none until it collects: they wait
+    in its mailbox, live.
   (0.97.1) The hourly bound also limits the vault's answer to an update
   (§3.4.1 rule U), which carries fresh tokens, from a connection or a
   device, as built. The 24-hour bound does not, since an update's
@@ -16113,7 +16174,7 @@ The actions for each event are applied in one flush, in the order listed:
 | Device unlinked | End its access session and drop its held and pending requests (§6.8). (0.88.13, owner decision 2026-11-11) End its call in progress, `unavailable`, the peer vault and the owner devices told (§10.10); so for an app a transfer or a recovery replaces. Send `device.unlinked` (best effort). Denylist `sub`. Remove the device from the unlock keys. Delete its wake reference. |
 | Agent revoked | As for device unlinked, plus revoke all of the agent's LEASH grants |
 | Invite or pairing cancelled or expired | Denylist the open token's `jti`. DELETE the claim. |
-| (0.101.3) A token record past the cap (§7.2, §7.5) | Denylist the `jti` of the oldest live record of that peer and kind that is not protected: never an open handshake's, the newest handshake's or the newest re-mint (§6.3.1), (0.101.14) nor the standing token the peer holds (the one it last deposited under, §7.2). At most three are protected at once (§7.2), so one is found on every path today; with all four protected (a stored state), a path that must mint goes one over (`issued_over_cap`). |
+| (0.101.3) A token record past the cap (§7.2, §7.5) | Denylist the `jti` of the oldest live record of that peer and kind that is not protected: never an open handshake's, the newest handshake's or the newest re-mint (§6.3.1), (0.101.14) nor the standing token the peer holds (the one it last deposited under, §7.2), (0.101.18) nor one of the last 3 of its kind sent to the peer that it may hold (§7.2 "Tokens sent"). With every live one protected, a path that must mint goes one over (`issued_over_cap`), at most to 7 live ones of a kind, and a peer's own refresh mints none. |
 | (0.88.2) Standing token refreshed after `quota_exceeded` (§7.2) | Denylist the `jti` of the standing tokens the fresh one replaces (no newer than the one the refresh came under, by its collect `jti`; owner decision a, option A; (0.88.11) newer: a later `exp`, then for the same `exp` a later place in the registry, §7.2), except a token a still-open handshake with the connection carried, the standing token of the newest token-carrying handshake with it, and the newest standing token re-minted at a confirmation (§6.3.1 "Revocation by the issuer", "The prompt to adopt"). A refresh near a token's end denylists nothing. |
 | Connection request or pairing ended without activation (declined, rejected, expired, aborted; 0.10.3) | If the vault's member declined (or blocked) a connection request whose handshake has given it the epoch and the peer's request token, send `connection.declined` first (0.10.5, §6.4), sealed under the epoch and queued on that token; the queued deposit keeps its own copy of the token, so deleting the held tokens below does not cancel it, and the tokens denylisted below are the vault's own, not the one it deposits with. Likewise, if the owner rejected a pairing or transfer after its `hs.fin`, send `device.pair.rejected` first, on the new device's token (0.10.5, §6.7); (0.88.0) for a transfer, after its `hs.resp`, send its outcome first (`device.pair.rejected` or `device.transfer.ended`, §6.7.1 "The transfer's outcome"), as a queued deposit kept until delivered. Denylist the `jti` of every token the vault issued to the peer in the request: the request token and, if its member approved, the standing and reconnect tokens of its `connection.approved` (0.10.4). Delete the tokens held for the peer and the handshake state. |
 
