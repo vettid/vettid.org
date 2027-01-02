@@ -33,7 +33,12 @@ changelog:
   - 0.102.2: 2027-01-02 (card GC #39889). §7.6.9 records the owner's
     decision (GC #39857): 1 GiB of history in pieces per vault, a quarter
     of it per connection, and the line "Some older messages can't be
-    shown" where a page has `gap: true`. Still proposed, not built.
+    shown" where a page has `gap: true`. §7.6.2, as built in
+    vettid/vettid-vault#459: the delete pass at the start of the next
+    write, with its limits; two spare names; refused for good only when
+    failures go on (no `invalid`); `piece_drop` bounded; the alarm once per
+    refused write; the content's version; a state with pieces refused by a
+    build without them. Still proposed, not built.
   - 0.102.1: erratum, 2027-01-01 (card GC #39214; with
     vettid/vettid-vault#458). §7.2, §7.4, §7.5: the cap on token records
     (0.101.3) also spares **the tokens the vault sent the peer that it
@@ -17277,7 +17282,24 @@ the pool to 16, in that same write. **A name is only ever used for one
 sealed object:** a retry puts the same bytes under it (below), and a name
 given up (a foreign object found there, or the piece's change abandoned)
 is never used again. The pool is empty until the unlock's own write is
-stored (below).
+stored (below). **Two names are kept spare:** new messages take a name only
+while the pool's stored names exceed those promised by two, so a piece that
+meets a foreign object takes its second name from the spare, not from
+another piece's promise. Past the spare (three or more foreign objects in
+one write with the pool short after refused writes), the write can't be
+made without that piece, and the vault locks.
+
+**`piece_drop` is bounded** (1,024 entries): near the bound no change that
+would add to it is taken, with room always kept for an unlock's 16 names,
+until deletes shorten it. **The alarm** (`alarm.state_unsaved`) is sent once
+for a state write refused since the last stored one, whatever waited
+before it; a piece put that only waits sends none.
+
+**A piece's content** is `{"v": 1, "msgs": [...]}`: a form a build doesn't
+know makes the piece unavailable (§7.6.4), never read as empty. A state
+with `pieces` is refused at the unlock by a build without them, as a part
+it can't read (§3.3), so no such build drops its pool, probes or deletes
+objects it doesn't know.
 
 **One object per piece per write, named by the next stored write:**
 1. **Write.** A piece that changed gets a new object under the next name of
@@ -17289,9 +17311,12 @@ stored (below).
    previous one on `piece_drop`. A piece's object is never named and on
    `piece_drop` in the same write.
 3. **Drop.** Only an entry that a **stored** state write put on
-   `piece_drop` is deleted, **as soon as that write is stored**,
+   `piece_drop` is deleted, by the delete pass at the start of the next
+   state write (so never before the acks of the write that listed it),
    conditionally at its version (a missing one counts as deleted; a
-   conflict reads the version and deletes that). A later stored write
+   conflict reads the version and deletes that). A pass has one time limit
+   (5 seconds), makes at most 32 store calls (a name waiting its day costs
+   none), and stops at the first failure that isn't a conflict. A later stored write
    removes it from the list. An entry only in memory is never deleted.
    The operator restore still finds the object: the parent deletes
    without a version id, so on the versioned data bucket the object stays
@@ -17321,9 +17346,11 @@ nothing new and needs no piece.
   too. The state write waits (the rule above), and batches take no message
   that would change that piece. A short store fault costs time, never a
   name.
-- *An object's write is refused for good:* the host answers `invalid`, or
-  puts keep failing for 10 minutes (chosen; the parent answers `error` for
-  nearly every store failure, so time is what tells a lasting one). It is
+- *An object's write is refused for good:* puts keep failing for 10
+  minutes (chosen): at least 5 failed tries, none more than 3 minutes after
+  the one before, so a gap or a clock that steps back starts the count
+  again (the parent answers `error` for nearly every store failure, so
+  only time tells a lasting one). It is
   not retried as a passing fault. The vault locks, as for a refused write
   it can't get past (§12.3): nothing stored is lost, what wasn't acked
   comes back from the relay, and the host hears of it as of
