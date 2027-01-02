@@ -41,6 +41,26 @@ changelog:
     doesn't cover as open. What a member notices: a flooding contact's
     first 200 entries stay, later ones show as one line a day for each
     held kind. **For vaults.**
+  - 0.102.2: 2027-01-02 (card GC #39889). §7.6.9 records the owner's
+    decision (GC #39857): 1 GiB of history in pieces per vault, a quarter
+    of it per connection, and the line "Some older messages can't be
+    shown" where a page has `gap: true`. §7.6.2, as built in
+    vettid/vettid-vault#459: the delete pass at the start of the next
+    write, with its limits; two spare names; refused for good only when
+    failures go on (no `invalid`); `piece_drop` bounded; the alarm once per
+    refused write; the content's version; a state with pieces refused by a
+    build without them. After the recheck: refused for good measured from
+    the end of each failed try, the run ending only once no put waits, and
+    the alarm once a put has waited 10 minutes; the pass's 5 seconds and the call under way, 32 store calls,
+    the next pass behind a failing entry; deletes only what a write with a
+    stored header listed; every producer keeps to the 1,024 bound, with the
+    alarm when it stops the intake, and a full list drains once deletes
+    work again; the unlock reads the stored pool (a name with an object
+    dropped at its version, one without kept, and the one case after an
+    operator restore where a name holds a second object); the
+    probe keeps its name and bytes, with a back-off of its own; a build
+    without pieces writes the section back unchanged on a move. Still
+    proposed, not built.
   - 0.102.1: erratum, 2027-01-01 (card GC #39214; with
     vettid/vettid-vault#458). §7.2, §7.4, §7.5: the cap on token records
     (0.101.3) also spares **the tokens the vault sent the peer that it
@@ -17281,10 +17301,39 @@ taken is decided **before** it is applied (below).
 a **pool** of 16 (`piece_burst`, chosen) object names, drawn at random and
 stored before any of them is used. A state write that is stored refills
 the pool to 16, in that same write. **A name is only ever used for one
-sealed object:** a retry puts the same bytes under it (below), and a name
-given up (a foreign object found there, or the piece's change abandoned)
-is never used again. The pool is empty until the unlock's own write is
-stored (below).
+sealed object** (one exception, after an operator restore: "Drop"
+below): a retry puts the same bytes under it (below), and a name given up
+(a foreign object found there, or the piece's change abandoned) is never
+used again. The pool is empty until the unlock's own write is
+stored (below). **Two names are kept spare:** new messages take a name only
+while the pool's stored names exceed those promised by two, so a piece that
+meets a foreign object takes its second name from the spare, not from
+another piece's promise. Past the spare (three or more foreign objects in
+one write with the pool short after refused writes), the write can't be
+made without that piece, and the vault locks.
+
+**`piece_drop` is bounded** (1,024 entries), and every producer keeps to
+it: near the bound no change that would add to it is taken, with room kept
+for what else may add to it (an unlock's leftovers and one write's foreign
+objects, each at most the pool's 16, and one probe), until deletes shorten
+it; the probe adds only while there is room, and the unlock's read needs
+room only for a name where it finds an object (it waits there until
+deletes shorten the list; a name with none needs no room). The entries a
+pass deleted leave the list in that same write, whatever else the write
+does, so a full list always drains once deletes work again. When the
+bound stops the intake, also right after an unlock (before the probe,
+which waits for room too), the host hears of it once
+(`alarm.state_unsaved`), and again only after the list has moved. **The alarm** (`alarm.state_unsaved`)
+is sent once for a state write refused since the last stored one, whatever
+waited before it; a piece put that only waits sends none until it has
+waited 10 minutes, whatever the count of its tries says.
+
+**A piece's content** is `{"v": 1, "msgs": [...]}`: a form a build doesn't
+know makes the piece unavailable (§7.6.4), never read as empty. A state
+with `pieces` is refused at the unlock by a build without them, as a part
+it can't read (§3.3), so no such build drops its pool, probes or deletes
+objects it doesn't know; on an approved move (§3.3) such a build writes the
+section back as it was loaded, with no store call under a piece's name.
 
 **One object per piece per write, named by the next stored write:**
 1. **Write.** A piece that changed gets a new object under the next name of
@@ -17292,19 +17341,39 @@ stored (below).
    write. A piece is written at most once per state write: later changes
    in the same batch go into that one object.
 2. **Name.** The state write names each new object in the index (name,
-   key, hash, version) in place of the piece's previous one, and puts the
+   key, hash, and the version the store returned: its ETag, not the
+   bucket's version ID, so restoring an older object means finding its
+   version ID separately) in place of the piece's previous one, and puts the
    previous one on `piece_drop`. A piece's object is never named and on
    `piece_drop` in the same write.
 3. **Drop.** Only an entry that a **stored** state write put on
-   `piece_drop` is deleted, **as soon as that write is stored**,
-   conditionally at its version (a missing one counts as deleted; a
-   conflict reads the version and deletes that). A later stored write
-   removes it from the list. An entry only in memory is never deleted.
+   `piece_drop`, a write a stored header names too, is deleted, by the
+   delete pass at the start of a later state write (so never before the
+   acks of the write that listed it, and never while the header is one
+   write behind the state that listed it, §13.2), conditionally at its
+   version (a missing one counts as deleted; a conflict reads the version
+   and deletes that). A pass has one time limit (5 seconds, and the call
+   under way: the store adapters don't stop a call at it, so the pass
+   looks before each call), makes at most 32 store calls (each read and
+   each delete counts; a name waiting its day costs none), and stops at the
+   first failure that isn't a conflict; the next pass starts behind the
+   entry it failed on, or behind the last entry it tried when its budget
+   ran out, so one that always fails, or always needs more than the
+   budget, holds back no other. A
+   later stored write removes it from the list. An entry only in memory is
+   never deleted.
    The operator restore still finds the object: the parent deletes
    without a version id, so on the versioned data bucket the object stays
    as a noncurrent version, and since a name holds only one object, that
    version is among its key's 5 newest and is kept **7 days** (VAULT-RELEASES
-   "Data bucket"; `parent/aws.go` `Delete`). A name with no known version
+   "Data bucket"; `parent/aws.go` `Delete`). After an operator restore, a
+   pool name the restored state kept can be used a second time, when a
+   later (lost) state's object under it was deleted: the key then holds
+   the old object as a noncurrent version and the new one as current, each
+   found by its ETag, and both among the key's 5 newest. **Before an
+   operator restores a state, the vault's running session is stopped:**
+   otherwise a delete of that session, late, can reach a name the
+   restored vault uses again. A name with no known version
    (a foreign object found under it) is deleted 24 hours after the write
    that listed it, read first.
 
@@ -17328,9 +17397,16 @@ nothing new and needs no piece.
   too. The state write waits (the rule above), and batches take no message
   that would change that piece. A short store fault costs time, never a
   name.
-- *An object's write is refused for good:* the host answers `invalid`, or
-  puts keep failing for 10 minutes (chosen; the parent answers `error` for
-  nearly every store failure, so time is what tells a lasting one). It is
+- *An object's write is refused for good:* puts keep failing for 10
+  minutes (chosen) from the start of the first failed try: at least 5
+  failed tries, none beginning more than 5 minutes after the **end** of
+  the one before (a store that hangs until its timeout still counts; with
+  slow calls the lock can take up to about 20 minutes, while the alarm
+  comes at 10 to 12), so a
+  gap or a clock that steps back starts the count again, and the run ends
+  once no put waits (another piece's success doesn't end it; each put
+  keeps its own time for the alarm) (the parent answers `error` for nearly every store
+  failure, so only time tells a lasting one). It is
   not retried as a passing fault. The vault locks, as for a refused write
   it can't get past (§12.3): nothing stored is lost, what wasn't acked
   comes back from the relay, and the host hears of it as of
@@ -17338,8 +17414,13 @@ nothing new and needs no piece.
   object under a pool name, before anything that needs one. While it
   fails, there is **no lock again**: messages that need an object and
   queued changes (a passed `due`, the rewrite at `cut`, merges, the move)
-  wait, and the probe repeats with a back-off from a minute doubling to an
-  hour. The member's `through` deletes need no object (§7.6.5), so they
+  wait, and the probe repeats with a back-off of its own, counted by the
+  probe's failed tries since the unlock: a minute, doubling to an hour.
+  The probe's name stays in the pool until a try succeeds, and every try
+  puts the same bytes under it, so a try that landed unseen is found by
+  the next (a create-only conflict with the same bytes), and a failing
+  probe adds nothing to `piece_drop`; a probe that succeeded puts its name
+  there at its version. The member's `through` deletes need no object (§7.6.5), so they
   still free room.
 - *A lock or `vault.delete`* never waits for a piece write that keeps
   failing: the lock drops it with the memory it belongs to, and an erase
@@ -17367,10 +17448,19 @@ nothing new and needs no piece.
   whose outcome is unknown is handled as §12.3 handles it, before anything
   else is done.
 - *A crash, a lock or a restore:* every object no stored index names is
-  under a name of the stored pool. The unlock's own state write puts all
-  of the stored pool's names on `piece_drop` and draws a new pool, in that
-  one write, before any piece is written; no later write can name an old
-  pool name, and nothing is deleted before that write is stored.
+  under a name of the stored pool. The unlock's own state write reads each
+  of the stored pool's names before any piece is written: a name holding
+  an object (a piece put whose write wasn't stored, or, after a restore,
+  an object a later state named) goes on `piece_drop` at the object's
+  version; a name holding none stays in the pool. A read that fails
+  leaves the rest to the next write, and no piece is written until every
+  name has been read. A put of an earlier session that lands on a kept
+  name after it was read can't replace anything: both puts are
+  create-only, so whichever comes second fails, and when it is the vault's
+  own, it reads the object, finds it foreign (above) and never uses the
+  name. So a healthy unlock adds to `piece_drop` only the probe's name,
+  which the next pass deletes, however many unlocks a day, and nothing is
+  deleted before that write is stored.
 
 So a stored index never names an object that was not written, or one that
 was deleted; every object ever written is named by the stored index, on
@@ -17574,7 +17664,7 @@ the store version's real length.
 - **The pieces' store** has §7.5's structure, applied to its own bound:
   a connection's share, the shared reserve and pool past it with each
   contact's cap, the member's app's own reserve, and the same notices at
-  the same places. Its values are **open** (§7.6.9).
+  the same places. Its values are the owner's (§7.6.9).
 - **The state's accounts** keep their bounds. A connection's index is
   counted in its part of the state. **Pieces merge:** two adjacent closed
   pieces whose messages together fit `piece_target`, neither `bad`, are
@@ -17599,7 +17689,7 @@ the store version's real length.
 
 **What a member can keep.** The assumptions, said so that the numbers can
 be judged: a bound of 1 GiB per vault and a quarter of it per connection
-(§7.6.9's recommendation); L at 47 MiB; each contact's reservation at its
+(the owner's, §7.6.9); L at 47 MiB; each contact's reservation at its
 full 47,226 bytes (§7.5, names included); dedupe marks for 500 messages a
 day (696 bytes each, 16 days: 5.6 MB); an index entry of 410 bytes plus a
 store version at its longest (256 bytes), plus 1.67 bytes a message; **no
@@ -17654,16 +17744,15 @@ moving time; a vault made again before the sweep of its earlier self ended
 (acked, audited, §7.6.2); tests at the limits with the encoder's real
 output.
 
-#### 7.6.9 Open, for the owner (member-facing, so not chosen here)
+#### 7.6.9 The owner's decision
 
-1. **The bound on history in pieces**, per vault and per connection.
-   Recommendation: 1 GiB per vault, as `attachment_storage`, and a quarter
-   of it per connection, with §7.5's notices at the same places. §7.6.7's
-   table says what that keeps.
-2. **What the member sees for a gap** (`gap: true`, §7.6.4): a marker in
-   the conversation, e.g. "Some older messages can't be shown", or nothing.
-   Recommendation: the marker, since a silent gap looks like deleted
-   history.
+(0.102.2; owner decision, GC #39857, 2027-01-01.)
+1. **The bound on history in pieces:** 1 GiB per vault, as
+   `attachment_storage`, and a quarter of it (256 MiB) per connection, with
+   §7.5's notices at the same places. §7.6.7's table says what that keeps.
+2. **What the member sees for a gap** (`gap: true`, §7.6.4): the line
+   "Some older messages can't be shown" in the conversation, where the gap
+   is.
 
 #### 7.6.10 Residuals
 
