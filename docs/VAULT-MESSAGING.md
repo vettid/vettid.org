@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.102.3
+version: 0.102.4
 date: 2027-01-02
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,17 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.102.4: 2027-01-02 (card GC #34736; owner decision a, GC #40295).
+    §6.6: a reconnect token allows **8 messages and 768 KiB** (8 × 96 KiB,
+    room for the largest reconnect `hs.init`), so that a reconnect carrying
+    up to 32 identity links fits, and one restarted by key changes on both
+    sides keeps its tries; tokens already issued keep their quota until
+    they are re-minted. §3.4.1 "The reconnect bound": only the reconnect
+    token's own quota, or a refusal that names none, makes the connection
+    `stale`; another named quota (the mailbox's) is retried with the
+    back-off (vettid-vault card GC #40244). §3.4.1 "Rapid rotations
+    exhaust the reconnect token" stays a residual in its broader form. §15
+    item 54 records the question, the options and their measurements.
   - 0.102.3: 2027-01-02 (card GC #34571; with vettid/vettid-vault#460).
     §10.9: past the hour's bound, the audit log keeps shares for `drop.*`
     entries: at most 200 per sender (connections and devices; one shared
@@ -7832,11 +7843,16 @@ expires unanswered, and one abandoned before that (for example when the
 peer's `hs.fin` is established, §6.6) is not counted. The connection becomes `stale`,
 and Q audits `connection.stale` with its feed item (§10.9), at the third
 try that fails for the same named epoch, when a relay refuses a try's
-`hs.init` with `quota_exceeded` (the reconnect token's quota, §6.6), when
+`hs.init` with `quota_exceeded` for the reconnect token's own quota
+((0.102.4) `quota` = `token`, RELAY-PROTOCOL §7.1, or no `quota` named,
+read as the token's as §8.6 reads it the first time; §6.6), when
 Q cannot start a try because it holds no reconnect token for P, or when a
 try's pending epoch reaches `B` (§6.3.1: it has waited 32 days). (0.88.2)
 "No reconnect token" is not judged while §6.3.1 "No reconnect while
-carried tokens wait" holds. (0.90.4) A try whose `hs.init` the relay
+carried tokens wait" holds. (0.102.4) A try whose `hs.init` the relay
+refuses `quota_exceeded` for another quota (the mailbox's, filled by
+anyone who may deposit there) is kept and tried again with the back-off
+(§8.6); it fails only as any try does. (0.90.4) A try whose `hs.init` the relay
 refuses `token_revoked` or `token_invalid` fails at once, and Q drops
 that reconnect token if it is still the held one (`token_revoked` also
 records its `jti` until its `exp`), audited `reconnect_token_revoked` or
@@ -8513,7 +8529,8 @@ each recipient Q).
   it (owner decision a, 2026-11-09, GC 01M713PZNT77VVDSCY6DC00NWH).
 - (0.88.2) **Rapid rotations exhaust the reconnect token** (accepted by
   the owner 2026-11-06, decision a, GC 01M6S92FATG7EWNX5KZGXG277W). A
-  reconnect token allows 4 deposits (§6.6). When the two vaults change
+  reconnect token allows 8 deposits and 768 KiB ((0.102.4) 4 and 64 KiB
+  before, §6.6). When the two vaults change
   their keys repeatedly in quick succession ((0.88.2, owner decisions a,
   GC 01M6SPZ1QXHR5G7DRR96CHW17P and GC 01M6SR938X9RP3XC3TJNPSAJD1) 3 or
   more changes, on either side or both, for example within an hour)
@@ -8540,6 +8557,15 @@ each recipient Q).
   starts, restarts and retries share "The reconnect bound" and its
   exceptions, and may spend more than one deposit of the reconnect token
   within 48 hours, but it adds no loop that spends the quota.
+  (0.102.4, owner decision a, GC #40295) Once the relay's byte quota was
+  counted, the quota of 4 and 64 KiB was reached far more often than those
+  figures say: from 6 identity links a reconnect `hs.init` takes the whole
+  64 KiB, so a token held one try, and two phone replacements per side
+  within a day lost the connection in random-pair runs built around one
+  seed (20 to 46 of 200 with 2 to 6 extra replacements per side, and the
+  unlock's own sequence run at each unlock). With 8 messages and 768 KiB
+  those runs lost none; the residual stays, in this broader form, for
+  bursts longer than those runs (§15 item 54).
 - (0.100.4) **A split after an abandoned pending epoch** (the random
   pair, 11 seeds in 10,000 runs; Ground Control #25251, #25254). One
   side makes current an epoch E that the other began and abandoned while
@@ -14248,7 +14274,7 @@ outage.
 |---|---|
 | Binding | Sender-bound: `sub` = the peer's relay key |
 | Lifetime | ≤ 365 days, and ≤ the relay's `max_token_lifetime_seconds` |
-| `quota` | `{"msgs": 4, "bytes": 65536}` |
+| `quota` | (0.102.4, owner decision a, GC #40295) `{"msgs": 8, "bytes": 786432}`: 8 × 96 KiB, room for the largest reconnect `hs.init` (32 identity links, each with its `kem`, padded in 16 KiB steps: 83,076 bytes). A token issued before keeps its quota until it is re-minted. |
 | Delivered in | `connection.approved` (a new connection, 0.10.3), `hs.init` and `hs.resp` of a reconnect ((0.88.2) adopted only once the reconnect's epoch is confirmed at the receiving side, §6.3.1 "A handshake's tokens are adopted at confirmation"), `relay.token.issued` |
 | Re-minted | After every successful reconnect ((0.88.2) by the initiator, in the write that confirms, sent under the new epoch, §6.3.1 "The prompt to adopt") and every relay-key rotation, and when less than 60 days remain |
 
@@ -41938,6 +41964,167 @@ Follow-ups:
     Not in 0.89.0: a wider character set for titles and labels (it
     still waits for a confusables check, BALLOT-PROTOCOL §3.4), and a
     document for a member's own challenges (`connection.authenticate.request`).
+
+54. **The reconnect token's quota: too small for an honest reconnect
+    (0.102.4; decided: owner decision a, GC #40295, 2027-01-02, 8 messages
+    and 768 KiB, built in §6.6; the question revisited the owner's decision
+    a of 2026-11-06; card GC #34736).**
+
+    **First, a fault of its own: a long chain needs more than the token
+    allows.** A reconnect token allows 4 messages and 64 KiB (§6.6), and
+    the relay refuses a deposit once the token's bytes would pass its
+    `quota_bytes` (RELAY-PROTOCOL; `chargeToken`). A reconnect `hs.init`
+    carries the side's identity links since the named epoch, each with its
+    new `kem`; envelopes above 16 KiB are padded in 16 KiB steps. Measured on
+    main (`77bbd048`), without relay-key links:
+
+    | Identity links carried | `hs.init` bytes | Tries in 64 KiB |
+    |---|---|---|
+    | 0 to 5 | 5,764 to 16,004 | 4 |
+    | 6 to 22 | 33,924 to 50,308 | 1 |
+    | 23 to 30 | 66,692 | none |
+    | 31 to 32 (the most, §6.6) | 83,076 | none |
+
+    With relay-key links as well, fewer fit: with 32 of them, 18 identity
+    links already don't. From 23 links a side **can't start a reconnect on
+    its reconnect token**; it isn't cut off: the peer's own reconnect still
+    works (its answer goes on the fresh standing token), and so does a rekey
+    on a valid standing token. An `ik` rotates only at a completed recovery,
+    a transfer and `credential.rotate` (§3.4), and a rekey confirms the links,
+    so an honest side reaches 23 unconfirmed links only after a long time
+    without a rekey. **Above 32 links nothing works, and nobody is told:**
+    the side's own reconnect, its own rekey and the peer's reconnect all fail
+    without a word, and both sides stay `active` (no quota helps; a card of
+    its own, for long chains).
+
+    **What the owner accepted** (§3.4.1 "Rapid rotations exhaust the
+    reconnect token", 0.88.2, decision a, 2026-11-06, with the decisions it
+    cites): repeated key changes "on either side or both", "for example
+    within an hour", while a key change is in flight, can spend the
+    reconnect token and leave the connection `stale`; measured then at 3 in
+    10,002 burst runs and none in 10,002 ordinary ones (2026-11-09), by a
+    test relay that didn't count bytes. Held messages are kept (0.88.7), and
+    §3.4.1 "Stale is not final" brings the connection back at the peer's
+    next accepted rekey or reconnect. So two changes on each side were
+    already covered. **What's new** is the spacing (within a day, not an
+    hour), how often it happens once bytes count, and that when both sides
+    are `stale` neither gets the connection back by itself. A stale
+    side sends the other nothing. At an unlock after its standing token
+    has ended it does start the reconnect of §6.6, but on its spent
+    reconnect token the relay refuses it; and a side whose current epoch
+    was demoted starts none while `stale` (its restart asks for an
+    `active` connection). In the random pair both sides were still
+    `stale` 120 days later, with unlocks throughout. Both
+    members are told once (the feed's `connection.stale` item; the apps
+    show the contact as needing a new invitation), and in practice it ends
+    with one.
+
+    **Why it happens:** each key change restarts the reconnect on both sides
+    (the changing side's own restart, and H5 at the peer that follows its
+    link), and from 6 links each restart takes the whole token's bytes.
+
+    **How often, in the random pair** (vettid-vault scratch on main
+    `77bbd048`, seed `rpPhonesSeed`, the relay's byte quota enforced). These
+    are runs built around one seed that fails, not a sample of real days,
+    and the bounds below hold for these runs only. Of 85 timings tried
+    around it (one, two or three ticks or time steps inserted), 6 lost the
+    connection in most of their delivery orders; the 8 neighbouring cases on
+    the seed's own timing (both transfers, both recoveries, either order,
+    with and without the rotation; 50 orders each) lost none. "Extra" below
+    is phone replacements (a transfer, then a collect by the peer) added per
+    side, on top of the seed's own two changes per side:
+
+    | Stale of 200 | 2 extra | 4 extra | 6 extra | the 6 failing timings, of 300 |
+    |---|---|---|---|---|
+    | today (4 messages, 64 KiB) | 20 | 39 | 52 | 206 |
+    | 8 messages, 64 KiB | 10 | 20 | 40 | — |
+    | **8 messages, 768 KiB** | **0** | **0** | **1** | **0** |
+    | the valid standing token first (option A) | 8 | 13 | 9 | 0 |
+
+    What A leaves is a loss no quota repairs: both sides in the rekey
+    fallback, each side's `ctx` refused at the other, the tries expiring
+    and the reconnect bound making the connection `stale`. It is §3.4.1's
+    residual "The reconnect's `ctx`" (0.100.4), nothing more; that both
+    sides then stay `stale` goes with the card "Both sides stale, nobody
+    starts" below.
+
+    Zero is a bound, not "never": 0 of 300 keeps the rate under about 1 %,
+    0 of 200 under about 1.5 % (95 %), in these runs. A second harness
+    around the same seed (60 runs each, 2 / 4 / 6 extra) found 4 messages with 768 KiB
+    losing 8 / 8 / 5, 8 messages with 256 KiB 0 / 0 / 1, and 8 with 768 KiB
+    0 / 0 / 0: so the eight messages are what's needed, and 768 KiB is room
+    for eight of the largest `hs.init`s, more than the losses measured need.
+
+    **Options:**
+
+    | Option | Result | Cost | |
+    |---|---|---|---|
+    | **8 messages, 768 KiB** (8 × 96 KiB, the largest reconnect `hs.init` with room) | as the table; up to 32 links fit | see below | **recommended** |
+    | 8 messages, 256 KiB or 384 KiB | the same losses measured; a single 32-link `hs.init` needs 83 KiB, so 256 KiB holds three of them | smaller | possible; 768 KiB keeps all eight tries for the longest chain |
+    | 8 messages, bytes unchanged | half the losses stay; 23 links still can't start | — | no |
+    | **The valid standing token first (A):** a reconnect goes on the peer's valid standing token, the reconnect token only without one | tried twice: 0 of 180 on the seed's own timing (a second harness), 30 of 600 on the wider set (the table); no quota loss at all, but not enough alone | M | not alone; for the long chain while a standing token is valid, in the card for long chains |
+    | A fresh reconnect token with each identity link (form 3) | measured before bytes counted: 0 with two extra, 5 and 20 of 200 with four and six | M | no |
+    | The crossing yields only once the relay takes the answer (f) | measured before bytes counted: barely changes the count | M | its own card: a fault even without the loss |
+    | The invitation's open path, the last carried token kept, a crossed round's fresh token (a, b, d) | not built: each reopens what the cut-off after a transfer or recovery closes | L | no |
+    | Nothing changes, both members told (c) | the loss stays | S | the notice, for what stays |
+
+    **8 messages and 768 KiB, in detail:**
+    - **Who sets it:** the vault, in each reconnect token it issues
+      (`ReconnectTokenQuotaMsgs`, `ReconnectTokenQuotaBytes`); the relay
+      only enforces what the token says. No relay change.
+    - **When a pair has it:** each side holds the token the *other* issued,
+      so a pair is covered once both have re-minted: at a reconnect, at a
+      relay-key rotation, or with less than 60 days left, so after at most
+      about 305 days for an active, unlocked issuer with a reachable peer
+      (the relay allows 400). A one-time re-mint at the first unlock on the
+      new release would shorten that; not needed before there are members.
+    - **What a hostile contact gains:** up to 7 live reconnect tokens since
+      0.102.1 (§7.2), so 56 deposits and 5.25 MiB, against 28 and 448 KiB
+      today; each completed reconnect brings a fresh one, and an answered
+      `hs.init` costs the vault two tokens and an `hs.resp`. An old copy of
+      the contact's vault holds the same tokens and can spend them, but is
+      refused before an answer; a removed or blocked contact gains nothing
+      once the relay denies it. **A known limit this doesn't touch:** a
+      contact with a valid standing token can already fill the whole mailbox
+      (20,000 messages, 512 MiB, §7.1; the relay's mailbox cap is 32 MiB for
+      all senders together). For a contact whose standing token has ended,
+      that comparison doesn't hold: the reconnect tokens are then all it has.
+    - **Why 8:** 4 fails with two extra replacements per side, 8 holds to
+      four. 16 would double what a hostile contact holds, for nothing
+      measured.
+    - **What stays:** 1 of 200 at six extra replacements per side. §3.4.1
+      keeps "Rapid rotations" as a residual in its broader form, with these
+      runs as an example, not as its limit.
+    - **With it, in §3.4.1 "The reconnect bound"** (vettid-vault card
+      GC #40244): only the reconnect token's own quota (`quota` = `token`),
+      or a refusal that names none (read as the token's, as §8.6 reads it
+      the first time), makes the connection `stale`. Any other named quota,
+      the mailbox's above all, is retried with the back-off, until the
+      handshake's end and the reconnect bound's three tries.
+    - **For building:** §6.6, §7.1, §3.4.1 (H5, the residual), §6.3.1;
+      `MaxReconnectAnswers` = 4; tests at 23, 32 and 33 links, a byte
+      refusal, an old token with a new pair, and the tests that name 4 or
+      65,536 (`flows_test.go`, `r29_random_test.go`,
+      `token_kind_sites_test.go`).
+
+    **Faults of their own, each a card:**
+    1. **A full mailbox ends an honest connection:** any `quota_exceeded`
+       on a reconnect's `hs.init` makes it `stale`, whichever quota refused
+       it (proposed, before this one).
+    2. **Long chains:** from 23 links a side can't start a reconnect on its
+       reconnect token (option A, the standing token first, would carry it
+       while a standing token is valid), and above 32 links nothing works,
+       silently and for good; at least told, better a way through.
+    3. **Both sides stale, nobody gets it back:** told once, then nothing.
+    4. **The crossing's wrong yield** (f).
+
+    The random pair's test relay now enforces every token's byte quota, as
+    the relay does; two kept seeds changed verdict with it (vault card
+    GC #34736).
+
+    Recommendation: 8 messages and 768 KiB per reconnect token, with
+    §3.4.1's residual kept in its broader form; the four faults above as
+    cards of their own.
 
 ## 16. Test vectors
 
