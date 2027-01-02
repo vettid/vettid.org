@@ -23207,8 +23207,12 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
     whose sender can't be told (`unknown_kid`) and the other refusals made
     before a sender is known. Past 200, the sender's new drop entries are
     not written. Instead, at most once a day (UTC) **per held kind**, one
-    `drop.suppressed` is written for it, with `ref` = the held kind. These
-    lines are outside the sender's 200 and inside the quarter.
+    `drop.suppressed` is written for it, with `ref` = the held kind, while
+    the sender has fewer than 400 `drop.*` entries in the log altogether
+    (its 200 and its lines); from there one line a day for all its kinds
+    together. These lines are outside the sender's 200 and inside the
+    quarter, so one sender takes at most about 1,130 places (400 and 731
+    days), and one sender alone can't fill the quarter.
   - **All `drop.*` entries together, at most a quarter of the log**
     (2,500). Past that, no new drop entry is written, for any contact. At
     most once a day, one `drop.suppressed` with no connection or device
@@ -23216,9 +23220,14 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
     in the time entries are kept, one per date. So at least about 6,700
     places always stay for what the member did and what really happened
     in a connection.
-  - A day is never counted again: a clock that steps back writes no
-    second line for a day already past. Entries past their retention
-    leave before a new one is judged.
+  - At most one line a day per key, except when the clock is set back by
+    more than a day: a line counts as written for its day and for the day
+    before it (a clock set back across midnight), and a jump far ahead
+    doesn't silence the lines until that date. Entries past their
+    retention leave before a new one is judged. A refusal from a contact
+    the vault knows, whose message is refused before it is read (a stale
+    or suspended contact's new handshake, a pending request's message),
+    names that contact.
   - The counts are taken from the stored entries, with the feature's
     record of which of them are daily lines (by `seq`) and of the day of
     each held sender's last line per kind and of the last full line, kept
