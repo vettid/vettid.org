@@ -41825,7 +41825,7 @@ Follow-ups:
     without a rekey. **Above 32 links nothing works, and nobody is told:**
     the side's own reconnect, its own rekey and the peer's reconnect all fail
     without a word, and both sides stay `active` (no quota helps; a card of
-    its own).
+    its own, for long chains).
 
     **What the owner accepted** (§3.4.1 "Rapid rotations exhaust the
     reconnect token", 0.88.2, decision a, 2026-11-06, with the decisions it
@@ -41863,6 +41863,13 @@ Follow-ups:
     | **8 messages, 768 KiB** | **0** | **0** | **1** | **0** |
     | the valid standing token first (option A) | 8 | 13 | 9 | 0 |
 
+    What A leaves is a loss no quota repairs: both sides in the rekey
+    fallback, each side's `ctx` refused at the other, the tries expiring
+    and the reconnect bound making the connection `stale`. It is §3.4.1's
+    residual "The reconnect's `ctx`" (0.100.4), nothing more; that both
+    sides then stay `stale` goes with the card "Both sides stale, nobody
+    starts" below.
+
     Zero is a bound, not "never": 0 of 300 keeps the rate under about 1 %,
     0 of 200 under about 1.5 % (95 %), in these runs. A second harness
     around the same seed (60 runs each, 2 / 4 / 6 extra) found 4 messages with 768 KiB
@@ -41877,7 +41884,7 @@ Follow-ups:
     | **8 messages, 768 KiB** (8 × 96 KiB, the largest reconnect `hs.init` with room) | as the table; up to 32 links fit | see below | **recommended** |
     | 8 messages, 256 KiB or 384 KiB | the same losses measured; a single 32-link `hs.init` needs 83 KiB, so 256 KiB holds three of them | smaller | possible; 768 KiB keeps all eight tries for the longest chain |
     | 8 messages, bytes unchanged | half the losses stay; 23 links still can't start | — | no |
-    | **The valid standing token first (A):** a restarted reconnect goes on the peer's valid standing token, the reconnect token only without one | no quota loss at all; the losses left come by the rekey fallback (both sides' `ctx` refused, the tries expire), which the quota avoids | M | not alone; possibly beside the quota, for the long chain while a standing token is valid |
+    | **The valid standing token first (A):** a reconnect goes on the peer's valid standing token, the reconnect token only without one | tried twice: 0 of 180 on the seed's own timing (a second harness), 30 of 600 on the wider set (the table); no quota loss at all, but not enough alone | M | not alone; for the long chain while a standing token is valid, in the card for long chains |
     | A fresh reconnect token with each identity link (form 3) | measured before bytes counted: 0 with two extra, 5 and 20 of 200 with four and six | M | no |
     | The crossing yields only once the relay takes the answer (f) | measured before bytes counted: barely changes the count | M | its own card: a fault even without the loss |
     | The invitation's open path, the last carried token kept, a crossed round's fresh token (a, b, d) | not built: each reopens what the cut-off after a transfer or recovery closes | L | no |
@@ -41920,8 +41927,10 @@ Follow-ups:
     1. **A full mailbox ends an honest connection:** any `quota_exceeded`
        on a reconnect's `hs.init` makes it `stale`, whichever quota refused
        it (proposed, before this one).
-    2. **Above 32 links:** silent and for good; at least told, better a way
-       through.
+    2. **Long chains:** from 23 links a side can't start a reconnect on its
+       reconnect token (option A, the standing token first, would carry it
+       while a standing token is valid), and above 32 links nothing works,
+       silently and for good; at least told, better a way through.
     3. **Both sides stale, nobody starts.**
     4. **The crossing's wrong yield** (f).
 
