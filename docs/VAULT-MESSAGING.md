@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.102.1
-date: 2027-01-01
+version: 0.102.2
+date: 2027-01-02
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,10 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.102.2: 2027-01-02 (card GC #39889). §7.6.9 records the owner's
+    decision (GC #39857): 1 GiB of history in pieces per vault, a quarter
+    of it per connection, and the line "Some older messages can't be
+    shown" where a page has `gap: true`. Still proposed, not built.
   - 0.102.1: erratum, 2027-01-01 (card GC #39214; with
     vettid/vettid-vault#458). §7.2, §7.4, §7.5: the cap on token records
     (0.101.3) also spares **the tokens the vault sent the peer that it
@@ -17563,7 +17567,7 @@ the store version's real length.
 - **The pieces' store** has §7.5's structure, applied to its own bound:
   a connection's share, the shared reserve and pool past it with each
   contact's cap, the member's app's own reserve, and the same notices at
-  the same places. Its values are **open** (§7.6.9).
+  the same places. Its values are the owner's (§7.6.9).
 - **The state's accounts** keep their bounds. A connection's index is
   counted in its part of the state. **Pieces merge:** two adjacent closed
   pieces whose messages together fit `piece_target`, neither `bad`, are
@@ -17588,7 +17592,7 @@ the store version's real length.
 
 **What a member can keep.** The assumptions, said so that the numbers can
 be judged: a bound of 1 GiB per vault and a quarter of it per connection
-(§7.6.9's recommendation); L at 47 MiB; each contact's reservation at its
+(the owner's, §7.6.9); L at 47 MiB; each contact's reservation at its
 full 47,226 bytes (§7.5, names included); dedupe marks for 500 messages a
 day (696 bytes each, 16 days: 5.6 MB); an index entry of 410 bytes plus a
 store version at its longest (256 bytes), plus 1.67 bytes a message; **no
@@ -17643,16 +17647,15 @@ moving time; a vault made again before the sweep of its earlier self ended
 (acked, audited, §7.6.2); tests at the limits with the encoder's real
 output.
 
-#### 7.6.9 Open, for the owner (member-facing, so not chosen here)
+#### 7.6.9 The owner's decision
 
-1. **The bound on history in pieces**, per vault and per connection.
-   Recommendation: 1 GiB per vault, as `attachment_storage`, and a quarter
-   of it per connection, with §7.5's notices at the same places. §7.6.7's
-   table says what that keeps.
-2. **What the member sees for a gap** (`gap: true`, §7.6.4): a marker in
-   the conversation, e.g. "Some older messages can't be shown", or nothing.
-   Recommendation: the marker, since a silent gap looks like deleted
-   history.
+(0.102.2; owner decision, GC #39857, 2027-01-01.)
+1. **The bound on history in pieces:** 1 GiB per vault, as
+   `attachment_storage`, and a quarter of it (256 MiB) per connection, with
+   §7.5's notices at the same places. §7.6.7's table says what that keeps.
+2. **What the member sees for a gap** (`gap: true`, §7.6.4): the line
+   "Some older messages can't be shown" in the conversation, where the gap
+   is.
 
 #### 7.6.10 Residuals
 
