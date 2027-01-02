@@ -41838,8 +41838,14 @@ Follow-ups:
     next accepted rekey or reconnect. So two changes on each side were
     already covered. **What's new** is the spacing (within a day, not an
     hour), how often it happens once bytes count, and that when both sides
-    are `stale` neither starts the rekey or reconnect that would bring the
-    other back: in practice it ends with a new invitation.
+    are `stale` neither gets the connection back by itself. Each keeps
+    re-minting the other's standing token, so the reconnect at a standing
+    token's end (§6.6) never comes, and the rekeys both keep sending on
+    those tokens are not taken: in the random pair both sides were still
+    `stale` 120 days later, with unlocks and collects throughout. Both
+    members are told once (the feed's `connection.stale` item; the apps
+    show the contact as needing a new invitation), and in practice it ends
+    with one.
 
     **Why it happens:** each key change restarts the reconnect on both sides
     (the changing side's own restart, and H5 at the peer that follows its
@@ -41931,7 +41937,7 @@ Follow-ups:
        reconnect token (option A, the standing token first, would carry it
        while a standing token is valid), and above 32 links nothing works,
        silently and for good; at least told, better a way through.
-    3. **Both sides stale, nobody starts.**
+    3. **Both sides stale, nobody gets it back:** told once, then nothing.
     4. **The crossing's wrong yield** (f).
 
     The random pair's test relay now enforces every token's byte quota, as
