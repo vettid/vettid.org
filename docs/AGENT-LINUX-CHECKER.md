@@ -9,10 +9,9 @@ related:
   - AGENT-LINUX-RUNTIME.md (0.1.30) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
-  - 0.1.19: 2027-01-02, draft, with vettid/vettid-agent#245: §3.1 and
-    §3.5, an entry of the policy check's `req/` that can be neither
-    removed nor moved, as built; and, proposed, a `req/` that the chain
-    walk refuses.
+  - 0.1.19: 2027-01-02, with vettid/vettid-agent#245: §3.1 and §3.5, an
+    entry of the policy check's `req/` that can be neither removed nor
+    moved.
   - 0.1.18: 2027-01-02, beside AGENT-LINUX-RUNTIME 0.1.30: §3.6, the
     schedule of the helper's requests as built (vettid/vettid-agent#242):
     the minute between two requests also holds when the first request's
@@ -325,37 +324,32 @@ following links. If an entry can't be removed, it is renamed into
 entry can't keep the path unit triggering (§3.5).
 
 (0.1.19, as built in vettid/vettid-agent#245, for the policy check's
-`req/`) **An entry that can be neither removed nor moved** (an immutable
-or append-only attribute, a `/run` that is read-only or failing: only
-root can make one) would keep `req/` non-empty, and the path unit would
-start the pass again as soon as it ends: measured on systemd 257, over
-50 starts a second with no pairing, and about 12 a minute with one,
-each reading the package records. So:
+`req/`) **An entry that can be neither removed nor moved** would keep
+`req/` non-empty, and the path unit would start the pass again as soon
+as it ends: measured on systemd 257, over 50 starts a second with no
+pairing, and about 12 a minute with one, each reading the package
+records. Only root can make one: an immutable or append-only attribute,
+a `/run` that is read-only or failing, or a folder below `req/` that
+isn't empty and that the unit can't write, since it has no
+`CAP_DAC_OVERRIDE`. So:
 - a valid request whose removal fails is moved to the quarantine too,
   as anything else is;
 - what stays is named in every pairing's policy part as
-  `req_stuck:<name>` (at most four, sorted; the name is the entry's, or
-  `other` when it isn't a plain name), so the part is "not checked"
-  while it stays. A part that found an administrator is left as it is.
-  The pass logs it once, and the elevated `status` names the entry and
-  how to remove it;
-- the pass then waits 60 seconds before it ends, in steps of a second,
-  and ends at once when `req/` holds any other entry, so a new request
-  is served at once (§3.5).
+  `req_stuck:<name>` (at most four, sorted; the name only when it is a
+  request's id, else `other`), so the part is "not checked" while it
+  stays. A part that found an administrator is left as it is. The pass
+  logs it once, and the elevated `status` names the entry and how to
+  remove it, or, once it is gone, that a new check is due;
+- the pass then waits 60 seconds before it ends, looking at `req/` each
+  second, the first time included, and at the latest until 690 seconds
+  after its start, inside the unit's `TimeoutStartSec=720`. It ends at
+  once when `req/` holds an entry that isn't a stuck one, so a new
+  request is served at once. A stuck entry that is itself a valid
+  request counts as a pending one for a helper's request (§3.6), so
+  while it stands a check asked for can wait up to that minute;
+- when no stuck entry is left, the pass writes a request and ends, so
+  the path unit starts a new pass, which clears the code.
 (chosen; not in the spec before)
-
-(0.1.19, **proposed, for the owner**) **A `req/` that the chain walk
-refuses** (its owner, its mode, a link, or a folder above it) is left
-alone today. The pass can't list it safely, so a request in it keeps the
-path unit starting the pass, as above. Proposal: the pass names it
-in every pairing's policy part as `req_unopenable` ("not checked"),
-logs it once, and waits 60 seconds as above, ending at once when the
-walk is accepted again. The elevated `status` names the folder, what the
-walk refused, and the fix: remove the folder as root, then
-`systemd-tmpfiles --create /etc/tmpfiles.d/vettid-policycheck.conf`.
-The per-pairing `/run/vettid-checker/<n>/req/` has both gaps too, and
-would get the same treatment, with the codes in that pairing's result
-only.
 
 ### 3.2 One pass
 
