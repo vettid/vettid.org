@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.102.1
-date: 2027-01-01
+version: 0.102.3
+date: 2027-01-02
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,15 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.102.3: 2027-01-02 (card GC #34571; with vettid/vettid-vault#460).
+    §10.9: past the hour's bound, the audit log keeps shares for `drop.*`
+    entries: at most 200 per sender (connections and devices; one shared
+    share for senders that can't be told) and a quarter of the log for
+    all together, with one `drop.suppressed` a day for a held sender and
+    one for a full quarter. No entry leaves the middle of the log, so the
+    chain stays whole. What a member notices: a flooding contact's first
+    200 refused messages stay, later ones show as one line a day.
+    **For vaults.**
   - 0.102.1: erratum, 2027-01-01 (card GC #39214; with
     vettid/vettid-vault#458). §7.2, §7.4, §7.5: the cap on token records
     (0.101.3) also spares **the tokens the vault sent the peer that it
@@ -23180,6 +23189,32 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
 - **Drop entries are bounded.** At most 60 `drop.*` entries per kind and
   principal per hour; the 61st is written once as `drop.suppressed` with
   `ref` = the suppressed kind. A peer cannot flood the log out.
+  (0.102.3; card GC #34571.) Past the hour's bound, the log keeps shares.
+  No entry ever leaves the middle of the log (the chain above); only the
+  front is cut, as before.
+  - **Per sender, at most 200 `drop.*` entries.** A sender is a
+    connection, or a device (an app, a desktop or an agent). Messages whose
+    sender can't be told (`unknown_kid`) share one share between them. Past
+    200, the sender's new drop entries are not written. Instead, at most
+    once a day (UTC), one `drop.suppressed` is written for it, with `ref` =
+    the held kind; it is outside the sender's 200.
+  - **All `drop.*` entries together, at most a quarter of the log**
+    (2,500). Past that, no new drop entry is written. At most once a day,
+    one `drop.suppressed` with no connection or device and `ref` = the held
+    kind is written, outside the quarter: at most about 730 in the time
+    entries are kept. So at least about 6,700 places always stay for what
+    the member did and what really happened in a connection.
+  - The counts are taken from the stored entries, with the feature's
+    record of which of them are daily lines (by `seq`) and of the day of
+    each held sender's last line and of the last full line, kept even once
+    the line has left the front; so a restart writes no second line that
+    day. A log from before 0.102.3 has no record: all its drop entries
+    count. A log
+    already over either bound keeps its entries; new drop entries are held
+    until it is below. A full share frees up only as entries leave the
+    front, which in a quiet log can take up to 730 days.
+  - What a member notices: a flooding contact's first 200 refused messages
+    stay in History, and later ones show as one line a day.
 - Kinds: `vault.unlocked` (`device_id` = the app whose unlock, §11.4,
   opened the vault, also the confirming unlock at a move's new release
   and an abandonment, §11.10.4; absent for an app that has no device
