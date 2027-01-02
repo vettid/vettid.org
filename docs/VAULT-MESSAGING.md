@@ -41838,11 +41838,13 @@ Follow-ups:
     next accepted rekey or reconnect. So two changes on each side were
     already covered. **What's new** is the spacing (within a day, not an
     hour), how often it happens once bytes count, and that when both sides
-    are `stale` neither gets the connection back by itself. Each keeps
-    re-minting the other's standing token, so the reconnect at a standing
-    token's end (§6.6) never comes, and the rekeys both keep sending on
-    those tokens are not taken: in the random pair both sides were still
-    `stale` 120 days later, with unlocks and collects throughout. Both
+    are `stale` neither gets the connection back by itself. A stale
+    side sends the other nothing. At an unlock after its standing token
+    has ended it does start the reconnect of §6.6, but on its spent
+    reconnect token the relay refuses it; and a side whose current epoch
+    was demoted starts none while `stale` (its restart asks for an
+    `active` connection). In the random pair both sides were still
+    `stale` 120 days later, with unlocks throughout. Both
     members are told once (the feed's `connection.stale` item; the apps
     show the contact as needing a new invitation), and in practice it ends
     with one.
