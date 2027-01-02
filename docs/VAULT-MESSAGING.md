@@ -1,8 +1,8 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.102.1
-date: 2027-01-01
+version: 0.102.4
+date: 2027-01-02
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
 related:
@@ -30,6 +30,11 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.102.4: proposed question, 2027-01-02 (card GC #34736). §15 item 54:
+    crossing reconnects spend the reconnect token's quota and leave two
+    connected members `stale` for good; options (a larger quota, a to d)
+    with what each does to the trace, gives an attacker, and shows the
+    members. Nothing normative changes until the owner decides.
   - 0.102.1: erratum, 2027-01-01 (card GC #39214; with
     vettid/vettid-vault#458). §7.2, §7.4, §7.5: the cap on token records
     (0.101.3) also spares **the tokens the vault sent the peer that it
@@ -41788,6 +41793,43 @@ Follow-ups:
     Not in 0.89.0: a wider character set for titles and labels (it
     still waits for a confusables check, BALLOT-PROTOCOL §3.4), and a
     document for a member's own challenges (`connection.authenticate.request`).
+
+54. **Crossing reconnects spend the reconnect token (0.102.4, proposed
+    question; card GC #34736).** Two connected members whose vaults start
+    reconnects in the same window cross (§6.6 "Crossing reconnects"). Each
+    round of crossing spends two `hs.init`s per side under the reconnect
+    token, whose quota is 4 messages (§6.6). After two rounds both tokens
+    are spent, the next `hs.init` is refused `quota_exceeded`, and the
+    connection is `stale` on both sides for good (§3.4.1 "The reconnect
+    bound"). Both members see "Not confirmed" on new messages, with no hint
+    that only a new invitation helps.
+
+    **Seen:** in the random pair on main `77bbd048` (card GC #34736), a
+    transfer and a recovery on one side and a transfer on the other, the
+    same day. 16 of 20 delivery orders end stale when one tick is shifted
+    (the same loss as the kept seed before vettid-vault#442, which had only
+    moved that seed's timing). The quota is the vault's own, in the token's
+    claim, so the real relay enforces it exactly as the test relay does.
+
+    **How often in life:** whenever both sides must reconnect at the same
+    time and both retry: both phones replaced within about a day (each
+    side revokes the tokens the other holds), both vaults locked past
+    their standing tokens and unlocked together, or both restored. Two
+    crossed rounds are enough.
+
+    | Option | On the trace (20 orders, one tick shifted) | What an attacker gains | What the members see | Size, and rekeys / RK14 / RK18 |
+    |---|---|---|---|---|
+    | Today | 16 of 20 stale | — | stale for good, "Not confirmed" | — |
+    | **Larger quota** (e.g. 16 messages, bytes raised to match) | 0 of 20 stale with 8, and with 16 | A holder of the peer's relay key (the peer, or an old copy of its vault) may deposit 16 `hs.init`s over the token's life instead of 4. Each is still authenticated by the peer's identity (§6.6); it costs mailbox room only. The relay's operator could accept deposits whatever the quota, so a larger one changes nothing for it. | nothing; the connection holds | S; no effect on rekeys, RK14 or RK18. It moves the limit from 2 crossed rounds to 8, it doesn't remove it. |
+    | **a:** the reconnect falls back to the invitation's open path | not tried (not a few lines) | An open path per connection has to stay alive. Anyone holding the original invitation (a link or a QR code that was shown) can deposit into the mailbox; only the contact can complete a reconnect, but the mailbox takes anyone's junk until it ends. Today an invitation is single-use and expires. | nothing while it works | L; §6.4 invitations, §6.6, RK14 (a mailbox's moves carry the open path) |
+    | **b:** a vault keeps the last carried token until a new one is confirmed | not tried | The tokens a crossed handshake carried stay usable until the winning epoch is confirmed (minutes, or a lock's length). They are sender-bound to the peer vault's relay key, so only a copy of that vault (a restored backup, a fork) can use them, for that long. Today the crossing revokes them at once to cut that copy off. | nothing while it works | M; §6.3.1 carried tokens, §6.6's crossing revocations; RK18 unaffected |
+    | **c:** nothing changes, and both members are told | stays stale (16 of 20) | nothing new | a clear notice on both sides: this contact can't be reached any more, ask for a new invitation (the owner's text) | S; a notice in the vault and the apps |
+    | **d:** a crossed round doesn't cost the next one its token: the yielding side keeps the fresh reconnect token the winning `hs.init` carried, and stops falling back to its spent one | not tried | As b, but only for reconnect tokens (one `hs.init` kind, quota 4 each), so less exposure than b | nothing; the connection holds | M; §6.6 crossing rules and §6.3.1; no effect on rekeys; RK14's mailbox moves carry it like any reconnect token |
+
+    Recommendation: the larger quota now, since it closes the case seen at
+    no new exposure; and d as the fix that removes the limit, with its own
+    card, once tried on the trace. c's notice belongs with either, for the
+    case that stays (a member who crosses more rounds than the quota).
 
 ## 16. Test vectors
 
