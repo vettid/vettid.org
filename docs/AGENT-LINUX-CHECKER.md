@@ -1,7 +1,7 @@
 ---
 title: AGENT-LINUX-CHECKER
 status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). Built: the exception for a kept authorization (AGENT-LINUX-RUNTIME §11.4, vettid/vettid-agent#234), and one question for each kind of subject (§3.2 step 3, #236). The snapd exception is withdrawn (AGENT-LINUX-RUNTIME 0.1.26). The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; built, vettid/vettid-agent#228). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. One polkit question for each kind of subject (§3.2, 0.1.14) is built (vettid/vettid-agent#236) and measured (0.1.17, §4)
-version: 0.1.18
+version: 0.1.19
 date: 2027-01-02
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
@@ -9,6 +9,10 @@ related:
   - AGENT-LINUX-RUNTIME.md (0.1.30) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.19: 2027-01-02, draft, with vettid/vettid-agent#245: §3.1 and
+    §3.5, an entry of the policy check's `req/` that can be neither
+    removed nor moved, as built; and, proposed, a `req/` that the chain
+    walk refuses.
   - 0.1.18: 2027-01-02, beside AGENT-LINUX-RUNTIME 0.1.30: §3.6, the
     schedule of the helper's requests as built (vettid/vettid-agent#242):
     the minute between two requests also holds when the first request's
@@ -320,6 +324,39 @@ following links. If an entry can't be removed, it is renamed into
 `state/quarantine/`. Either way `req/` is left empty of it, so a bad
 entry can't keep the path unit triggering (§3.5).
 
+(0.1.19, as built in vettid/vettid-agent#245, for the policy check's
+`req/`) **An entry that can be neither removed nor moved** (an immutable
+or append-only attribute, a `/run` that is read-only or failing: only
+root can make one) would keep `req/` non-empty, and the path unit would
+start the pass again as soon as it ends: measured on systemd 257, over
+50 starts a second with no pairing, and about 12 a minute with one,
+each reading the package records. So:
+- a valid request whose removal fails is moved to the quarantine too,
+  as anything else is;
+- what stays is named in every pairing's policy part as
+  `req_stuck:<name>` (at most four, sorted; the name is the entry's, or
+  `other` when it isn't a plain name), so the part is "not checked"
+  while it stays. A part that found an administrator is left as it is.
+  The pass logs it once, and the elevated `status` names the entry and
+  how to remove it;
+- the pass then waits 60 seconds before it ends, in steps of a second,
+  and ends at once when `req/` holds any other entry, so a new request
+  is served at once (§3.5).
+(chosen; not in the spec before)
+
+(0.1.19, **proposed, for the owner**) **A `req/` that the chain walk
+refuses** (its owner, its mode, a link, or a folder above it) is left
+alone today. The pass can't list it safely, so a request in it keeps the
+path unit starting the pass, as above. Proposal: the pass names it
+in every pairing's policy part as `req_unopenable` ("not checked"),
+logs it once, and waits 60 seconds as above, ending at once when the
+walk is accepted again. The elevated `status` names the folder, what the
+walk refused, and the fix: remove the folder as root, then
+`systemd-tmpfiles --create /etc/tmpfiles.d/vettid-policycheck.conf`.
+The per-pairing `/run/vettid-checker/<n>/req/` has both gaps too, and
+would get the same treatment, with the codes in that pairing's result
+only.
+
 ### 3.2 One pass
 
 One run of the service is one **pass**. Its budget is 20 seconds from
@@ -554,7 +591,12 @@ now.
   goes beyond fail-closed.
   - The service has `StartLimitIntervalSec=0`. It never fails: it always
     exits 0, and a pass that can't run (no bus, its folders wrong) still
-    answers "not checked" where it can, and empties `req/`.
+    answers "not checked" where it can, and empties `req/`. (0.1.19) A
+    policy-check pass that can't empty `req/` waits before it ends
+    (§3.1), rather than relying on the trigger limit: a limit tight
+    enough to trip leaves the shared path unit failed, measured, even
+    after the entry is gone, until someone runs `reset-failed` and
+    `start`.
   - The path unit sets `TriggerLimitIntervalSec=2s` and
     `TriggerLimitBurst=200` (written out, not left to the default, which
     the code PR reads on systemd 255 and 259). With `req/` always emptied
