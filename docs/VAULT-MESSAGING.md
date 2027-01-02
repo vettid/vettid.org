@@ -30,13 +30,48 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
-  - 0.102.4: proposed, 2027-01-02 (card GC #34736). §15 item 54: the
-    reconnect token's quota is too small for an honest reconnect. A
-    reconnect `hs.init` with 23 or more identity links never fits its
-    64 KiB, and from 6 links it holds one try; two phone replacements per
-    side in a day reach §8.3's accepted residual. Proposed: 8 messages and
-    768 KiB per reconnect token; the options tried, with what each does to
-    the random pair. Nothing normative changes until the owner decides.
+  - 0.102.4: 2027-01-02 (card GC #34736; owner decision a, GC #40295).
+    §6.6: a reconnect token allows **8 messages and 768 KiB** (8 × 96 KiB,
+    room for the largest reconnect `hs.init`), so that a reconnect carrying
+    up to 32 identity links fits, and one restarted by key changes on both
+    sides keeps its tries; tokens already issued keep their quota until
+    they are re-minted. §3.4.1 "The reconnect bound": only the reconnect
+    token's own quota, or a refusal that names none, makes the connection
+    `stale`; another named quota (the mailbox's) is retried with the
+    back-off (vettid-vault card GC #40244). §3.4.1 "Rapid rotations
+    exhaust the reconnect token" stays a residual in its broader form. §15
+    item 54 records the question, the options and their measurements.
+  - 0.102.3: 2027-01-02 (card GC #34571; with vettid/vettid-vault#460).
+    §10.9: past the hour's bound, the audit log keeps shares for `drop.*`
+    entries: at most 200 per sender (connections and devices; one shared
+    share for entries with no sender) and a quarter of the log for all
+    together, with one `drop.suppressed` a day for each held kind of a
+    held sender and one for a full quarter. No entry leaves the middle of
+    the log, so the chain stays whole. "A peer cannot flood the log out"
+    now says it holds for `drop.*` entries, and names the entries it
+    doesn't cover as open. What a member notices: a flooding contact's
+    first 200 entries stay, later ones show as one line a day for each
+    held kind. **For vaults.**
+  - 0.102.2: 2027-01-02 (card GC #39889). §7.6.9 records the owner's
+    decision (GC #39857): 1 GiB of history in pieces per vault, a quarter
+    of it per connection, and the line "Some older messages can't be
+    shown" where a page has `gap: true`. §7.6.2, as built in
+    vettid/vettid-vault#459: the delete pass at the start of the next
+    write, with its limits; two spare names; refused for good only when
+    failures go on (no `invalid`); `piece_drop` bounded; the alarm once per
+    refused write; the content's version; a state with pieces refused by a
+    build without them. After the recheck: refused for good measured from
+    the end of each failed try, the run ending only once no put waits, and
+    the alarm once a put has waited 10 minutes; the pass's 5 seconds and the call under way, 32 store calls,
+    the next pass behind a failing entry; deletes only what a write with a
+    stored header listed; every producer keeps to the 1,024 bound, with the
+    alarm when it stops the intake, and a full list drains once deletes
+    work again; the unlock reads the stored pool (a name with an object
+    dropped at its version, one without kept, and the one case after an
+    operator restore where a name holds a second object); the
+    probe keeps its name and bytes, with a back-off of its own; a build
+    without pieces writes the section back unchanged on a move. Still
+    proposed, not built.
   - 0.102.1: erratum, 2027-01-01 (card GC #39214; with
     vettid/vettid-vault#458). §7.2, §7.4, §7.5: the cap on token records
     (0.101.3) also spares **the tokens the vault sent the peer that it
@@ -7808,11 +7843,16 @@ expires unanswered, and one abandoned before that (for example when the
 peer's `hs.fin` is established, §6.6) is not counted. The connection becomes `stale`,
 and Q audits `connection.stale` with its feed item (§10.9), at the third
 try that fails for the same named epoch, when a relay refuses a try's
-`hs.init` with `quota_exceeded` (the reconnect token's quota, §6.6), when
+`hs.init` with `quota_exceeded` for the reconnect token's own quota
+((0.102.4) `quota` = `token`, RELAY-PROTOCOL §7.1, or no `quota` named,
+read as the token's as §8.6 reads it the first time; §6.6), when
 Q cannot start a try because it holds no reconnect token for P, or when a
 try's pending epoch reaches `B` (§6.3.1: it has waited 32 days). (0.88.2)
 "No reconnect token" is not judged while §6.3.1 "No reconnect while
-carried tokens wait" holds. (0.90.4) A try whose `hs.init` the relay
+carried tokens wait" holds. (0.102.4) A try whose `hs.init` the relay
+refuses `quota_exceeded` for another quota (the mailbox's, filled by
+anyone who may deposit there) is kept and tried again with the back-off
+(§8.6); it fails only as any try does. (0.90.4) A try whose `hs.init` the relay
 refuses `token_revoked` or `token_invalid` fails at once, and Q drops
 that reconnect token if it is still the held one (`token_revoked` also
 records its `jti` until its `exp`), audited `reconnect_token_revoked` or
@@ -8489,7 +8529,8 @@ each recipient Q).
   it (owner decision a, 2026-11-09, GC 01M713PZNT77VVDSCY6DC00NWH).
 - (0.88.2) **Rapid rotations exhaust the reconnect token** (accepted by
   the owner 2026-11-06, decision a, GC 01M6S92FATG7EWNX5KZGXG277W). A
-  reconnect token allows 4 deposits (§6.6). When the two vaults change
+  reconnect token allows 8 deposits and 768 KiB ((0.102.4) 4 and 64 KiB
+  before, §6.6). When the two vaults change
   their keys repeatedly in quick succession ((0.88.2, owner decisions a,
   GC 01M6SPZ1QXHR5G7DRR96CHW17P and GC 01M6SR938X9RP3XC3TJNPSAJD1) 3 or
   more changes, on either side or both, for example within an hour)
@@ -8516,6 +8557,15 @@ each recipient Q).
   starts, restarts and retries share "The reconnect bound" and its
   exceptions, and may spend more than one deposit of the reconnect token
   within 48 hours, but it adds no loop that spends the quota.
+  (0.102.4, owner decision a, GC #40295) Once the relay's byte quota was
+  counted, the quota of 4 and 64 KiB was reached far more often than those
+  figures say: from 6 identity links a reconnect `hs.init` takes the whole
+  64 KiB, so a token held one try, and two phone replacements per side
+  within a day lost the connection in random-pair runs built around one
+  seed (20 to 46 of 200 with 2 to 6 extra replacements per side, and the
+  unlock's own sequence run at each unlock). With 8 messages and 768 KiB
+  those runs lost none; the residual stays, in this broader form, for
+  bursts longer than those runs (§15 item 54).
 - (0.100.4) **A split after an abandoned pending epoch** (the random
   pair, 11 seeds in 10,000 runs; Ground Control #25251, #25254). One
   side makes current an epoch E that the other began and abandoned while
@@ -14224,7 +14274,7 @@ outage.
 |---|---|
 | Binding | Sender-bound: `sub` = the peer's relay key |
 | Lifetime | ≤ 365 days, and ≤ the relay's `max_token_lifetime_seconds` |
-| `quota` | `{"msgs": 4, "bytes": 65536}` |
+| `quota` | (0.102.4, owner decision a, GC #40295) `{"msgs": 8, "bytes": 786432}`: 8 × 96 KiB, room for the largest reconnect `hs.init` (32 identity links, each with its `kem`, padded in 16 KiB steps: 83,076 bytes). A token issued before keeps its quota until it is re-minted. |
 | Delivered in | `connection.approved` (a new connection, 0.10.3), `hs.init` and `hs.resp` of a reconnect ((0.88.2) adopted only once the reconnect's epoch is confirmed at the receiving side, §6.3.1 "A handshake's tokens are adopted at confirmation"), `relay.token.issued` |
 | Re-minted | After every successful reconnect ((0.88.2) by the initiator, in the write that confirms, sent under the new epoch, §6.3.1 "The prompt to adopt") and every relay-key rotation, and when less than 60 days remain |
 
@@ -17277,10 +17327,39 @@ taken is decided **before** it is applied (below).
 a **pool** of 16 (`piece_burst`, chosen) object names, drawn at random and
 stored before any of them is used. A state write that is stored refills
 the pool to 16, in that same write. **A name is only ever used for one
-sealed object:** a retry puts the same bytes under it (below), and a name
-given up (a foreign object found there, or the piece's change abandoned)
-is never used again. The pool is empty until the unlock's own write is
-stored (below).
+sealed object** (one exception, after an operator restore: "Drop"
+below): a retry puts the same bytes under it (below), and a name given up
+(a foreign object found there, or the piece's change abandoned) is never
+used again. The pool is empty until the unlock's own write is
+stored (below). **Two names are kept spare:** new messages take a name only
+while the pool's stored names exceed those promised by two, so a piece that
+meets a foreign object takes its second name from the spare, not from
+another piece's promise. Past the spare (three or more foreign objects in
+one write with the pool short after refused writes), the write can't be
+made without that piece, and the vault locks.
+
+**`piece_drop` is bounded** (1,024 entries), and every producer keeps to
+it: near the bound no change that would add to it is taken, with room kept
+for what else may add to it (an unlock's leftovers and one write's foreign
+objects, each at most the pool's 16, and one probe), until deletes shorten
+it; the probe adds only while there is room, and the unlock's read needs
+room only for a name where it finds an object (it waits there until
+deletes shorten the list; a name with none needs no room). The entries a
+pass deleted leave the list in that same write, whatever else the write
+does, so a full list always drains once deletes work again. When the
+bound stops the intake, also right after an unlock (before the probe,
+which waits for room too), the host hears of it once
+(`alarm.state_unsaved`), and again only after the list has moved. **The alarm** (`alarm.state_unsaved`)
+is sent once for a state write refused since the last stored one, whatever
+waited before it; a piece put that only waits sends none until it has
+waited 10 minutes, whatever the count of its tries says.
+
+**A piece's content** is `{"v": 1, "msgs": [...]}`: a form a build doesn't
+know makes the piece unavailable (§7.6.4), never read as empty. A state
+with `pieces` is refused at the unlock by a build without them, as a part
+it can't read (§3.3), so no such build drops its pool, probes or deletes
+objects it doesn't know; on an approved move (§3.3) such a build writes the
+section back as it was loaded, with no store call under a piece's name.
 
 **One object per piece per write, named by the next stored write:**
 1. **Write.** A piece that changed gets a new object under the next name of
@@ -17288,19 +17367,39 @@ stored (below).
    write. A piece is written at most once per state write: later changes
    in the same batch go into that one object.
 2. **Name.** The state write names each new object in the index (name,
-   key, hash, version) in place of the piece's previous one, and puts the
+   key, hash, and the version the store returned: its ETag, not the
+   bucket's version ID, so restoring an older object means finding its
+   version ID separately) in place of the piece's previous one, and puts the
    previous one on `piece_drop`. A piece's object is never named and on
    `piece_drop` in the same write.
 3. **Drop.** Only an entry that a **stored** state write put on
-   `piece_drop` is deleted, **as soon as that write is stored**,
-   conditionally at its version (a missing one counts as deleted; a
-   conflict reads the version and deletes that). A later stored write
-   removes it from the list. An entry only in memory is never deleted.
+   `piece_drop`, a write a stored header names too, is deleted, by the
+   delete pass at the start of a later state write (so never before the
+   acks of the write that listed it, and never while the header is one
+   write behind the state that listed it, §13.2), conditionally at its
+   version (a missing one counts as deleted; a conflict reads the version
+   and deletes that). A pass has one time limit (5 seconds, and the call
+   under way: the store adapters don't stop a call at it, so the pass
+   looks before each call), makes at most 32 store calls (each read and
+   each delete counts; a name waiting its day costs none), and stops at the
+   first failure that isn't a conflict; the next pass starts behind the
+   entry it failed on, or behind the last entry it tried when its budget
+   ran out, so one that always fails, or always needs more than the
+   budget, holds back no other. A
+   later stored write removes it from the list. An entry only in memory is
+   never deleted.
    The operator restore still finds the object: the parent deletes
    without a version id, so on the versioned data bucket the object stays
    as a noncurrent version, and since a name holds only one object, that
    version is among its key's 5 newest and is kept **7 days** (VAULT-RELEASES
-   "Data bucket"; `parent/aws.go` `Delete`). A name with no known version
+   "Data bucket"; `parent/aws.go` `Delete`). After an operator restore, a
+   pool name the restored state kept can be used a second time, when a
+   later (lost) state's object under it was deleted: the key then holds
+   the old object as a noncurrent version and the new one as current, each
+   found by its ETag, and both among the key's 5 newest. **Before an
+   operator restores a state, the vault's running session is stopped:**
+   otherwise a delete of that session, late, can reach a name the
+   restored vault uses again. A name with no known version
    (a foreign object found under it) is deleted 24 hours after the write
    that listed it, read first.
 
@@ -17324,9 +17423,16 @@ nothing new and needs no piece.
   too. The state write waits (the rule above), and batches take no message
   that would change that piece. A short store fault costs time, never a
   name.
-- *An object's write is refused for good:* the host answers `invalid`, or
-  puts keep failing for 10 minutes (chosen; the parent answers `error` for
-  nearly every store failure, so time is what tells a lasting one). It is
+- *An object's write is refused for good:* puts keep failing for 10
+  minutes (chosen) from the start of the first failed try: at least 5
+  failed tries, none beginning more than 5 minutes after the **end** of
+  the one before (a store that hangs until its timeout still counts; with
+  slow calls the lock can take up to about 20 minutes, while the alarm
+  comes at 10 to 12), so a
+  gap or a clock that steps back starts the count again, and the run ends
+  once no put waits (another piece's success doesn't end it; each put
+  keeps its own time for the alarm) (the parent answers `error` for nearly every store
+  failure, so only time tells a lasting one). It is
   not retried as a passing fault. The vault locks, as for a refused write
   it can't get past (§12.3): nothing stored is lost, what wasn't acked
   comes back from the relay, and the host hears of it as of
@@ -17334,8 +17440,13 @@ nothing new and needs no piece.
   object under a pool name, before anything that needs one. While it
   fails, there is **no lock again**: messages that need an object and
   queued changes (a passed `due`, the rewrite at `cut`, merges, the move)
-  wait, and the probe repeats with a back-off from a minute doubling to an
-  hour. The member's `through` deletes need no object (§7.6.5), so they
+  wait, and the probe repeats with a back-off of its own, counted by the
+  probe's failed tries since the unlock: a minute, doubling to an hour.
+  The probe's name stays in the pool until a try succeeds, and every try
+  puts the same bytes under it, so a try that landed unseen is found by
+  the next (a create-only conflict with the same bytes), and a failing
+  probe adds nothing to `piece_drop`; a probe that succeeded puts its name
+  there at its version. The member's `through` deletes need no object (§7.6.5), so they
   still free room.
 - *A lock or `vault.delete`* never waits for a piece write that keeps
   failing: the lock drops it with the memory it belongs to, and an erase
@@ -17363,10 +17474,19 @@ nothing new and needs no piece.
   whose outcome is unknown is handled as §12.3 handles it, before anything
   else is done.
 - *A crash, a lock or a restore:* every object no stored index names is
-  under a name of the stored pool. The unlock's own state write puts all
-  of the stored pool's names on `piece_drop` and draws a new pool, in that
-  one write, before any piece is written; no later write can name an old
-  pool name, and nothing is deleted before that write is stored.
+  under a name of the stored pool. The unlock's own state write reads each
+  of the stored pool's names before any piece is written: a name holding
+  an object (a piece put whose write wasn't stored, or, after a restore,
+  an object a later state named) goes on `piece_drop` at the object's
+  version; a name holding none stays in the pool. A read that fails
+  leaves the rest to the next write, and no piece is written until every
+  name has been read. A put of an earlier session that lands on a kept
+  name after it was read can't replace anything: both puts are
+  create-only, so whichever comes second fails, and when it is the vault's
+  own, it reads the object, finds it foreign (above) and never uses the
+  name. So a healthy unlock adds to `piece_drop` only the probe's name,
+  which the next pass deletes, however many unlocks a day, and nothing is
+  deleted before that write is stored.
 
 So a stored index never names an object that was not written, or one that
 was deleted; every object ever written is named by the stored index, on
@@ -17570,7 +17690,7 @@ the store version's real length.
 - **The pieces' store** has §7.5's structure, applied to its own bound:
   a connection's share, the shared reserve and pool past it with each
   contact's cap, the member's app's own reserve, and the same notices at
-  the same places. Its values are **open** (§7.6.9).
+  the same places. Its values are the owner's (§7.6.9).
 - **The state's accounts** keep their bounds. A connection's index is
   counted in its part of the state. **Pieces merge:** two adjacent closed
   pieces whose messages together fit `piece_target`, neither `bad`, are
@@ -17595,7 +17715,7 @@ the store version's real length.
 
 **What a member can keep.** The assumptions, said so that the numbers can
 be judged: a bound of 1 GiB per vault and a quarter of it per connection
-(§7.6.9's recommendation); L at 47 MiB; each contact's reservation at its
+(the owner's, §7.6.9); L at 47 MiB; each contact's reservation at its
 full 47,226 bytes (§7.5, names included); dedupe marks for 500 messages a
 day (696 bytes each, 16 days: 5.6 MB); an index entry of 410 bytes plus a
 store version at its longest (256 bytes), plus 1.67 bytes a message; **no
@@ -17650,16 +17770,15 @@ moving time; a vault made again before the sweep of its earlier self ended
 (acked, audited, §7.6.2); tests at the limits with the encoder's real
 output.
 
-#### 7.6.9 Open, for the owner (member-facing, so not chosen here)
+#### 7.6.9 The owner's decision
 
-1. **The bound on history in pieces**, per vault and per connection.
-   Recommendation: 1 GiB per vault, as `attachment_storage`, and a quarter
-   of it per connection, with §7.5's notices at the same places. §7.6.7's
-   table says what that keeps.
-2. **What the member sees for a gap** (`gap: true`, §7.6.4): a marker in
-   the conversation, e.g. "Some older messages can't be shown", or nothing.
-   Recommendation: the marker, since a silent gap looks like deleted
-   history.
+(0.102.2; owner decision, GC #39857, 2027-01-01.)
+1. **The bound on history in pieces:** 1 GiB per vault, as
+   `attachment_storage`, and a quarter of it (256 MiB) per connection, with
+   §7.5's notices at the same places. §7.6.7's table says what that keeps.
+2. **What the member sees for a gap** (`gap: true`, §7.6.4): the line
+   "Some older messages can't be shown" in the conversation, where the gap
+   is.
 
 #### 7.6.10 Residuals
 
@@ -23186,7 +23305,57 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   newest entry's.
 - **Drop entries are bounded.** At most 60 `drop.*` entries per kind and
   principal per hour; the 61st is written once as `drop.suppressed` with
-  `ref` = the suppressed kind. A peer cannot flood the log out.
+  `ref` = the suppressed kind. (0.102.3) So a peer cannot flood the log
+  out **with entries filed as `drop.*`** (below). **Open** (a card of its
+  own): other entries a peer causes are not bounded this way, namely
+  accepted messages (`message.received`), `message.attachment_refused`,
+  and requests denied automatically (two entries each).
+  (0.102.3; card GC #34571.) Past the hour's bound, the log keeps shares
+  for `drop.*` entries, of every `drop.*` kind, not only refused messages.
+  No entry ever leaves the middle of the log (the chain above); only the
+  front is cut, as before.
+  - **Per sender, at most 200 `drop.*` entries**, hourly `drop.suppressed`
+    lines included. A sender is a connection, or a device (an app, a
+    desktop or an agent); a row that names both counts for the
+    connection; each pending handshake known by an id is a sender of its
+    own. Entries with no sender share one share between them: messages
+    whose sender can't be told (`unknown_kid`) and the other refusals made
+    before a sender is known. Past 200, the sender's new drop entries are
+    not written. Instead, at most once a day (UTC) **per held kind**, one
+    `drop.suppressed` is written for it, with `ref` = the held kind, while
+    the sender has fewer than 400 `drop.*` entries in the log altogether
+    (its 200 and its lines); from there one line a day for all its kinds
+    together. These lines are outside the sender's 200 and inside the
+    quarter, so one sender takes at most about 1,130 places (400 and 731
+    days), and one sender alone can't fill the quarter.
+  - **All `drop.*` entries together, at most a quarter of the log**
+    (2,500). Past that, no new drop entry is written, for any contact. At
+    most once a day, one `drop.suppressed` with no connection or device
+    and `ref` = the held kind is written, outside the quarter: at most 731
+    in the time entries are kept, one per date. So at least about 6,700
+    places always stay for what the member did and what really happened
+    in a connection.
+  - At most one line a day per key, except when the clock is set back by
+    more than a day: a line counts as written for its day and for the day
+    before it (a clock set back across midnight), and a jump far ahead
+    doesn't silence the lines until that date. Entries past their
+    retention leave before a new one is judged. A refusal from a contact
+    the vault knows, whose message is refused before it is read (a stale
+    or suspended contact's new handshake, a pending request's message),
+    names that contact.
+  - The counts are taken from the stored entries, with the feature's
+    record of which of them are daily lines (by `seq`) and of the day of
+    each held sender's last line per kind and of the last full line, kept
+    even once the line has left the front; so a restart writes no second
+    line that day. A log from before 0.102.3 has no record: all its drop
+    entries count, and one already over a bound keeps its entries and has
+    less room until they leave the front. A full share frees up only as
+    entries leave the front, which in a quiet log can take up to 730 days.
+  - A shared line names no contact, so a contact's filter doesn't find
+    it; and a line's kind is `drop.suppressed`, so a search for the held
+    kind finds it only by `ref`.
+  - What a member notices: a flooding contact's first 200 entries stay in
+    History, and later ones show as one line a day for each held kind.
 - Kinds: `vault.unlocked` (`device_id` = the app whose unlock, §11.4,
   opened the vault, also the confirming unlock at a move's new release
   and an abandonment, §11.10.4; absent for an app that has no device
@@ -41797,8 +41966,9 @@ Follow-ups:
     document for a member's own challenges (`connection.authenticate.request`).
 
 54. **The reconnect token's quota: too small for an honest reconnect
-    (0.102.4, proposed; a request to revisit the owner's decision a of
-    2026-11-06; card GC #34736).**
+    (0.102.4; decided: owner decision a, GC #40295, 2027-01-02, 8 messages
+    and 768 KiB, built in §6.6; the question revisited the owner's decision
+    a of 2026-11-06; card GC #34736).**
 
     **First, a fault of its own: a long chain needs more than the token
     allows.** A reconnect token allows 4 messages and 64 KiB (§6.6), and
