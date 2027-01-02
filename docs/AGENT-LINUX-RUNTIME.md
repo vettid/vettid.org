@@ -1,7 +1,7 @@
 ---
 title: AGENT-LINUX-RUNTIME
 status: draft design note; the run helper and the key sealing get their independent reviews (AGENT-PLAN §9 rule 6) from it, before their code. Built so far: the channel's Unix-socket end (vettid/vettid-agent#55), the connector service, its accounts check and units (#121), the data key as a systemd credential (#123), and the run helper without its administrator check (#125), which refuses inputs and outputs as `not_supported`; the administrator check (§11.1 to §11.3, §11.5; part 3b, #126, merged as 7dbf346), the checker oneshot's pass and files (C1, #136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's check that its hidden paths stay hidden (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan in the checker (C6, #148, #156) and in the helper (C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the checker's units (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is built in part, vettid/vettid-agent#239, 0.1.29: not yet D and M or the helpers' files). The snapd exception is withdrawn (§11.4, 0.1.26). The exception for a kept authorization is built (§11.4, vettid/vettid-agent#234). The checker can answer clear; the helper then makes its own scan, and an answer still clear after it becomes `external:policycheck`, so every production run is refused for now (§11.4). `external:policycheck` is that hold on the helper's side, a build hold, gone when the list in §11.4 "Before `external:policycheck` is lifted" is done, not when the `admin.json` half alone lands. The service-manager subject's hop (C7g2a, vettid/vettid-agent#226) is built, and the checker oneshot calls it as one more subject of its pass (C7g2b1, vettid/vettid-agent#228; §11.4 "C7h", 0.1.20; the added time measured); the design of the run-start comparison and of the helper's act on "not checked" is there too; what must be in before `external:policycheck` is lifted, in order, is that list. The group sources' check (§11.4) is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. The policy check's watches as one path unit for each watched path, the rerun of a pass when what it read changed while it ran, and the timer's repeat after 24 hours of running time (§2, §11.4; 0.1.21) are the code of vettid/vettid-agent#229 and are the second item of that list. One polkit question for each kind of subject instead of each subject (§11.4, 0.1.24) is built in vettid/vettid-agent#236 (0.1.26)
-version: 0.1.30
+version: 0.1.31
 date: 2027-01-02
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6)
@@ -12,6 +12,9 @@ related:
   - AGENT-PLAN.md (0.1.41) AG3, AG14, §4.2, §4.7, §4.9, A3.10a, A3.10d, A5.6, §11
   - VAULT-MESSAGING.md (0.100.20) §10.11 "Files handed in and out"
 changelog:
+  - 0.1.31: 2027-01-02, with vettid/vettid-agent#244: §11.4 "How the
+    package records are read": what the before-and-after comparison of
+    the rpm database's files cannot see, and why that is harmless.
   - 0.1.30: 2027-01-02, beside AGENT-LINUX-CHECKER 0.1.18: §11.4 "Who
     tries again", built by vettid/vettid-agent#242: the minute between
     two requests also holds when the first request's time has restarted.
@@ -4510,7 +4513,18 @@ error, so the check is "not checked" there (measured on 4.19.1.1 and
 6.0.2). The database files compared before and after the read are the
 main file (`rpmdb.sqlite`, `Packages.db`, `Packages` or `data.mdb`) and
 `rpmdb.sqlite-wal` (chosen); they and their folders must be root's and
-not writable by group or others, else "not checked". The limits are
+not writable by group or others, else "not checked". (0.1.31) The
+comparison can't see a rewrite of the main file at the same size in
+the same tick of the file system's clock: an rpm transaction copies its
+pages into `rpmdb.sqlite` in place at its end and leaves the
+`-wal` file empty, which counts as absent. That needs two writes in one
+tick with the look between them. A transaction that overlaps the read
+is seen by the lock, which is probed after it. What is left is
+harmless (chosen): only root can write the database; a package's
+records are one header, asked for by its full name and checked against
+it; and the file is hashed against those records. So at worst `rpm -qf`
+misses a second package that also claims the path, since its index
+lookup and each header are read separately (rpm 4.20). The limits are
 chosen: 256 MiB for each output of one rpm run (not for a whole pass),
 2,097,152 files for one package, 64 packages for one path, and 60 s for
 one run of rpm, which is then killed at once (2 s more are only the
