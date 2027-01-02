@@ -1,7 +1,7 @@
 ---
 title: AGENT-LINUX-CHECKER
 status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). Built: the exception for a kept authorization (AGENT-LINUX-RUNTIME §11.4, vettid/vettid-agent#234), and one question for each kind of subject (§3.2 step 3, #236). The snapd exception is withdrawn (AGENT-LINUX-RUNTIME 0.1.26). The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; built, vettid/vettid-agent#228). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. One polkit question for each kind of subject (§3.2, 0.1.14) is built (vettid/vettid-agent#236) and measured (0.1.17, §4)
-version: 0.1.19
+version: 0.1.20
 date: 2027-01-02
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
@@ -9,6 +9,13 @@ related:
   - AGENT-LINUX-RUNTIME.md (0.1.30) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.20: 2027-01-02, with vettid/vettid-agent#249: §3.1, §3.2 step 5
+    and §3.5: a `req/` that the chain walk refuses or that can't be
+    listed (`req_unopenable`); a pairing's `req/` that can't be emptied
+    (the quarantine, `req_stuck:<id>` in that pairing's results, the
+    wait); in a pairing's pass the request is removed or quarantined
+    before its result is written; the elevated `status` names the
+    refused level, the cause and the fix for that cause.
   - 0.1.19: 2027-01-02, with vettid/vettid-agent#245: §3.1 and §3.5, an
     entry of the policy check's `req/` that can be neither removed nor
     moved.
@@ -349,7 +356,54 @@ has no `CAP_DAC_OVERRIDE`. So:
   while it stands a check asked for can wait up to that minute;
 - when no stuck entry is left, the pass writes a request and ends, so
   the path unit starts a new pass, which clears the code.
-(chosen; not in the spec before)
+
+(0.1.20, as built in vettid/vettid-agent#249) **A pairing's `req/`**
+has the same rule, with these differences:
+- a valid request that can't be removed is moved to the quarantine, as
+  it is for the policy check; before 0.1.20 it was dropped silently;
+- what can be neither removed nor moved is named in that pairing's
+  results as `req_stuck:<id>` (`other` when the name isn't a request's
+  id; at most four, sorted), and nowhere else. It covers every entry
+  that is still listed after the removal and the quarantine, not only
+  a valid request. A result that would be clear is "not checked"; an
+  admin result stays as it is;
+- the pass waits up to 60 seconds in steps of a second, looking at
+  `req/` first, and ends at once when a request that isn't a stuck one
+  comes. When nothing stuck is left it writes a request and ends, as
+  above. `vettid-checker-<n>.service` has no `TimeoutStartSec=`
+  (`systemctl show` gives `infinity`, measured on systemd 257.13 and
+  259.9), so this wait is capped at its own 60 seconds, with no end
+  inside a unit limit.
+
+(0.1.20, as built in vettid/vettid-agent#249) **A `req/` that the chain
+walk refuses, or whose entries can't be listed.** The walk (§3.3) stops
+at a level that is a link, is not a folder, belongs to another account,
+or is open to its group or to others for writing, at `req/` or at a
+level above it. A `req/` that is not there is not refused: the path unit
+takes it for empty. The pass can't read or empty a refused `req/`, and
+the path unit looks only at its entries, so a request in it starts the
+pass again as soon as it ends. So the pass names the exact level the
+walk refused, with no slash at its end, and one of six causes: a link,
+not a folder, another owner, open for writing, entries that can't be
+listed, or a level that can't be opened. Then:
+- **the policy check:** every part the pass writes that found no
+  administrator carries `req_unopenable` (so it is "not checked"; an
+  admin part stays as it is, as for `req_stuck`). The pass logs it once;
+- **a pairing:** no request is read, so no result is written and no
+  request gets `req_unopenable`. The pass logs it once. The pairing's
+  helper waits for a result that doesn't come and refuses at its bound
+  (§4);
+- **both:** the same wait as above, in steps of a second, looking first.
+  It ends when the walk is accepted again and the listing works, and
+  then the pass writes a request, since a folder made again is empty and
+  starts nothing. A folder that disappears during the wait is waited for
+  too: the fix for a link is two commands. The policy check's wait also
+  ends at the end named above; a pairing's wait is its 60 seconds.
+The pass doesn't know that a refused `req/` holds a request, so it
+reports and waits even when it may be empty.
+
+**The elevated `status`** (§3.5) names the refused level, the cause, and
+the fix for that cause.
 
 ### 3.2 One pass
 
@@ -426,8 +480,16 @@ fast answers well under it (§4):
    changing during a try (§6): there a try that found an administrator
    leaves a later clear try "not checked" with `checker:logind_changed`,
    since the administrator may be a fact about a moment that is gone.
-5. **Answer.** For each listed request the checker writes the result as
-   `tmp/res-<id>`, then `rename`s it to `res/<id>`, and removes `req/<id>`.
+5. **Answer.** (0.1.20, as built in vettid/vettid-agent#249) For each
+   listed request the checker first removes `req/<id>`, or, if it can't,
+   moves it to the quarantine. Then it writes the result as
+   `tmp/res-<id>`, and `rename`s it to `res/<id>`. The removal comes
+   first so that an entry that is still in `req/` is known when the
+   result is made, and the result can carry `req_stuck:<id>` (§3.1).
+   (Until 0.1.19 the result came first.) A pass that dies between the
+   two leaves no result for a request that is already gone: the helper
+   waits its bound and refuses, and asks again (§4). The policy check's
+   pass has no result to write and empties `req/` as before.
    (0.1.10; built, vettid/vettid-agent#228) This comes before the hop is cleaned up, which takes
    up to 5 seconds: a manager that stalls costs a pass up to 5 of its
    20.
@@ -590,7 +652,9 @@ now.
     (§3.1), rather than relying on the trigger limit: a limit tight
     enough to trip leaves the shared path unit failed, measured, even
     after the entry is gone, until someone runs `reset-failed` and
-    `start`.
+    `start`. (0.1.20) The same holds for a pairing's pass, and for a
+    `req/` the walk refuses (§3.1). A pairing's pass has no unit limit to
+    stay inside: its wait is the 60 seconds alone.
   - The path unit sets `TriggerLimitIntervalSec=2s` and
     `TriggerLimitBurst=200` (written out, not left to the default, which
     the code PR reads on systemd 255 and 259). With `req/` always emptied
@@ -611,6 +675,35 @@ now.
   `vettid-checker-<n>.path` (the per-pairing path unit), which this
   section said it made, and (0.1.9) of `vettid-policycheck.path`,
   which is gone.
+  (0.1.20, as built in vettid/vettid-agent#249) It also walks the policy
+  check's `req/` and each pairing's, as a pass does. A refused one is
+  named with the level, the cause (§3.1) and the fix for that cause;
+  nothing is said of a folder that is not there. The exit status is 1.
+  The fix never runs `rm -r`, which would go through a link to what it
+  leads to, and is this, by cause:
+
+  | Cause, at the level | Fix named |
+  |---|---|
+  | a link, or not a folder, at a level one of our `tmpfiles.d` files makes | `rm '<level>'` for that entry alone, then `systemd-tmpfiles --create '/etc/tmpfiles.d/<file>'`; that command alone leaves the entry as it is |
+  | another owner, or open for writing, at such a level | `systemd-tmpfiles --create '/etc/tmpfiles.d/<file>'` alone |
+  | `/run` or `/`, any level no file of ours makes, a level that can't be opened, or entries that can't be listed | no command that changes anything: `ls -ld`, `lsattr -d` and `findmnt -T` on the level |
+  | a path that is not plain text (letters, digits and `._-/` only) | no command; look with `ls -la` on its parent |
+
+  **Measured** on Debian 13 (systemd 257.13) and Ubuntu 26.04 (systemd
+  259.9), the same on both: `systemd-tmpfiles --create` repairs a wrong
+  owner and a wrong mode, on `req/` and on the folder above it, and
+  keeps an entry inside. It leaves a link or a file in place of the
+  folder as it is, exits 0 and says "already exists and is not a
+  directory". After `rm` of the link it makes the folder again. `<file>`
+  is `vettid-policycheck.conf`, `vettid-checker.conf` (for
+  `/run/vettid-checker`) or `vettid-checker-<n>.conf` (§2). For the
+  policy check the text adds that the waiting pass writes a request once
+  the folder is accepted again, and that `systemctl start
+  vettid-policycheck.service` checks now; for a pairing, that a helper's
+  next request starts a check. Once the folder is accepted again and the
+  last pass's part still holds `req_unopenable`, the status says that a
+  new check is due. While a level is refused, a `req_stuck:<id>` still in
+  a part gets no `rm -rf` advice, which would go through a link.
   The helper can't see it (no bus); after three timeouts in a row its
   refusal text points at that `status` (§3.3).
 - No timer serves requests: a check is made only when a request asks for
