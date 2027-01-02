@@ -1,14 +1,19 @@
 ---
 title: AGENT-LINUX-CHECKER
 status: draft design note, owed by AGENT-LINUX-RUNTIME §11.4 ("Who asks", "Set in the checker's design note") and §11.5; the checker oneshot's code gets its independent review (AGENT-PLAN §9 rule 6) from it, before the code. Built so far: the pass, its request and result files (C1, vettid/vettid-agent#136) and its questions to logind and polkitd (C2, #139, merged as 80ff9dd) and the run helper's hidden-path check (C3, #141, merged as e1041cf; its install half is not built); the held-groups scan (C6, #148, #156; the helper's own, C6b, #159), the scan of polkit's rules (C7b, #155, #157), the root-uid rule (#158) and the subset rule (C7c, #160). Built as installer functions that `install` does not call yet (Linux `install` is a stub): the units, path units and `tmpfiles.d` (C4, #146), the writing of `varlink.json` and the unit's Varlink hidden list (C5, #151; so today only `/run/dbus` and `/run/systemd/private` are hidden and no Varlink socket is judged) and the shared policy-check units (C7a, #154). Built since, as the policy-check oneshot's `admin.json` half (C7d onward, vettid/vettid-agent#229 and earlier): the policy part's D and M; the boot stamps (`boot_id`, `written_boottime`, `order_boottime`); the digests and the scan of `/etc/subgid` and `nsswitch.conf`; the group sources' digest; the package check's two rounds; the `.policy` files' yes-defaults; each allowed helper's digest and link steps; the rules verdict bound to D and M; and the rewrite of the policy part alone under the pairing's lock, with the record of the pass and the pending markers; and, since vettid/vettid-agent#230, a policy part that can be clear, with each condition tested, and the agent's own build recorded in it (§11.4 "When the policy part is clear"); and, since vettid/vettid-agent#231, an allowed helper that is absent recorded as `absent` (§11.4 "A helper that isn't there"; the run start's comparison is not built). Built: the exception for a kept authorization (AGENT-LINUX-RUNTIME §11.4, vettid/vettid-agent#234), and one question for each kind of subject (§3.2 step 3, #236). The snapd exception is withdrawn (AGENT-LINUX-RUNTIME 0.1.26). The checker can answer clear; the helper then makes its own scan (which may find `groups_differ`), and an answer still clear after it becomes `external:policycheck` (§3.2). On an installed machine no checker answers yet. `external:policycheck` is the helper's hold, a build hold, gone when the list in the runtime note §11.4 "Before `external:policycheck` is lifted" is done, not when that half alone lands. The member's service-manager subject is the checker's own: it asks it in each pass, through the hop (0.1.10; the runtime note §11.4 "C7h"; built, vettid/vettid-agent#228). The group sources' check is not wired yet: the run-start comparison of its digest comes with C7h, and `install`'s and the elevated `status`'s use of it with C7g1's second PR. One polkit question for each kind of subject (§3.2, 0.1.14) is built (vettid/vettid-agent#236) and measured (0.1.17, §4)
-version: 0.1.17
-date: 2027-01-01
+version: 0.1.18
+date: 2027-01-02
 owner: Al Liebl (Mesmer)
 component: vettid-agent (the agent connector): the separate-account mode on Linux (AGENT-PLAN A5.6), the checker oneshot that asks polkitd and logind for the run helper
 related:
-  - AGENT-LINUX-RUNTIME.md (0.1.28) §2, §6, §7, §11.3, §11.4, §11.5
+  - AGENT-LINUX-RUNTIME.md (0.1.30) §2, §6, §7, §11.3, §11.4, §11.5
   - AGENT-PLAN.md (0.1.41) A5.6, §9
 changelog:
+  - 0.1.18: 2027-01-02, beside AGENT-LINUX-RUNTIME 0.1.30: §3.6, the
+    schedule of the helper's requests as built (vettid/vettid-agent#242):
+    the minute between two requests also holds when the first request's
+    time has restarted; a request that waits in `req/` counts for every
+    pairing; the request is counted before it is written.
   - 0.1.17: 2027-01-01, erratum beside AGENT-LINUX-RUNTIME 0.1.28
     (measured; nothing new is built): §4: the pass with the
     service-manager subject, asking by kind, measured on Fedora 44 with
@@ -608,8 +613,10 @@ minutes; after the first few minutes the text says to run the elevated
   future, counts as long ago, and the helper also counts ten minutes
   from its own last request, so a missing or unfinished record doesn't
   make every check ask. The first check after a cause appears does
-  ask. A pending marker always asks, also when every code in the old
-  part is one that never asks.
+  ask, (0.1.18) unless the helper's own last request is less than a
+  minute old: so a cause that comes and goes gets one request a minute,
+  not one each time. A pending marker always asks, also when every code
+  in the old part is one that never asks.
 
 Both use the same request, with no result waited for:
 - the helper writes `/run/vettid-policycheck/tmp/req-<id>` and renames it
@@ -657,8 +664,13 @@ connections: a new helper starts no sooner than one a minute either.
 It reads the file with §3.3's chain walk and checks, and writes it
 through a `tmp/` file and `rename`. A record that is unreadable, or from
 another boot, counts as no request yet: safe, since a request is cheap
-and still rate-limited from then on. (0.1.6) The time of the first
-request starts again only at a "clear" or "admin" policy part whose
+and still rate-limited from then on. (0.1.18) The helper stores the
+time of a request before it writes the request, and puts the former
+times back if the request can't be written; a helper that stops between
+the two waits out the minute, or the ten, without having asked. While a
+request of any pairing waits in `req/`, the helper writes no second one
+and counts its own as made: the one pass takes every pairing.
+(0.1.6) The time of the first request starts again only at a "clear" or "admin" policy part whose
 digests all match and with no pending marker. This matters because a
 policy-check pass reads the package manager's records (AGENT-LINUX-RUNTIME
 §11.4 "How the package records are read").

@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.102.2
+version: 0.102.3
 date: 2027-01-02
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,17 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.102.3: 2027-01-02 (card GC #34571; with vettid/vettid-vault#460).
+    §10.9: past the hour's bound, the audit log keeps shares for `drop.*`
+    entries: at most 200 per sender (connections and devices; one shared
+    share for entries with no sender) and a quarter of the log for all
+    together, with one `drop.suppressed` a day for each held kind of a
+    held sender and one for a full quarter. No entry leaves the middle of
+    the log, so the chain stays whole. "A peer cannot flood the log out"
+    now says it holds for `drop.*` entries, and names the entries it
+    doesn't cover as open. What a member notices: a flooding contact's
+    first 200 entries stay, later ones show as one line a day for each
+    held kind. **For vaults.**
   - 0.102.2: 2027-01-02 (card GC #39889). §7.6.9 records the owner's
     decision (GC #39857): 1 GiB of history in pieces per vault, a quarter
     of it per connection, and the line "Some older messages can't be
@@ -23268,7 +23279,57 @@ entry: { "entry_id": "<ULID>", "seq": 812, "at": "<ts>", "kind": "connection.add
   newest entry's.
 - **Drop entries are bounded.** At most 60 `drop.*` entries per kind and
   principal per hour; the 61st is written once as `drop.suppressed` with
-  `ref` = the suppressed kind. A peer cannot flood the log out.
+  `ref` = the suppressed kind. (0.102.3) So a peer cannot flood the log
+  out **with entries filed as `drop.*`** (below). **Open** (a card of its
+  own): other entries a peer causes are not bounded this way, namely
+  accepted messages (`message.received`), `message.attachment_refused`,
+  and requests denied automatically (two entries each).
+  (0.102.3; card GC #34571.) Past the hour's bound, the log keeps shares
+  for `drop.*` entries, of every `drop.*` kind, not only refused messages.
+  No entry ever leaves the middle of the log (the chain above); only the
+  front is cut, as before.
+  - **Per sender, at most 200 `drop.*` entries**, hourly `drop.suppressed`
+    lines included. A sender is a connection, or a device (an app, a
+    desktop or an agent); a row that names both counts for the
+    connection; each pending handshake known by an id is a sender of its
+    own. Entries with no sender share one share between them: messages
+    whose sender can't be told (`unknown_kid`) and the other refusals made
+    before a sender is known. Past 200, the sender's new drop entries are
+    not written. Instead, at most once a day (UTC) **per held kind**, one
+    `drop.suppressed` is written for it, with `ref` = the held kind, while
+    the sender has fewer than 400 `drop.*` entries in the log altogether
+    (its 200 and its lines); from there one line a day for all its kinds
+    together. These lines are outside the sender's 200 and inside the
+    quarter, so one sender takes at most about 1,130 places (400 and 731
+    days), and one sender alone can't fill the quarter.
+  - **All `drop.*` entries together, at most a quarter of the log**
+    (2,500). Past that, no new drop entry is written, for any contact. At
+    most once a day, one `drop.suppressed` with no connection or device
+    and `ref` = the held kind is written, outside the quarter: at most 731
+    in the time entries are kept, one per date. So at least about 6,700
+    places always stay for what the member did and what really happened
+    in a connection.
+  - At most one line a day per key, except when the clock is set back by
+    more than a day: a line counts as written for its day and for the day
+    before it (a clock set back across midnight), and a jump far ahead
+    doesn't silence the lines until that date. Entries past their
+    retention leave before a new one is judged. A refusal from a contact
+    the vault knows, whose message is refused before it is read (a stale
+    or suspended contact's new handshake, a pending request's message),
+    names that contact.
+  - The counts are taken from the stored entries, with the feature's
+    record of which of them are daily lines (by `seq`) and of the day of
+    each held sender's last line per kind and of the last full line, kept
+    even once the line has left the front; so a restart writes no second
+    line that day. A log from before 0.102.3 has no record: all its drop
+    entries count, and one already over a bound keeps its entries and has
+    less room until they leave the front. A full share frees up only as
+    entries leave the front, which in a quiet log can take up to 730 days.
+  - A shared line names no contact, so a contact's filter doesn't find
+    it; and a line's kind is `drop.suppressed`, so a search for the held
+    kind finds it only by `ref`.
+  - What a member notices: a flooding contact's first 200 entries stay in
+    History, and later ones show as one line a day for each held kind.
 - Kinds: `vault.unlocked` (`device_id` = the app whose unlock, §11.4,
   opened the vault, also the confirming unlock at a move's new release
   and an abandonment, §11.10.4; absent for an app that has no device
