@@ -4518,9 +4518,9 @@ comparison can't see a rewrite of the main file at the same size in
 the same tick of the file system's clock: an rpm transaction copies its
 pages into `rpmdb.sqlite` in place at its end and leaves the
 `-wal` file empty, which counts as absent. That needs two writes in one
-tick with the look between them. A transaction that overlaps the read
-is seen by the lock, which is probed after it. What is left is
-harmless (chosen): only root can write the database; a package's
+tick with the look between them. The lock, probed after the read,
+shows only a transaction still running then; one that ended before is
+left to the comparison. What is left is harmless (chosen): only root can write the database; a package's
 records are one header, asked for by its full name and checked against
 it; and the file is hashed against those records. So at worst `rpm -qf`
 misses a second package that also claims the path, since its index
