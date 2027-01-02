@@ -41925,6 +41925,12 @@ Follow-ups:
     - **What stays:** 1 of 200 at six extra replacements per side. §3.4.1
       keeps "Rapid rotations" as a residual in its broader form, with these
       runs as an example, not as its limit.
+    - **With it, in §3.4.1 "The reconnect bound"** (vettid-vault card
+      GC #40244): only the reconnect token's own quota (`quota` = `token`),
+      or a refusal that names none (read as the token's, as §8.6 reads it
+      the first time), makes the connection `stale`. Any other named quota,
+      the mailbox's above all, is retried with the back-off, until the
+      handshake's end and the reconnect bound's three tries.
     - **For building:** §6.6, §7.1, §3.4.1 (H5, the residual), §6.3.1;
       `MaxReconnectAnswers` = 4; tests at 23, 32 and 33 links, a byte
       refusal, an old token with a new pair, and the tests that name 4 or
