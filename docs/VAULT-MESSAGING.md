@@ -17310,8 +17310,9 @@ room only for a name where it finds an object (it waits there until
 deletes shorten the list; a name with none needs no room). The entries a
 pass deleted leave the list in that same write, whatever else the write
 does, so a full list always drains once deletes work again. When the
-bound stops the intake, the host hears of it once (`alarm.state_unsaved`),
-and again only after the list has moved. **The alarm** (`alarm.state_unsaved`)
+bound stops the intake, also right after an unlock (before the probe,
+which waits for room too), the host hears of it once
+(`alarm.state_unsaved`), and again only after the list has moved. **The alarm** (`alarm.state_unsaved`)
 is sent once for a state write refused since the last stored one, whatever
 waited before it; a piece put that only waits sends none until it has
 waited 10 minutes, whatever the count of its tries says.
@@ -17329,7 +17330,9 @@ section back as it was loaded, with no store call under a piece's name.
    write. A piece is written at most once per state write: later changes
    in the same batch go into that one object.
 2. **Name.** The state write names each new object in the index (name,
-   key, hash, version) in place of the piece's previous one, and puts the
+   key, hash, and the version the store returned: its ETag, not the
+   bucket's version ID, so restoring an older object means finding its
+   version ID separately) in place of the piece's previous one, and puts the
    previous one on `piece_drop`. A piece's object is never named and on
    `piece_drop` in the same write.
 3. **Drop.** Only an entry that a **stored** state write put on
@@ -17343,7 +17346,9 @@ section back as it was loaded, with no store call under a piece's name.
    looks before each call), makes at most 32 store calls (each read and
    each delete counts; a name waiting its day costs none), and stops at the
    first failure that isn't a conflict; the next pass starts behind the
-   entry it failed on, so one that always fails holds back no other. A
+   entry it failed on, or behind the last entry it tried when its budget
+   ran out, so one that always fails, or always needs more than the
+   budget, holds back no other. A
    later stored write removes it from the list. An entry only in memory is
    never deleted.
    The operator restore still finds the object: the parent deletes
@@ -17354,8 +17359,10 @@ section back as it was loaded, with no store call under a piece's name.
    pool name the restored state kept can be used a second time, when a
    later (lost) state's object under it was deleted: the key then holds
    the old object as a noncurrent version and the new one as current, each
-   reachable by the version id its index records, and both among the
-   key's 5 newest. A name with no known version
+   found by its ETag, and both among the key's 5 newest. **Before an
+   operator restores a state, the vault's running session is stopped:**
+   otherwise a delete of that session, late, can reach a name the
+   restored vault uses again. A name with no known version
    (a foreign object found under it) is deleted 24 hours after the write
    that listed it, read first.
 
@@ -17381,8 +17388,10 @@ nothing new and needs no piece.
   name.
 - *An object's write is refused for good:* puts keep failing for 10
   minutes (chosen) from the start of the first failed try: at least 5
-  failed tries, none beginning more than 3 minutes after the **end** of
-  the one before (a store that hangs until its timeout still counts), so a
+  failed tries, none beginning more than 5 minutes after the **end** of
+  the one before (a store that hangs until its timeout still counts; with
+  slow calls the lock can take up to about 20 minutes, while the alarm
+  comes at 10 to 12), so a
   gap or a clock that steps back starts the count again, and the run ends
   once no put waits (another piece's success doesn't end it; each put
   keeps its own time for the alarm) (the parent answers `error` for nearly every store
@@ -17438,8 +17447,9 @@ nothing new and needs no piece.
   name after it was read can't replace anything: both puts are
   create-only, so whichever comes second fails, and when it is the vault's
   own, it reads the object, finds it foreign (above) and never uses the
-  name. So a healthy unlock adds nothing to `piece_drop`, however many
-  unlocks a day, and nothing is deleted before that write is stored.
+  name. So a healthy unlock adds to `piece_drop` only the probe's name,
+  which the next pass deletes, however many unlocks a day, and nothing is
+  deleted before that write is stored.
 
 So a stored index never names an object that was not written, or one that
 was deleted; every object ever written is named by the stored index, on
