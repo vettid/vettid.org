@@ -329,9 +329,9 @@ entry can't keep the path unit triggering (§3.5).
 as it ends: measured on systemd 257, over 50 starts a second with no
 pairing, and about 12 a minute with one, each reading the package
 records. Only root can make one: an immutable or append-only attribute,
-a `/run` that is read-only or failing, or a folder below `req/` that
-isn't empty and that the unit can't write, since it has no
-`CAP_DAC_OVERRIDE`. So:
+a `/run` that is read-only or failing, a mount point, or a folder
+below `req/` that isn't empty and that the unit can't write, since it
+has no `CAP_DAC_OVERRIDE`. So:
 - a valid request whose removal fails is moved to the quarantine too,
   as anything else is;
 - what stays is named in every pairing's policy part as
