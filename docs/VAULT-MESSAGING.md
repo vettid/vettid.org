@@ -1,7 +1,7 @@
 ---
 title: VAULT-MESSAGING
 status: draft
-version: 0.101.15
+version: 0.101.16
 date: 2026-12-31
 owner: Al Liebl (Mesmer)
 component: vault manager (enclave), parent forwarder, apps, desktops, agents, member API vault routes
@@ -30,6 +30,16 @@ related:
   - VAULT-LOCK.md (0.1.5, design note for 0.29.0: options, owner decisions L1–L16, rollout)
   - STAGING-TIME-SCALE.md (0.1.11, design note for 0.43.0: the inventory of waits, choices T1–T9)
 changelog:
+  - 0.101.16: erratum, 2026-12-31 (card GC #34337, the lead's rulings
+    GC #38973). §10.11 "Git transfers", what the text left open, as the
+    vault builds it (AV13): the settings' form of `user` and the pins;
+    which pin a sent one may be; a git entry for the rule "every run
+    without `git` asks" (any name `flagBase` reads as git) and for
+    `user`, pins and transfers (`git` or `git.exe` only); `user` or pins
+    elsewhere; removing `user`; a `git` refused for the item's settings;
+    when an approval records a pin and what it compares; the catalog;
+    a pattern widened. Transfers stay off until the owner switches them
+    on. **For vaults.**
   - 0.101.15: draft, 2026-12-31 (card GC #37070). §7.5 "reserve": past
     the limit, **one contact or agent takes at most 256 KiB of the
     shared reserve (2 MiB)**: its content (its part as §7.5 measures a
@@ -25673,6 +25683,68 @@ item's settings allow for its task:
       that repository whose id the agent knows, so with a push pin and
       a fetch pin on the same pattern the agent can read such a commit.
       A fetch lets the agent read the branch's whole history.
+    - (0.101.16) **As built, where the text above was open** (the
+      lead's rulings, GC #38973):
+      - **Two meanings of "a git entry".** "A run of a git entry without
+        `git` is always referred" reads the program's last element as
+        the `shell` flag does (`flagBase`: no case, no final `.exe`,
+        `.cmd`, `.bat`, `.ps1` or `.com`), so `git.cmd` asks too. `user`,
+        transfer pins and a transfer belong only to an entry whose last
+        element is `git` or `git.exe` (no case): a `.cmd` or `.bat` runs
+        through `cmd.exe`, which would read a URL or a branch once more.
+        `user` or `git` on any other entry, in `leash.item.set` or in a
+        run, is `bad_request`.
+      - **The settings' form.** In `leash.item.set` and every answer
+        that carries the item's ways, a git entry is `run.programs[i]`
+        with `user?` and `git?: [{op, url, branch}]`, as stored. The
+        catalog (`agent.request{op: "catalog"}`) carries neither.
+      - **Which pin a sent one may be.** Pins have no id. Every pin sent
+        must be one that some stored pin may become: the same, an exact
+        branch widened to a pattern whose prefix it has, or a pattern
+        narrowed to an exact branch under it. A pattern turned into
+        another pattern, `agent-1` widened to `agent/*` (a prefix it does
+        not have), more pins than are stored, two equal pins, or a pin
+        no stored one may become are each `bad_request`. A sent pin is a
+        widening (it needs the unlock window, "Widening needs the
+        member") when no stored pin, exact or pattern, covers it already.
+      - **`user`.** Setting it, changing it, and removing it (back to
+        `x-access-token`) each need the unlock window.
+      - **A `git` refused for the item's settings** (on an entry that is
+        not git, or an item with no program pin's entry) is found only
+        when the run is judged: it is `bad_request` there, counted as a
+        refused run with its cooldown, as the other run refusals are;
+        `way_not_allowed` and `program_not_allowed` come first.
+      - **What an approval records.** It records the transfer pin only
+        if its note showed `git_unrecorded`; one shown with
+        `git_pins_full`, or referred because every run asks, records none,
+        even if there is room by then or `each` was turned off meanwhile.
+        Judged again at the approval, the run's settings are compared with
+        what the note showed (`each`, the entry's program pin, `user`),
+        and the item's pins only when the note carried `git_pins`. A
+        change of the program pin to the run's own `sha256` is no change:
+        two first transfers waiting side by side, approved one after the
+        other, are both run, and both their pins are recorded.
+      - **Off until the owner switches it on.** Transfers are a vault
+        option, off in every build until the owner decides. While it is
+        off, `git` in a run and a git entry's `user` and transfer pins in
+        `leash.item.set` are `bad_request`, so the whole feature is either
+        there or not, and no approval carries `git_transfer`. The rule
+        that a run of a git entry without `git` always asks comes with the
+        option, not before: off, a run of git is judged as before 0.101.0.
+        Switched off again after use, a stored `user` and transfer pins
+        stay in the settings but have no effect and are not shown (in no
+        answer that carries the item's ways), and runs go back to the rule
+        before 0.101.0; a `leash.item.set` while off keeps them as they
+        are. A program pin recorded while off (a new version of git
+        approved) drops that entry's transfer pins, which rested on the
+        old one and were not shown: once transfers are on again, each place
+        is approved anew (`git_unrecorded`). It is a change of the
+        settings like any other (`leash.item.changed`); `user` stays, since
+        every approval shows it. Off and on again without a new version
+        keeps the pins.
+      - **16 pins.** A transfer that would add a pin to an entry that has
+        16 shows `git_pins_full` in place of `git_unrecorded`: it runs
+        once and records nothing.
     - **The app** shows every transfer's approval with the agent, the
       item, fetch or push, the URL in full, the host on its own, the
       branch and the user, in the NEW texts below. In the item's
